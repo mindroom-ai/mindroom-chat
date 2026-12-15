@@ -1036,20 +1036,6 @@ vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
         event.getType?.() !== 'com.mindroom.thread.tag'
     );
   },
-  getLatestRenderableVisibleThreadReplyEvent: (
-    replyEvents: Array<{
-      getContent?: () => Record<string, unknown> | undefined;
-      getType?(): string | undefined;
-    }>
-  ) => {
-    for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
-      const body = replyEvents[i]!.getContent?.()?.body;
-      if (typeof body === 'string' && body.trim().length > 0) {
-        return replyEvents[i];
-      }
-    }
-    return undefined;
-  },
   hasLoadedThreadReplyEvents: (
     thread:
       | {

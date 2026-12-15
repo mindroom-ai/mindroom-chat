@@ -5,7 +5,12 @@ import {
   attachBrowserDiagnostics,
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
-import { createThreadFixture, loginToMatrix, seedRoomOverviewState } from '../helpers/matrix';
+import {
+  createDefaultThreadFilterState,
+  createThreadFixture,
+  loginToMatrix,
+  seedRoomOverviewState,
+} from '../helpers/matrix';
 import { roomViewSwitch } from '../helpers/roomViewSwitch';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
@@ -27,20 +32,6 @@ const expectExpandedFocusedTimeline = async (page: Page, rootBody: string) => {
     page.getByTestId('room-virtual-inner').getByText(rootBody, { exact: true })
   ).toBeVisible({ timeout: 30_000 });
 };
-
-const createNaturalFocusedOverviewState = () => ({
-  v: 1 as const,
-  resolved: 'any' as const,
-  streaming: 'any' as const,
-  scheduled: 'any' as const,
-  unread: 'any' as const,
-  idle: 'any' as const,
-  sortBy: 'natural' as const,
-  sortDirection: 'desc' as const,
-  tags: {},
-  searchQuery: '',
-  statusMode: 'and' as const,
-});
 
 test.describe('live issue-031 focused room view', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
@@ -70,7 +61,7 @@ test.describe('live issue-031 focused room view', () => {
       page,
       roomId: fixture.roomId,
       userId,
-      filterState: createNaturalFocusedOverviewState(),
+      filterState: { ...createDefaultThreadFilterState(), sortBy: 'natural', snoozed: 'exclude' },
     });
 
     await page.goto(getFocusedRoomPath(fixture.roomId, fixture.rootId));

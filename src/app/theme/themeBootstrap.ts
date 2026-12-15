@@ -1,49 +1,23 @@
 import { configClass, varsClass } from 'folds';
 import {
   DarkTheme,
-  LightTheme,
   THEMES,
   type Theme,
-  type ThemeKind,
   deploymentDefaultTheme,
   effectiveThemeSettings,
   getThemeById,
+  resolveChosenTheme,
+  resolveSignedOutTheme,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
-import type { ThemeName } from '../preferences/themeNames';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
-export type ResolvedTheme = {
-  themeId: string;
-  themeKind: ThemeKind;
-  themeName: ThemeName;
-  bgColor: string;
-  scheme: ThemeKind;
-  classNames: string[];
-};
-
-declare global {
-  interface Window {
-    __INITIAL_THEME__?: string;
-  }
-}
-
-/** A theme as the document shows it. */
-const resolveTheme = (theme: Theme): ResolvedTheme => ({
-  themeId: theme.id,
-  themeKind: theme.kind,
-  themeName: theme.name,
-  bgColor: theme.pageColor,
-  scheme: theme.kind,
-  classNames: [configClass, varsClass, ...theme.classNames],
-});
-
-const stripSearchAndHash = (raw: string | undefined): string => {
-  if (typeof raw !== 'string') return '';
+const isUnauthRoute = (raw: string | undefined): boolean => {
+  if (typeof raw !== 'string') return false;
 
   let normalized = raw.startsWith('#') ? raw.slice(1) : raw;
   const queryIndex = normalized.indexOf('?');
@@ -51,20 +25,8 @@ const stripSearchAndHash = (raw: string | undefined): string => {
     normalized = normalized.slice(0, queryIndex);
   }
 
-  return normalized;
+  return UNAUTH_ROUTE_PATH_PATTERN.test(normalized);
 };
-
-const pathLooksLikeUnauthRoute = (path: string | undefined): boolean =>
-  typeof path === 'string' && UNAUTH_ROUTE_PATH_PATTERN.test(path);
-
-const isUnauthRouteUrl = (pathname: string | undefined, hash: string | undefined): boolean =>
-  pathLooksLikeUnauthRoute(stripSearchAndHash(pathname)) ||
-  pathLooksLikeUnauthRoute(stripSearchAndHash(hash));
-
-const prefersDarkMode = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-color-scheme: dark)').matches;
 
 const hasActiveStoredSession = (): boolean => {
   try {
@@ -85,25 +47,15 @@ const hasActiveStoredSession = (): boolean => {
     } | null;
     if (!parsed || typeof parsed !== 'object') return false;
 
-    const sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
-    if (sessions.length === 0) return false;
-
-    const activeSessionId =
-      typeof parsed.activeSessionId === 'string' ? parsed.activeSessionId : undefined;
-    if (!activeSessionId) return false;
+    const { sessions, activeSessionId } = parsed;
+    if (!Array.isArray(sessions) || typeof activeSessionId !== 'string' || !activeSessionId) {
+      return false;
+    }
 
     return sessions.some((session) => session && session.sessionId === activeSessionId);
   } catch {
     return false;
   }
-};
-
-const resolveStoredThemeSettings = (deploymentTheme: Theme | undefined): ResolvedTheme => {
-  const settings = effectiveThemeSettings(getSettings(), deploymentTheme);
-
-  if (!settings.useSystemTheme) return resolveTheme(getThemeById(settings.themeId) ?? LightTheme);
-  if (prefersDarkMode()) return resolveTheme(getThemeById(settings.darkThemeId) ?? DarkTheme);
-  return resolveTheme(getThemeById(settings.lightThemeId) ?? LightTheme);
 };
 
 const setMetaContent = (name: string, content: string): void => {
@@ -119,38 +71,34 @@ const setMetaContent = (name: string, content: string): void => {
 export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
-): ResolvedTheme => {
+): Theme => {
   const deploymentTheme = deploymentDefaultTheme(readCachedClientConfig());
-  if (isUnauthRouteUrl(pathname, hash) || !hasActiveStoredSession()) {
-    return resolveTheme(deploymentTheme ?? (prefersDarkMode() ? DarkTheme : LightTheme));
+  if (isUnauthRoute(pathname) || isUnauthRoute(hash) || !hasActiveStoredSession()) {
+    return resolveSignedOutTheme(deploymentTheme);
   }
 
-  const initialTheme =
-    typeof window !== 'undefined' ? getThemeById(window.__INITIAL_THEME__) : undefined;
-  return initialTheme ? resolveTheme(initialTheme) : resolveStoredThemeSettings(deploymentTheme);
+  return resolveChosenTheme(effectiveThemeSettings(getSettings(), deploymentTheme));
 };
 
-export const applyThemeToDom = (theme: Pick<Theme, 'id'> | ResolvedTheme): void => {
+export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
   if (typeof document === 'undefined') return;
 
-  const resolvedTheme = resolveTheme(
-    getThemeById('themeId' in theme ? theme.themeId : theme.id) ?? DarkTheme
-  );
+  const theme = getThemeById(id) ?? DarkTheme;
   const html = document.documentElement;
   const body = document.body;
 
   if (!html || !body) return;
 
   body.className = '';
-  body.classList.add(...resolvedTheme.classNames);
+  body.classList.add(configClass, varsClass, ...theme.classNames);
 
-  html.classList.remove(...THEMES.map(({ id }) => id));
-  html.classList.add(resolvedTheme.themeId);
-  html.style.setProperty('--app-bg-color', resolvedTheme.bgColor);
-  html.style.backgroundColor = resolvedTheme.bgColor;
-  body.style.backgroundColor = resolvedTheme.bgColor;
+  html.classList.remove(...THEMES.map((entry) => entry.id));
+  html.classList.add(theme.id);
+  html.style.setProperty('--app-bg-color', theme.pageColor);
+  html.style.backgroundColor = theme.pageColor;
+  body.style.backgroundColor = theme.pageColor;
 
-  setMetaContent('theme-color', resolvedTheme.bgColor);
-  setMetaContent('color-scheme', resolvedTheme.scheme);
-  syncNativeStatusBarTheme(resolvedTheme.scheme);
+  setMetaContent('theme-color', theme.pageColor);
+  setMetaContent('color-scheme', theme.kind);
+  syncNativeStatusBarTheme(theme.kind);
 };

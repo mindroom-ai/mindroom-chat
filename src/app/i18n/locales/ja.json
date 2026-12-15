@@ -2930,7 +2930,6 @@
     "canvas": {
       "panelLabel": "インタラクティブパネル",
       "fromAgent": "{{agent}} からのインタラクティブパネル",
-      "expand": "パネルを拡大",
       "close": "パネルを閉じる",
       "resize": "パネルのサイズを変更",
       "updated": "{{agent}} がこのパネルを更新しました。",

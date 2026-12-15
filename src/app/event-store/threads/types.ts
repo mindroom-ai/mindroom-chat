@@ -43,10 +43,13 @@ export type ThreadStatusSnapshot = {
   snoozedAtTs?: number;
 };
 
-export type ThreadCacheCoverage = {
-  eventCount: number;
+export type ThreadEventBounds = {
   oldestTs?: number;
   newestTs?: number;
+};
+
+export type ThreadCacheCoverage = ThreadEventBounds & {
+  eventCount: number;
   backwardToken?: string | null;
   hasMoreBackward?: boolean;
   snapshotComplete?: boolean;
@@ -94,7 +97,8 @@ export type ThreadRecord = ThreadId & {
   foldedAttachmentReplies?: number;
   presentation: ThreadPresentationSnapshot;
   status: ThreadStatusSnapshot;
-  cache: ThreadCacheCoverage;
+  /** Timestamp evidence for the card, independent of pagination or reply counts. */
+  eventBounds?: ThreadEventBounds;
   absoluteIndex: number;
 };
 

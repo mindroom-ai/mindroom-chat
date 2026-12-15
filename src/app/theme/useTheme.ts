@@ -125,6 +125,17 @@ const readSystemThemeKind = (): ThemeKind =>
     ? ThemeKind.Dark
     : ThemeKind.Light;
 
+export const resolveSignedOutTheme = (deploymentTheme?: Theme, systemKind?: ThemeKind): Theme =>
+  deploymentTheme ??
+  ((systemKind ?? readSystemThemeKind()) === ThemeKind.Dark ? DarkTheme : LightTheme);
+
+export const resolveChosenTheme = (settings: ThemeSettings, systemKind?: ThemeKind): Theme => {
+  if (!settings.useSystemTheme) return getThemeById(settings.themeId) ?? LightTheme;
+  return (systemKind ?? readSystemThemeKind()) === ThemeKind.Dark
+    ? (getThemeById(settings.darkThemeId) ?? DarkTheme)
+    : (getThemeById(settings.lightThemeId) ?? LightTheme);
+};
+
 /** The operating system's light or dark preference, following changes. */
 const useSystemThemeKind = (): ThemeKind => {
   const [kind, setKind] = useState(readSystemThemeKind);
@@ -148,7 +159,7 @@ const useSystemThemeKind = (): ThemeKind => {
 export const useSignedOutTheme = (): Theme => {
   const systemKind = useSystemThemeKind();
   const deploymentTheme = useAtomValue(deploymentThemeAtom);
-  return deploymentTheme ?? (systemKind === ThemeKind.Dark ? DarkTheme : LightTheme);
+  return resolveSignedOutTheme(deploymentTheme, systemKind);
 };
 
 /**
@@ -161,12 +172,10 @@ export const useChosenTheme = (): Theme => {
   const systemKind = useSystemThemeKind();
   const { themeId, useSystemTheme, lightThemeId, darkThemeId } = useAtomValue(themeSettingsAtom);
 
-  return useMemo(() => {
-    if (!useSystemTheme) return getThemeById(themeId) ?? LightTheme;
-    return systemKind === ThemeKind.Dark
-      ? (getThemeById(darkThemeId) ?? DarkTheme)
-      : (getThemeById(lightThemeId) ?? LightTheme);
-  }, [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId]);
+  return useMemo(
+    () => resolveChosenTheme({ themeId, useSystemTheme, lightThemeId, darkThemeId }, systemKind),
+    [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId]
+  );
 };
 
 // Set by `AppTheme`; outside it, `useTheme` falls back to the settings' choice.

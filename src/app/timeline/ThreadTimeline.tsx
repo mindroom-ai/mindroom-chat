@@ -349,7 +349,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           backController.reset();
           startOpenAtLatest();
         },
-        resetAfterLeave: () => backController.reset(),
         requestLatestPin: () => {
           if (requestThreadOpenBottomPin()) pinnedAtLatest();
         },
@@ -1028,7 +1027,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { estimateSize, getItemKey } = useMemo(() => {
     void rowDataRevision; // SDK events and relations can change in place.
     return threadTimelineRowSizing({
-      inlinePastesByCaption: pasteAttachments.byCaption,
+      attachmentSendsByAnchor: attachmentSends.byAnchor,
+      pasteAttachments,
       compactLayout: env.compactLayout,
       threadEvents,
       threadLoadOlderAt,
@@ -1054,7 +1054,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     feature.matchMessageLink,
     feature.showUrlPreview,
     mx,
-    pasteAttachments.byCaption,
+    attachmentSends.byAnchor,
+    pasteAttachments,
     readingLayout,
     threadLoadOlderAt,
     rowDataRevision,

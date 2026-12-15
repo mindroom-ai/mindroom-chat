@@ -173,7 +173,7 @@ const makeEntry = (
     isUnread: false,
     isResolved,
     summaryText: threadRootId,
-    threadRecord: { status: { isResolved, isStreaming: false }, cache: {} },
+    threadRecord: { status: { isResolved, isStreaming: false } },
   }) as unknown as CrossRoomThreadIndexEntry;
 
 const older = makeEntry('!room:example.org', '$older', MINUTE_NOW - 20);

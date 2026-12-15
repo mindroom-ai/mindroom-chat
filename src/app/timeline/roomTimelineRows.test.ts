@@ -1,16 +1,25 @@
 // @vitest-environment jsdom
-import { MatrixEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { roomTimelineRowSizing, threadTimelineRowSizing } from './roomTimelineRows';
+import { createClient, EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import { describe, expect, it, vi } from 'vitest';
+import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
+import { planPasteAttachments } from '../messages/pasteAttachments';
+import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
+import { attachmentSendRows } from './attachmentSendRows';
+import {
+  roomTimelineRowSizing,
+  threadTimelineRowSizing,
+  type RoomRowSizingOptions,
+} from './roomTimelineRows';
 
-const message = (body: string, eventId = '$first') =>
+const message = (body: string, id = '$first', extra: Record<string, unknown> = {}) =>
   new MatrixEvent({
-    event_id: eventId,
+    event_id: id,
     room_id: '!room:example.org',
     sender: '@alice:example.org',
     type: 'm.room.message',
     origin_server_ts: 1_700_000_000_000,
-    content: { msgtype: 'm.text', body },
+    content: { msgtype: 'm.text', body, ...extra },
   });
 
 describe('timeline row sizing', () => {
@@ -83,17 +92,20 @@ describe('timeline row sizing', () => {
       mimeType: 'text/plain',
     };
     const paste = { event: new MatrixEvent({ event_id: '$paste' }), attachment };
-    const inlinePastesByCaption = new Map([['$first', new Map([[attachment.id, paste]])]]);
+    const pasteAttachments = {
+      byCaption: new Map([['$first', new Map([[attachment.id, paste]])]]),
+      hiddenEventIds: new Set<string>(),
+    };
     const room = { ...options, roomRowsRef: { current: rows } };
     const thread = { ...options, threadEvents: rows };
 
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-    expect(roomTimelineRowSizing({ ...room, inlinePastesByCaption }).estimateSize(0)).toBe(
+    expect(roomTimelineRowSizing({ ...room, pasteAttachments }).estimateSize(0)).toBe(
       68.5 + 264 + 155
     );
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
     expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
-    expect(threadTimelineRowSizing({ ...thread, inlinePastesByCaption }).estimateSize(0)).toBe(
+    expect(threadTimelineRowSizing({ ...thread, pasteAttachments }).estimateSize(0)).toBe(
       68 + 264 + 155
     );
     expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
@@ -102,4 +114,140 @@ describe('timeline row sizing', () => {
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
     expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(68 + 220);
   });
+});
+
+it.each(['room', 'thread'])('prices a separate edited caption in %s', async (list) => {
+  const marker = { id: 'paste-123456', fileName: 'mindroom-paste-123456.txt', chars: 2000 };
+  const url = 'https://example.org/guide';
+  const body = `${url}\n${'line\n'.repeat(20)}\n${createPasteMarker(marker)}`;
+  const part = (index: number, role: 'attachment' | 'caption') => ({
+    [SUBMISSION_CONTENT_KEY]: { id: 'send', version: 2, index, total: 3, role, more: index < 2 },
+    ...(index > 0 && { 'm.relates_to': { rel_type: 'm.thread', event_id: '$first' } }),
+  });
+  const anchor = message(marker.fileName, '$first', {
+    ...part(0, 'attachment'),
+    msgtype: 'm.file',
+    url: 'mxc://example.org/paste',
+  });
+  const photo = message('photo', '$photo', {
+    ...part(1, 'attachment'),
+    msgtype: 'm.image',
+    url: 'mxc://example.org/photo',
+    info: { w: 250, h: 200 },
+  });
+  const originalBody = 'original line\n'.repeat(11) + 'last line';
+  const caption = message(originalBody, '$caption', part(2, 'caption'));
+  const ordinary = message(body, '$caption');
+  const room = new Room(
+    anchor.getRoomId()!,
+    createClient({ baseUrl: 'https://example.org' }),
+    anchor.getSender()!
+  );
+  const threadSet = new EventTimelineSet(room, {});
+  const children = [photo, caption];
+  const thread = { events: children, timelineSet: threadSet } as ReturnType<Room['getThread']>;
+  vi.spyOn(room, 'getThread').mockImplementation((id) => (id === '$first' ? thread : null));
+  caption.makeReplaced(
+    new MatrixEvent({
+      ...caption.event,
+      event_id: '$unreadable-edit',
+      type: 'm.room.encrypted',
+      content: {
+        ciphertext: 'sample',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+      },
+    })
+  );
+  expect(caption.getContent()).toEqual({});
+
+  const rows = list === 'room' ? [anchor] : [anchor, ...children];
+  const sends = attachmentSendRows({ room, rows, includeNativeChildren: list === 'room' });
+  expect(sends.byAnchor.get('$first')?.caption).toBe(caption);
+  const grouped = { attachmentSendsByAnchor: sends.byAnchor, hiddenIds: sends.hiddenEventIds };
+  const manualExpansionState = new Map([
+    ['$first', false],
+    ['$caption', true],
+  ]);
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const size = (events: MatrixEvent[], options: Partial<RoomRowSizingOptions> = {}) => {
+    const common = { compactLayout: false, coarsePointer: true, manualExpansionState, ...options };
+    return list === 'room'
+      ? roomTimelineRowSizing({
+          timelineSet,
+          ...common,
+          roomRowsRef: { current: events },
+          roomWindowRows: events,
+        })
+      : threadTimelineRowSizing({
+          ...common,
+          threadEvents: events,
+          getRowTimelineSet: () => threadSet,
+        });
+  };
+  const row = size(rows, grouped);
+  expect(row.estimateSize(0)).toBe(size([message(originalBody, '$caption')]).estimateSize(0) + 56);
+
+  threadSet.relations.aggregateChildEvent(
+    message('* edited', '$edit', {
+      'm.new_content': ordinary.getContent(),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+    }),
+    threadSet
+  );
+  expect(row.estimateSize(0)).toBe(size([ordinary]).estimateSize(0) + 56);
+  expect(row.getItemKey(0)).toBe('$first');
+  if (list === 'thread') expect([row.estimateSize(1), row.estimateSize(2)]).toEqual([0, 0]);
+  manualExpansionState.set('$caption', false);
+  const foldedPx = row.estimateSize(0);
+  expect(foldedPx).toBe(size([ordinary]).estimateSize(0) + 56);
+
+  const pasteAttachments = planPasteAttachments({
+    events: [anchor, photo, caption],
+    getContent: (event) => (event === caption ? ordinary : event).getContent(),
+    isHidden: () => false,
+    keepFile: () => false,
+  });
+  expect(pasteAttachments.hiddenEventIds.has('$first')).toBe(true);
+  const preview = {
+    'og:title': 'Field guide',
+    'og:description': 'Notes from the ridge.',
+    'og:type': 'website',
+    'og:url': url,
+  };
+  const urlPreviewCacheOwner = { getUrlPreview: () => Promise.resolve(preview) };
+  const inline = { pasteAttachments, urlPreviewCacheOwner };
+  const ordinaryInline = size([ordinary], inline);
+  const groupedInline = size(rows, { ...grouped, ...inline });
+  const coldPx = ordinaryInline.estimateSize(0);
+  expect(groupedInline.estimateSize(0)).toBe(coldPx + 200);
+  await fetchUrlPreview(urlPreviewCacheOwner, url, ordinary.getTs());
+  // The same caption puts its warm preview outside the fold when it owns the row.
+  const standalone = size([caption], { timelineSet: threadSet, urlPreviewCacheOwner });
+  const warmStandalonePx = standalone.estimateSize(0);
+  expect(warmStandalonePx).toBeGreaterThan(foldedPx - 56);
+  expect(size(rows, { ...grouped, urlPreviewCacheOwner }).estimateSize(0)).toBe(foldedPx);
+  expect(standalone.estimateSize(0)).toBe(warmStandalonePx);
+
+  const warmPx = ordinaryInline.estimateSize(0);
+  expect(warmPx).toBeGreaterThan(coldPx);
+  expect(groupedInline.estimateSize(0)).toBe(warmPx + 200);
+
+  if (list === 'room') {
+    const compact = { compactLayout: true };
+    expect(size(rows, { ...grouped, ...compact }).estimateSize(0)).toBe(96);
+    expect(size(rows, { ...grouped, ...compact, ...inline }).estimateSize(0)).toBe(96 + 155);
+  }
+});
+
+it.each(['related', 'captionless'])('keeps %s anchor pricing unchanged', (kind) => {
+  const file = { msgtype: 'm.file', url: 'mxc://example.org/file' };
+  const anchor = message('caption or file', '$first', kind === 'related' ? {} : file);
+  const caption = kind === 'related' ? anchor : undefined;
+  const members = [anchor, message('file', '$second', file)];
+  const attachmentSendsByAnchor = new Map([['$first', { anchor, caption, members }]]);
+  const opts = { compactLayout: false, roomRowsRef: { current: members } };
+  const ordinary = roomTimelineRowSizing(opts).estimateSize(0);
+  expect(roomTimelineRowSizing({ ...opts, attachmentSendsByAnchor }).estimateSize(0)).toBe(
+    ordinary
+  );
 });

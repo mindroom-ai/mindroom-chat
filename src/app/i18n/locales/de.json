@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Interaktives Panel",
       "fromAgent": "Interaktives Panel von {{agent}}",
-      "expand": "Panel vergrößern",
       "close": "Panel schließen",
       "resize": "Panelgröße ändern",
       "updated": "{{agent}} hat dieses Panel aktualisiert.",

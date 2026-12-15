@@ -155,7 +155,7 @@ type HarnessProps = {
   room: Room;
   roomTimelineSet: EventTimelineSet;
   threadTimelineSet?: EventTimelineSet;
-  threadId?: string;
+  threadId: string;
   thread: Thread | null;
   threadInitialCacheHydrated: boolean;
   threadFirstPaintHeld?: boolean;

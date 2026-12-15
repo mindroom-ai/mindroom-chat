@@ -109,16 +109,11 @@ for (const width of [390, 1280]) {
         roomId,
         userId,
         viewMode: 'compact',
-        filterState: {
-          ...createDefaultThreadFilterState(),
-          resolved: 'exclude',
-          snoozed: 'exclude',
-        },
+        filterState: { ...createDefaultThreadFilterState(), snoozed: 'exclude' },
       });
       await page.goto(`/home/${encodeURIComponent(roomId)}`);
       const filters = page.locator('[data-room-thread-overview="true"]');
       const toolbar = filters.getByRole('toolbar');
-      // Compact List hides done threads by default; the spec needs all 14 cards.
       await showResolvedThreads(filters);
       const scroll = page.locator('[data-compact-room-view="true"]');
       const header = page.locator('header').filter({ hasText: 'Project notes' });

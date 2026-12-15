@@ -492,7 +492,7 @@ describe('Compact workflow time bands', () => {
         id,
         {
           status: { lastActivityTs: index === 2 ? undefined : timestamps[index] },
-          cache: { oldestTs: timestamps[index] },
+          eventBounds: { oldestTs: timestamps[index] },
         } as ThreadRecord,
       ])
     );
@@ -647,7 +647,6 @@ describe('the Compact room in sections', () => {
             threadRootId,
             presentation: { peopleIds: [] },
             status: { isStreaming: threadRootId === '$job', isResolved: threadRootId === '$done' },
-            cache: {},
           } as unknown as ThreadRecord,
         ])
       );

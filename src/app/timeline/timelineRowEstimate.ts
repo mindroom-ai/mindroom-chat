@@ -310,6 +310,11 @@ const estimateToolWorkPx = (
   return controls(runs) + (cleaned ? plainPx(cleaned) : 0);
 };
 
+type AttachmentMember = {
+  event: MatrixEvent;
+  timelineSet?: MessageRowEstimateOptions['timelineSet'];
+};
+
 export type MessageRowEstimateOptions = {
   compact: boolean;
   chronologicalRoom?: boolean;
@@ -321,6 +326,7 @@ export type MessageRowEstimateOptions = {
   manualExpanded?: boolean;
   foldedBodyPx?: number;
   hasInlinePastes?: boolean;
+  attachmentCaption?: AttachmentMember & { file?: AttachmentMember };
   timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
   longTextCacheOwner?: object;
   urlPreviewCacheOwner?: object;
@@ -408,7 +414,7 @@ type RowPricingFacts = {
   event: MatrixEvent;
   content: ContentRecord;
   layout: Layout;
-  hasSidecar: boolean;
+  previewsInsideFold: boolean;
   previewPx: number;
   isAgent: boolean;
   isSummaryMarker: boolean;
@@ -423,7 +429,7 @@ const priceMessageRow = ({
   event,
   content,
   layout,
-  hasSidecar,
+  previewsInsideFold,
   previewPx,
   isAgent,
   isSummaryMarker,
@@ -482,11 +488,11 @@ const priceMessageRow = ({
       : innerPx + minCard;
   }
   const cap = inFull ? MAX_LINES * LINE_PX : foldedBodyPx;
-  // Sidecars put both the body and its previews inside the same fold.
-  if (hasSidecar) innerPx += previewPx;
+  // Sidecars and grouped captions can put their previews inside the body fold.
+  if (previewsInsideFold) innerPx += previewPx;
   // Saturating the bounded line scan reaches the fold even when zoom makes it taller.
   if (!inFull && innerPx >= FOLDED_BODY_PX) innerPx = cap;
-  return base + Math.min(innerPx, cap) + (hasSidecar ? 0 : previewPx);
+  return base + Math.min(innerPx, cap) + (previewsInsideFold ? 0 : previewPx);
 };
 
 type RowEstimate = PollEstimateState & {
@@ -534,6 +540,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const expandAll = opts.expandAll ?? false;
   // A remembered outer fold overrides the bulk baseline, not the agent work controls.
   const bodyExpanded = opts.manualExpanded ?? expandAll;
+  const previewsInCaptionFold = !hasInlinePastes && opts.attachmentCaption?.event === event;
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
   const replContent = recordOf(repl?.getContent());
@@ -572,6 +579,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,
+    previewsInCaptionFold,
   ];
   const key = [...messageKey, ...editKey, ...layoutKey, urlPreviewCacheOwner, matchMessageLink];
   const sender = event.getSender() ?? undefined;
@@ -612,9 +620,9 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     !!repl || msgRelCount > 0 || typeRelCount > 0 || !!syncedEdit || bundledEdit !== undefined;
   const resolvedEdit = hasEdit ? getEditedEvent(id ?? '', event, timelineSet) : undefined;
   const isPoll = isPollStartEventType(type);
-  // An unreadable applied edit can mask the original poll in the SDK's getContent().
+  // An unreadable applied edit can mask the original content in the SDK's getContent().
   const base: ContentRecord =
-    resolvedEdit || (isPoll && repl) ? getLatestMessageContent(event, resolvedEdit) : raw;
+    resolvedEdit || repl ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
   const content: ContentRecord = hydratedContent
@@ -662,7 +670,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     event,
     content,
     layout,
-    hasSidecar: !!longTextSource,
+    previewsInsideFold: previewsInCaptionFold || !!longTextSource,
     previewPx,
     isAgent,
     isSummaryMarker,
@@ -706,7 +714,18 @@ export const estimateThreadRowHeight = (
   const entry = resolveRowEstimate(event, opts);
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
-  const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
+  let bodyPx = entry.px;
+  const caption = opts.attachmentCaption;
+  if (caption) {
+    const memberPx = ({ event, timelineSet }: AttachmentMember) =>
+      resolveRowEstimate(event, { ...opts, timelineSet }).px;
+    // Only the anchor owns the row chrome. The caption price already includes the row base.
+    const { file } = caption;
+    const base = opts.compact ? ROW.compact : ROW.base;
+    const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
+    bodyPx = memberPx(caption) + filePx;
+  }
+  if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
   // Chronological rooms price dividers separately: a day can also start with a notice or fold.
   const dayPx =
     !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
