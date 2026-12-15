@@ -60,8 +60,11 @@ class MockWorker {
 
 const backgroundEvents = ['visibilitychange', 'pagehide'] as const;
 
-const stubPageLifecycle = (source: (typeof backgroundEvents)[number]) => {
-  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+const stubPageLifecycle = (
+  source: (typeof backgroundEvents)[number],
+  visibilityState: DocumentVisibilityState = 'visible'
+) => {
+  const document = Object.assign(new EventTarget(), { visibilityState });
   const window = new EventTarget();
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', window);
@@ -247,7 +250,22 @@ describe('loadSileroVad', () => {
       foreground();
       await vad.release();
       expect(worker.terminate).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(4_999);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    });
+
+    it('disposes on last release after pageshow while the document is still hidden', async () => {
+      const { foreground: showPage } = stubPageLifecycle('pagehide', 'hidden');
+      const { loadSileroVad } = await import('./sileroVad');
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      await worker.finishLoading();
+      const vad = await loading;
+      showPage();
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await vad.release();
       expect(worker.terminate).toHaveBeenCalledOnce();
     });
   });

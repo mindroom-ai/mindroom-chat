@@ -44,7 +44,7 @@ const getWorker = (directory: string): WorkerGeneration | undefined => {
   const pageWindow = globalThis.window;
   let leases = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let disposeWhenIdle = page?.visibilityState === 'hidden';
+  let pageHidden = false;
   let failure: Error | undefined;
   let nextId = 0;
   const pending = new Map<
@@ -81,16 +81,16 @@ const getWorker = (directory: string): WorkerGeneration | undefined => {
     pending.clear();
   };
   const dispose = () => fail(abortError());
+  const shouldDisposeWhenIdle = () => pageHidden || page?.visibilityState === 'hidden';
   const onPageHide = () => {
-    disposeWhenIdle = true;
+    pageHidden = true;
     if (leases === 0) dispose();
   };
   const onPageShow = () => {
-    disposeWhenIdle = false;
+    pageHidden = false;
   };
   const onVisibilityChange = () => {
-    if (page.visibilityState === 'hidden') onPageHide();
-    else if (page.visibilityState === 'visible') onPageShow();
+    if (page.visibilityState === 'hidden' && leases === 0) dispose();
   };
   const releaseSession = (sessionId: number) => {
     if (failure) return;
@@ -115,7 +115,7 @@ const getWorker = (directory: string): WorkerGeneration | undefined => {
           released = true;
           leases -= 1;
           if (failure || leases !== 0) return;
-          if (disposeWhenIdle) dispose();
+          if (shouldDisposeWhenIdle()) dispose();
           else idleTimer = setTimeout(dispose, IDLE_WORKER_TIMEOUT_MS);
         },
       };
