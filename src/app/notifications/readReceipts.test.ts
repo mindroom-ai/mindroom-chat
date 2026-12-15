@@ -305,6 +305,31 @@ describe('markThreadAsRead', () => {
     });
   });
 
+  it('keeps the SDK tail over a detached reply with the same timestamp', async () => {
+    const bundled = makeThreadReplyEvent('$preview', 3);
+    const sdkTail = makeThreadReplyEvent('$loaded', 3);
+    const root = makeMessageEvent(THREAD_ID);
+    root.event.sender = USER_ID;
+    root.setUnsigned({
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
+    });
+    const room = makeRoom([]);
+    room.findEventById.mockImplementation((id) => (id === THREAD_ID ? root : undefined));
+    room.getThread.mockReturnValue({
+      room,
+      id: THREAD_ID,
+      events: [sdkTail],
+      findEventById: vi.fn(),
+    } as never);
+    const mx = makeClient(room);
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+
+    expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(sdkTail, ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+  });
+
   it('proves the selected bundled finish on sync acknowledgement when its reply is not loaded', async () => {
     const bundled = makeThreadReplyEvent('$preview', 2);
     const finish = new MatrixEvent({

@@ -32,19 +32,27 @@ export const readSavedReceiptEventTs = (receipt: unknown): number | undefined =>
   return typeof ts === 'number' && Number.isFinite(ts) ? ts : undefined;
 };
 
-// Only getSavedSync replay may supply these local fields. Live receipts can precede accumulation.
 const replayedReceipts = new WeakSet<object>();
+const prepared = new WeakMap<object, number>();
+/** Share an already validated timestamp between live ingestion and saved sync. */
+export const prepareReceiptTargetTs = (data: Record<string, unknown>, ts: number) => {
+  prepared.set(data, ts);
+};
+// Only getSavedSync replay may supply these local fields. Live receipts can precede accumulation.
 export const trustSavedReceiptEvents = (events: readonly IMinimalEvent[]): void => {
   for (const event of events) if (event.type === 'm.receipt') replayedReceipts.add(event);
 };
+export const trustedReceiptTargetTs = (event: object, data: Record<string, unknown>) =>
+  prepared.get(data) ?? (replayedReceipts.has(event) ? readSavedReceiptEventTs(data) : undefined);
+
 export const ingestReceiptTargetTs = (event: object, data: Record<string, unknown>) => {
-  if (replayedReceipts.has(event)) return readSavedReceiptEventTs(data);
-  delete data[SAVED_RECEIPT_EVENT_TS_KEY];
-  delete data[SAVED_THREAD_RECEIPT_TARGET_TS_KEY];
-  return undefined;
+  if (!replayedReceipts.has(event)) {
+    delete data[SAVED_RECEIPT_EVENT_TS_KEY];
+    delete data[SAVED_THREAD_RECEIPT_TARGET_TS_KEY];
+  }
+  return trustedReceiptTargetTs(event, data);
 };
 
-const prepared = new WeakMap<object, number>();
 const saveRequests = new WeakMap<MatrixClient, () => void>();
 export const onSavedReceiptTargetStamped = (mx: MatrixClient, save: () => void) => {
   saveRequests.set(mx, save);
@@ -64,7 +72,7 @@ export const preserveOwnThreadTarget = (
   data: Record<string, unknown>,
   ts: number
 ) => {
-  prepared.set(data, ts);
+  prepareReceiptTargetTs(data, ts);
   const { client, roomId } = room;
   const sync = (client?.store as { backend?: { syncAccumulator?: SavedSync } } | undefined)?.backend
     ?.syncAccumulator;
