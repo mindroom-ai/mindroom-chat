@@ -264,6 +264,39 @@ describe('smart paste routing', () => {
 
   it.each([
     {
+      name: 'a word plus its trailing space',
+      draft: 'Read the guide ',
+      start: 9,
+      prefix: 'Read the ',
+    },
+    { name: 'select-all with surrounding spaces', draft: '  guide  ', start: 0, prefix: '  ' },
+  ])('links $name without wrapping its spaces', ({ draft, start, prefix }) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    editor.insertText(draft);
+    Transforms.select(editor, {
+      anchor: Editor.end(editor, []),
+      focus: { path: [0, 0], offset: start },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    const throughLink = `${prefix}[guide](${url})`;
+    const trailingSpaces = draft.slice(draft.trimEnd().length);
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: throughLink + trailingSpaces,
+      formatted_body: `<p>${prefix.trimStart()}<a href="${url}">guide</a></p>`,
+    });
+    const caret = { path: [0, 0], offset: throughLink.length };
+    expect(editor.selection).toEqual({ anchor: caret, focus: caret });
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe(draft);
+  });
+
+  it.each([
+    {
       draft: 'See [site][docs]\n\n[docs]: https://old.example/docs',
       selected: 'site',
       html: '<p>See <a href="https://old.example/docs">site</a></p>',

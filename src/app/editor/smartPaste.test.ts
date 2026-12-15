@@ -104,6 +104,24 @@ describe('pasting web links on selected text', () => {
     );
   });
 
+  it('leaves selected whitespace with its original Slate marks', () => {
+    const children: Descendant[] = [
+      {
+        type: 'paragraph',
+        children: [{ text: ' ', italic: true }, { text: ' guide ', bold: true }, { text: ' ' }],
+      },
+    ];
+    const editor = editorWith(children);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><i> </i><strong> </strong><a href="${url}"><strong>guide</strong></a><strong> </strong></p>`
+    );
+    expect(toPlainText(editor.children)).toBe(`  [guide](${url})  `);
+    editor.undo();
+    expect(editor.children).toEqual(children);
+  });
+
   it.each([
     'https://',
     'https:example.org',

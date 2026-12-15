@@ -290,6 +290,24 @@ const canWrapMarkdownLabel = (
   return after !== unwrapped && unwrapped === before;
 };
 
+/** Find the link label's edges even when the selected spaces have different Slate marks. */
+const trimLinkLabelRange = (editor: Editor, at: Range): Range | undefined => {
+  const [start, end] = Range.edges(at);
+  const edge = (reverse: boolean): Point | undefined => {
+    for (const [node, path] of Editor.nodes<Text>(editor, { at, match: Text.isText, reverse })) {
+      const from = Path.equals(path, start.path) ? start.offset : 0;
+      const to = Path.equals(path, end.path) ? end.offset : node.text.length;
+      const part = node.text.slice(from, to);
+      const trimmed = reverse ? part.trimEnd() : part.trimStart();
+      if (trimmed) return { path, offset: reverse ? from + trimmed.length : to - trimmed.length };
+    }
+    return undefined;
+  };
+  const anchor = edge(false);
+  const focus = edge(true);
+  return anchor && focus ? { anchor, focus } : undefined;
+};
+
 /** Pasting a single web address over words gives those words a link without changing their marks. */
 export const insertLinkPaste = (
   editor: Editor,
@@ -313,11 +331,11 @@ export const insertLinkPaste = (
   const url = parseHttpUrl(href);
   if (!url || url.username || url.password || stripBidiControls(href) !== href) return undefined;
 
-  const [start, end] = Range.edges(selection);
-  const line = Path.parent(start.path);
+  const [selectionStart, selectionEnd] = Range.edges(selection);
+  const line = Path.parent(selectionStart.path);
   const block = Node.get(editor, line);
   if (
-    !Path.equals(line, Path.parent(end.path)) ||
+    !Path.equals(line, Path.parent(selectionEnd.path)) ||
     !Element.isElement(block) ||
     editor.isInline(block) ||
     !Editor.nodes(editor, {
@@ -332,25 +350,35 @@ export const insertLinkPaste = (
   if (
     command
       ? sendsAsTyped(command.command) ||
-        (Path.equals(start.path, [0, 0]) && start.offset < command.length)
+        (Path.equals(selectionStart.path, [0, 0]) && selectionStart.offset < command.length)
       : startsWithPlainCommandPrefix(editor)
   )
     return undefined;
 
   const source = Node.string(block);
-  const from = Editor.string(editor, { anchor: Editor.start(editor, line), focus: start }).length;
+  const from = Editor.string(editor, {
+    anchor: Editor.start(editor, line),
+    focus: selectionStart,
+  }).length;
   const text = Editor.string(editor, selection);
+  const trimmed = text.trim();
   const to = from + text.length;
   const overlaps = (a: number, b: number) => a < to && b > from;
   if (
-    !text.trim() ||
+    !trimmed ||
     text.includes('\n') ||
     findLinks(source, 'url').some(({ start: a, end: b }) => overlaps(a, b))
   )
     return undefined;
+  // Keep incidental whitespace in the draft, outside the Markdown link. The renderer can
+  // trim it at paragraph edges only if it is not part of the label.
+  const labelRange =
+    markdown && trimmed !== text ? trimLinkLabelRange(editor, selection) : selection;
+  if (!labelRange) return undefined;
+  const [start, end] = Range.edges(labelRange);
   let escapes = '';
   const label: Text[] = [];
-  for (const [node, path] of Editor.nodes<Text>(editor, { at: selection, match: Text.isText })) {
+  for (const [node, path] of Editor.nodes<Text>(editor, { at: labelRange, match: Text.isText })) {
     const startOffset = Path.equals(path, start.path) ? start.offset : 0;
     const endOffset = Path.equals(path, end.path) ? end.offset : node.text.length;
     const part = node.text.slice(startOffset, endOffset);
@@ -376,7 +404,7 @@ export const insertLinkPaste = (
     if (
       someMarkdownSelectionRun(
         editor,
-        selection,
+        labelRange,
         (run) =>
           markdownSelectionBypassesPaste(run, true) ||
           !canWrapMarkdownLabel(run, escapedLabel, linkSchemes),
@@ -390,7 +418,11 @@ export const insertLinkPaste = (
   const suffix = markdown ? `](${markdownLinkDestination(href)})` : '';
   if (exceedsBudget(markdown ? '[' + escapes + suffix : '', open + close)) return 'attachment';
   HistoryEditor.withNewBatch(editor, () => {
-    Transforms.insertNodes(editor, markdown ? [{ text: '[' }, ...label, { text: suffix }] : link);
+    Transforms.insertNodes(
+      editor,
+      markdown ? [{ text: '[' }, ...label, { text: suffix }] : link,
+      labelRange === selection ? undefined : { at: labelRange, select: true }
+    );
     if (!markdown) Transforms.move(editor, { unit: 'offset' });
   });
   sealUndoBatch(editor);
