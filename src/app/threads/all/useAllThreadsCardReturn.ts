@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useLayoutEffect, useMemo } from 'react';
+import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useStore } from 'jotai';
 import { useLocation } from 'react-router-dom';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -30,22 +30,22 @@ export function useAllThreadsCardReturn({
   const mx = useMatrixClient();
   const store = useStore();
   const location = useLocation();
-  // Keep reporting for this entry even after consuming the request, so consuming it doesn't
-  // restart the scroll owner's effects. Recheck the live request when a report arrives.
+  // Keep the report attached after this entry consumes its request to avoid resetting placement.
   const request = useMemo(() => overviewCardReturnAt(mx, location), [mx, location]);
-  const latest = useLatestRef({ enabled, settled });
+  const latest = useLatestRef({ enabled, settled, location, request });
+  const onViewportRef = useRef(onViewport);
+  // A list unmounting in this commit must still report to the outgoing checkpoint.
+  useLayoutEffect(() => {
+    onViewportRef.current = onViewport;
+  }, [onViewport]);
   useLayoutEffect(() => {
     if (enabled && request && settled && !ids.includes(request.id)) request.finish();
   }, [enabled, ids, request, settled]);
   const report = useCallback<ReportScrollViewport>(
     (snapshot, departing) => {
-      onViewport?.(snapshot, departing);
-      if (
-        departing ||
-        !request ||
-        !latest.current.enabled ||
-        overviewCardReturnAt(mx, location) !== request
-      )
+      onViewportRef.current?.(snapshot, departing);
+      const { enabled, settled, location, request } = latest.current;
+      if (departing || !enabled || !request || overviewCardReturnAt(mx, location) !== request)
         return;
       const view = hostRef.current?.querySelector<HTMLElement>('[data-space-threads-list]');
       if (!view) return;
@@ -58,9 +58,9 @@ export function useAllThreadsCardReturn({
       if (isVisibleCompactCard(card, view)) {
         request.finish();
         focusCompactCard(card, { preventScroll: true });
-      } else if (latest.current.settled) request.finish();
+      } else if (settled) request.finish();
     },
-    [hostRef, latest, location, mx, onViewport, request, store]
+    [hostRef, latest, mx, store]
   );
-  return request ? report : onViewport;
+  return request || onViewport ? report : undefined;
 }

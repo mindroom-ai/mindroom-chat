@@ -1,6 +1,6 @@
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -13,12 +13,11 @@ import {
   seedRoomOverviewState,
   sendThreadInRoom,
 } from '../helpers/matrix';
-import { showResolvedThreads } from '../helpers/threadOverview';
+import { showResolvedThreads, threadOverview } from '../helpers/threadOverview';
 
 const COUNT = 36;
 const RUN = Date.now().toString(36);
 const cardSelector = (id: string) => `[data-thread-root-id=${JSON.stringify(id)}]`;
-const banner = (page: Page) => page.locator('[data-thread-context-banner]');
 
 for (const scope of ['compact', 'all', 'space'] as const) {
   test(`${scope}: keyboard return, step, resolve and reopen a focused thread card`, async ({
@@ -55,9 +54,8 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     };
     await page.goto(paths[scope]);
     await showResolvedThreads(page);
-    const list = page.locator(
-      scope === 'compact' ? '[data-compact-room-view]' : '[data-space-threads-list]'
-    );
+    const list = page.locator(scope === 'compact' ? COMPACT_VIEW : '[data-space-threads-list]');
+    const banner = page.locator('[data-thread-context-banner]');
     await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
     await expect.poll(() => list.locator('[data-thread-root-id]').count()).toBeLessThan(COUNT);
     const order = await walkCompactCards(list, roots);
@@ -77,10 +75,10 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     expect(before.top).toBeGreaterThan(0);
 
     await page.keyboard.press('Enter');
-    await expect(banner(page)).toBeVisible();
+    await expect(banner).toBeVisible();
     expect(new URL(page.url()).searchParams.get('threadId')).toBe(id);
     await page.keyboard.press('Alt+ArrowLeft');
-    await expect(banner(page)).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
     await expect.poll(position).toEqual(before);
     await expect
       .soft(card, 'keyboard exit restores the originating card')
@@ -105,7 +103,7 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     // Scroll while the primary button keeps focus. Part of its rect is still inside the
     // scrollport, but nothing is visible on the content side of the floating chrome.
     const atBottom = scope === 'all';
-    const cover = page.locator(atBottom ? '[data-space-composer]' : '[data-room-thread-overview]');
+    const cover = atBottom ? page.locator('[data-space-composer]') : threadOverview(page);
     const view = (await list.boundingBox())!;
     const chrome = (await cover.boundingBox())!;
     const edge = atBottom ? chrome.y : chrome.y + chrome.height;
@@ -159,17 +157,17 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     expect(writes).toBe(2); // Only the two chords from a visible card wrote.
 
     await card.click();
-    await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
+    await banner.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(card).toBeVisible();
     await expect(card, 'pointer Back does not take focus to a card').not.toBeFocused();
 
     if (scope !== 'compact') {
       await card.press('Enter');
-      await expect(banner(page)).toBeVisible();
+      await expect(banner).toBeVisible();
       const home = page.getByRole('button', { name: 'Home', exact: true });
       await home.focus();
       await page.keyboard.press('Alt+ArrowLeft');
-      await expect(banner(page)).toHaveCount(0);
+      await expect(banner).toHaveCount(0);
       await expect(home, 'keyboard return leaves claimed focus alone').toBeFocused();
     }
   });

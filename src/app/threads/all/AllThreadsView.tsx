@@ -99,7 +99,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     hostRef: pageRef,
     ids: displayKeys,
     settled: isSettled,
-    enabled: !passive && !paused,
+    enabled: !paused,
     onViewport: checkpoint.onViewport,
   });
   const showComposer = !outsideView && (rooms.length > 0 || scopeActive || hasDraft);

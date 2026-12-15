@@ -146,6 +146,52 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(restore ? card : document.body);
   });
 
+  it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const entries = Array.from({ length: 6 }, (_, i) =>
+      makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+    );
+    const scrollMemoryKey = '!space:example.org';
+    const saved = {
+      scrollTop: 150,
+      anchors: [{ key: entries[1]!.key, offset: -50 }],
+    };
+    const scrollMemory = new Map([[scrollMemoryKey, saved]]);
+    const path = `/${encodeURIComponent(scrollMemoryKey)}/threads`;
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, path, entries[1]!.key);
+    const { container, rerenderProps, unmount } = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries,
+      initialPath: path,
+      props: { scrollMemory, scrollMemoryKey, onViewport: undefined },
+    });
+    tickFrames(12);
+    const list = container.querySelector('[data-space-threads-list]');
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+
+    const onViewport = vi.fn();
+    rerenderProps({ onViewport });
+    tickFrames(12);
+    expect(container.querySelector('[data-space-threads-list]')).toBe(list);
+    expect(onViewport).not.toHaveBeenCalledWith(expect.anything(), true);
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+    // A spurious departure would overwrite the saved position even with no checkpoint callback.
+    expect(scrollMemory.get(scrollMemoryKey)).toBe(saved);
+
+    unmount();
+    const departure = scrollMemory.get(scrollMemoryKey);
+    expect(departure).toMatchObject({ scrollTop: saved.scrollTop });
+    expect(onViewport).toHaveBeenLastCalledWith(departure, true);
+  });
+
   it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
     const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
     const { container, rerenderProps } = renderList([done], {
@@ -635,7 +681,9 @@ describe('AllThreadsList', () => {
     expect(resolve()).toBe(true); // No permission in A, even though the root ID also exists in B.
     expect(document.activeElement).toBe(buttonOf(ROOM_A));
     const shell = view.shellOf(ROOM_B, '$shared');
-    shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.focus();
+    const menuButton = shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+    stubVisibleCompactCard(menuButton);
+    menuButton.focus();
     expect(resolve()).toBe(false);
     buttonOf(ROOM_B).focus();
     shell.setAttribute('inert', '');

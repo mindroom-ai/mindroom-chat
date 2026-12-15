@@ -160,7 +160,7 @@ export const isVisibleCompactCard = (
     compactScrollBounds(view),
     card.getBoundingClientRect(),
     card.closest('[data-compact-column-body]')?.getBoundingClientRect(),
-    card.closest('[data-compact-columns-board]')?.getBoundingClientRect(),
+    card.closest('[data-compact-columns-board], [data-thread-board]')?.getBoundingClientRect(),
   ].filter((rect) => rect !== undefined);
   return (
     Math.max(...rects.map(({ top }) => top)) < Math.min(...rects.map(({ bottom }) => bottom)) &&

@@ -141,6 +141,7 @@ describe('the thread keys on the compact thread list', () => {
 
   it('ignores a card that kept focus when its conversation became inert', () => {
     const { container } = render(<div>{list('!covered:example.org', ['$a', '$b'])}</div>);
+    stubVisibleCompactCard(card('$a'));
     card('$a').focus();
     container.firstElementChild!.setAttribute('inert', '');
     expect(document.activeElement).toBe(card('$a'));

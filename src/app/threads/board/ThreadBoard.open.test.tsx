@@ -191,11 +191,14 @@ const index = (rootIds: string[]) => {
 const renderBoard = (onOpenThread?: (threadRootId: string) => void) => {
   const store = createStore();
   store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
-  render(
-    <Provider store={store}>
-      <ThreadBoard room={room} onOpenThread={onOpenThread} />
-    </Provider>
-  );
+  return {
+    store,
+    ...render(
+      <Provider store={store}>
+        <ThreadBoard room={room} onOpenThread={onOpenThread} />
+      </Provider>
+    ),
+  };
 };
 
 const card = (rootId: string): HTMLElement =>
@@ -280,16 +283,24 @@ describe("ThreadBoard's onOpenThread", () => {
     ]);
   });
 
+  it('ignores a focused card clipped horizontally by the Thread Board', () => {
+    renderBoard();
+    const focused = card('$b');
+    stubVisibleCompactCard(focused);
+    const board = screen.getByRole('group', { name: 'threadBoard.label' });
+    vi.spyOn(board, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 0, 300, 300));
+    focused.focus();
+    for (const shortcut of ['resolveThread', 'previousThread', 'nextThread'] as const) {
+      expect(runShortcut(shortcut, new KeyboardEvent('keydown'))).toBe(false);
+      expect(document.activeElement).toBe(focused);
+    }
+    expect(mocks.setResolved).not.toHaveBeenCalled();
+  });
+
   it('resolves the focused board card beside a full-width primary thread', () => {
-    const store = createStore();
-    store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
     // Mount the board first, then the open thread banner (matching desktop opening thread A while
     // the Thread Board side panel is open so the banner shortcut handler runs first on the stack).
-    const { rerender } = render(
-      <Provider store={store}>
-        <ThreadBoard room={room} />
-      </Provider>
-    );
+    const { store, rerender } = renderBoard();
     store.set(conversationUnderThreadAtom, true);
     rerender(
       <Provider store={store}>

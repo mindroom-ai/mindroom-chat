@@ -183,7 +183,7 @@ export function ThreadBoard({ room, onOpenThread }: ThreadBoardProps) {
   return (
     <Box className={css.Frame} direction="Column">
       {loadingLine}
-      <div className={css.Board} role="group" aria-label={t('threadBoard.label')}>
+      <div className={css.Board} role="group" aria-label={t('threadBoard.label')} data-thread-board>
         {THREAD_BOARD_COLUMNS.map((column) => (
           <BoardColumn
             key={column}

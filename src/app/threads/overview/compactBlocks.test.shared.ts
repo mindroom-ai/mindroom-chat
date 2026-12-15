@@ -1,5 +1,6 @@
 import { act } from '@testing-library/react';
 import { vi } from 'vitest';
+import { compactViewOf } from './compactCardKeys';
 import { ScrollExtentStrut } from './CompactRoomView.css';
 import { ColumnExtent } from './CompactThreadColumns.css';
 
@@ -7,9 +8,9 @@ import { ColumnExtent } from './CompactThreadColumns.css';
 export const stubVisibleCompactCard = (card: HTMLElement) => {
   for (const element of [
     card,
-    card.closest('[data-compact-room-view], [data-space-threads-list]'),
+    compactViewOf(card),
     card.closest('[data-compact-column-body]'),
-    card.closest('[data-compact-columns-board]'),
+    card.closest('[data-compact-columns-board], [data-thread-board]'),
   ]) {
     if (element)
       vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 300));
