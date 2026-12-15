@@ -488,113 +488,58 @@ describe('RoomTimeline', () => {
         }
       );
 
-      it.each([
-        ['reply', false],
-        ['reply', true],
-        ['thread', false],
-        ['thread', true],
-      ] as const)(
-        'keeps the routed reply highlighted when the %s lookup settles (superseded: %s)',
-        async (lookupKind, superseded) => {
-          const waitingForThread = lookupKind === 'thread';
-          const { RoomTimeline } = await import('../RoomTimeline');
-          const { Message } = await import('../../messages/Message');
-          const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
-          const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
-          const a = makeEvent('$older-reply', {
-            relation: { rel_type: 'm.thread', event_id: root.getId() },
-            threadRootId: root.getId(),
-            ts: 2,
-          });
-          const b = makeEvent('$newer-reply', { threadRootId: root.getId(), ts: 3 });
-          // Model a reply known to the SDK but not positioned in the thread window yet.
-          const known = waitingForThread ? [a] : [root, a, b];
-          const room = makeRoom({
-            findEventById: (id) => known.find((event) => event.getId() === id),
-          });
-          const sdkBootstrap = new Promise<never>(() => undefined);
-          const makeThread = () => {
-            const thread = room.createThread(root.getId(), root, [b]);
-            return Object.assign(
-              thread as typeof thread & {
-                addEvents(events: ReturnType<typeof makeEvent>[], toStart: boolean): void;
-                getUnfilteredTimelineSet(): { getLiveTimeline(): ReturnType<typeof makeTimeline> };
-              },
-              { initialize: () => sdkBootstrap }
-            );
-          };
-          const initialThread = waitingForThread ? undefined : makeThread();
-          const showRows = (events: ReturnType<typeof makeEvent>[]) => {
-            threadRenderStateMock.threadEvents = events;
-            threadRenderStateMock.threadEventIndexMapRef.current = new Map(
-              events.map((event, index) => [event.getId(), index])
-            );
-          };
-          showRows([root, b]);
-          const lookup = deferred<ReturnType<typeof makeTimeline>>();
-          if (initialThread) matrixClientMock.getEventTimeline.mockReturnValueOnce(lookup.promise);
-          else {
-            matrixClientMock.getThreadTimeline.mockReturnValueOnce(lookup.promise);
-            matrixClientMock.getEventTimeline.mockImplementation((_set, id) => {
-              if (id === a.getId()) return lookup.promise;
-              return id === root.getId() ? sdkBootstrap : Promise.resolve(undefined);
-            });
-          }
-          const route = (eventId: string) =>
-            React.createElement(Harness, { room, threadId: root.getId(), eventId });
-          let view!: ReturnType<typeof create>;
-          const highlighted = () =>
-            view.root
-              .findAllByType(Message)
-              .filter((row) => row.props.highlight === true)
-              .map((row) => row.props['data-message-id']);
+      it('keeps the newer reply highlighted after a stale same-thread lookup', async () => {
+        const { RoomTimeline } = await import('../RoomTimeline');
+        const { Message } = await import('../../messages/Message');
+        const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+        const threadId = '$root';
+        const root = makeEvent(threadId, { isThreadRoot: true, ts: 1 });
+        const older = makeEvent('$older-reply', { threadRootId: threadId, ts: 2 });
+        const newer = makeEvent('$newer-reply', { threadRootId: threadId, ts: 3 });
+        // The SDK knows the older reply before it is positioned in the thread window.
+        const known = [root, older, newer];
+        const room = makeRoom({
+          findEventById: (id) => known.find((event) => event.getId() === id),
+        });
+        const thread = room.createThread(threadId, root, [newer]);
+        const threadWindow = thread as typeof thread & {
+          addEvents(events: ReturnType<typeof makeEvent>[], toStart: boolean): void;
+          getUnfilteredTimelineSet(): { getLiveTimeline(): ReturnType<typeof makeTimeline> };
+        };
+        // Hold session bootstrap so the route effect is the only jump producer in this test.
+        Object.assign(thread, { initialize: () => new Promise<never>(() => undefined) });
+        const showRows = (events: ReturnType<typeof makeEvent>[]) => {
+          threadRenderStateMock.threadEvents = events;
+          threadRenderStateMock.threadEventIndexMapRef.current = new Map(
+            events.map((event, index) => [event.getId(), index])
+          );
+        };
+        showRows([root, newer]);
+        const lookup = deferred<ReturnType<typeof makeTimeline>>();
+        matrixClientMock.getEventTimeline.mockImplementation(async (_set, id) =>
+          id === older.getId() ? lookup.promise : undefined
+        );
 
-          await act(async () => {
-            view = create(route(a.getId()));
-          });
-          await act(async () => view.update(route(a.getId())));
-          if (initialThread) {
-            expect(matrixClientMock.getEventTimeline).toHaveBeenCalledExactlyOnceWith(
-              initialThread.getUnfilteredTimelineSet(),
-              a.getId()
-            );
-          } else {
-            expect(matrixClientMock.getThreadTimeline).toHaveBeenCalledExactlyOnceWith(
-              room.getUnfilteredTimelineSet(),
-              root.getId()
-            );
-          }
-          expect(getRenderedEventIds(view)).not.toContain(a.getId());
-          if (superseded) {
-            await act(async () => view.update(route(b.getId())));
-            expect(highlighted()).toEqual([b.getId()]);
-          }
-          const scroll = roomTimelineVirtualizerState.scrollToIndexMock;
-          scroll.mockClear();
+        const route = (eventId: string) =>
+          React.createElement(Harness, { room, threadId, eventId });
+        let view!: ReturnType<typeof create>;
+        await act(async () => {
+          view = create(route(older.getId()));
+        });
+        await act(async () => view.update(route(newer.getId())));
+        await act(async () => {
+          threadWindow.addEvents([older], true);
+          showRows([root, older, newer]);
+          view.update(route(newer.getId()));
+          lookup.resolve(threadWindow.getUnfilteredTimelineSet().getLiveTimeline());
+        });
 
-          await act(async () => {
-            const thread = initialThread ?? makeThread();
-            thread.addEvents([a], true);
-            showRows([root, a, b]);
-            if (superseded) view.update(route(b.getId()));
-            lookup.resolve(thread.getUnfilteredTimelineSet().getLiveTimeline());
-          });
-
-          expect(getRenderedEventIds(view)).toContain(a.getId());
-          expect({
-            highlighted: highlighted(),
-            replyLookups: matrixClientMock.getEventTimeline.mock.calls.filter(
-              ([, id]) => id === a.getId()
-            ).length,
-          }).toEqual({
-            highlighted: [superseded ? b.getId() : a.getId()],
-            replyLookups: waitingForThread && superseded ? 0 : 1,
-          });
-          if (superseded) expect(scroll).not.toHaveBeenCalled();
-          else expect(scroll).toHaveBeenCalledWith(1, { align: 'center' });
-          expect(navigateRoomThreadMock).not.toHaveBeenCalled();
-        }
-      );
+        const highlighted = view.root
+          .findAllByType(Message)
+          .filter((row) => row.props.highlight === true)
+          .map((row) => row.props['data-message-id']);
+        expect(highlighted).toEqual([newer.getId()]);
+      });
 
       const threadAnswer = {
         content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread-root' } },

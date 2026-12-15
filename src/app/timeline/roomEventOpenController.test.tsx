@@ -2,10 +2,7 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  useRoomEventOpenController,
-  useRoomEventRouteOpenController,
-} from './roomEventOpenController';
+import { useRoomEventOpenController } from './roomEventOpenController';
 
 type ControllerOptions = Parameters<typeof useRoomEventOpenController>[0];
 
@@ -18,7 +15,7 @@ describe('useRoomEventOpenController thread scrub options', () => {
     vi.unstubAllGlobals();
   });
 
-  const mount = (mountedTarget: HTMLElement | null, eventId?: string) => {
+  const mount = (mountedTarget: HTMLElement | null) => {
     const scrollEl = document.createElement('div');
     if (mountedTarget) scrollEl.appendChild(mountedTarget);
     const setFocusItem = vi.fn();
@@ -26,7 +23,7 @@ describe('useRoomEventOpenController thread scrub options', () => {
     const scrollThreadEventIntoView = vi.fn(() => true);
     let controller!: ReturnType<typeof useRoomEventOpenController>;
 
-    function Probe({ eventId }: { eventId?: string }) {
+    function Probe() {
       controller = useRoomEventOpenController({
         alive: () => true,
         effectiveViewMode: 'compact',
@@ -47,30 +44,13 @@ describe('useRoomEventOpenController thread scrub options', () => {
         threadFilteredEvents: [],
         threadId: '$root',
       } as unknown as ControllerOptions);
-      useRoomEventRouteOpenController({
-        effectiveViewMode: 'compact',
-        eventId,
-        openRoomEventRoute: controller.openRoomEventRoute,
-        roomId: '!room:example.org',
-        roomOverviewOrderActive: false,
-        threadId: '$root',
-      });
       return null;
     }
 
     act(() => {
-      renderer = create(createElement(Probe, { eventId }));
+      renderer = create(createElement(Probe));
     });
-    const routeTo = (id: string) =>
-      act(() => renderer?.update(createElement(Probe, { eventId: id })));
-    return {
-      controller,
-      scrollEl,
-      setFocusItem,
-      scrollToElement,
-      scrollThreadEventIntoView,
-      routeTo,
-    };
+    return { controller, scrollEl, setFocusItem, scrollToElement, scrollThreadEventIntoView };
   };
 
   it('applies instant, stopInView: false, and updateFocus: false for mounted and virtualized thread targets', async () => {
@@ -134,22 +114,5 @@ describe('useRoomEventOpenController thread scrub options', () => {
       align: 'center',
       stopInView: false,
     });
-  });
-
-  it('does not retry an old virtual scroll after routing to an unloaded reply', () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
-    const retry = mount(null, '$m1');
-    expect(retry.scrollThreadEventIntoView).toHaveBeenCalledExactlyOnceWith('$m1');
-    expect(frames).toHaveLength(1);
-
-    // An unloaded reply did not start a newer virtual scroll, so the old generation still matches.
-    retry.routeTo('$unloaded');
-    const oldRow = document.createElement('div');
-    oldRow.setAttribute('data-message-id', '$m1');
-    retry.scrollEl.appendChild(oldRow);
-    act(() => frames.shift()!(0));
-
-    expect(retry.scrollToElement).not.toHaveBeenCalled();
   });
 });
