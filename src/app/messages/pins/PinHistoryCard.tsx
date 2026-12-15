@@ -30,8 +30,7 @@ export function PinHistoryCard({
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
   const preview = getPinPreview(room, event, ignored);
-  const canOpen =
-    !event || (event.getRoomId() === room.roomId && !ignored.has(event.getSender() ?? ''));
+  const canOpen = event === null || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
     ? t('mindroomUi.messages.pinHistory.pinnedBy', { name: actorName })
