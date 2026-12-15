@@ -2067,8 +2067,8 @@
         },
         "verification": {
           "enable": "Attiva",
-          "findDevice": "Trova questo dispositivo nella sezione <section>Dispositivi/sessioni</section>.",
-          "initiateVerification": "Avvia la verifica.",
+          "findDevice": "In MindRoom Chat, vai a <section>Privacy e sicurezza → Altri</section> e cerca questa sessione. Se usi un altro client Matrix, cerca nelle sue impostazioni dei dispositivi o delle sessioni.",
+          "initiateVerification": "Seleziona «Verifica» per quella sessione.",
           "openSettings": "Apri le <settings>Impostazioni</settings>.",
           "openVerifiedDevice": "Apri l’altro dispositivo verificato.",
           "reset": "Reimposta",

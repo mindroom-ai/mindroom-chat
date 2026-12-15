@@ -2038,8 +2038,8 @@
         },
         "verification": {
           "enable": "啟用",
-          "findDevice": "在<section>裝置/工作階段</section>部分中找到此裝置。",
-          "initiateVerification": "啟動驗證。",
+          "findDevice": "在 MindRoom Chat 中，前往<section>隱私權與安全性 → 其他</section>並找到這個工作階段。如果使用其他 Matrix 用戶端，請在其裝置或工作階段設定中尋找。",
+          "initiateVerification": "選取該工作階段的「驗證」。",
           "openSettings": "開啟<settings>設定</settings>。",
           "openVerifiedDevice": "開啟您的其他經過驗證的裝置。",
           "reset": "重設",
