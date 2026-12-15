@@ -206,6 +206,9 @@ const pickerAndGaps = '7rem';
 const tightDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + ${pickerAndGaps} + 6rem))`;
 // When even the clock would squeeze the selected name, including at high Page Zoom, hide it.
 const tightestDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + 9rem))`;
+// With captions and clock gone: 1rem for row padding and gaps, 2.25rem for the picker avatar
+// and chevron, 1.5rem for 2em of B300 text, and four spaces capped at 4px in the picker.
+const crowdedDestinations = `${narrowDestinations} and (width < calc(${shortcutRow} + 4.75rem + min(16px, 1rem)))`;
 export const ComposerDestinationFrame = style({
   containerName: destinationFrame,
   containerType: 'inline-size',
@@ -278,8 +281,9 @@ export const RecentDestinations = style({
       columnGap: toRem(2),
       marginInlineStart: 'auto',
     },
-    // Give the editor controls the space before the optional shortcuts on short layouts.
+    // Shortcuts yield to the editor on short layouts and to the picker on narrow ones.
     [shortRoomArea]: { display: 'none' },
+    [crowdedDestinations]: { display: 'none' },
   },
 });
 export const RecentDestination = style({
@@ -293,6 +297,7 @@ export const RecentDestination = style({
     [narrowDestinations]: {
       inlineSize: shortcutTouchSize,
       blockSize: shortcutTouchSize,
+      minBlockSize: shortcutTouchSize,
       paddingInline: 0,
     },
   },
@@ -307,7 +312,14 @@ export const RecentDestinationClock = style({
   },
 });
 export const RecentDestinationAvatar = style({
-  '@container': { [narrowDestinations]: { minInlineSize: toRem(24), minBlockSize: toRem(24) } },
+  '@container': {
+    [narrowDestinations]: {
+      minInlineSize: `min(${toRem(24)}, 100%)`,
+      minBlockSize: `min(${toRem(24)}, 100%)`,
+      maxInlineSize: '100%',
+      maxBlockSize: '100%',
+    },
+  },
 });
 export const RecentDestinationInitial = style({
   display: 'none',

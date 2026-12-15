@@ -633,6 +633,10 @@ test.describe.serial('Space Threads overview', () => {
       const clock = shortcuts.locator(':scope > [aria-hidden="true"] > svg');
       const postTo = composer.getByText('Post to:', { exact: true });
       const selectedName = picker.getByText(names[0], { exact: true });
+      const selectedNameEms = () =>
+        selectedName.evaluate(
+          (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
+        );
       const expectOneRow = async (avatarSize = 24) => {
         await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
@@ -686,13 +690,22 @@ test.describe.serial('Space Threads overview', () => {
         document.documentElement.style.fontSize = '150%';
       });
       expect(
-        await selectedName.evaluate(
-          (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
-        ),
+        await selectedNameEms(),
         'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
       ).toBeGreaterThanOrEqual(2);
       await expect(clock).toBeHidden();
       await expectOneRow(24 * 1.5);
+
+      await page.setViewportSize({ width: 410, height: 700 });
+      // A 24px browser default at 150% Page Zoom also makes the inline 20px tile exceed 44px.
+      await page.evaluate(() => document.documentElement.style.setProperty('font-size', '36px'));
+      await expectOneRow(36);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
+
+      await page.setViewportSize({ width: 320, height: 700 });
+      await expect(shortcuts).toBeHidden();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+      expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
     } finally {
       await context.close();
     }
