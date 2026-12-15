@@ -10,7 +10,7 @@ import {
 } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { getEditedEvent } from '../../matrix/room';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../cache/db';
 import { loadThreadLinkPointers } from '../cache/eventRepository';
@@ -79,7 +79,7 @@ const FILTERS = {
 
 describe('paginateRoomHistory', () => {
   it.each(['server', 'cache'] as const)(
-    'indexes original and edited citations in a Classic %s page without opening their thread',
+    'renders Classic %s citations but indexes only independent observations',
     async (source) => {
       const root = raw('$root', 1);
       const target = raw('$target', 2);
@@ -125,14 +125,21 @@ describe('paginateRoomHistory', () => {
       for (const id of ['$root', '$target', '$citation', '$reply']) {
         expect(index.event(ROOM_ID, id)?.getId(), id).toBe(id);
       }
-      await vi.waitFor(() => {
-        const links = index.connections({ roomId: ROOM_ID, threadId: '$target' });
+      const links = index.connections({ roomId: ROOM_ID, threadId: '$target' });
+      if (source === 'cache') {
+        const cached = getHistoryReplies([edge]).find((event) => event.getId() === '$reply')!;
+        expect(
+          getLatestMessageContent(cached, getEditedEvent('$reply', cached, edge.getTimelineSet()))
+            .body
+        ).toBe(body);
+        expect(links).toEqual([]);
+      } else {
         expect(links).toMatchObject([{ other: { threadId: '$root' } }]);
         expect(links[0]?.evidence.map(({ there }) => there).sort()).toEqual([
           '$citation',
           '$reply',
         ]);
-      });
+      }
     }
   );
 
@@ -206,7 +213,7 @@ describe('paginateRoomHistory', () => {
     }
   );
 
-  it('indexes a cached Classic reply when its room key arrives after pagination', async () => {
+  it('makes a cached Classic reply readable, not authoritative, when its key arrives', async () => {
     const body = `See https://matrix.to/#/${ROOM_ID}/$target`;
     const clear = raw('$late', 3, { ...inThread, body });
     const encrypted = { ...clear, type: 'm.room.encrypted', content: { ...inThread } };
@@ -237,11 +244,12 @@ describe('paginateRoomHistory', () => {
       decryptEvent: () => Promise.resolve({ clearEvent: clear }),
     } as never);
     index.flush();
-    expect(links()).toMatchObject([{ evidence: [{ kind: 'reference', there: clear.event_id }] }]);
+    expect(index.event(ROOM_ID, clear.event_id)?.getOriginalContent().body).toBe(body);
+    expect(links()).toEqual([]);
   });
 
   it.each(['detached Classic', 'SDK-owned'] as const)(
-    'keeps a published %s citation when offline cache hydration carries a stale bundle',
+    'keeps a verified %s citation when cache hydration carries a stale bundle',
     async (source) => {
       const reply = raw('$reply', 4, {
         ...inThread,
@@ -280,14 +288,21 @@ describe('paginateRoomHistory', () => {
         expect(links('$target')).toMatchObject(expected);
         expect((await loadThreadLinkPointers(sessionId, ROOM_ID)).events).toContain(reply.event_id);
       });
-      const pointRead = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Offline'));
-      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      const pointRead = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(reply);
+      const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
       const controller = new AbortController();
       onTestFinished(() => controller.abort());
       primeThreadLinks(mx, room, '$target', controller.signal, sessionId);
-      await vi.waitFor(() =>
-        expect(pointRead).toHaveBeenCalledWith(ROOM_ID, reply.event_id, expect.anything())
-      );
+      await vi.waitFor(() => {
+        expect(pointRead).toHaveBeenCalledWith(ROOM_ID, reply.event_id, expect.anything());
+        expect(relations).toHaveBeenCalledWith(
+          ROOM_ID,
+          reply.event_id,
+          'm.replace',
+          expect.anything(),
+          expect.anything()
+        );
+      });
       expect(links('$target')).toMatchObject(expected);
 
       // A jump hydrates another Classic chain, so the same reply can be read from disk again.

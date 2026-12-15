@@ -25,6 +25,7 @@ import {
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { markChatCacheEvent } from '../../matrix/editEvent';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -267,7 +268,7 @@ const makeReaderRoom = () => {
   return { mx, room };
 };
 
-it('indexes a permalink when its detached reply first renders from a backward cache page', async () => {
+it('renders a permalink from a backward cache page without indexing it as a citation', async () => {
   const { mx, room } = makeReaderRoom();
   room.updateMyMembership('join');
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
@@ -283,6 +284,7 @@ it('indexes a permalink when its detached reply first renders from a backward ca
   index.record(threadMessage(room.roomId, '$other', 50));
   const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
   const older = threadMessage(room.roomId, '$older', 40, { body: permalink, threadId: '$root' });
+  markChatCacheEvent(older.event);
   vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
     status: 'cache-hit',
     events: [older],
@@ -301,12 +303,8 @@ it('indexes a permalink when its detached reply first renders from a backward ca
     expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledTimes(1);
     expect(view.bodies()).toContain(permalink);
     expect(room.findEventById('$older')).toBeUndefined();
-    expect(index.connections(endpoint)).toMatchObject([
-      {
-        other: { threadId: '$root' },
-        evidence: [{ kind: 'reference', outgoing: false, there: '$older' }],
-      },
-    ]);
+    expect(index.event(room.roomId, '$older')).toBe(older);
+    expect(index.connections(endpoint)).toEqual([]);
   } finally {
     view.unmount();
   }

@@ -205,7 +205,8 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.on(RoomEvent.Redaction, onEvent);
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(RoomEvent.Name, index.refresh);
-  // Replaced only says the SDK model mutated, including when disk hydration applied an edit.
+  // Applying a disk edit changes the displayed body, not the independent observations.
+  mx.on(MatrixEventEvent.Replaced, index.refreshReplacement);
   mx.on(MatrixEventEvent.Decrypted, index.recordDecryption);
   mx.getRooms().forEach(watch);
 
@@ -222,6 +223,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     mx.off(RoomEvent.Redaction, onEvent);
     mx.off(RoomEvent.MyMembership, membership);
     mx.off(RoomEvent.Name, index.refresh);
+    mx.off(MatrixEventEvent.Replaced, index.refreshReplacement);
     mx.off(MatrixEventEvent.Decrypted, index.recordDecryption);
     index.reset();
   };

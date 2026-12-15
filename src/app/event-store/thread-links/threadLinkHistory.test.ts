@@ -30,6 +30,7 @@ import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/room
 import { loadRoomStandaloneRoots } from '../threads/roomStandaloneRoots';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { markChatCacheEvent } from '../../matrix/editEvent';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
@@ -64,7 +65,8 @@ const marker = (id: string, root: string, op: 'link' | 'unlink' = 'link') => ({
 const a = text(origin, 'A');
 const b = { ...text(destination, 'B'), sender: '@bob:example.org' };
 const reply = text(target, 'Exact destination', destination);
-const citation = text(cite, `Invented citation https://matrix.to/#/${roomId}/${target}`, origin);
+const citationBody = `Invented citation https://matrix.to/#/${roomId}/${target}`;
+const citation = text(cite, citationBody, origin);
 const halfA = marker('$halfA', origin);
 const halfB = marker('$halfB', destination);
 const ordinary = text('$ordinary', 'Nothing linked');
@@ -544,15 +546,9 @@ describe('previously observed links on a cold destination', () => {
       expect(held?.replacingEvent()?.getId()).toBe(stale.event_id);
       const index = threadLinkIndex(mx);
       index.flush();
-      if (source === 'overlay') {
-        // An edit from Chat's disk cache cannot supply evidence for an SDK-owned original.
-        expect(next.evidence(destination)).toBeUndefined();
-        next.open();
-        await readMetadata(next.sessionId);
-        expect(next.pointRead).not.toHaveBeenCalled();
-        return;
-      }
-      expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+      if (source === 'saved sync') {
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+      } else expect(next.evidence(destination)).toBeUndefined();
 
       const read = next.pointRead.getMockImplementation()!;
       next.pointRead.mockImplementation((...args) =>
@@ -591,6 +587,68 @@ describe('previously observed links on a cold destination', () => {
       }
     }
   );
+
+  it('withdraws an unverified saved-sync citation when Compact hydrates its visible edit', async () => {
+    const original = text(cite, citationBody);
+    const next = cold({ citations: [original], edits: [edit] });
+    const { mx, room, sessionId, controller } = next;
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+    const saved = mx.getEventMapper()(structuredClone(original));
+    await room.addLiveEvents([saved], { fromCache: true, addToState: false });
+    expect(room.findEventById(cite)).toBe(saved);
+    await vi.waitFor(async () => {
+      expect(next.evidence(destination)).toMatchObject([expected[1]]);
+      expect(JSON.stringify(await readMetadata(sessionId))).toContain(cite);
+    });
+
+    await saveRoomEventsToCache(sessionId, roomId, [
+      { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } },
+    ]);
+    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+    expect(room.findEventById(cite)).toBe(saved);
+    const shownEdit = getEditedEvent(cite, saved, room.getUnfilteredTimelineSet());
+    expect(getLatestMessageContent(saved, shownEdit).body).toBe('Citation removed');
+    threadLinkIndex(mx).flush();
+    expect(next.evidence(destination)).toBeUndefined();
+
+    next.pointRead.mockRejectedValue(new Error('Offline'));
+    next.open();
+    await vi.waitFor(() =>
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+    );
+    expect(next.evidence(destination)).toBeUndefined();
+  });
+
+  it('retries a missing hinted source after Compact hydrates its cached anchor offline', async () => {
+    const original = text(cite, citationBody);
+    const next = cold({ citations: [original] });
+    const { mx, room, sessionId, controller } = next;
+    await rememberThreadLinkPointers(
+      sessionId,
+      roomId,
+      { events: [cite, destination], manualRoots: [] },
+      () => true
+    );
+    const fetchOnline = next.pointRead.getMockImplementation()!;
+    next.pointRead.mockRejectedValue(new Error('Offline'));
+    next.open();
+    await vi.waitFor(() =>
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+    );
+
+    await saveRoomEventsToCache(sessionId, roomId, [original]);
+    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+    const index = threadLinkIndex(mx);
+    index.flush();
+    expect(index.root({ roomId, threadId: cite })).toBe(room.getKnownEvent(cite));
+    expect(index.root({ roomId, threadId: cite })).toBeDefined();
+    expect(next.evidence(destination)).toBeUndefined();
+
+    next.pointRead.mockClear().mockImplementation(fetchOnline);
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    expect(next.pointRead.mock.calls.map(([, id]) => id)).toEqual([cite]);
+  });
 
   it.each([false, true])(
     'keeps the verified body when Compact registers a cached root (citation: %s)',
@@ -735,12 +793,12 @@ describe('previously observed links on a cold destination', () => {
     const next = cold({ citations: [original] });
     const index = threadLinkIndex(next.mx);
     next.sync(a, halfA, halfB);
-    // Disk can provide offline evidence, but its edit can predate a server redaction.
+    // Chat history provides a readable anchor, not a citation that could predate a redaction.
     index.record(new MatrixEvent(markChatCacheEvent(structuredClone(original))));
     const cachedEdit = () => new MatrixEvent(markChatCacheEvent(structuredClone(stale)));
     index.record(cachedEdit());
     index.flush();
-    expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual', 'reference']);
+    expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
 
     const fallback = next.pointRead.getMockImplementation()!;
     next.pointRead.mockImplementation((room, id, options) =>

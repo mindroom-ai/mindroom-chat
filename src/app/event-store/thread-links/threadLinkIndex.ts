@@ -5,6 +5,7 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
+import { getLatestEdit } from '../../matrix/room';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
@@ -27,41 +28,42 @@ import {
 
 const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
-// A replay check quarantines disk copies. Only an unpublished original already on hand
-// also needs to wait, so filling in its missing anchors cannot expose its old citation.
-type DetachedEvent = { copy?: MatrixEvent; withholdOriginal?: boolean };
+type DetachedEvent = { copy?: MatrixEvent; replay?: 'withhold' | 'verified' };
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
+
+const isReplacement = (
+  original: MatrixEvent,
+  edit: MatrixEvent,
+  redacted?: ReadonlySet<string>
+) => {
+  const id = edit.getId();
+  const relation = edit.getRelation();
+  return (
+    isEventId(id) &&
+    id !== original.getId() &&
+    getEventTrustRoomId(edit) === original.getRoomId() &&
+    !redacted?.has(id) &&
+    !edit.isRedacted() &&
+    edit.getSender() === original.getSender() &&
+    matchesEnum(edit.getType(), EventType.RoomMessage) &&
+    relation?.rel_type === RelationType.Replace &&
+    relation.event_id === original.getId() &&
+    isRecord(edit.getOriginalContent()['m.new_content'])
+  );
+};
 
 const latestReplacement = (
   original: MatrixEvent,
   candidates: readonly (MatrixEvent | null | undefined)[],
   redacted?: ReadonlySet<string>
-) => {
-  // An edit from Chat's disk cache can provide an offline revision of a cached original,
-  // not override an independent SDK/server observation, even after detached eviction.
-  const cachedOriginal = isChatCacheEvent(original);
-  let newest: MatrixEvent | undefined;
-  for (const edit of candidates) {
-    const id = edit?.getId();
-    if (
-      edit &&
-      isEventId(id) &&
-      id !== original.getId() &&
-      (cachedOriginal || !isChatCacheEvent(edit)) &&
-      getEventTrustRoomId(edit) === original.getRoomId() &&
-      !redacted?.has(id) &&
-      !edit.isRedacted() &&
-      edit.getSender() === original.getSender() &&
-      matchesEnum(edit.getType(), EventType.RoomMessage) &&
-      edit.getRelation()?.rel_type === RelationType.Replace &&
-      edit.getRelation()?.event_id === original.getId() &&
-      isRecord(edit.getOriginalContent()['m.new_content']) &&
-      (!newest || isEventOrderedAfter(edit, newest))
+) =>
+  getLatestEdit(
+    original,
+    candidates.filter(
+      (edit): edit is MatrixEvent =>
+        !!edit && !isChatCacheEvent(edit) && isReplacement(original, edit, redacted)
     )
-      newest = edit;
-  }
-  return newest;
-};
+  );
 
 /** One projection of observed Matrix events, not another source of room history. Reading a row
  * is a keyed lookup. Ordinary events do not rebuild the sparse evidence graph unless a link was
@@ -174,28 +176,37 @@ function createThreadLinkIndex(mx: MatrixClient) {
     queued = true;
     queueMicrotask(flush);
   };
-  const currentReplacement = (roomId: string, original: MatrixEvent) => {
+  // undefined means the citation body needs validation, whether projecting or replaying.
+  const citationContent = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
-    const originalId = original.getId() ?? '';
-    return latestReplacement(
+    const id = original.getId() ?? '';
+    const revision = latestReplacement(
       original,
-      [...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
+      [...(held?.edits.get(id) ?? [])].map((editId) => event(roomId, editId)),
       held?.redacted
     );
-  };
-  const currentContent = (roomId: string, original: MatrixEvent) => {
-    const newest = currentReplacement(roomId, original);
-    if (newest) return newest.getOriginalContent()['m.new_content'] as Record<string, unknown>;
-    // An unchecked original may be stale even when there is no replacement on hand.
-    const withheld = detached.get(keyOf(roomId, original.getId() ?? ''))?.withholdOriginal;
-    return withheld || (withheld !== undefined && isChatCacheEvent(original))
-      ? {}
+    const replay = detached.get(keyOf(roomId, id))?.replay;
+    if (!revision && (replay === 'withhold' || isChatCacheEvent(original))) return undefined;
+    // A newer edit displayed on this SDK model can make an unchecked body uncertain. A disk
+    // page by itself is not evidence for or against a link, and cannot contradict a check.
+    const applied = original.replacingEvent();
+    if (
+      replay !== 'verified' &&
+      applied &&
+      isChatCacheEvent(applied) &&
+      (!revision || isEventOrderedAfter(applied, revision)) &&
+      isReplacement(original, applied, held?.redacted)
+    )
+      return undefined;
+    return revision
+      ? (revision.getOriginalContent()['m.new_content'] as Record<string, unknown>)
       : original.getOriginalContent();
   };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {
     const room = mx.getRoom(roomId) ?? undefined;
     if (original && messageThread(original, room) === id) queueCatalogue();
-    const next = original && readLinkEvidence(original, currentContent(roomId, original), room);
+    const next =
+      original && readLinkEvidence(original, citationContent(roomId, original) ?? {}, room);
     const records = evidence.get(roomId);
     if (next) {
       const target = records ?? new Map<string, EvidenceRecord>();
@@ -274,23 +285,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const observed = held.observed.has(incoming);
     const cacheOnly = isChatCacheEvent(incoming);
     held.observed.add(incoming);
-    if (
-      unreadable ||
-      (cacheOnly &&
-        editTarget &&
-        detached.get(keyOf(roomId, editTarget))?.withholdOriginal !== undefined)
-    )
-      return;
+    if (unreadable || (cacheOnly && editTarget)) return;
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    if (!cacheOnly && !observed && entry?.withholdOriginal) entry.withholdOriginal = false;
+    if (!cacheOnly && !observed && entry?.replay === 'withhold') delete entry.replay;
     if (owned && !isUnreadableYet(owned) && (owned === incoming || !isChatCacheEvent(owned))) {
       held.observed.add(owned);
       // Registering a cache model with the SDK does not replace a server copy.
       if (!entry?.copy || !isChatCacheEvent(owned) || isChatCacheEvent(entry.copy)) {
-        if (entry?.withholdOriginal === undefined) detached.delete(key);
+        if (!entry?.replay) detached.delete(key);
         else delete entry.copy;
       }
     } else if (type !== MINDROOM_THREAD_LINK && (!cacheOnly || !entry?.copy)) {
@@ -313,9 +318,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const applied = incoming.replacingEvent();
       // During replay, a repeat notification of the same model is not a new serialized bundle.
       const serialized =
-        entry?.withholdOriginal !== undefined && observed
-          ? undefined
-          : getShallowSerializedReplacementEvent(incoming);
+        entry?.replay && observed ? undefined : getShallowSerializedReplacementEvent(incoming);
       const edit = latestReplacement(incoming, [applied, serialized], held.redacted);
       if (edit && !held.observed.has(edit)) record(edit);
       if (
@@ -335,6 +338,11 @@ function createThreadLinkIndex(mx: MatrixClient) {
       // The SDK mapper re-emits notifications from disk copies too; a key can't grant authority.
       if (rooms.get(getEventTrustRoomId(event) ?? '')?.observed.has(event)) record(event);
     },
+    refreshReplacement(original: MatrixEvent) {
+      const roomId = getEventTrustRoomId(original);
+      const id = original.getId();
+      if (roomId && id && rooms.get(roomId)?.observed.has(original)) update(roomId, id);
+    },
     checkReplay(roomId: string, id: string) {
       const held = roomEvents(roomId);
       if (held.redacted.has(id)) return undefined;
@@ -342,9 +350,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const previous = detached.get(key);
       const original = event(roomId, id);
       const source = evidence.get(roomId)?.get(id);
-      // Reuse already-held anchors that aren't offering citation evidence. The flat hints
-      // can't tell us which of the missing points were sources, so still check those.
-      if (original && !previous?.withholdOriginal && !source?.refs?.length) return undefined;
+      const content = original && citationContent(roomId, original);
+      // Reuse readable anchors without citations, but retry withheld bodies as well as gaps.
+      if (content && !source?.refs?.length) return undefined;
 
       // A hint can fill gaps, not withdraw a published server observation. Cache-only revisions
       // and unpublished sources must still wait for validation before replay supplies new anchors.
@@ -357,24 +365,20 @@ function createThreadLinkIndex(mx: MatrixClient) {
               ({ kind, here, outgoing }) => kind === 'reference' && outgoing && here === id
             )
           );
-      const revision = original && published ? currentReplacement(roomId, original) : undefined;
-      const warm = published && original && !isChatCacheEvent(revision ?? original);
+      const warm = published && content;
       const oldEdits = [...(held.edits.get(id) ?? [])];
-      const pending: DetachedEvent = {
-        ...previous,
-        withholdOriginal: !!original && !warm,
-      };
-      for (const old of oldEdits) {
-        const edit = event(roomId, old);
-        if (!warm || !edit || isChatCacheEvent(edit)) forgetEdit(held, id, old);
-      }
+      const pending: DetachedEvent = { ...previous };
+      if (original && !warm) pending.replay = 'withhold';
       keepDetached(key, pending);
-      if (!warm) update(roomId, id);
+      if (!warm) {
+        for (const old of oldEdits) forgetEdit(held, id, old);
+        update(roomId, id);
+      }
       return (copies: readonly MatrixEvent[]) => {
         if (detached.get(key) !== pending) return;
         // A complete page replaces the old revision, but not edits observed during the check.
         if (warm) for (const old of oldEdits) forgetEdit(held, id, old);
-        pending.withholdOriginal = false;
+        pending.replay = 'verified';
         for (const copy of copies) {
           const rel = copy.getRelation();
           if (
@@ -417,7 +421,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
         if (found) yield found;
       }
     },
-    currentContent,
+    currentContent: (roomId: string, original: MatrixEvent) =>
+      citationContent(roomId, original) ?? original.getContent(),
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
       return () => catalogue.delete(listener);
