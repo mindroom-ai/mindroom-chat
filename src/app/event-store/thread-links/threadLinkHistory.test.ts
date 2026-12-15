@@ -23,6 +23,7 @@ import { threadLinkIndex } from './threadLinkIndex';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
+const markerSender = '@carol:example.org';
 const origin = '$a';
 const destination = '$b';
 const cite = '$citation';
@@ -38,14 +39,17 @@ const text = (id: string, body: string, root?: string) =>
     ...(root ? { 'm.relates_to': { rel_type: 'm.thread', event_id: root } } : {}),
   });
 const marker = (id: string, root: string, op: 'link' | 'unlink' = 'link') =>
-  raw(id, markerType, {
-    v: 1,
-    op,
-    id: pair,
-    'm.relates_to': { rel_type: 'm.reference', event_id: root },
+  ({
+    ...raw(id, markerType, {
+      v: 1,
+      op,
+      id: pair,
+      'm.relates_to': { rel_type: 'm.reference', event_id: root },
+    }),
+    sender: markerSender,
   });
 const a = text(origin, 'A');
-const b = text(destination, 'B');
+const b = { ...text(destination, 'B'), sender: '@bob:example.org' };
 const reply = text(target, 'Exact destination', destination);
 const citation = text(cite, `Invented citation https://matrix.to/#/${roomId}/${target}`, origin);
 const halfA = marker('$halfA', origin);
@@ -98,6 +102,14 @@ function start() {
   const sync = (...events: IEvent[]) => {
     for (const item of events) mx.emit(ClientEvent.Event, new MatrixEvent(item));
   };
+  const blockMarkerSender = (blocked: boolean) => {
+    const accountData = new MatrixEvent({
+      type: 'm.ignored_user_list',
+      content: { ignored_users: blocked ? { [markerSender]: {} } : {} },
+    });
+    mx.store.storeAccountDataEvents([accountData]);
+    mx.emit(ClientEvent.AccountData, accountData, undefined);
+  };
   const index = threadLinkIndex(mx);
   const evidence = (threadId: string) => index.connections({ roomId, threadId })[0]?.evidence;
   const controller = new AbortController();
@@ -107,6 +119,7 @@ function start() {
     room,
     sessionId,
     sync,
+    blockMarkerSender,
     evidence,
     stop,
     controller,
@@ -187,6 +200,74 @@ describe('previously observed links on a cold destination', () => {
     expect(stored).not.toContain('Invented citation');
     expect(stored).not.toContain(ordinary.event_id);
   });
+
+  it.each(['live', 'replayed'] as const)(
+    'hides Carol’s %s pair between Alice and Bob, but not Alice’s citation',
+    async (arrival) => {
+      if (arrival === 'replayed') await observeWarm();
+      const next = cold();
+      const checkBothEnds = (kinds: string[]) => {
+        for (const root of [origin, destination]) {
+          expect(next.evidence(root)?.map(({ kind }) => kind)).toEqual(kinds);
+        }
+      };
+      if (arrival === 'replayed') {
+        next.blockMarkerSender(true);
+        next.open();
+      } else {
+        next.sync(a, citation, halfA, halfB);
+        await vi.waitFor(() => checkBothEnds(['manual', 'reference']));
+        next.blockMarkerSender(true);
+      }
+      await vi.waitFor(() => checkBothEnds(['reference']));
+      next.blockMarkerSender(false);
+      await vi.waitFor(() => checkBothEnds(['manual', 'reference']));
+    }
+  );
+
+  it.each(['missed edit', 'stale bundle', 'missed redaction'] as const)(
+    'validates a citation already in the SDK when replay fills its missing root (%s)',
+    async (reason) => {
+      await observeWarm();
+      const original = reason === 'stale bundle' ? text(cite, 'No citation', origin) : citation;
+      const next = cold({
+        citations: [
+          reason === 'missed redaction'
+            ? { ...original, content: {}, unsigned: { redacted_because: redaction } }
+            : original,
+        ],
+        edits: reason === 'missed edit' ? [edit] : [],
+      });
+      const sdkCopy = new MatrixEvent(
+        reason === 'stale bundle'
+          ? {
+              ...original,
+              unsigned: {
+                'm.relations': {
+                  'm.replace': { ...edit, content: { ...edit.content, 'm.new_content': citation.content } },
+                },
+              },
+            }
+          : original
+      );
+      next.room.getUnfilteredTimelineSet().addLiveEvent(sdkCopy, { addToState: false });
+      next.mx.emit(ClientEvent.Event, sdkCopy);
+      const index = threadLinkIndex(next.mx);
+      expect(index.event(roomId, cite)).toBe(sdkCopy);
+      expect(next.evidence(destination)).toBeUndefined();
+      const seen = new Set<string>();
+      cleanups.push(index.subscribe(() => next.evidence(destination)?.forEach(({ kind }) => seen.add(kind))));
+      next.open();
+      await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]));
+      expect(seen).toEqual(new Set(['manual']));
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything());
+      // Freshness of the link index must not rewrite the SDK's copy.
+      expect(sdkCopy.isRedacted()).toBe(false);
+      if (reason === 'stale bundle') {
+        expect(sdkCopy.getUnsigned()['m.relations']?.['m.replace']?.event_id).toBe(edit.event_id);
+      }
+    }
+  );
 
   it.each([
     ['edit and unlink', { edits: [edit], sourceMarkers: [tombstone, halfA] }, undefined],

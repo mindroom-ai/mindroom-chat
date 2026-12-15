@@ -88,6 +88,51 @@ describe('thread receipt unread state with SDK models', () => {
     vi.restoreAllMocks();
   });
 
+  it('never posts a main receipt on live link metadata with its referenced root loaded', async () => {
+    const { mx, room, requests } = await setupRoom();
+    const append = (event: MatrixEvent) => {
+      room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+    };
+    const reference = { rel_type: RelationType.Reference, event_id: '$root' };
+    append(new MatrixEvent({
+      ...message('$link', 4000).event,
+      type: 'io.mindroom.thread.link',
+      content: { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference },
+    }));
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24root`,
+      undefined,
+      { thread_id: 'main' }
+    );
+    requests.mockClear();
+
+    append(new MatrixEvent({
+      ...message('$unlink', 5000).event,
+      type: 'io.mindroom.thread.link',
+      content: { v: 1, op: 'unlink', id: 'a'.repeat(64), 'm.relates_to': reference },
+    }));
+    append(new MatrixEvent({
+      ...message('$opaque', 6000).event,
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'opaque', 'm.relates_to': reference },
+    }));
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    expect(requests).not.toHaveBeenCalled();
+
+    const visible = message('$visible', 7000);
+    visible.getContent()['m.relates_to'] = reference;
+    append(visible);
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    expect(requests).toHaveBeenCalledExactlyOnceWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24visible`,
+      undefined,
+      { thread_id: 'main' }
+    );
+  });
+
   it.each([false, true])(
     'clears a summary-only thread when marked read (private: %s)',
     async (privateReceipt) => {
