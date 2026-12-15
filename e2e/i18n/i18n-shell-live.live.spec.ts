@@ -91,7 +91,9 @@ test.describe('live shell i18n', () => {
       if (language === 'en') await pressPaletteShortcut(page);
       else await railSearch.click();
       await expect(input).toBeFocused();
-      await dialog.getByRole('tab', { name: actionsTab, exact: true }).click();
+      await expect(
+        dialog.getByRole('tab', { name: actionsTab, exact: true, selected: false })
+      ).toBeVisible();
       await expect(dialog.getByText(settings, { exact: true })).toBeVisible();
       if (language !== 'en')
         await page.screenshot({ path: `ui-audit/i18n-shell-${language}-palette.png` });

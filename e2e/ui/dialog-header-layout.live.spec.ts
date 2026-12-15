@@ -145,7 +145,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await page.mouse.move(2, 2);
       await page.screenshot({ path: testInfo.outputPath('settings-members.png'), scale: 'css' });
       await page.keyboard.press('Escape');
-      await page.goto('/home/');
+      await expect(roomSettings).toBeHidden();
       await chooseFromAccountMenu(page, 'Settings');
       await page.getByRole('button', { name: 'Chats', exact: true }).click();
       await page.getByRole('button', { name: 'Select', exact: true }).click();
@@ -155,15 +155,11 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await expectFloatingNavHeader(packsHeader, { inheritsPanelTint: true });
       await page.screenshot({ path: testInfo.outputPath('room-packs.png'), scale: 'css' });
     } finally {
-      const cleanup = await Promise.allSettled(
-        roomId ? [leaveAndForgetRoom(homeserver, session.accessToken, roomId)] : []
-      );
-      expect
-        .soft(
-          cleanup.filter((result) => result.status === 'rejected'),
-          'Fixture cleanup'
-        )
-        .toEqual([]);
+      try {
+        if (roomId) await leaveAndForgetRoom(homeserver, session.accessToken, roomId);
+      } catch (error) {
+        expect.soft(error, 'Fixture cleanup').toBeUndefined();
+      }
     }
   });
 }
