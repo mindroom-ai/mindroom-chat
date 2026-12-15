@@ -152,24 +152,27 @@ const namedTargetTs = (room: Room, eventId: string) => {
   return undefined;
 };
 
-/** Lend event times to unthreaded receipts before any receipt in the batch advances. */
+/** Prepare proofs before any receipt in the batch replaces their source. */
 const prepareReceiptBatch = (room: Room, events: MatrixEvent[]) => {
   const userId = room.myUserId;
   const receipts = events.flatMap((event) =>
     event.getType() === 'm.receipt' ? [...ownReceipts(event, userId)] : []
   );
   const unthreaded = receipts.filter(({ data }) => !isThreadReceipt(data.thread_id));
-  if (!unthreaded.length) return;
   const targets = new Map(unthreaded.map(({ eventId }) => [eventId, namedTargetTs(room, eventId)]));
   for (const receipt of receipts) {
     const { receiptEvent, eventId, data } = receipt;
-    if (!targets.has(eventId) || targets.get(eventId) !== undefined) continue;
-    const ts =
-      trustedReceiptTargetTs(receiptEvent.event, data) ??
-      (isThreadReceipt(data.thread_id)
+    const lend = targets.has(eventId) && targets.get(eventId) === undefined;
+    let ts = trustedReceiptTargetTs(receiptEvent.event, data);
+    if (ts === undefined && isThreadReceipt(data.thread_id)) {
+      // Preserve validated positions across types within this thread. Only resolve other
+      // evidence early if an unthreaded receipt also needs it.
+      ts = lend
         ? scopedTargetTs(room, userId, data.thread_id, receipt, room.findEventById(eventId))
-        : undefined);
-    if (ts !== undefined) targets.set(eventId, ts);
+        : seenTargetTs(room, userId, data.thread_id, eventId);
+      if (ts !== undefined) prepareReceiptTargetTs(data, ts);
+    }
+    if (lend && ts !== undefined) targets.set(eventId, ts);
   }
   for (const { receiptEvent, eventId, data } of unthreaded) {
     const ts = targets.get(eventId);
@@ -202,8 +205,8 @@ const rememberReceipts = (
     const kept = namedEventsOf(room);
     let targetTs = preparedTs ?? scopedTargetTs(room, userId, threadId, entry, held);
     if (isThreadReceipt(threadId)) {
-      if (targetTs !== undefined) preserveOwnThreadTarget(room, eventId, type, data, targetTs);
-    } else if (data.thread_id === undefined) {
+      if (targetTs !== undefined) preserveThreadProof(room, entry, targetTs);
+    } else {
       targetTs ??= namedTargetTs(room, eventId);
     }
     const candidates = outgoing.get(room);
@@ -262,8 +265,34 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
 type NamedEvents = { asked: Map<string, Set<SeenReceipt>>; held: Set<string>; version: number };
 const namedEvents = new WeakMap<Room, NamedEvents>();
 
+const preserveThreadProof = (
+  room: Room,
+  { eventId, type, data }: Pick<SeenReceipt, 'eventId' | 'type' | 'data'>,
+  ts: number
+) => {
+  const kept = namedEvents.get(room);
+  if (kept) {
+    for (const receipt of kept.asked.get(eventId) ?? []) {
+      if (isThreadReceipt(receipt.data.thread_id) || receipt.targetTs !== undefined) continue;
+      receipt.targetTs = ts;
+      kept.version += 1;
+    }
+  }
+  preserveOwnThreadTarget(room, eventId, type, data, ts);
+};
+
 /** Invalidates cached boundaries when hydration or a reset changes named events. */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
+
+const proofHydrated = new WeakMap<MatrixClient, (roomId: string) => void>();
+
+/** Hydration can change a read boundary without a new sync or receipt. */
+export const onReceiptProofHydrated = (mx: MatrixClient, notify: (roomId: string) => void) => {
+  proofHydrated.set(mx, notify);
+  return () => {
+    proofHydrated.delete(mx);
+  };
+};
 
 /** Capture evidence brought by timeline events or local cache hydration, never by reads. */
 export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
@@ -272,6 +301,7 @@ export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
   const targets = [...receiptTargetEvents(event.event)];
   const replacement = event.replacingEvent();
   if (replacement && !replacement.status) targets.push(replacement.event);
+  const before = kept.version;
   for (const raw of targets) {
     const { event_id: id, origin_server_ts: ts } = raw;
     if (typeof id !== 'string' || typeof ts !== 'number' || !Number.isFinite(ts)) continue;
@@ -286,9 +316,10 @@ export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
       if (receiptTargetThreadId(room.roomId, raw, find) !== threadId) continue;
       receipt.targetTs = ts;
       kept.version += 1;
-      preserveOwnThreadTarget(room, id, receipt.type, receipt.data, ts);
+      preserveThreadProof(room, receipt, ts);
     }
   }
+  if (kept.version !== before) proofHydrated.get(room.client)?.(room.roomId);
 };
 
 /** Whether the room looks events up in `timelineSet`: not in its lists of threads. */

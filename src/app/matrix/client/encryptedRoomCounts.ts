@@ -17,6 +17,7 @@ import { isRecord } from '../../lib/isRecord';
 import {
   exactThreadReceiptState,
   isAfterThreadReceipt,
+  onReceiptProofHydrated,
   type ThreadReceiptState,
 } from '../receiptReadTs';
 import { getMainTimelineReadTs } from '../mainTimelineRead';
@@ -293,6 +294,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   };
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
+  const unsubscribeProof = onReceiptProofHydrated(mx, schedule);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
     if (roomId !== undefined) schedule(roomId);
     else {
@@ -309,6 +311,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    unsubscribeProof();
     unsubscribeTrust();
     queued.clear();
     mx.removeListener(ClientEvent.Event, onEvent);

@@ -79,14 +79,24 @@ export const preserveOwnThreadTarget = (
   const accumulator = sync?.joinRooms?.[roomId]?._receipts;
   if (!(accumulator instanceof ReceiptAccumulator)) return;
   const receipts = savedReceipts.get(accumulator);
+  if (!receipts) return;
   const userId = client.getSafeUserId();
-  const saved = receipts?.get(keyOf(data.thread_id, type, userId));
-  if (saved?.eventId !== eventId || readSavedReceiptEventTs(saved.data) === ts) return;
-  saved.data = { ...saved.data, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: ts };
-  const unthreaded = receipts?.get(keyOf('', type, userId));
-  if (unthreaded?.eventId === eventId && readSavedReceiptEventTs(unthreaded.data) === undefined)
-    unthreaded.data = { ...unthreaded.data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
-  saveRequests.get(client)?.();
+  const saved = receipts.get(keyOf(data.thread_id, type, userId));
+  let changed = false;
+  if (saved?.eventId === eventId && readSavedReceiptEventTs(saved.data) !== ts) {
+    saved.data = { ...saved.data, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: ts };
+    changed = true;
+  }
+  for (const type of RECEIPT_TYPES) {
+    for (const scope of ['', 'main']) {
+      const unthreaded = receipts.get(keyOf(scope, type, userId));
+      if (unthreaded?.eventId !== eventId || readSavedReceiptEventTs(unthreaded.data) !== undefined)
+        continue;
+      unthreaded.data = { ...unthreaded.data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
+      changed = true;
+    }
+  }
+  if (changed) saveRequests.get(client)?.();
 };
 
 /** Prove ownership from wire relations, not SDK placement or the receipt's thread_id. */

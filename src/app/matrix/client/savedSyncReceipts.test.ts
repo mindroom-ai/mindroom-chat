@@ -7,7 +7,7 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
+import { SyncAccumulator, type ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
@@ -397,60 +397,110 @@ describe('keepEveryReceiptInSavedSync', () => {
     ).toBe(2500);
   });
 
-  it('saves a detached receipt target when a rootless thread adopts a cached bundle', async () => {
-    const sync = new SyncAccumulator();
-    const rootId = '$cached-root';
-    const targetId = '$cached-edit';
-    const receipt = receiptEvent(targetId, ReceiptType.Read, { ts: 5000, thread_id: rootId });
-    sync.accumulate(syncBatch('saved', [], [receipt]), true);
-    const restore = async (saved: SyncAccumulator) => {
-      const { room } = await connect(saved);
-      const thread = room.createThread(rootId, undefined, [message('$tail', 2300, rootId)], false);
-      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$tail'));
-      const events = saved.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
-      trustSavedReceiptEvents(events);
-      room.addEphemeralEvents(events.map((raw) => new MatrixEvent(raw)));
-      return { room, thread };
-    };
-    const { room, thread } = await restore(sync);
-    expect(thread.rootEvent).toBeUndefined();
-    expect(getThreadUnread(thread, READER)).toBe(true);
-    expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBeUndefined();
+  const replayReceipts = (room: Room, sync: SyncAccumulator) => {
+    const events = sync.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
+    trustSavedReceiptEvents(events);
+    room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
+  };
 
-    const parent = message('$second-reply', 2200, rootId);
-    parent.event.unsigned = { 'm.relations': { 'm.replace': edit(targetId, 2400).event } };
-    const root = message(rootId, 2100);
-    root.event.unsigned = {
-      'm.relations': { 'm.thread': { count: 2, latest_event: parent.event } },
-    };
-    adoptCachedThreadRoot(room, root);
-    expect(thread.rootEvent).toBe(root);
-    expect(room.findEventById(targetId)).toBeUndefined();
-    expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBe(2400);
-
-    const saved = sync.getJSON(true);
+  const reloadReceipts = (sync: SyncAccumulator) => {
+    const { nextBatch, roomsData } = sync.getJSON(true);
     const reload = new SyncAccumulator();
-    reload.accumulate(
-      { next_batch: saved.nextBatch, rooms: saved.roomsData } as Parameters<
-        SyncAccumulator['accumulate']
-      >[0],
-      true
-    );
-    const warm = await restore(reload);
-    expect(warm.thread.rootEvent).toBeUndefined();
-    expect(warm.room.findEventById(targetId)).toBeUndefined();
-    expect(getThreadUnread(warm.thread, READER)).toBe(false);
+    reload.accumulate({ next_batch: nextBatch, rooms: roomsData } as ISyncResponse, true);
+    return reload;
+  };
+
+  it.each(['threaded only', 'also unthreaded'])(
+    'keeps live and replayed receipt proof after cached root adoption (%s)',
+    async (mode) => {
+      const sync = new SyncAccumulator();
+      const rootId = '$cached-root';
+      const targetId = '$cached-edit';
+      const unthreaded = mode === 'also unthreaded';
+      const events = [receiptEvent(targetId, ReceiptType.Read, { ts: 5000, thread_id: rootId })];
+      if (unthreaded) events.push(receiptEvent(targetId, ReceiptType.ReadPrivate, { ts: 5100 }));
+      sync.accumulate(syncBatch('saved', [], events), true);
+      const restore = async (saved: SyncAccumulator) => {
+        const { room } = await connect(saved);
+        const tail = message('$tail', unthreaded ? 2500 : 2300, rootId);
+        const thread = room.createThread(rootId, undefined, [tail], false);
+        await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$tail'));
+        replayReceipts(room, saved);
+        return { room, thread };
+      };
+      const { room, thread } = await restore(sync);
+      expect(thread.rootEvent).toBeUndefined();
+      expect(getThreadUnread(thread, READER)).toBe(!unthreaded);
+      expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBeUndefined();
+
+      const parent = message('$cached-parent', 2200, rootId);
+      const target = edit(targetId, 2400);
+      target.event.content!['m.relates_to'] = { rel_type: 'm.replace', event_id: '$cached-parent' };
+      parent.event.unsigned = { 'm.relations': { 'm.replace': target.event } };
+      const root = message(rootId, 2100);
+      root.event.unsigned = {
+        'm.relations': { 'm.thread': { count: 2, latest_event: parent.event } },
+      };
+      adoptCachedThreadRoot(room, root);
+      expect(thread.rootEvent).toBe(root);
+      expect(room.findEventById(targetId)).toBeUndefined();
+      expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBe(2400);
+      expect(exactThreadReceiptState(room, READER, rootId).readUpToTs).toBe(2400);
+      expect(getThreadUnread(thread, READER)).toBe(unthreaded);
+      if (unthreaded) {
+        expect(unthreadedReceiptReadTs(room, READER)).toBe(2400);
+        expect(readSavedReceiptEventTs(receiptFrom(sync, targetId, ReceiptType.ReadPrivate))).toBe(
+          2400
+        );
+        const advance = receiptEvent('$next', ReceiptType.Read, { ts: 5200, thread_id: rootId });
+        room.addEphemeralEvents([new MatrixEvent(advance)]);
+        sync.accumulate(syncBatch('advance', [], [advance]));
+        expect(unthreadedReceiptReadTs(room, READER)).toBe(2400);
+      }
+
+      const warm = await restore(reloadReceipts(sync));
+      expect(warm.thread.rootEvent).toBeUndefined();
+      expect(warm.room.findEventById(targetId)).toBeUndefined();
+      expect(exactThreadReceiptState(warm.room, READER, rootId).readUpToTs).toBe(2400);
+      expect(getThreadUnread(warm.thread, READER)).toBe(unthreaded);
+    }
+  );
+
+  it('keeps scoped proof both live and on replay when a batch replaces its public receipt', async () => {
+    const sync = new SyncAccumulator();
+    const scope = { thread_id: '$second' };
+    const proof = receiptEvent('$edit', ReceiptType.Read, {
+      ...scope,
+      ts: 3000,
+      [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 2400,
+    } as RawReceipt);
+    sync.accumulate(syncBatch('saved', [], [proof]), true);
+    const { room, second } = await connect(sync);
+    replayReceipts(room, sync);
+    expect(room.findEventById('$edit')).toBeUndefined();
+    expect(exactThreadReceiptState(room, READER, second.id).readUpToTs).toBe(2400);
+
+    const events = [
+      receiptEvent('$next', ReceiptType.Read, { ...scope, ts: 5100 }),
+      receiptEvent('$edit', ReceiptType.ReadPrivate, { ...scope, ts: 5200 }),
+    ];
+    room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
+    sync.accumulate(syncBatch('next', [], events));
+    expect(exactThreadReceiptState(room, READER, second.id).readUpToTs).toBe(2400);
+    expect(getThreadUnread(second, READER)).toBe(false);
+
+    const reload = reloadReceipts(sync);
+    const warm = await connect(reload);
+    replayReceipts(warm.room, reload);
+    expect(warm.room.findEventById('$edit')).toBeUndefined();
+    expect(exactThreadReceiptState(warm.room, READER, second.id).readUpToTs).toBe(2400);
+    expect(getThreadUnread(warm.second, READER)).toBe(false);
   });
 
   it.each(['advance first', 'unthreaded first', 'proof in batch'])(
     'keeps the live and replayed read boundary when an unthreaded receipt takes over (%s)',
     async (order) => {
       const sync = new SyncAccumulator();
-      const replay = (room: Room, accumulator: SyncAccumulator) => {
-        const events = accumulator.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
-        trustSavedReceiptEvents(events);
-        room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
-      };
       const { room, second, mx } = await connect(sync);
       const target = edit('$edit', 2400);
       const proof = receiptEvent('$edit', ReceiptType.Read, { thread_id: second.id, ts: 3000 });
@@ -461,7 +511,7 @@ describe('keepEveryReceiptInSavedSync', () => {
         initial.room.addKnownEvent(target);
         initial.receive('$edit', { ts: 3000 });
         expect(readSavedReceiptEventTs(receiptFrom(sync, '$edit'))).toBe(2400);
-        replay(room, sync);
+        replayReceipts(room, sync);
       }
       second.addEvent(message('$unread', 2500, second.id), false);
       expect(room.findEventById('$edit')).toBeUndefined();
@@ -486,18 +536,11 @@ describe('keepEveryReceiptInSavedSync', () => {
       expect(unthreadedReceiptReadTs(room, READER)).toBe(2400);
       expect(getThreadUnread(second, READER)).toBe(true);
 
-      const saved = sync.getJSON(true);
-      const reload = new SyncAccumulator();
-      reload.accumulate(
-        { next_batch: saved.nextBatch, rooms: saved.roomsData } as Parameters<
-          SyncAccumulator['accumulate']
-        >[0],
-        true
-      );
+      const reload = reloadReceipts(sync);
       expect(receiptFrom(reload, '$edit')).toEqual({ ts: 5000, [SAVED_RECEIPT_EVENT_TS_KEY]: 2400 });
       const warm = await connect(reload);
       warm.second.addEvent(message('$unread', 2500, warm.second.id), false);
-      replay(warm.room, reload);
+      replayReceipts(warm.room, reload);
       expect(warm.room.findEventById('$edit')).toBeUndefined();
       expect(unthreadedReceiptReadTs(warm.room, READER)).toBe(2400);
       expect(getThreadUnread(warm.second, READER)).toBe(true);
