@@ -132,7 +132,7 @@ describe('themeBootstrap', () => {
     applyThemeToDom(initial);
     expect(root.matches('.custom-theme[data-theme-kind="dark"]')).toBe(true);
     expect(root.style.getPropertyValue('--app-bg-color')).toBe('#112233');
-    expect(root.style.getPropertyValue('--app-primary-color')).toBe(initial.primaryColor);
+    expect(root.style.getPropertyValue('--app-primary-color')).toBe(initial.themePalette?.primary);
     expect(root.style.getPropertyValue('--font-body')).toBe('Georgia');
     expect(root.style.getPropertyValue('--font-mono')).toBe('Menlo');
     expect(body.style.getPropertyValue(surfaceVar)).toBe('#223344');

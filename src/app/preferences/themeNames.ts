@@ -1,5 +1,5 @@
 /**
- * The app's themes by kind, in the order Settings offers them. A theme's ID, which is also the
+ * The built-in themes by kind, in the order Settings offers them. A theme's ID, which is also the
  * class the document carries while the theme shows, is `<name>-theme`; `theme/colors.css.ts` holds
  * each one's palette.
  */
@@ -48,7 +48,7 @@ const carriesOneOf = (names: readonly ThemeName[], kind?: 'light' | 'dark'): str
 /** Selects built-in dark themes, for styles that depend on their specific colors. */
 export const BUILTIN_DARK_THEMES = carriesOneOf(DARK_THEME_NAMES);
 
-/** Selects an element that carries a light theme's ID class. */
+/** Selects built-in light themes and a light Custom theme. */
 export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES, 'light');
-/** Selects an element that carries a dark theme's ID class. */
+/** Selects built-in dark themes and a dark Custom theme. */
 export const DARK_THEMES = carriesOneOf(DARK_THEME_NAMES, 'dark');

@@ -35,20 +35,18 @@ export interface Theme {
   classNames: string[];
   paletteOverrides?: ReadonlyArray<readonly [string, string]>;
   themePalette?: ThemePalette;
-  primaryColor?: string;
   fonts?: { readonly body?: string; readonly mono?: string };
 }
 
 /** Builds the theme `<name>-theme` on top of its palette class and page colour from `colors.css`. */
 const defineTheme = (name: ThemeName, kind: ThemeKind): Theme => {
   const id = `${name}-theme`;
-  const prismScheme = kind === ThemeKind.Dark ? 'prism-dark' : 'prism-light';
   return {
     name,
     id,
     kind,
     pageColor: pageColors[name],
-    classNames: [id, themeClasses[name], prismScheme, roundedRadii],
+    classNames: [id, themeClasses[name], `prism-${kind}`, roundedRadii],
   };
 };
 
@@ -129,7 +127,6 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   deploymentTheme: Theme | undefined,
   customTheme?: Theme
 ): T => {
-  const hasStoredPick = Boolean(settings.themeId || settings.lightThemeId || settings.darkThemeId);
   const valid = validPicks(settings, customTheme);
   if (!deploymentTheme) {
     // A removed fixed theme follows the system; an unset fixed pick still uses Light.
@@ -137,7 +134,7 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
       ? { ...valid, useSystemTheme: true }
       : valid;
   }
-  if (!hasStoredPick) {
+  if (!(settings.themeId || settings.lightThemeId || settings.darkThemeId)) {
     return { ...valid, useSystemTheme: false, themeId: deploymentTheme.id };
   }
   const kindPick = deploymentTheme.kind === ThemeKind.Dark ? 'darkThemeId' : 'lightThemeId';
@@ -269,9 +266,8 @@ export const useTheme = (): Theme => {
  */
 export const withSystemTheme = <T extends ThemeSettings>(
   settings: T,
-  deploymentTheme: Theme | undefined,
-  on: boolean,
-  customTheme?: Theme
+  { deploymentTheme, customTheme }: DeploymentThemes,
+  on: boolean
 ): T => {
   if (!on && settings.themeId && !getThemeById(settings.themeId, customTheme)) {
     return { ...settings, useSystemTheme: false, themeId: deploymentTheme?.id };
@@ -289,3 +285,7 @@ export const withSystemTheme = <T extends ThemeSettings>(
       : {}),
   };
 };
+
+export const setUseSystemThemeAtom = atom(null, (get, set, on: boolean) => {
+  set(settingsAtom, withSystemTheme(get(settingsAtom), get(deploymentThemesAtom), on));
+});

@@ -9,6 +9,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../../preferences/settings';
+import { notifyAppliedTheme } from '../../theme/appliedThemeListeners';
 import { ChatUiActionContext } from '../../ui-actions/ChatUiActionProvider';
 import { makeUiEvent, makeUiRoom } from '../../ui-actions/testUtils';
 import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToolbarPlacement';
@@ -62,16 +63,9 @@ vi.mock('./useCanvasStateShare', () => ({
     return (record: CanvasSaved) => shares.saves.push(record);
   },
 }));
-const appTheme = vi.hoisted(() => ({
-  kind: 'light',
-  paletteOverrides: [] as Array<readonly [string, string]>,
-}));
+const appTheme = vi.hoisted(() => ({ kind: 'light' }));
 vi.mock('../../theme/useTheme', () => ({
-  ThemeKind: { Dark: 'dark' },
-  useTheme: () => ({
-    ...appTheme,
-    id: appTheme.paletteOverrides.length ? 'custom-theme' : appTheme.kind,
-  }),
+  useTheme: () => appTheme,
 }));
 
 let root: Root;
@@ -423,24 +417,19 @@ describe('InlineCanvasFrame', () => {
     appTheme.kind = 'light';
     vi.unstubAllGlobals();
   });
-  it('re-reads the palette for a live refresh with the same custom theme ID and kind', async () => {
-    const request = event();
+  it('re-reads the palette when the applied theme changes at the same kind', async () => {
     const key = color.Primary.Main.slice(4, -1);
-    const refresh = (accent: string) => {
-      appTheme.paletteOverrides = [[key, accent]];
-      document.body.style.setProperty(key, accent);
-      render(request, true, false, { readOnly: true });
-    };
     try {
-      refresh('#112233');
+      document.body.style.setProperty(key, '#112233');
+      render(event(), true, false, { readOnly: true });
       expect(pageSource()).toContain('--mr-accent:#112233');
-      refresh('#334455');
       await act(async () => {
+        document.body.style.setProperty(key, '#334455');
+        notifyAppliedTheme('light');
         await new Promise((resolve) => requestAnimationFrame(resolve));
       });
       expect(pageSource()).toContain('--mr-accent:#334455');
     } finally {
-      appTheme.paletteOverrides = [];
       document.body.style.removeProperty(key);
     }
   });

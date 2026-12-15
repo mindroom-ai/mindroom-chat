@@ -19,12 +19,10 @@ import { SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut } from '../shortcuts/useShortcut';
 import {
   availableThemesAtom,
-  customThemeAtom,
-  deploymentThemeAtom,
+  setUseSystemThemeAtom,
   themePreviewAtom,
   themeSettingsAtom,
   useChosenTheme,
-  withSystemTheme,
 } from '../theme/useTheme';
 import {
   COMMAND_PALETTE_PAGE_ICONS,
@@ -174,15 +172,7 @@ export const useCommandPaletteCommands = ({
       keepOpen: true,
       sortRank: choices.length + 1,
       onSelect: () =>
-        store.set(
-          settingsAtom,
-          withSystemTheme(
-            store.get(settingsAtom),
-            store.get(deploymentThemeAtom),
-            !store.get(themeSettingsAtom).useSystemTheme,
-            store.get(customThemeAtom)
-          )
-        ),
+        store.set(setUseSystemThemeAtom, !store.get(themeSettingsAtom).useSystemTheme),
     };
     return {
       title: t('settings.general.appearance.theme'),

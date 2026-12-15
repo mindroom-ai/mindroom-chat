@@ -60,6 +60,12 @@ const textWidth = (element: HTMLElement): ((candidate: string) => number) | unde
   return (candidate) => context.measureText(candidate).width;
 };
 
+type ResizeTimer = ReturnType<typeof setTimeout>;
+const clearResizeTimer = (timer: RefObject<ResizeTimer | undefined>): void => {
+  clearTimeout(timer.current);
+  timer.current = undefined;
+};
+
 /**
  * `text` cut at a word so it fits the element's line. The element renders the whole text first,
  * so its width is the room the line has, then the cut; it is cut again when its row changes
@@ -74,7 +80,7 @@ const useWordFitText = (
   const [fitRevision, invalidateFit] = useReducer((count: number) => count + 1, 0);
   const [fit, setFit] = useState<{ text: string; fitRevision: number; shown: string }>();
   const fitted = enabled && fit?.text === text && fit.fitRevision === fitRevision;
-  const resizeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const resizeTimerRef = useRef<ResizeTimer>(undefined);
 
   useLayoutEffect(() => {
     if (!enabled) {
@@ -83,8 +89,7 @@ const useWordFitText = (
     }
     const element = ref.current;
     if (fitted || !element) return;
-    clearTimeout(resizeTimerRef.current);
-    resizeTimerRef.current = undefined;
+    clearResizeTimer(resizeTimerRef);
     // Text the line holds whole stays whole; only an overflowing line is cut.
     const overflows = element.scrollWidth > element.clientWidth;
     const width = overflows ? textWidth(element) : undefined;
@@ -105,7 +110,7 @@ const useWordFitText = (
       const nextWidth = row.clientWidth;
       if (nextWidth === rowWidth) return;
       rowWidth = nextWidth;
-      clearTimeout(resizeTimerRef.current);
+      clearResizeTimer(resizeTimerRef);
       resizeTimerRef.current = setTimeout(() => {
         resizeTimerRef.current = undefined;
         invalidateFit();
@@ -114,24 +119,23 @@ const useWordFitText = (
     observer.observe(row);
     return () => {
       observer.disconnect();
-      clearTimeout(resizeTimerRef.current);
-      resizeTimerRef.current = undefined;
+      clearResizeTimer(resizeTimerRef);
     };
   }, [enabled, ref]);
 
   useLayoutEffect(() => {
-    if (!enabled) return undefined;
-    const readBodyFont = () => document.documentElement.style.getPropertyValue('--font-body');
+    const style = ref.current?.ownerDocument?.documentElement.style;
+    if (!enabled || !style) return undefined;
+    const readBodyFont = () => style.getPropertyValue('--font-body');
     let bodyFont = readBodyFont();
     return subscribeAppliedTheme(() => {
       const nextBodyFont = readBodyFont();
       if (nextBodyFont === bodyFont) return;
       bodyFont = nextBodyFont;
-      clearTimeout(resizeTimerRef.current);
-      resizeTimerRef.current = undefined;
+      clearResizeTimer(resizeTimerRef);
       invalidateFit();
     });
-  }, [enabled]);
+  }, [enabled, ref]);
 
   return fitted ? fit.shown : text;
 };

@@ -4,7 +4,6 @@ import type { ClientConfig } from '../config/useClientConfig';
 import { basePalettes, themeClasses, themePalettes } from './colors.css';
 import { roundedRadii } from './config.css';
 import { resolveCustomTheme } from './customTheme';
-import { paletteSchema } from './themePalette';
 
 const resolve = (customTheme: unknown, warn = vi.fn<(message: string) => void>()) =>
   resolveCustomTheme({ customTheme } as ClientConfig, warn);
@@ -13,18 +12,29 @@ const invalidFields = (warn: ReturnType<typeof vi.fn<(message: string) => void>>
   warn.mock.calls.map(([message]) => /customTheme[.\w]*/.exec(message)?.[0]);
 
 describe('resolveCustomTheme', () => {
-  it('has exactly the Folds groups and tokens, and can override all 68', () => {
+  it.each(['light', 'dark'] as const)(
+    'matches every Folds token in the %s base palette',
+    (kind) => {
+      const base = basePalettes[kind];
+      const groups = Object.keys(color) as (keyof typeof color)[];
+      expect(Object.keys(base).sort()).toEqual([...groups].sort());
+      for (const group of groups) {
+        expect(Object.keys(base[group]).sort()).toEqual(Object.keys(color[group]).sort());
+      }
+    }
+  );
+
+  it('can override all 68 Folds tokens', () => {
+    const groups = Object.entries(color);
     const palette = Object.fromEntries(
-      Object.entries(paletteSchema).map(([group, tokens]) => [
+      groups.map(([group, tokens]) => [
         group,
         Object.fromEntries(Object.keys(tokens).map((token) => [token, '#123'])),
       ])
     );
-    expect(Object.keys(palette).sort()).toEqual(Object.keys(color).sort());
-    const expected = Object.entries(color).flatMap(([group, tokens]) => {
-      expect(Object.keys(palette[group] ?? {}).sort()).toEqual(Object.keys(tokens).sort());
-      return Object.values<string>(tokens).map((ref) => [ref.slice(4, -1), '#112233'] as const);
-    });
+    const expected = groups.flatMap(([, tokens]) =>
+      Object.values<string>(tokens).map((ref) => [ref.slice(4, -1), '#112233'] as const)
+    );
     expect(expected).toHaveLength(68);
     expect(new Map(resolve({ palette })?.paletteOverrides)).toEqual(new Map(expected));
   });
@@ -48,7 +58,6 @@ describe('resolveCustomTheme', () => {
       kind: 'dark',
       classNames: ['custom-theme', themeClasses.dark, 'prism-dark', roundedRadii],
       pageColor: '#AABBCC',
-      primaryColor: '#AB012C',
       themePalette: { ...themePalettes.dark, background: '#AABBCC', primary: '#AB012C' },
       fonts: { body: "'游ゴシック', Avenir Next, sans-serif", mono: 'Menlo, monospace' },
     });
@@ -66,7 +75,10 @@ describe('resolveCustomTheme', () => {
         "Primary": { "constructor": "#000", "__proto__": "#000", "Bogus": 5, "Main": "#345" } },
       "fonts": { "toString": "serif", "mono": 5 }
     }`);
-    expect(resolve(input, warn)).toMatchObject({ kind: 'light', primaryColor: '#334455' });
+    expect(resolve(input, warn)).toMatchObject({
+      kind: 'light',
+      themePalette: { primary: '#334455' },
+    });
     expect(invalidFields(warn)).toEqual([
       'customTheme.__proto__',
       'customTheme.base',

@@ -17,7 +17,6 @@ import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName } from '../../matrix/room';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
 import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
-import { ThemeKind, useTheme } from '../../theme/useTheme';
 import { ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
 import { ChatUiActionButton } from '../../ui-actions/ChatUiActionButton';
@@ -30,25 +29,13 @@ import { useCanvasHost } from './useCanvasHost';
 import { CanvasAnswerBar } from './CanvasAnswerBar';
 import { CanvasPageErrors } from './CanvasPageErrors';
 import { CanvasUpdateNotice } from './CanvasUpdateNotice';
-import { readCanvasTheme } from './canvasTheme';
+import { useCanvasTheme } from './useCanvasTheme';
 import * as css from './canvasHost.css';
 import { buildCanvasDocument, canvasDocumentKey } from './canvasDocument';
 import { SizedInlineCanvasFrame } from './SizedInlineCanvasFrame';
 import { inlineCanvasHeightKey } from './inlineCanvasHeightCache';
 
 type CanvasAction = Extract<ChatUiAction, { action: 'show_canvas' }>;
-
-const useInlineCanvasTheme = () => {
-  const appTheme = useTheme();
-  const colorScheme = appTheme.kind === ThemeKind.Dark ? 'dark' : 'light';
-  const [theme, setTheme] = useState(() => readCanvasTheme(colorScheme));
-  useEffect(() => {
-    // Read after the app has applied the new theme to the document.
-    const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
-    return () => cancelAnimationFrame(frame);
-  }, [colorScheme, appTheme.id, appTheme.paletteOverrides, appTheme.fonts]);
-  return { colorScheme, theme } as const;
-};
 
 function PageStatus({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
   const { t } = useTranslation();
@@ -76,7 +63,7 @@ type InlineCanvasProps = {
 
 /** A page that only shows: no answers, saved state or error reports. */
 function PassiveInlineCanvas({ mx, action, libraries, remote }: InlineCanvasProps) {
-  const { colorScheme, theme } = useInlineCanvasTheme();
+  const { colorScheme, theme } = useCanvasTheme();
   const [attempt, setAttempt] = useState(0);
   const page = useCanvasPage(mx, action.event, action.revisionEventId, action.canvas, attempt);
   const html = page.status === 'ready' ? page.html : undefined;
@@ -145,7 +132,7 @@ function InteractiveInlineCanvas({
   libraries,
   remote,
 }: InlineCanvasProps & { agentName: string }) {
-  const { colorScheme, theme } = useInlineCanvasTheme();
+  const { colorScheme, theme } = useCanvasTheme();
   const { t } = useTranslation();
   const [attempt, setAttempt] = useState(0);
   const [restarts, setRestarts] = useState(0);

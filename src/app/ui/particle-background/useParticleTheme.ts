@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ALL_THEME_NAMES, CUSTOM_THEME_ID, type ThemeName } from '../../preferences/themeNames';
-import { PARTICLE_THEMES, buildParticleTheme, type ParticleTheme } from './particleBackgroundTheme';
+import {
+  PARTICLE_THEMES,
+  buildParticleTheme,
+  isHexRgb,
+  type ParticleTheme,
+} from './particleBackgroundTheme';
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -18,16 +23,13 @@ export const resolveParticleThemeName = (): ThemeName => {
   return prefersDark ? 'dark' : 'light';
 };
 
-const isHexRgb = (value: string | undefined): value is string =>
-  value !== undefined && /^#[\da-f]{6}$/i.test(value);
-
-export const resolveParticleTheme = (): ParticleTheme => {
+const resolveParticleTheme = (): ParticleTheme => {
   const root = typeof document === 'undefined' ? undefined : document.documentElement;
   if (!root?.classList.contains(CUSTOM_THEME_ID))
     return PARTICLE_THEMES[resolveParticleThemeName()];
-  const bg = root.style?.getPropertyValue('--app-bg-color');
-  const primary = root.style?.getPropertyValue('--app-primary-color');
-  const isLight = root.dataset?.themeKind !== 'dark';
+  const bg = root.style.getPropertyValue('--app-bg-color');
+  const primary = root.style.getPropertyValue('--app-primary-color');
+  const isLight = root.dataset.themeKind !== 'dark';
   return isHexRgb(bg) && isHexRgb(primary)
     ? buildParticleTheme(bg, primary, isLight)
     : PARTICLE_THEMES[isLight ? 'light' : 'dark'];

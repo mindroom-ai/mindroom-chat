@@ -1,5 +1,5 @@
 import { Switch } from 'folds';
-import { useAtomValue, useStore } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
@@ -13,10 +13,8 @@ import {
 import {
   ThemeKind,
   availableThemesAtom,
-  customThemeAtom,
-  deploymentThemeAtom,
+  setUseSystemThemeAtom,
   themeSettingsAtom,
-  withSystemTheme,
 } from '../../theme/useTheme';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
@@ -131,7 +129,7 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       description={
         pick.kind === undefined ? t('settings.general.appearance.themeDescription') : undefined
       }
-      value={offered.find(({ id }) => id === picked)?.id ?? pick.fallback}
+      value={picked ?? pick.fallback}
       choices={offered.map((theme) => ({
         value: theme.id,
         label: t(`options.themeName.${theme.name}`),
@@ -143,18 +141,8 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
 
 function ThemeSection() {
   const { t } = useTranslation();
-  const store = useStore();
   const followSystem = useAtomValue(themeSettingsAtom).useSystemTheme;
-  const setFollowSystem = (on: boolean) =>
-    store.set(
-      settingsAtom,
-      withSystemTheme(
-        store.get(settingsAtom),
-        store.get(deploymentThemeAtom),
-        on,
-        store.get(customThemeAtom)
-      )
-    );
+  const setFollowSystem = useSetAtom(setUseSystemThemeAtom);
   const systemTitle = t('settings.general.appearance.systemTheme');
 
   return (

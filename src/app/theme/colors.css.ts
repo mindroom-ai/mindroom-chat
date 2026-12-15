@@ -3,8 +3,6 @@ import { color } from 'folds';
 import { DARK_THEMES, LIGHT_THEMES, type ThemeName } from '../preferences/themeNames';
 import { type Palette, type ThemePalette, toThemePalette } from './themePalette';
 
-export type { ThemePalette } from './themePalette';
-
 // MindRoom's palettes for the folds colour contract. Light and dark follow the reference
 // screenshots (docs/design/reference/): neutral greys with a faint violet cast, a violet
 // primary, green for success and resolved threads. Silver is a greyer light theme; midnight

@@ -1,6 +1,5 @@
 import { applyThemeToDom } from './themeBootstrap';
 import { notifyAppliedTheme, subscribeAppliedTheme } from './appliedThemeListeners';
-import { CUSTOM_THEME_NAME } from '../preferences/themeNames';
 import type { ThemePalette } from './themePalette';
 import type { Theme } from './useTheme';
 
@@ -12,7 +11,7 @@ export const getAppliedCustomPalette = (): ThemePalette | undefined => appliedCu
 export const applyAppTheme = (theme: Theme): void => {
   applyThemeToDom(theme);
   document.documentElement.dataset.themeName = theme.name;
-  appliedCustomPalette = theme.name === CUSTOM_THEME_NAME ? theme.themePalette : undefined;
+  appliedCustomPalette = theme.themePalette;
   notifyAppliedTheme(theme.kind);
 };
 

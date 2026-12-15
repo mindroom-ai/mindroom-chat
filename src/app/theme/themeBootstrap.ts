@@ -13,7 +13,7 @@ import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
-import { CUSTOM_THEME_ID, CUSTOM_THEME_NAME } from '../preferences/themeNames';
+import { CUSTOM_THEME_ID } from '../preferences/themeNames';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
@@ -66,9 +66,8 @@ const setMetaContent = (name: string, content: string): void => {
   }
 };
 
-// ISSUE-087: the startup theme, which src/index.tsx applies through applyAppTheme() before the
-// app first renders. The deployment's default theme comes from the configuration this browser
-// loaded last, as the app's first render has it (`deploymentThemeAtom`).
+// Before the app renders, resolve the same default and Custom theme as the app's cached snapshot.
+// Signed-out routes use the deployment default or the system theme, not the user's saved picks.
 export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
@@ -116,10 +115,7 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   };
   setInlineVar('--font-body', theme.fonts?.body);
   setInlineVar('--font-mono', theme.fonts?.mono);
-  setInlineVar(
-    '--app-primary-color',
-    theme.name === CUSTOM_THEME_NAME ? theme.primaryColor : undefined
-  );
+  setInlineVar('--app-primary-color', theme.themePalette?.primary);
   html.style.setProperty('--app-bg-color', theme.pageColor);
   html.style.backgroundColor = theme.pageColor;
   body.style.backgroundColor = theme.pageColor;

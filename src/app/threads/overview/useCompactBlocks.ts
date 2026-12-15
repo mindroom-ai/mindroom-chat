@@ -501,7 +501,7 @@ export function useCompactBlocks(options: Options) {
         const { width, height } = content.getBoundingClientRect();
         const clientHeight = view.clientHeight;
         const fontRevision = readFontRevision();
-        const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
+        const inputs = `${width}|${height}|${clientHeight}`;
         const root = document.documentElement;
         // Mono can change a code block's wrap without changing the list's computed family.
         const fontKey = `${fontRevision}|${root.style.getPropertyValue('--font-body')}|${root.style.getPropertyValue('--font-mono')}`;

@@ -14,11 +14,12 @@ import { ALL_THEME_NAMES, CUSTOM_THEME_NAME, type ThemeName } from '../app/prefe
 import { renderLive } from '../app/rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
 import { getAppliedCustomPalette, subscribeAppliedTheme } from '../app/theme/appliedTheme';
-import { themePalettes, type ThemePalette } from '../app/theme/colors.css';
+import { themePalettes } from '../app/theme/colors.css';
+import type { ThemePalette } from '../app/theme/themePalette';
 import { ThemeKind } from '../app/theme/useTheme';
 
 export type { ThemeName } from '../app/preferences/themeNames';
-export type { ThemePalette } from '../app/theme/colors.css';
+export type { ThemePalette } from '../app/theme/themePalette';
 export {
   Chip,
   Dialog,
@@ -113,13 +114,11 @@ const appliedThemeName = (): ThemeName => {
 export const useThemeName = (): ThemeName =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
 
-const appliedThemePalette = (): ThemePalette => {
-  if (document.documentElement.dataset.themeName === CUSTOM_THEME_NAME) {
-    return getAppliedCustomPalette() ?? Object.freeze(themePalettes[appliedThemeKind()]);
-  }
-  // Vanilla Extract serializes data without its frozen state.
-  return Object.freeze(themePalettes[appliedThemeName()]);
-};
+// Vanilla Extract serializes data without its frozen state.
+const appliedThemePalette = (): ThemePalette =>
+  (document.documentElement.dataset.themeName === CUSTOM_THEME_NAME
+    ? getAppliedCustomPalette()
+    : undefined) ?? Object.freeze(themePalettes[appliedThemeName()]);
 
 /** The active theme's resolved colours, frozen and shared by all consumers. */
 export const useThemePalette = (): ThemePalette =>

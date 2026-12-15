@@ -3,7 +3,7 @@ import type { ClientConfig } from '../config/useClientConfig';
 import { CUSTOM_THEME_ID, CUSTOM_THEME_NAME } from '../preferences/themeNames';
 import { basePalettes, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
-import { paletteSchema, type Palette, toThemePalette } from './themePalette';
+import { type Palette, toThemePalette } from './themePalette';
 import type { Theme } from './useTheme';
 
 type Warn = (message: string) => void;
@@ -108,7 +108,7 @@ const mergePalette = (
   let hasColor = false;
   for (const [groupName, tokens] of Object.entries(input)) {
     const key = `customTheme.palette.${groupName}`;
-    if (!Object.hasOwn(paletteSchema, groupName) || !isRecord(tokens)) {
+    if (!Object.hasOwn(merged, groupName) || !isRecord(tokens)) {
       warn(`${key} must be a known palette group with an object value; ignoring it.`);
       continue;
     }
@@ -118,7 +118,7 @@ const mergePalette = (
     for (const [token, inputColor] of Object.entries(tokens)) {
       const text = typeof inputColor === 'string' ? inputColor.trim() : '';
       const value =
-        Object.hasOwn(paletteSchema[group], token) && text.length <= 300
+        Object.hasOwn(target, token) && text.length <= 300
           ? (hexColor(text) ?? (group === 'Other' ? translucentColor(text) : undefined))
           : undefined;
       if (!value) {
@@ -166,7 +166,6 @@ export const resolveCustomTheme = (
     id: CUSTOM_THEME_ID,
     kind,
     pageColor: merged.Background.Container,
-    primaryColor: merged.Primary.Main,
     classNames: [CUSTOM_THEME_ID, themeClasses[kind], `prism-${kind}`, roundedRadii],
     paletteOverrides,
     themePalette: toThemePalette(merged),

@@ -92,12 +92,12 @@ describe('effectiveThemeSettings', () => {
 });
 
 describe('withSystemTheme', () => {
-  const dark = THEMES.find((theme) => theme.kind === 'dark');
+  const dark = resolveDeploymentThemes({ defaultTheme: 'dark' });
 
   it('turned on, makes the deployment theme the pick of its kind when none is stored', () => {
     expect(withSystemTheme({ useSystemTheme: false }, dark, true)).toEqual({
       useSystemTheme: true,
-      darkThemeId: dark?.id,
+      darkThemeId: DarkTheme.id,
     });
   });
 
@@ -109,7 +109,9 @@ describe('withSystemTheme', () => {
 
   it('turned off, replaces a missing fixed pick with the deployment default', () => {
     const saved = { useSystemTheme: true, themeId: 'custom-theme' };
-    expect(withSystemTheme(saved, GreenTheme, false)).toEqual({
+    expect(
+      withSystemTheme(saved, resolveDeploymentThemes({ defaultTheme: 'green' }), false)
+    ).toEqual({
       useSystemTheme: false,
       themeId: GreenTheme.id,
     });
@@ -119,7 +121,9 @@ describe('withSystemTheme', () => {
     expect(withSystemTheme({ useSystemTheme: true }, dark, false)).toEqual({
       useSystemTheme: false,
     });
-    expect(withSystemTheme({ useSystemTheme: false }, undefined, true)).toEqual({
+    expect(
+      withSystemTheme({ useSystemTheme: false }, resolveDeploymentThemes(undefined), true)
+    ).toEqual({
       useSystemTheme: true,
     });
   });
@@ -182,10 +186,10 @@ describe('the configured theme', () => {
 
   it('fills the default slot on a system switch only when the stored pick is unavailable for it', () => {
     const saved = { useSystemTheme: false, darkThemeId: 'custom-theme' };
-    expect(withSystemTheme(saved, GreenTheme, true, light.customTheme).darkThemeId).toBe(
-      GreenTheme.id
-    );
-    expect(withSystemTheme(saved, GreenTheme, true, dark.customTheme).darkThemeId).toBe(
+    expect(
+      withSystemTheme(saved, { ...light, deploymentTheme: GreenTheme }, true).darkThemeId
+    ).toBe(GreenTheme.id);
+    expect(withSystemTheme(saved, { ...dark, deploymentTheme: GreenTheme }, true).darkThemeId).toBe(
       'custom-theme'
     );
   });
