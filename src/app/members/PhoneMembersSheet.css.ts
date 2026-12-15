@@ -31,7 +31,7 @@ export const Scrim = style([
 
 /**
  * The sheet, as wide as the drawer: off screen past the end edge until it is out. Like the drawer,
- * it rounds its one free lower corner to 28 px: the top meets the bar and the other edges meet the
+ * it rounds its one free lower corner: the top meets the bar and the other edges meet the
  * screen.
  */
 export const Panel = style([

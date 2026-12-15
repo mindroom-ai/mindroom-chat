@@ -53,7 +53,7 @@ export const Scrim = style([
 /**
  * The drawer: the rail and the section's list side by side, as wide as the screen leaves room for
  * beside a strip of the scrim. Without a list it fits the rail and any notice up to that same
- * limit. A sheet over the page, it rounds its one free lower corner to 28 px: the top meets the
+ * limit. A sheet over the page, it rounds its one free lower corner: the top meets the
  * bar and the other edges meet the screen. Off screen past the start edge while closed, and hidden
  * once it got there.
  */
