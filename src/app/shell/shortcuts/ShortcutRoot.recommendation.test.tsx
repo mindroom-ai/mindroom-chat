@@ -37,7 +37,9 @@ function render(ui: ReactNode, fetchFn = vi.fn<typeof fetch>()) {
   mx.store.storeRoom(room);
   room.on(RoomEvent.LocalEchoUpdated, trackPendingThreadEvent);
   return {
-    ...renderDom(<MatrixClientProvider value={mx}>{ui}</MatrixClientProvider>),
+    ...renderDom(ui, {
+      wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
+    }),
     room,
   };
 }
