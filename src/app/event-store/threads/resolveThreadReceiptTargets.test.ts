@@ -5,6 +5,7 @@ import {
   exactThreadReceiptState,
   keepUnthreadedReceiptEvents,
   receiptReadTs,
+  rememberReceiptTargetTs,
 } from '../../matrix/receiptReadTs';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
@@ -78,6 +79,41 @@ it('bounds and deduplicates requests and does not retry missing targets', async 
   resolve('$gone');
   expect(scheduler.pendingJobs()).toHaveLength(0);
 });
+
+it.each(['success', 'failure', 'owner abort', 'engine stop', 'sync delivery'] as const)(
+  'uses one abortable retry of a transient receipt error (%s)',
+  async (outcome) => {
+    vi.useFakeTimers();
+    const { room, fetchEvent, resolve, owner, scheduler } = setup();
+    try {
+      const id = '$late-receipt';
+      const error = new Error('timed out');
+      fetchEvent.mockRejectedValueOnce(error);
+      if (outcome === 'failure') fetchEvent.mockRejectedValue(error);
+      else fetchEvent.mockResolvedValue(raw(id, 300));
+      resolve(id);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(fetchEvent).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(1);
+      if (outcome === 'owner abort') owner.abort();
+      if (outcome === 'engine stop') scheduler.abortAll();
+      if (outcome === 'sync delivery') rememberReceiptTargetTs(room, id, 280, '$root');
+      if (owner.signal.aborted || outcome === 'engine stop') expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      const calls = outcome === 'success' || outcome === 'failure' ? 2 : 1;
+      expect(fetchEvent).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fetchEvent).toHaveBeenCalledTimes(calls);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(receiptReadTs(room, room, id, -1)).toBe(
+        outcome === 'success' ? 300 : outcome === 'sync delivery' ? 280 : -1
+      );
+    } finally {
+      owner.abort();
+      vi.useRealTimers();
+    }
+  }
+);
 
 it('cancels pending and active requests when leaving the room', async () => {
   const { fetchEvent, owner, resolve, room, scheduler } = setup();

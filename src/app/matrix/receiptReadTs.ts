@@ -122,6 +122,21 @@ export const onReceiptTargetTsChange = (listener: TargetListener): (() => void) 
   };
 };
 
+type MissingTargetListener = (room: Room, threadId: string, eventIds: ReadonlySet<string>) => void;
+const missingTargetListeners = new Set<MissingTargetListener>();
+
+export const onMissingReceiptTargets = (listener: MissingTargetListener) => {
+  missingTargetListeners.add(listener);
+  return () => {
+    missingTargetListeners.delete(listener);
+  };
+};
+
+export const reportMissingReceiptTargets: MissingTargetListener = (room, threadId, eventIds) => {
+  if (eventIds.size)
+    missingTargetListeners.forEach((listener) => listener(room, threadId, eventIds));
+};
+
 const recordReceiptTarget = (
   room: Room,
   id: string,

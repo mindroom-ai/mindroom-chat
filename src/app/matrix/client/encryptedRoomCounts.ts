@@ -14,7 +14,11 @@ import {
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
-import { exactThreadReceiptState, onReceiptTargetTsChange } from '../receiptReadTs';
+import {
+  exactThreadReceiptState,
+  onReceiptTargetTsChange,
+  reportMissingReceiptTargets,
+} from '../receiptReadTs';
 import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
@@ -139,18 +143,13 @@ const finishedReplyActions = (
  * it: the newest of its receipts there and its unthreaded receipt, each up to the event it names,
  * and `ownReadTs`, its own last event there or its join.
  */
-const readUpTo = (
-  room: Room,
-  context: Room | Thread,
-  userId: string,
-  ownReadTs: number
-): number => {
-  const boundary =
-    context === room
-      ? getMainTimelineReadTs(room, userId)
-      : exactThreadReceiptState(room, userId, (context as Thread).id, { thread: context as Thread })
-          .readUpToTs;
-  return Math.max(ownReadTs, boundary ?? -Infinity);
+const readUpTo = (room: Room, userId: string, ownReadTs: number, thread?: Thread) => {
+  const threadState = thread && exactThreadReceiptState(room, userId, thread.id, { thread });
+  const boundary = threadState ? threadState.readUpToTs : getMainTimelineReadTs(room, userId);
+  return {
+    readTs: Math.max(ownReadTs, boundary ?? -Infinity),
+    missingTargets: threadState?.missingTargets,
+  };
 };
 
 /**
@@ -254,19 +253,17 @@ const recount = (mx: MatrixClient, room: Room): void => {
   const ownJoinTs = ownJoinTsOf(room, userId);
   // A thread's events come with the room's sync, so a thread holds no more than the room does.
   const roomSince = heldSince(room.getLiveTimeline());
-  const count = (
-    context: Room | Thread,
-    events: readonly MatrixEvent[],
-    since: number,
-    threadId?: string
-  ): Counts => {
-    const readTs = readUpTo(
+  const count = (events: readonly MatrixEvent[], since: number, thread?: Thread): Counts => {
+    const threadId = thread?.id;
+    const { readTs, missingTargets } = readUpTo(
       room,
-      context,
       userId,
-      Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId))
+      Math.max(ownJoinTs, ownLastTsIn(room, events, userId, threadId)),
+      thread
     );
     const local = countContext(mx, room, events, threadId, readTs, userId);
+    if (threadId && local.total > 0 && missingTargets?.size)
+      reportMissingReceiptTargets(room, threadId, missingTargets);
     const fromServer = serverCountsOf(
       threadId ? room.serverThreadUnreadNotifications?.[threadId] : room.serverUnreadNotifications
     );
@@ -276,10 +273,10 @@ const recount = (mx: MatrixClient, room: Room): void => {
       highlight: Math.max(local.highlight, fromServer.highlight),
     };
   };
-  setCounts(room, undefined, count(room, room.getLiveTimeline().getEvents(), roomSince));
+  setCounts(room, undefined, count(room.getLiveTimeline().getEvents(), roomSince));
   room.getThreads().forEach((thread) => {
     const since = Math.max(roomSince, heldSince(thread.liveTimeline));
-    setCounts(room, thread.id, count(thread, thread.events, since, thread.id));
+    setCounts(room, thread.id, count(thread.events, since, thread));
   });
   // A thread the server counts of which the device holds nothing.
   Object.entries(room.serverThreadUnreadNotifications ?? {}).forEach(([threadId, counts]) => {

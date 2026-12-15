@@ -20,7 +20,9 @@ import { closeClient } from './closeClient';
 import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
 import { trustSavedReceiptEvents } from './savedSyncReceipts';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
-import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { createSyncEngine } from '../../event-store/engine/syncEngine';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
@@ -344,6 +346,42 @@ describe('unread counts of an encrypted room', () => {
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
+  });
+
+  it('resolves a detached receipt target and clears the encrypted badge without opening a view', async () => {
+    const f = await fixture(true);
+    const engine = createSyncEngine({ mx: f.mx });
+    const finish = '$cold-finish';
+    f.serverHolds([encrypted(finish, AGENT, 300, editsReply)]);
+    const response = deferred<void>();
+    const fetchEvent = f.mx.fetchRoomEvent.bind(f.mx);
+    const fetch = vi.spyOn(f.mx, 'fetchRoomEvent').mockImplementation(async (roomId, id, opts) => {
+      if (id === finish) await response.promise;
+      return fetchEvent(roomId, id, opts);
+    });
+    engine.start();
+    try {
+      await f.deliver(
+        [encrypted(ROOT, ME, 100), encrypted(REPLY, AGENT, 200, inThread)],
+        [
+          {
+            type: 'm.receipt',
+            content: { [finish]: { 'm.read': { [ME]: { ts: 500, thread_id: ROOT } } } },
+          },
+        ],
+        { counts: { room: 0, threads: { [ROOT]: 0 } } }
+      );
+      expect(exactThreadReceiptState(f.room(), ME, ROOT).missingTargets.has(finish)).toBe(true);
+      expect(f.threadCount()).toBe(1);
+      await vi.waitFor(() => expect(fetch.mock.calls.some(([, id]) => id === finish)).toBe(true));
+      response.resolve();
+      await vi.waitFor(() => expect(f.threadCount()).toBe(0));
+      expect(exactThreadReceiptState(f.room(), ME, ROOT).readUpToTs).toBe(300);
+      expect(f.room().findEventById(finish)).toBeUndefined();
+    } finally {
+      response.resolve();
+      engine.stop();
+    }
   });
 
   it('does not count silent runs or triggers before or after decryption', async () => {

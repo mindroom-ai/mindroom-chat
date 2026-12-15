@@ -16,6 +16,8 @@ import type {
   RoomEventHandlerMap,
   RoomState,
 } from 'matrix-js-sdk';
+import { onMissingReceiptTargets } from '../../matrix/receiptReadTs';
+import { resolveThreadReceiptTargets } from '../threads/resolveThreadReceiptTargets';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
@@ -377,6 +379,7 @@ export const createSyncEngine = ({
     trackedRooms.delete(roomId);
   };
   let unsubscribeRevocations: (() => void) | undefined;
+  let stopMissingReceiptTargets: (() => void) | undefined;
 
   const start = () => {
     if (started) return;
@@ -384,6 +387,16 @@ export const createSyncEngine = ({
     if (previousStop && previousStop !== stop) previousStop();
     activeEngineStops.set(mx, stop);
     started = true;
+    stopMissingReceiptTargets = onMissingReceiptTargets((room, threadId, eventIds) => {
+      if (room.client === mx)
+        resolveThreadReceiptTargets(
+          { scheduler: effectiveScheduler, sessionId },
+          room,
+          threadId,
+          eventIds,
+          effectiveScheduler.abortSignal()
+        );
+    });
     mx.getRooms?.().forEach(trackRoom);
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);
@@ -433,6 +446,8 @@ export const createSyncEngine = ({
   const stop = () => {
     if (!started) return;
     started = false;
+    stopMissingReceiptTargets?.();
+    stopMissingReceiptTargets = undefined;
     if (activeEngineStops.get(mx) === stop) activeEngineStops.delete(mx);
 
     try {

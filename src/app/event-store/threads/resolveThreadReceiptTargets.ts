@@ -1,5 +1,5 @@
 import type { Room } from 'matrix-js-sdk';
-import { receiptTargetThreadId } from '../../matrix/client/savedSyncReceipts';
+import { getReceiptTarget, receiptTargetThreadId } from '../../matrix/client/savedSyncReceipts';
 import { rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import type { SyncEngine } from '../engine/types';
@@ -16,15 +16,17 @@ const retryAfter = (error: unknown) => {
 };
 
 export const resolveThreadReceiptTargets = (
-  { scheduler, sessionId }: Pick<SyncEngine, 'scheduler' | 'sessionId'>,
+  engine: Pick<SyncEngine, 'scheduler' | 'sessionId'>,
   room: Room,
   threadId: string,
   eventIds: ReadonlySet<string>,
-  owner: AbortSignal
+  owner: AbortSignal,
+  allowRetry = true
 ) => {
-  if (owner.aborted) return;
-  const { roomId } = room;
+  const { scheduler, sessionId } = engine;
   const lifetime = scheduler.abortSignal();
+  if (owner.aborted || lifetime.aborted) return;
+  const { roomId } = room;
   const byTarget = attempts.get(room) ?? new Map<string, Attempt>();
   attempts.set(room, byTarget);
   const load = async (id: string, abortSignal: AbortSignal) => {
@@ -45,7 +47,7 @@ export const resolveThreadReceiptTargets = (
       typeof previous === 'number'
         ? previous > Date.now()
         : previous === 'permanent' || previous?.aborted === false;
-    if (!id.startsWith('$') || blocked) continue;
+    if (!id.startsWith('$') || blocked || getReceiptTarget(room, id)?.threadId) continue;
     byTarget.set(id, owner);
     const request = scheduler.enqueue({
       roomId,
@@ -76,8 +78,30 @@ export const resolveThreadReceiptTargets = (
     });
     void request.catch((error: unknown) => {
       if (byTarget.get(id) !== owner) return;
-      if (owner.aborted || lifetime.aborted) byTarget.delete(id);
-      else byTarget.set(id, retryAfter(error));
+      if (owner.aborted || lifetime.aborted) {
+        byTarget.delete(id);
+        return;
+      }
+      const next = retryAfter(error);
+      byTarget.set(id, next);
+      if (!allowRetry || typeof next !== 'number') return;
+      const cleanup = () => {
+        clearTimeout(timer);
+        owner.removeEventListener('abort', cleanup);
+        lifetime.removeEventListener('abort', cleanup);
+        if (byTarget.get(id) !== next) return false;
+        byTarget.delete(id);
+        return true;
+      };
+      const timer = setTimeout(
+        () => {
+          if (cleanup() && !owner.aborted && !lifetime.aborted)
+            resolveThreadReceiptTargets(engine, room, threadId, new Set([id]), owner, false);
+        },
+        Math.max(0, next - Date.now())
+      );
+      owner.addEventListener('abort', cleanup, { once: true });
+      if (lifetime !== owner) lifetime.addEventListener('abort', cleanup, { once: true });
     });
   }
 };
