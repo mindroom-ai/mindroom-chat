@@ -29,6 +29,7 @@ import { createSyncEngine } from '../engine/syncEngine';
 import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import { loadRoomStandaloneRoots } from '../threads/roomStandaloneRoots';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { markChatCacheEvent } from '../../matrix/editEvent';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
@@ -316,6 +317,54 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
+  it('recovers a previously missing citation from normal sync after replay fails', async () => {
+    await observeWarm();
+    const next = cold();
+    next.sync(a);
+    next.pointRead.mockRejectedValue(new Error('Offline'));
+    next.open();
+    await vi.waitFor(() => {
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything());
+      expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+    });
+
+    next.sync(citation);
+    threadLinkIndex(next.mx).flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+    expect(next.evidence(origin)).toMatchObject([
+      { kind: 'manual' },
+      { kind: 'reference', here: cite, there: target, outgoing: true },
+    ]);
+  });
+
+  it('does not let a cache edit override an SDK reply after detached history is evicted', async () => {
+    const next = cold({ citations: [text(cite, 'No citation', origin)] });
+    const legacyEdit = { ...edit, content: { ...edit.content, 'm.new_content': citation.content } };
+    for (const event of [a, b, reply, text(cite, 'No citation', origin)]) {
+      publishSdkHistory(next, new MatrixEvent(event));
+    }
+    next.sync(legacyEdit);
+    await saveThreadEventsToCache(next.sessionId, roomId, origin, [legacyEdit]);
+    await vi.waitFor(async () => {
+      expect(next.evidence(destination)).toMatchObject([expected[1]]);
+      expect(JSON.stringify(await readMetadata(next.sessionId))).toContain(cite);
+    });
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toBeUndefined());
+    const index = threadLinkIndex(next.mx);
+    for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
+    expect(index.event(roomId, cite)).toBe(next.room.findEventById(cite));
+
+    const cached = await readCachedEdits(next);
+    expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
+    cached.events.forEach(index.record);
+    index.flush();
+    expect(next.evidence(destination)).toBeUndefined();
+    next.sync({ ...legacyEdit, event_id: '$freshEdit' });
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+  });
+
   it.each(['clear', 'encrypted'] as const)(
     'does not revive a redacted %s edit from a later cache-only thread page',
     async (encoding) => {
@@ -351,7 +400,7 @@ describe('previously observed links on a cold destination', () => {
       const cached = await readCachedEdits(next);
       expect(cached.status).toBe('cache-hit');
       expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
-      cached.events.forEach((event) => index.record(event, false));
+      cached.events.forEach(index.record);
       if (encoding === 'encrypted') await decrypt(cached.events[0]!, legacyEdit);
       index.flush();
       expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
@@ -495,6 +544,14 @@ describe('previously observed links on a cold destination', () => {
       expect(held?.replacingEvent()?.getId()).toBe(stale.event_id);
       const index = threadLinkIndex(mx);
       index.flush();
+      if (source === 'overlay') {
+        // An edit from Chat's disk cache cannot supply evidence for an SDK-owned original.
+        expect(next.evidence(destination)).toBeUndefined();
+        next.open();
+        await readMetadata(next.sessionId);
+        expect(next.pointRead).not.toHaveBeenCalled();
+        return;
+      }
       expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
 
       const read = next.pointRead.getMockImplementation()!;
@@ -615,7 +672,7 @@ describe('previously observed links on a cold destination', () => {
     const cached = await readCachedEdits(next);
     expect(cached.events.map((event) => event.getId())).toEqual(['$staleRedirect']);
     const index = threadLinkIndex(next.mx);
-    cached.events.forEach((event) => index.record(event, false));
+    cached.events.forEach(index.record);
     index.flush();
     expect(next.evidence(destination)).toMatchObject(expected);
     expect(next.evidence(c.event_id)).toBeUndefined();
@@ -665,9 +722,11 @@ describe('previously observed links on a cold destination', () => {
     };
     const next = cold({ citations: [original] });
     const index = threadLinkIndex(next.mx);
-    next.sync(a, original, halfA, halfB);
-    // A bundled or previously loaded standalone edit can predate a server redaction.
-    index.record(new MatrixEvent(stale), false);
+    next.sync(a, halfA, halfB);
+    // Disk can provide offline evidence, but its edit can predate a server redaction.
+    index.record(new MatrixEvent(markChatCacheEvent(structuredClone(original))));
+    const cachedEdit = () => new MatrixEvent(markChatCacheEvent(structuredClone(stale)));
+    index.record(cachedEdit());
     index.flush();
     expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual', 'reference']);
 
@@ -687,7 +746,7 @@ describe('previously observed links on a cold destination', () => {
       expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
     });
     next.controller.abort();
-    index.record(new MatrixEvent(stale), false);
+    index.record(cachedEdit());
     index.flush();
     expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
 
@@ -821,7 +880,8 @@ describe('previously observed links on a cold destination', () => {
         next.stop();
         const resumed = cold();
         resumed.open();
-        await vi.waitFor(() => expect(resumed.relations).toHaveBeenCalledTimes(1));
+        await readMetadata(session);
+        expect(resumed.relations).toHaveBeenCalledTimes(1);
         expect(resumed.pointRead).not.toHaveBeenCalled();
       }
     }
@@ -856,6 +916,26 @@ describe('previously observed links on a cold destination', () => {
     next.relations.mockImplementation((room, id, ...args) =>
       id === '$c' ? Promise.reject(new Error('Not found')) : fallback(room, id, ...args)
     );
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]));
+  });
+
+  it('only publishes a local manual half after a complete page', async () => {
+    const next = cold();
+    next.sync(a, halfA);
+    const other = next.relations.getMockImplementation()!;
+    const localPage = deferred<Awaited<ReturnType<typeof next.mx.fetchRelations>>>();
+    next.relations.mockImplementation((room, id, rel, ...options) =>
+      id === destination && rel === 'm.reference'
+        ? localPage.promise
+        : other(room, id, rel, ...options)
+    );
+    next.open();
+    localPage.resolve({ chunk: [halfB], next_batch: 'possibly-an-unlink' });
+    await readMetadata(next.sessionId);
+    expect(next.evidence(destination)).toBeUndefined();
+
+    next.relations.mockImplementation(other);
     next.open();
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]));
   });
@@ -938,7 +1018,8 @@ describe('previously observed links on a cold destination', () => {
     warm.stop();
     const next = cold();
     next.open();
-    await vi.waitFor(() => expect(next.relations).toHaveBeenCalledTimes(1));
+    await readMetadata(warm.sessionId);
+    expect(next.relations).toHaveBeenCalledTimes(1);
     expect(next.pointRead).not.toHaveBeenCalled();
     expect(next.evidence(destination)).toBeUndefined();
   });

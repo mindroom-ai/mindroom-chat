@@ -55,41 +55,23 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
     });
   const record = async (
     events: readonly Partial<IEvent>[],
-    together: boolean | ((copies: readonly MatrixEvent[]) => void) = false
+    accept = (copies: readonly MatrixEvent[]) => copies.forEach(index.record)
   ) => {
     if (!active()) return;
     const copies = events
       .filter((raw) => !raw.room_id || raw.room_id === roomId)
       .map((raw) => new MatrixEvent({ ...raw, room_id: roomId }));
     const encrypted = copies.filter((copy) => copy.isEncrypted() && !copy.isRedacted());
-    if (!together) {
-      for (const copy of copies) {
-        if (!copy.isEncrypted() || copy.isRedacted()) index.record(copy, false);
-      }
-    }
     await decryptDetachedEvents(mx, encrypted, signal);
     if (!active()) return;
-    if (together) {
-      // A missing key could hide an unlink or a citation-removing edit. Never publish half
-      // of a checked group while the other half is unreadable.
-      const pending = encrypted.filter(isUnreadableYet);
-      const publish = () => {
-        if (active() && !pending.some(isUnreadableYet)) {
-          if (typeof together === 'function') together(copies);
-          else copies.forEach((copy) => index.record(copy, false));
-        }
-      };
-      pending.forEach((copy) => waits.wait(copy, undefined, publish));
-      publish();
-      return;
-    }
-    for (const copy of encrypted) {
-      if (isUnreadableYet(copy)) {
-        waits.wait(copy, undefined, () => {
-          if (active()) index.record(copy, false);
-        });
-      } else index.record(copy, false);
-    }
+    // A missing key could hide an unlink or a citation-removing edit. Never publish half
+    // of a checked group while the other half is unreadable.
+    const pending = encrypted.filter(isUnreadableYet);
+    const publish = () => {
+      if (active() && !pending.some(isUnreadableYet)) accept(copies);
+    };
+    pending.forEach((copy) => waits.wait(copy, undefined, publish));
+    publish();
   };
   const loadExact = async (id: string) => {
     if (!active() || index.event(roomId, id)) return;
@@ -300,7 +282,7 @@ async function replayObservedLinks(
     const counterparts = pages.flatMap((page) =>
       page.status === 'fulfilled' && !page.value.next_batch ? page.value.chunk : []
     );
-    if (counterparts.length) await record([...local.chunk, ...counterparts], true);
+    if (counterparts.length) await record([...local.chunk, ...counterparts]);
   };
   const validateMessages = async () => {
     // A small queue of exact reads, not a room or thread history walk.
@@ -364,8 +346,10 @@ export function primeThreadLinks(
   signal.addEventListener('abort', stop, { once: true });
   resolveLocalOrigins();
   const localRelations = relations(threadId, RelationType.Reference, MINDROOM_THREAD_LINK, 50);
-  // A still unreadable event on this page could unlink a half that is already readable.
-  void localRelations.then(({ chunk }) => record(chunk, true)).catch(() => undefined);
+  // An unreadable event or another page could unlink a readable half.
+  void localRelations
+    .then(({ chunk, next_batch }) => (next_batch ? undefined : record(chunk)))
+    .catch(() => undefined);
   if (sessionId) {
     void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations).catch(
       () => undefined

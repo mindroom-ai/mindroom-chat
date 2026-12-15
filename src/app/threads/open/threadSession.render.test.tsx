@@ -312,6 +312,42 @@ it('indexes a permalink when its detached reply first renders from a backward ca
   }
 });
 
+it('keeps a citation first seen in a supplemental server page during a replay check', async () => {
+  const { mx, room } = makeReaderRoom();
+  room.updateMyMembership('join');
+  const root = threadMessage(room.roomId, '$root', 1, { msgtype: 'm.notice' });
+  vi.spyOn(room, 'findEventById').mockImplementation((id) => (id === '$root' ? root : undefined));
+  vi.spyOn(mx, 'getEventTimeline').mockResolvedValue(room.getLiveTimeline());
+  vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+  const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
+  const citation = threadMessage(room.roomId, '$citation', 2, {
+    body: permalink,
+    threadId: '$root',
+  });
+  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, rel) =>
+    id === '$root' && rel !== RelationType.Reference
+      ? { chunk: [citation.event as IEvent] }
+      : { chunk: [] }
+  );
+  const index = threadLinkIndex(mx);
+  index.record(root);
+  index.record(threadMessage(room.roomId, '$other', 3));
+  const endpoint = { roomId: room.roomId, threadId: '$other' };
+  const expected = [{ evidence: [{ kind: 'reference', there: '$citation' }] }];
+  const view = await mountThreadSession({ mx, room });
+  try {
+    expect(view.bodies()).toContain(permalink);
+    expect(room.getThread('$root')).toBeNull();
+    expect(room.findEventById('$citation')).toBeUndefined();
+    expect(index.connections(endpoint)).toMatchObject(expected);
+    expect(index.checkReplay(room.roomId, '$citation')).toBeTypeOf('function');
+    index.flush();
+    expect(index.connections(endpoint)).toMatchObject(expected);
+  } finally {
+    view.unmount();
+  }
+});
+
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();
   if (!held) resolve();

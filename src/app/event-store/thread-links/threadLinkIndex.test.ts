@@ -255,7 +255,7 @@ describe('connected conversations', () => {
     // An exact lookup can decrypt a detached copy before the SDK's own copy recovers.
     const readableRoot = event(encrypt(rootData));
     await decrypt(readableRoot, rootData);
-    index.record(readableRoot, false);
+    index.record(readableRoot);
     expect(index.root(source)).toBe(readableRoot);
     expect(read(source)).toEqual([]);
     await decrypt(anchor, anchorData);
@@ -461,18 +461,18 @@ describe('evidence owners and ambiguity', () => {
       });
     const withEdit = (replacement: MatrixEvent) =>
       event({ ...original.event, unsigned: { 'm.relations': { 'm.replace': replacement.event } } });
-    index.record(original, false);
+    index.record(original);
     expect(read(notes)).toMatchObject([{ evidence: [{ kind: 'reference', there: id }] }]);
 
     // The history refresh supplies the new bundle, but still has not placed the reply in the SDK.
     const newest = withEdit(edit('$z', 2, 'Reference removed'));
     expect(rooms[0]!.findEventById(id)).toBeUndefined();
-    index.record(newest, false);
+    index.record(newest);
     expect(read(notes)).toEqual([]);
 
-    index.record(withEdit(edit('$a', 2, mention)), false);
-    index.record(original, false);
-    index.record(withEdit(edit('$wrongTarget', 3, mention, '$anotherReply')), false);
+    index.record(withEdit(edit('$a', 2, mention)));
+    index.record(original);
+    index.record(withEdit(edit('$wrongTarget', 3, mention, '$anotherReply')));
     index.record(original);
     expect(read(notes)).toEqual([]);
 
@@ -481,7 +481,7 @@ describe('evidence owners and ambiguity', () => {
     redact('$live');
     expect(read(notes)).toEqual([]);
     redact(id);
-    index.record(newest, false);
+    index.record(newest);
     expect(index.event(local, id)).toBeUndefined();
   });
 
@@ -496,7 +496,7 @@ describe('evidence owners and ambiguity', () => {
       })
     );
     index.record(placed);
-    index.record(event({ ...placed.event }), false);
+    index.record(event({ ...placed.event }));
     expect(index.event(local, '$placed')).toBe(placed);
     text('$earlyDetached');
     for (let i = 0; i < 2048; i += 1) text(`$ordinary-${i}`);

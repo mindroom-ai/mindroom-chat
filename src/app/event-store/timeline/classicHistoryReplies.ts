@@ -56,10 +56,10 @@ export const keepHistoryReplies = (
   // Like supplemental thread pages, these replies and edits are outside the SDK timeline.
   if (room.client && threadedEvents.length > 0) {
     const links = threadLinkIndex(room.client);
-    const authoritative = source === 'server';
-    replies.forEach((reply) => links.record(reply, authoritative));
+    // A server page can independently observe a reply already rendered from disk.
+    (source === 'server' ? threadedEvents.filter(isThreadReply) : replies).forEach(links.record);
     threadedEvents.forEach((event) => {
-      if (event.isRelation(RelationType.Replace)) links.record(event, authoritative);
+      if (event.isRelation(RelationType.Replace)) links.record(event);
     });
   }
   return replies;

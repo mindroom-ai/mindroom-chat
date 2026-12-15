@@ -227,8 +227,7 @@ const appendThreadHistory = (
   events: MatrixEvent[]
 ) => {
   render.append(threadId, events);
-  const links = threadLinkIndex(mx);
-  events.forEach((event) => links.record(event, false));
+  events.forEach(threadLinkIndex(mx).record);
 };
 
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
