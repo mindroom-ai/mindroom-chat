@@ -191,7 +191,9 @@ export function createConnectionsTransport(
           assertCurrent(caller);
           if (
             deadline &&
-            (response ? response.ok : deadline.expired() || error instanceof TypeError)
+            (response
+              ? response.ok || (response.status >= 500 && response.status < 600)
+              : deadline.expired() || error instanceof TypeError)
           ) {
             throw new Error(
               'Could not confirm whether the account connected. Check connection status before trying again.',

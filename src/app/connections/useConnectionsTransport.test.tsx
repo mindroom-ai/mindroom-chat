@@ -366,6 +366,26 @@ it.each<{
   }
 );
 
+it('advises checking connection status after a received OAuth 504 without replay', async () => {
+  const fetch = fixture();
+  const { result } = mount();
+  const transport = result.current!;
+  await transport.request(me, {}, readJson);
+  const path = '/api/connections/oauth/complete';
+  fetch.mockResolvedValueOnce(new Response('Gateway Timeout', { status: 504 }));
+  const read = async (response: Response) => {
+    if (!response.ok) throw new Error('Could not complete the request. Try again.');
+    return readJson(response);
+  };
+
+  await expect(transport.request(path, { method: 'POST' }, read)).rejects.toThrow(
+    /could not confirm.*check connection status before trying again/i
+  );
+  expect(
+    fetch.mock.calls.filter(([url]) => url === `${first}${path}`).map(([, init]) => init.method)
+  ).toEqual(['POST']);
+});
+
 it.each(['account', 'server'])(
   'aborts a pending mutation on %s switch and cannot use its old scope',
   async (change) => {
