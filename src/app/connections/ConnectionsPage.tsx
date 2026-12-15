@@ -2,7 +2,6 @@ import { useLayoutEffect, useState } from 'react';
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useHref, useLocation } from 'react-router-dom';
-import { useComputerApiUrl } from '../computer/useComputerApiUrl';
 import { isBundledApp } from '../lib/nativeShell';
 import { KitButton } from '../ui/kit/Button';
 import { Page, PageContent } from '../ui/page/Page';
@@ -35,13 +34,12 @@ export function ConnectionsPage() {
 
 function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
-  const { urls, discovered } = useConnectionsHandoffServers();
+  const { urls, discovered, effective, pending } = useConnectionsHandoffServers();
   const hint = hints.length === 1 ? hints[0] : undefined;
   const choices = hint === undefined ? urls : urls.filter((url) => url === hint);
   const bare = new URLSearchParams(useLocation().search).size === 0;
-  const effectiveServer = useComputerApiUrl();
   const handOff = useConnectionsHandoff();
-  const openPortal = useOpenConnectionsPortal();
+  const openPortal = useOpenConnectionsPortal('handoff');
   const [attempt, setAttempt] = useState<{ url?: string; handOff: typeof handOff }>();
   const [failure, setFailure] = useState<'blocked' | 'unavailable'>();
   // Back from the portal opens Chat, not this route, which could sign in again.
@@ -51,12 +49,12 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
     attempt?.url && attempt.handOff === handOff && choices.includes(attempt.url)
       ? attempt
       : undefined;
-  if (!attempt && choices.length > 0) {
+  if (!attempt && !pending && choices.length > 0) {
     // Only auto-select a hinted server if account or operator trust covers it.
     // Only a bare legacy link prefers the effective server over the chooser.
     const automatic =
       hints.length === 0
-        ? urls.find((url) => urls.length === 1 || (bare && url === effectiveServer))
+        ? urls.find((url) => urls.length === 1 || (bare && url === effective))
         : !discovered && hint !== undefined
           ? choices[0]
           : undefined;

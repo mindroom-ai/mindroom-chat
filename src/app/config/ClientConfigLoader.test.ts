@@ -10,6 +10,7 @@ import {
   readCachedClientConfig,
 } from './ClientConfigLoader';
 import { recoverAuthentication } from '../../boot/authenticationRecovery';
+import { getAuthoritativeClientConfig } from './useClientConfig';
 import { AUTHENTICATION_RECOVERY_NAVIGATION_PARAM } from '../../boot/serviceWorkerNavigation';
 
 // createElement types its children as ReactNode and wants `children` among the props, so it is
@@ -162,6 +163,7 @@ describe('client configuration loading', () => {
 
     expect(renderedConfig).toEqual(cachedConfig);
     expect(renderer.root.findByType('span').children).toEqual(['Cached chats']);
+    expect(getAuthoritativeClientConfig()).toBe('unavailable');
     act(() => renderer.unmount());
   });
 

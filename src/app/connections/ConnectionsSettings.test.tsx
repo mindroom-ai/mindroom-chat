@@ -5,6 +5,8 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { putSession } from '../matrix/session/sessions';
+import type { OpenConnectionsPortalOptions } from './openConnections';
 import { ConnectionsSettings } from './ConnectionsSettings';
 
 vi.mock('../ui/kit/Button', () => ({ KitButton: 'button' }));
@@ -15,7 +17,7 @@ const mocks = vi.hoisted(() => {
   const authedRequest = vi.fn();
   return {
     isNativePlatform: vi.fn(),
-    openConnectionsPortal: vi.fn(),
+    openConnectionsPortal: vi.fn<(options: OpenConnectionsPortalOptions) => 'opened' | 'blocked'>(),
     discoveredUrls: [] as string[],
     authedRequest,
     client: {
@@ -81,11 +83,12 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mocks.client,
   useOptionalMatrixClient: () => mocks.client,
 }));
-vi.mock('./openConnections', () => ({
+vi.mock('./openConnections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./openConnections')>()),
   openConnectionsPortal: mocks.openConnectionsPortal,
 }));
 vi.mock('../computer/useAgentServers', () => ({
-  useOpenIdBindingState: () => 'bound',
+  joinedRoomServerUrls: () => mocks.discoveredUrls,
   useAgentServerDiscovery: (enabled: boolean) => ({
     urls: enabled ? mocks.discoveredUrls : [],
     pending: false,
@@ -109,9 +112,19 @@ const texts = () => renderer.root.findAllByType('span').map((node) => node.child
 const alerts = () =>
   renderer.root.findAllByType('span').filter((node) => node.props.role === 'alert');
 const click = () => act(() => openButton().props.onClick());
+const readToken = async (audience: string) => {
+  const proof = await mocks.openConnectionsPortal.mock.calls[0]![0].getOpenIdToken(audience);
+  return proof();
+};
 
 beforeEach(() => {
   localStorage.clear();
+  putSession({
+    baseUrl: 'https://example.org',
+    userId: ALICE,
+    deviceId: 'FIXTURE',
+    accessToken: 'fixture',
+  });
   store = createStore();
   mocks.isNativePlatform.mockReset().mockReturnValue(false);
   mocks.openConnectionsPortal.mockReset().mockReturnValue('opened');
@@ -124,9 +137,10 @@ afterEach(() => {
 });
 const render = (deploymentUrl = 'https://backend.example') =>
   act(() => {
+    const config = { mindroom: { computers: { apiUrl: deploymentUrl } } };
     renderer = create(
       <Provider store={store}>
-        <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: deploymentUrl } } }}>
+        <ClientConfigProvider value={config} authority={config}>
           <ConnectionsSettings />
         </ClientConfigProvider>
       </Provider>
@@ -201,8 +215,7 @@ describe('connections settings', () => {
       mocks.discoveredUrls = ['http://localhost:8765'];
       render('');
       await click();
-      const token =
-        mocks.openConnectionsPortal.mock.calls[0]![0].getOpenIdToken('http://localhost:8765');
+      const token = readToken('http://localhost:8765');
       if (binds) await expect(token).resolves.toEqual({ access_token: 'openid-token' });
       else await expect(token).rejects.toThrow('does not bind sign-in tokens');
       expect(mocks.authedRequest).toHaveBeenCalledTimes(requests);
@@ -216,7 +229,7 @@ describe('connections settings', () => {
     mocks.authedRequest.mockResolvedValue({ access_token: 'openid-token' });
     render('https://backend.example');
     await click();
-    await mocks.openConnectionsPortal.mock.calls[0]![0].getOpenIdToken('https://backend.example');
+    await readToken('https://backend.example');
     expect(versions).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
@@ -278,9 +291,8 @@ describe('connections settings', () => {
     mocks.authedRequest.mockResolvedValue(token);
     render();
     await click();
-    const options = mocks.openConnectionsPortal.mock.calls[0]![0];
     expect(mocks.authedRequest).not.toHaveBeenCalled();
-    await expect(options.getOpenIdToken('https://backend.example')).resolves.toBe(token);
+    await expect(readToken('https://backend.example')).resolves.toBe(token);
     expect(mocks.authedRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -288,7 +300,7 @@ describe('connections settings', () => {
     mocks.authedRequest.mockResolvedValue({ access_token: 'openid-token' });
     render('https://custom.example');
     await click();
-    await mocks.openConnectionsPortal.mock.calls[0]![0].getOpenIdToken('https://custom.example');
+    await readToken('https://custom.example');
     expect(mocks.authedRequest).toHaveBeenCalledWith(
       'POST',
       '/user/%40alice%3Aexample.org/openid/request_token',
@@ -298,13 +310,10 @@ describe('connections settings', () => {
   });
 
   it('does not hand out a token after the Matrix client stopped', async () => {
-    mocks.client.clientRunning = false;
     render();
     await click();
-    const options = mocks.openConnectionsPortal.mock.calls[0]![0];
-    await expect(options.getOpenIdToken('https://backend.example')).rejects.toThrow(
-      'Matrix client stopped'
-    );
+    mocks.client.clientRunning = false;
+    await expect(readToken('https://backend.example')).rejects.toThrow('Matrix client stopped');
     expect(mocks.authedRequest).not.toHaveBeenCalled();
   });
 
@@ -315,10 +324,7 @@ describe('connections settings', () => {
     });
     render();
     await click();
-    const options = mocks.openConnectionsPortal.mock.calls[0]![0];
-    await expect(options.getOpenIdToken('https://backend.example')).rejects.toThrow(
-      'Matrix client stopped'
-    );
+    await expect(readToken('https://backend.example')).rejects.toThrow('Matrix client stopped');
     expect(mocks.authedRequest).toHaveBeenCalledTimes(1);
   });
 

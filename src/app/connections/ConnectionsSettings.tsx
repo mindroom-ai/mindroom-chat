@@ -6,14 +6,14 @@ import { Box, Button, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
-import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import type { ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
 function ConnectedAccountsTile() {
   const { t } = useTranslation();
-  const { urls: backendUrls, discovered } = useComputerApiUrls();
+  const { urls: backendUrls, discovered, pending } = useConnectionsHandoffServers(true, 'personal');
   const openPortal = useOpenConnectionsPortal();
   const [blocked, setBlocked] = useState(false);
 
@@ -51,7 +51,7 @@ function ConnectedAccountsTile() {
             {backendUrl && discovered && <Text size="T200">{backendUrl}</Text>}
           </Box>
         ))}
-        {backendUrls.length === 0 && (
+        {!pending && backendUrls.length === 0 && (
           <Text size="T200" role="note">
             {t('settings.general.connections.noBackend')}
           </Text>
@@ -98,7 +98,7 @@ export function ConnectionsBrowserFallback(props: {
 }) {
   const { origin, view, agentName } = props;
   const { t } = useTranslation();
-  const openPortal = useOpenConnectionsPortal();
+  const openPortal = useOpenConnectionsPortal('handoff');
   const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
   const agentFragment =
     view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)

@@ -6,13 +6,20 @@ import {
   type ReactNode,
 } from 'react';
 
+export type ClientConfigAuthority = ClientConfig | 'pending' | 'unavailable';
+
+const authorityContext = createContext<ClientConfigAuthority>('unavailable');
 const configContext = createContext<ClientConfig | undefined>(undefined);
 configContext.displayName = 'ClientConfig';
 /** How many `ClientConfigProvider`s are above, so the innermost one's configuration counts. */
 const depthContext = createContext(0);
 
 /** What each mounted `ClientConfigProvider` supplies, at its depth, in the order they mounted. */
-const mountedProviders: { config: ClientConfig | undefined; depth: number }[] = [];
+const mountedProviders: {
+  config: ClientConfig | undefined;
+  authority: ClientConfigAuthority;
+  depth: number;
+}[] = [];
 
 /**
  * Supplies the loaded `config.json` to everything rendered below it, and to `getClientConfig()`
@@ -20,36 +27,46 @@ const mountedProviders: { config: ClientConfig | undefined; depth: number }[] = 
  */
 export function ClientConfigProvider({
   value,
+  authority = 'unavailable',
   children,
 }: {
   value: ClientConfig | undefined;
+  authority?: ClientConfigAuthority;
   children?: ReactNode;
 }) {
   const depth = useContext(depthContext) + 1;
   useInsertionEffect(() => {
-    const entry = { config: value, depth };
+    const entry = { config: value, authority, depth };
     mountedProviders.push(entry);
     return () => {
       mountedProviders.splice(mountedProviders.indexOf(entry), 1);
     };
-  }, [value, depth]);
+  }, [value, authority, depth]);
   return createElement(
     depthContext,
     { value: depth },
-    createElement(configContext, { value }, children)
+    createElement(
+      configContext,
+      { value },
+      createElement(authorityContext, { value: authority }, children)
+    )
   );
 }
 
-/**
- * The configuration of the innermost mounted `ClientConfigProvider`, as `useClientConfig` gives it
- * below that provider (of several as deep, the last to mount or change), for code that runs
- * outside components, such as a plugin command's `run`; undefined while none is mounted.
- */
-export const getClientConfig = (): ClientConfig | undefined =>
+const innermostProvider = () =>
   mountedProviders.reduce<(typeof mountedProviders)[number] | undefined>(
     (innermost, entry) => (!innermost || entry.depth >= innermost.depth ? entry : innermost),
     undefined
-  )?.config;
+  );
+
+/** The displayed config of the innermost mounted provider, or undefined without one. */
+export const getClientConfig = (): ClientConfig | undefined => innermostProvider()?.config;
+
+/** Only a fresh load is authoritative; cached display config never grants authority. */
+export const useAuthoritativeClientConfig = (): ClientConfigAuthority =>
+  useContext(authorityContext);
+export const getAuthoritativeClientConfig = (): ClientConfigAuthority =>
+  innermostProvider()?.authority ?? 'unavailable';
 
 /** The deployment's configuration; throws when no `ClientConfigProvider` is above the caller. */
 export const useClientConfig = (): ClientConfig => {

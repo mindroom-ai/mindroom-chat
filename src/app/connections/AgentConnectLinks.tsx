@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isBundledApp } from '../lib/nativeShell';
-import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { linkTextMisleads } from '../rich-text/linkDestination';
 import { decodeRouteParam, type ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnections } from '../routes/useOpenConnections';
@@ -62,7 +62,7 @@ function portalLinkTarget(
 
 /** Prefer Chat for trusted portal links; otherwise keep the web sign-in popup. */
 export function AgentConnectLinkFeature() {
-  const { urls } = useComputerApiUrls();
+  const { urls } = useConnectionsHandoffServers(!isBundledApp(), 'personal');
   const origins = useConnectionsServerOrigins();
   const openConnections = useOpenConnections();
   const openPortal = useOpenConnectionsPortal();

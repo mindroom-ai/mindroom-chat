@@ -32,6 +32,7 @@ const { browser, popup } = vi.hoisted(() => ({
 }));
 let native = false;
 let portalOnly: string[] = [];
+let pending = false;
 let origins: string[];
 let transports: Record<string, ConnectionsTransport>;
 
@@ -45,6 +46,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('./useConnectionsHandoffServers', () => ({
   useConnectionsHandoffServers: (enabled = true) => ({
     urls: enabled ? [...origins, ...portalOnly] : [],
+    pending,
   }),
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({
@@ -176,6 +178,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   native = false;
   portalOnly = [];
+  pending = false;
   browser.mockClear();
   popup.mockClear();
 });
@@ -271,6 +274,27 @@ it('keeps the selected server when its detail has an overview for another server
   expect(screen.getByText(`Example Owner ${second} overview`)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Device back' }));
   expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
+});
+
+it('does not latch a workspace default from the partial list', async () => {
+  pending = true;
+  origins = [first];
+  transports = {};
+  const readFirst = fixture(first, async () => me);
+  fixture(second, async () => me, 2);
+  const { rerender } = visit('/manage-connections/');
+  expect(readFirst).not.toHaveBeenCalled();
+
+  pending = false;
+  origins = [first, second];
+  rerender(
+    <MemoryRouter>
+      <App />
+    </MemoryRouter>
+  );
+  expect(readFirst).not.toHaveBeenCalled();
+  fireEvent.change(picker(), { target: { value: second } });
+  expect(await screen.findByText(`Example Owner ${second} overview`)).toBeTruthy();
 });
 
 it('requires a trusted choice for an unmatched hint, and does not substitute a removed server', async () => {

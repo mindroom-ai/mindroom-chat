@@ -1,6 +1,11 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isBundledApp } from '../lib/nativeShell';
-import { type ClientConfig, useOptionalClientConfig } from './useClientConfig';
+import {
+  ClientConfigProvider,
+  type ClientConfig,
+  type ClientConfigAuthority,
+  useOptionalClientConfig,
+} from './useClientConfig';
 import { trimTrailingSlash } from '../lib/common';
 import { markPageStartup } from '../lib/startupTimeline';
 import {
@@ -144,7 +149,7 @@ const navigateForSignIn = () => {
 
 type LoaderState =
   | { status: 'loading' }
-  | { status: 'ready'; config: ClientConfig }
+  | { status: 'ready'; config: ClientConfig; authority: ClientConfigAuthority }
   | { status: 'error'; error: unknown; cached?: ClientConfig };
 
 type ClientConfigLoaderProps = {
@@ -172,7 +177,9 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
     // Native apps wait for a fresh configuration; the web starts from the cached one.
     const cached = isBundledApp() ? undefined : readCachedClientConfig();
     if (cached) markPageStartup('config.ready');
-    return cached ? { status: 'ready', config: cached } : { status: 'loading' };
+    return cached
+      ? { status: 'ready', config: cached, authority: 'pending' }
+      : { status: 'loading' };
   });
   const requestRef = useRef(0);
   const startedWithCacheRef = useRef(state.status === 'ready');
@@ -186,19 +193,24 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
         if (request !== requestRef.current) return;
         if (!background) {
           markPageStartup('config.ready');
-          setState({ status: 'ready', config });
+          setState({ status: 'ready', config, authority: config });
           return;
         }
         // Operator switches (canvases off, the auto-open allowlist, error reports) apply on this load.
         setState((current) => {
           if (current.status !== 'ready') return current;
           const shown = refreshed(current.config, config);
-          return shown === current.config ? current : { status: 'ready', config: shown };
+          return { status: 'ready', config: shown, authority: config };
         });
       },
       (loadError: unknown) => {
         if (request !== requestRef.current) return;
-        if (background && !(loadError instanceof ClientConfigAuthenticationError)) return;
+        if (background && !(loadError instanceof ClientConfigAuthenticationError)) {
+          setState((current) =>
+            current.status === 'ready' ? { ...current, authority: 'unavailable' } : current
+          );
+          return;
+        }
         setState({ status: 'error', error: loadError, cached: readCachedClientConfig() });
       }
     );
@@ -239,14 +251,23 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
     );
   }, [load]);
 
-  if (state.status === 'ready') return children(state.config);
+  const shown = state.status === 'ready' ? state.config : undefined;
+  // Authority-only updates must not rerun the router's render callback.
+  const content = useMemo(() => (shown === undefined ? null : children(shown)), [shown, children]);
+  if (state.status === 'ready') {
+    return (
+      <ClientConfigProvider value={state.config} authority={state.authority}>
+        {content}
+      </ClientConfigProvider>
+    );
+  }
   if (state.status === 'loading') return fallback?.() ?? null;
 
   const { cached } = state;
   const ignore = cached
     ? () => {
         markPageStartup('config.ready');
-        setState({ status: 'ready', config: cached });
+        setState({ status: 'ready', config: cached, authority: 'unavailable' });
       }
     : undefined;
   return error?.(state.error, retry, ignore, authenticate) ?? null;

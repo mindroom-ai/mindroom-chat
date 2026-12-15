@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: mocks.isNativePlatform },
 }));
-vi.mock('../computer/useComputerApiUrl', () => ({
-  useComputerApiUrls: () => ({
+vi.mock('./useConnectionsHandoffServers', () => ({
+  useConnectionsHandoffServers: () => ({
     urls: mocks.urls,
     discovered: mocks.discovered,
     pending: false,

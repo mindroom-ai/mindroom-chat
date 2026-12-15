@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://chat.example.org/connections"}
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientConfigLoader } from '../config/ClientConfigLoader';
+import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { SESSION_STORE_KEY, putSession, setActiveSession } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { ClientLayout } from '../shell/ClientLayout';
@@ -26,28 +32,23 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   submit: vi.fn(),
 }));
+const userId = '@owner:example.org';
+const preferenceAtom = getComputerServicePreferenceAtom(userId);
+let store: ReturnType<typeof createStore>;
 const client = {
   clientRunning: true,
-  getSafeUserId: () => '@owner:example.org',
+  getUserId: () => userId,
+  getSafeUserId: () => userId,
   getHomeserverUrl: () => 'https://matrix.example.org',
   http: { authedRequest: mocks.request },
-};
+} as unknown as MatrixClient;
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('../config/useClientConfig', () => ({
-  useClientConfig: () => ({
-    mindroom: { computers: { apiUrl: mocks.urls[0], trustedApiUrls: mocks.urls.slice(1) } },
-  }),
-}));
-vi.mock('../computer/computerServiceSettings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../computer/computerServiceSettings')>()),
-  useComputerServicePreference: () => [mocks.preference],
-}));
 vi.mock('../computer/useAgentServers', () => ({
   useAgentServerDiscovery: (enabled: boolean) => ({ urls: enabled ? mocks.discovery : [] }),
+  joinedRoomServerUrls: () => mocks.discovery,
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 vi.mock('./openConnections', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./openConnections')>()),
   submitConnectionsHandoff: mocks.submit,
@@ -67,7 +68,38 @@ const page = (path: string) => (
   </MemoryRouter>
 );
 
-const visit = (path: string) => render(page(path));
+const configFor = ([apiUrl, ...trustedApiUrls]: (string | undefined)[]): ClientConfig => ({
+  mindroom: {
+    computers: { apiUrl, trustedApiUrls: trustedApiUrls.filter((url) => url !== undefined) },
+  },
+});
+const providers = (children: React.ReactNode) => (
+  <Provider store={store}>
+    <MatrixClientProvider value={client}>{children}</MatrixClientProvider>
+  </Provider>
+);
+const configuredPage = (path: string) => {
+  const config = configFor(mocks.urls);
+  return providers(
+    <ClientConfigProvider value={config} authority={config}>
+      {page(path)}
+    </ClientConfigProvider>
+  );
+};
+const visit = (path: string) => {
+  store.set(preferenceAtom, mocks.preference);
+  return render(configuredPage(path));
+};
+const visitWithRefresh = (path: string, cached: ClientConfig) => {
+  localStorage.setItem('io.mindroom.client-config:/config.json', JSON.stringify(cached));
+  const refresh = deferred<Response>();
+  const versions = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) =>
+    input === '/config.json' ? refresh.promise : versions(input, init)
+  );
+  render(providers(<ClientConfigLoader>{() => page(path)}</ClientConfigLoader>));
+  return refresh;
+};
 const server = (url: string) => `server=${encodeURIComponent(url)}`;
 const choose = (url: string) =>
   fireEvent.click(screen.getByRole('button', { name: `settings.general.connections.open ${url}` }));
@@ -75,6 +107,13 @@ const submitted = (url: string) =>
   expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(url, token, '/base');
 
 beforeEach(() => {
+  store = createStore();
+  putSession({
+    userId,
+    baseUrl: client.getHomeserverUrl(),
+    deviceId: 'FIXTURE',
+    accessToken: 'fixture',
+  });
   mocks.request.mockResolvedValue(token);
   vi.stubGlobal(
     'fetch',
@@ -90,6 +129,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.removeItem(SESSION_STORE_KEY);
+  localStorage.removeItem('io.mindroom.client-config:/config.json');
+  store.set(preferenceAtom, null);
   mocks.urls = [];
   mocks.discovery = [];
   mocks.preference = null;
@@ -162,6 +203,45 @@ describe('ConnectionsPage', () => {
     }
   );
 
+  it('waits for the operator list before auto-selecting a saved server on a marked link', async () => {
+    store.set(preferenceAtom, first);
+    mocks.binds = true;
+    const refresh = visitWithRefresh('/connections?intent=signin', {});
+    expect(mocks.request).not.toHaveBeenCalled();
+
+    await act(async () => refresh.resolve(Response.json(configFor([second]))));
+    expect(mocks.request).not.toHaveBeenCalled();
+    choose(second);
+    await waitFor(() => submitted(second));
+  });
+
+  it('waits for the exact report hint even if a fresh config keeps the cached router', async () => {
+    store.set(preferenceAtom, second);
+    mocks.binds = true;
+    const refresh = visitWithRefresh(
+      `/connections?intent=signin&${server(first)}`,
+      configFor([first])
+    );
+    expect(mocks.request).not.toHaveBeenCalled();
+
+    await act(async () =>
+      refresh.resolve(Response.json({ ...configFor([first]), hashRouter: { enabled: true } }))
+    );
+    await waitFor(() => submitted(first));
+  });
+
+  it('continues with the saved server but does not offer cached or discovered servers on failure', async () => {
+    const refresh = visitWithRefresh('/connections?intent=signin', configFor([second]));
+    mocks.discovery = [second];
+    await act(async () => refresh.reject(new TypeError('Offline')));
+    expect(screen.queryByText(second)).toBeNull();
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => store.set(preferenceAtom, first));
+    await waitFor(() => submitted(first));
+  });
+
   it('retries a failed report handoff in the same tab', async () => {
     mocks.urls = [first];
     mocks.request.mockRejectedValueOnce(new Error('Temporary failure'));
@@ -201,9 +281,13 @@ describe('ConnectionsPage', () => {
     }
 
     render(
-      <MemoryRouter initialEntries={[`/manage-connections/?intent=signin&${server(second)}`]}>
-        <SignedInVisit />
-      </MemoryRouter>
+      providers(
+        <ClientConfigProvider value={configFor(mocks.urls)} authority={configFor(mocks.urls)}>
+          <MemoryRouter initialEntries={[`/manage-connections/?intent=signin&${server(second)}`]}>
+            <SignedInVisit />
+          </MemoryRouter>
+        </ClientConfigProvider>
+      )
     );
     expect(screen.getByRole('note').textContent).toBe('settings.general.connections.noBackend');
     expect(
@@ -212,7 +296,7 @@ describe('ConnectionsPage', () => {
     expect(mocks.submit).not.toHaveBeenCalled();
 
     await act(async () => {
-      mocks.preference = second; // Only Bob has saved the report server.
+      store.set(getComputerServicePreferenceAtom(bob.userId), second);
       setActiveSession(bob.sessionId);
     });
 
@@ -229,7 +313,7 @@ describe('ConnectionsPage', () => {
     const { rerender } = visit(path);
     await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
     mocks.urls = [first];
-    rerender(page(path));
+    rerender(configuredPage(path));
     await act(async () => pending.resolve(token));
     expect(mocks.request).toHaveBeenCalledTimes(1);
     expect(mocks.submit).not.toHaveBeenCalled();

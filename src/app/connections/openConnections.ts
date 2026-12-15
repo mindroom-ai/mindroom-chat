@@ -7,10 +7,15 @@ const READY_MESSAGE_TYPE = 'mindroom:connections-ready';
 const OPENID_MESSAGE_TYPE = 'mindroom:connections-openid';
 const DEFAULT_POLL_MS = 1000;
 
+export class ConnectionsGrantRevoked extends Error {}
+
+/** Read the proof at its point of use, after checking its grant is still current. */
+export type ConnectionsProof = () => IOpenIDToken;
+
 export type OpenConnectionsPortalOptions = {
   backendUrl: string;
-  /** Requests a token bound to `audience`, the backend origin the portal window is answered at. */
-  getOpenIdToken: (audience: string) => Promise<IOpenIDToken>;
+  /** Request proof for `audience` (the popup origin), with a final check before delivery. */
+  getOpenIdToken: (audience: string) => Promise<ConnectionsProof>;
   /** An agent's connect or reset link, as a path on the backend, that the portal opens once signed in. */
   next?: string;
   /** A Connections portal path, optionally with a fragment. */
@@ -66,21 +71,22 @@ export function openConnectionsPortal({
 
   let stopped = false;
   const reply = async (): Promise<void> => {
-    const openidToken = await getOpenIdToken(backendOrigin);
+    const proof = await getOpenIdToken(backendOrigin);
     // A token requested before the session ended must not reach a window another account may now own.
     if (stopped) return;
     // The backend origin as target origin makes the browser drop the token if the window navigated elsewhere.
-    target.postMessage({ type: OPENID_MESSAGE_TYPE, openid_token: openidToken }, backendOrigin);
+    target.postMessage({ type: OPENID_MESSAGE_TYPE, openid_token: proof() }, backendOrigin);
   };
 
   const onMessage = (event: MessageEvent): void => {
     if (event.source !== target || event.origin !== backendOrigin) return;
     if (!isReadyMessage(event.data)) return;
     // A failed token request sends nothing; the portal shows its own sign-in message.
-    reply().catch(() => undefined);
+    reply().catch((error: unknown) => {
+      if (error instanceof ConnectionsGrantRevoked) stop();
+    });
   };
 
-  let interval: ReturnType<typeof setInterval> | undefined;
   const stop = (): void => {
     stopped = true;
     win.removeEventListener('message', onMessage);
@@ -89,7 +95,7 @@ export function openConnectionsPortal({
   };
 
   win.addEventListener('message', onMessage);
-  interval = setInterval(() => {
+  const interval = setInterval(() => {
     if (target.closed) stop();
   }, pollMs);
   activeSessions.set(target, stop);

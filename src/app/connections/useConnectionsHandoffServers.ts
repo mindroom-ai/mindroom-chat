@@ -1,15 +1,29 @@
-import { useClientConfig } from '../config/useClientConfig';
+import { useAuthoritativeClientConfig } from '../config/useClientConfig';
 import { useComputerServicePreference } from '../computer/computerServiceSettings';
 import { useAgentServerDiscovery } from '../computer/useAgentServers';
-import { configuredConnectionsOrigins } from './connectionsServerOrigins';
+import {
+  browserConnectionsPolicy,
+  type BrowserConnectionsPolicy,
+} from './connectionsServerOrigins';
 
-/** The account's saved server and every deployment-trusted server, or binding-gated discovery. */
-export function useConnectionsHandoffServers(enabled = true) {
+/** Configured servers or binding-gated discovery, with no discovery from cached policy. */
+export function useConnectionsHandoffServers(
+  enabled = true,
+  policy: BrowserConnectionsPolicy = 'handoff'
+) {
   const [preference] = useComputerServicePreference();
-  const computers = useClientConfig().mindroom?.computers;
-  const trusted = enabled ? configuredConnectionsOrigins(computers, preference) : [];
-  const discovery = useAgentServerDiscovery(enabled && preference !== '' && trusted.length === 0);
-  return trusted.length > 0
-    ? { urls: trusted, discovered: false }
-    : { urls: discovery.urls, discovered: true };
+  const config = useAuthoritativeClientConfig();
+  const { effective, computers, configured, discover } = browserConnectionsPolicy(
+    config,
+    preference,
+    policy
+  );
+  const discovery = useAgentServerDiscovery(enabled && discover, { computers });
+  const trusted = enabled && configured.length > 0;
+  return {
+    urls: trusted ? configured : discovery.urls,
+    discovered: !trusted,
+    effective,
+    pending: config === 'pending',
+  };
 }

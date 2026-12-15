@@ -5,7 +5,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
-import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
+import type { ClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { watchComposerAccount } from '../composer/roomInputDrafts';
@@ -215,11 +215,7 @@ function App() {
                     />
                   )}
                 >
-                  {(clientConfig) => (
-                    <ClientConfigProvider value={clientConfig}>
-                      <AppRouter clientConfig={clientConfig} />
-                    </ClientConfigProvider>
-                  )}
+                  {(clientConfig) => <AppRouter clientConfig={clientConfig} />}
                 </ClientConfigLoader>
               </AppErrorBoundary>
             </NoticeLayout>

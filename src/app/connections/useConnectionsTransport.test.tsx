@@ -49,13 +49,14 @@ const mount = (origin = first) => {
   let host = { apiUrl: first, visiting: true };
   const hook = renderHook(useConnectionsTransport, {
     initialProps: origin,
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <ClientConfigProvider
-        value={{ mindroom: { computers: { apiUrl: host.apiUrl, trustedApiUrls: [second] } } }}
-      >
-        {host.visiting && children}
-      </ClientConfigProvider>
-    ),
+    wrapper: ({ children }: { children: ReactNode }) => {
+      const config = { mindroom: { computers: { apiUrl: host.apiUrl, trustedApiUrls: [second] } } };
+      return (
+        <ClientConfigProvider value={config} authority={config}>
+          {host.visiting && children}
+        </ClientConfigProvider>
+      );
+    },
   });
   return {
     ...hook,

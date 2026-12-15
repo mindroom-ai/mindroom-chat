@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IOpenIDToken } from 'matrix-js-sdk';
 import {
+  type ConnectionsProof,
   connectionsHandoffSupported,
   openConnectionsPortal,
   submitConnectionsHandoff,
@@ -134,7 +135,7 @@ describe('openConnectionsPortal', () => {
   it('posts a fresh token to the opened window with the backend origin', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
 
     fake.dispatch({
@@ -158,7 +159,7 @@ describe('openConnectionsPortal', () => {
     const target = makeTarget();
     const other = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
 
     fake.dispatch({
@@ -181,7 +182,7 @@ describe('openConnectionsPortal', () => {
   it('ignores ready from another origin', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
 
     fake.dispatch({
@@ -198,7 +199,7 @@ describe('openConnectionsPortal', () => {
   it('ignores other message types', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
     const source = target as unknown as MessageEventSource;
 
@@ -217,8 +218,8 @@ describe('openConnectionsPortal', () => {
     const fake = makeWindow(target);
     const getOpenIdToken = vi
       .fn()
-      .mockResolvedValueOnce(makeToken(1))
-      .mockResolvedValueOnce(makeToken(2));
+      .mockResolvedValueOnce(() => makeToken(1))
+      .mockResolvedValueOnce(() => makeToken(2));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
     const ready = {
       data: { type: 'mindroom:connections-ready' },
@@ -268,7 +269,7 @@ describe('openConnectionsPortal', () => {
   it('stops listening after the window closes', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({
       backendUrl: BACKEND,
       getOpenIdToken,
@@ -292,10 +293,10 @@ describe('openConnectionsPortal', () => {
   it('drops a pending token reply after the window closes', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    let resolveToken: (token: IOpenIDToken) => void = () => undefined;
+    let resolveToken: (proof: ConnectionsProof) => void = () => undefined;
     const getOpenIdToken = vi.fn(
       () =>
-        new Promise<IOpenIDToken>((resolve) => {
+        new Promise<ConnectionsProof>((resolve) => {
           resolveToken = resolve;
         })
     );
@@ -313,7 +314,7 @@ describe('openConnectionsPortal', () => {
     vi.advanceTimersByTime(250);
     expect(fake.listenerCount()).toBe(0);
 
-    resolveToken(makeToken(1));
+    resolveToken(() => makeToken(1));
     await flush();
 
     expect(target.postMessage).not.toHaveBeenCalled();
@@ -322,14 +323,14 @@ describe('openConnectionsPortal', () => {
   it('drops a pending token reply after a newer session replaces it', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    let resolveFirst: (token: IOpenIDToken) => void = () => undefined;
+    let resolveFirst: (proof: ConnectionsProof) => void = () => undefined;
     const firstGetOpenIdToken = vi.fn(
       () =>
-        new Promise<IOpenIDToken>((resolve) => {
+        new Promise<ConnectionsProof>((resolve) => {
           resolveFirst = resolve;
         })
     );
-    const secondGetOpenIdToken = vi.fn().mockResolvedValue(makeToken(2));
+    const secondGetOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(2));
     const ready = {
       data: { type: 'mindroom:connections-ready' },
       source: target as unknown as MessageEventSource,
@@ -350,7 +351,7 @@ describe('openConnectionsPortal', () => {
       getOpenIdToken: secondGetOpenIdToken,
       win: fake.win,
     });
-    resolveFirst(makeToken(1));
+    resolveFirst(() => makeToken(1));
     await flush();
 
     expect(target.postMessage).not.toHaveBeenCalled();
@@ -381,7 +382,7 @@ describe('openConnectionsPortal', () => {
   it('answers a reopened portal only once per ready message', async () => {
     const target = makeTarget();
     const fake = makeWindow(target);
-    const getOpenIdToken = vi.fn().mockResolvedValue(makeToken(1));
+    const getOpenIdToken = vi.fn().mockResolvedValue(() => makeToken(1));
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
     openConnectionsPortal({ backendUrl: BACKEND, getOpenIdToken, win: fake.win });
 
@@ -405,7 +406,7 @@ describe('openConnectionsPortal', () => {
     const fake = makeWindow(named);
     const options = {
       backendUrl: BACKEND,
-      getOpenIdToken: vi.fn().mockResolvedValue(makeToken(1)),
+      getOpenIdToken: vi.fn().mockResolvedValue(() => makeToken(1)),
       win: fake.win,
     };
     const ready = (target: FakeTarget) =>
@@ -422,7 +423,10 @@ describe('openConnectionsPortal', () => {
     await flush();
     expect(named.postMessage).toHaveBeenCalledTimes(1);
 
-    openConnectionsPortal({ ...options, getOpenIdToken: vi.fn().mockResolvedValue(makeToken(2)) });
+    openConnectionsPortal({
+      ...options,
+      getOpenIdToken: vi.fn().mockResolvedValue(() => makeToken(2)),
+    });
     ready(named);
     ready(fragment);
     await flush();
