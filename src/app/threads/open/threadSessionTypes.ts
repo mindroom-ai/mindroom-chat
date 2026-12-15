@@ -7,7 +7,6 @@ export type ThreadRoute = Readonly<{
   roomId: string;
   threadId: string;
   eventId?: string;
-  restoreOffset?: number;
 }>;
 export type ThreadOpenLease = Readonly<{ roomId: string; threadId: string; generation: number }>;
 export type PendingThreadTarget = Readonly<{
@@ -70,6 +69,7 @@ export type ThreadOpenViewportPort = {
   resetForOpen(): void;
   requestLatestPin(): void;
 };
+export type InitialThreadPlace = { eventId: string; offset: number; finish: () => void };
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;
@@ -82,6 +82,7 @@ export type ThreadOpenRuntime = {
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onThreadHistoryUnavailable?: () => void;
+  readInitialPlace?: () => InitialThreadPlace | undefined;
 };
 export type ThreadPageCommit =
   | {

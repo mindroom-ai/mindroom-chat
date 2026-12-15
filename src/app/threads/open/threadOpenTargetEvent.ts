@@ -13,7 +13,6 @@ import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
   eventId,
-  restoreOffset,
   isCurrentThreadOpen,
   isForkDraft,
   mx,
@@ -25,7 +24,6 @@ export const createThreadOpenTargetSession = ({
   threadId,
 }: {
   eventId?: string;
-  restoreOffset?: number;
   isCurrentThreadOpen: () => boolean;
   isForkDraft?: boolean;
   mx: MatrixClient;
@@ -36,13 +34,12 @@ export const createThreadOpenTargetSession = ({
   targets: ThreadTargetCommands;
   threadId: string;
 }) => {
-  const targetId = eventId === threadId && restoreOffset === undefined ? undefined : eventId;
+  const targetId = eventId === threadId ? undefined : eventId;
   const queue = (id: string) =>
     targets.queue({
       threadId,
       eventId: id,
-      highlight: restoreOffset === undefined,
-      ...(restoreOffset === undefined ? {} : { restoreOffset }),
+      highlight: true,
     });
   let ownedTarget: MatrixEvent | undefined;
 

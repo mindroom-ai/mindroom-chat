@@ -231,11 +231,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     runtimeRef.current = undefined;
   }
   // Each permalink visit has its own identity without invalidating same-thread history leases.
-  if (
-    threadChanged ||
-    routeRef.current.eventId !== route.eventId ||
-    routeRef.current.restoreOffset !== route.restoreOffset
-  ) {
+  if (threadChanged || routeRef.current.eventId !== route.eventId) {
     routeRef.current = { ...route };
   }
   useLayoutEffect(() => {
@@ -266,6 +262,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     const targets: ThreadTargetCommands = {
       getPending: () => readPending()?.target,
       queue: ({ onScroll, ...input }) => {
+        const previous = readPending();
+        if (previous?.target.restoreOffset !== undefined) previous.onScroll?.(false);
         pending = {
           route: routeRef.current,
           target: { ...input, requestId: ++nextRequestId, attempts: 0 },
@@ -411,7 +409,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const { generation } = lifetime.current;
         runtimeRef.current = runtime;
         const { room, mx, render, viewport, debugTraceId } = runtime;
-        const shouldScrollToLatestOnOpen = !eventId;
+        const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
+        const initialRequest = nextRequestId;
+        const shouldScrollToLatestOnOpen = !eventId && !initialPlace;
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         viewport.resetForOpen();
         const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
@@ -598,7 +598,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
 
         const targetSession = createThreadOpenTargetSession({
           eventId,
-          restoreOffset: openRoute.restoreOffset,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current === openRoute,
           mx,
@@ -610,10 +609,26 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           showDetachedTarget: (event) =>
             publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
         });
+        const restorePlace = async (cacheWork: Promise<unknown>) => {
+          if (!initialPlace) return;
+          const current = () =>
+            isCurrentThreadOpen() && runtime.readInitialPlace?.() === initialPlace;
+          const { eventId, offset, finish } = initialPlace;
+          const loaded = () => readRows().some((row) => row.getId() === eventId);
+          if (current() && nextRequestId === initialRequest && !loaded()) {
+            const timelines = liveProgressed && room.getThread(threadId)?.getUnfilteredTimelineSet();
+            if (timelines && eventId !== threadId) {
+              await mx.getEventTimeline(timelines, eventId).then(notifyEventsChanged, () => undefined);
+            } else if (!liveProgressed) await cacheWork;
+          }
+          if (!current()) return;
+          if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) finish();
+          else targets.queue({ threadId, eventId, highlight: false, restoreOffset: offset, onScroll: finish });
+        };
 
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
-        const load = async () => {
+        const load = async (cacheWork: Promise<unknown>) => {
           try {
             const shouldContinue = await runThreadOpenSdkBootstrap({
               debugTraceId,
@@ -626,6 +641,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               missingKnownReplies,
               pinThreadToBottomOnOpen,
               onHistoryUnavailable: async (reportMissing) => {
+                initialPlace?.finish();
                 if (runtime.onThreadHistoryUnavailable) runtime.onThreadHistoryUnavailable();
                 else await targetSession.onHistoryUnavailable(reportMissing);
               },
@@ -732,7 +748,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (!shouldScrollToLatestOnOpen) await targetSession.load();
+            if (eventId) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
@@ -740,6 +756,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (isCurrentThreadOpen()) {
               publish((current) => ({ ...current, openInFlight: false }));
               commands.beginManualHistoryRead();
+              if (initialPlace) {
+                firstPaint.ready();
+                await restorePlace(cacheWork);
+              }
             }
           }
         };
@@ -753,10 +773,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           } else {
             threadOpenSeedSession.applyInitialRoomThreadSeed();
           }
-          void startCache().catch(() =>
+          const cacheWork = startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
-          void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
+          void load(cacheWork).catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
         // React can start the open effect inside the native click, and Chromium
         // keeps its event priority through microtasks. Start work after the slide's first frame.

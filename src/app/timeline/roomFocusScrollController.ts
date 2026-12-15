@@ -75,7 +75,6 @@ export interface RoomFocusScrollControllerOptions extends ThreadOpeningPinOption
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
   scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
-  onThreadPlaceRestored?: () => void;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
@@ -434,7 +433,6 @@ const useThreadJumpTarget = (o: Options) => {
     setFocusItem,
     threadId,
     threadUserScrolled,
-    onThreadPlaceRestored,
     threadEventIndexMapRef,
     scrollRef,
     pendingThreadOpenTick,
@@ -447,8 +445,7 @@ const useThreadJumpTarget = (o: Options) => {
     if (!target) return;
     const { requestId, eventId, restoreOffset } = target;
     if (restoreOffset !== undefined && threadUserScrolled) {
-      threadTargets.discard(requestId);
-      onThreadPlaceRestored?.();
+      threadTargets.complete(requestId, false);
       return;
     }
     if (target.threadId !== threadId) {
@@ -474,24 +471,18 @@ const useThreadJumpTarget = (o: Options) => {
               offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
             }
       );
-      threadTargets.complete(requestId, true);
-      if (restoreOffset !== undefined) onThreadPlaceRestored?.();
+    }
+    if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
+      threadTargets.complete(requestId, !!row);
       return;
     }
-    if (target.attempts >= THREAD_TARGET_ATTEMPTS) {
-      threadTargets.complete(requestId, false);
-      if (restoreOffset !== undefined) onThreadPlaceRestored?.();
-      return;
-    }
-    if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
-    else scrollThreadEventIntoView?.(eventId, 'start');
+    scrollThreadEventIntoView?.(eventId, restoreOffset === undefined ? undefined : 'start');
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
     pendingThreadOpenTick,
-    onThreadPlaceRestored,
     threadUserScrolled,
     scrollRef,
     scrollThreadEventIntoView,

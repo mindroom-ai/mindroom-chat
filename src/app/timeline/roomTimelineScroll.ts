@@ -15,7 +15,7 @@ import type {
   ScrollToItem,
 } from './useVirtualPaginator';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
-import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
   isAtLatestEdge,
   isScrollNearBottom,
@@ -27,7 +27,6 @@ import { stopIOSFlick } from '../lib/iosFlickStop';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
-import { useViewScopedState } from './roomTimelineViewScope';
 
 /**
  * The room timeline's scroll area: the element it publishes to the controllers, the request that
@@ -152,12 +151,7 @@ export const useInitialThreadReadingPlace = (
     eventId ? undefined : memory?.place
   );
   if (eventId && place) setPlace(undefined);
-  return [
-    eventId ? undefined : place,
-    () => {
-      if (place) setPlace(undefined);
-    },
-  ] as const;
+  return [eventId ? undefined : place, useCallback(() => setPlace(undefined), [setPlace])] as const;
 };
 
 /** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */
