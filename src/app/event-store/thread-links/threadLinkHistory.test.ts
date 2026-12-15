@@ -276,7 +276,9 @@ describe('previously observed links on a cold destination', () => {
         next.mx.emit(RoomEvent.MyMembership, next.room, 'leave', 'join');
         next.room.updateMyMembership('join');
         next.mx.emit(RoomEvent.MyMembership, next.room, 'join', 'leave');
-        await vi.waitFor(async () => expect(JSON.stringify(await readMetadata(session))).not.toContain(cite));
+        await vi.waitFor(async () =>
+          expect(JSON.stringify(await readMetadata(session))).not.toContain(cite)
+        );
       }
       deliver!(a);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -300,13 +302,22 @@ describe('previously observed links on a cold destination', () => {
       return { ...item, content: { ...item.content, id: 'b'.repeat(64) } };
     };
     warm.sync(
-      a, b, c, d, halfA, halfB, pair2('$halfC', '$c'), pair2('$halfD', '$d'),
+      a,
+      b,
+      c,
+      d,
+      halfA,
+      halfB,
+      pair2('$halfC', '$c'),
+      pair2('$halfD', '$d'),
       ...Array.from({ length: 24 }, (_unused, i) =>
         text(`$reference${i}`, `https://matrix.to/#/${roomId}/${destination}`, origin)
       )
     );
     await vi.waitFor(async () => {
-      const pointers = (await readMetadata(warm.sessionId)).find((row) => row.threadLinkPointers)?.threadLinkPointers;
+      const pointers = (await readMetadata(warm.sessionId)).find(
+        (row) => row.threadLinkPointers
+      )?.threadLinkPointers;
       expect(pointers?.events).toHaveLength(16);
       expect(pointers?.manualRoots).toHaveLength(4);
     });

@@ -13,13 +13,20 @@ export type ThreadLinkPointers = NonNullable<CachedMetaRecord['threadLinkPointer
 const uniqueTail = (ids: readonly string[] | undefined, limit: number) =>
   Array.isArray(ids)
     ? [
-        ...new Set(ids.filter((id: unknown): id is string => isEventId(id) && id.length <= 255).reverse()),
-      ].slice(0, limit).reverse()
+        ...new Set(
+          ids.filter((id: unknown): id is string => isEventId(id) && id.length <= 255).reverse()
+        ),
+      ]
+        .slice(0, limit)
+        .reverse()
     : [];
 
 export const boundThreadLinkPointers = (pointers?: ThreadLinkPointers): ThreadLinkPointers => {
   const manualRoots = uniqueTail(pointers?.manualRoots, MAX_MANUAL_ROOTS);
-  const events = uniqueTail([...uniqueTail(pointers?.events, MAX_EVENTS), ...manualRoots], MAX_EVENTS);
+  const events = uniqueTail(
+    [...uniqueTail(pointers?.events, MAX_EVENTS), ...manualRoots],
+    MAX_EVENTS
+  );
   return { events, manualRoots };
 };
 
