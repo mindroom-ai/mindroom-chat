@@ -91,7 +91,17 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
   useEffect(() => {
     if (maskedId) resetStaleFeed(maskedId);
   }, [maskedId]);
-  const context = useAgentActionContext(feed.items, rooms, detail.data ?? selected?.action);
+  const listedMask =
+    selected &&
+    !isRedactedAction(selected.action) &&
+    feed.items.find(
+      (item) => item.action_id === selected.action.action_id && isRedactedAction(item)
+    );
+  // Keep a newer mask in the open selection even if the list changes again.
+  if (selected && listedMask) setSelected({ ...selected, action: listedMask });
+  const detailData =
+    selected && isRedactedAction(selected.action) && !maskedId ? undefined : detail.data;
+  const context = useAgentActionContext(feed.items, rooms, detailData ?? selected?.action);
   const notice = feed.error
     ? t(agentAuditErrorKey(feed.error))
     : feed.isPaused
@@ -163,7 +173,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           action={selected.action}
           opener={selected.opener}
           close={() => setSelected(undefined)}
-          query={detail}
+          query={{ ...detail, data: detailData }}
           isTargetRedacted={context.isTargetRedacted}
           formatTime={formatTime}
         />

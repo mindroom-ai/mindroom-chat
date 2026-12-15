@@ -23,7 +23,7 @@ type Props = {
   opener: HTMLElement;
   close: () => void;
   formatTime: (timestamp: string) => string;
-  query: ReturnType<typeof useAgentActionDetail>;
+  query: Pick<ReturnType<typeof useAgentActionDetail>, 'data' | 'error' | 'isPending' | 'isPaused'>;
   isTargetRedacted: typeof hasRedactedActionTarget;
 };
 

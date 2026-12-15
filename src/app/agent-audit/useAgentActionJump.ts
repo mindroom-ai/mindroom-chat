@@ -26,19 +26,22 @@ export const useObserveAgentActionTargets = (actions: AgentAction[]) => {
     const onRedaction = (_event: MatrixEvent, room: Room | undefined) => {
       if (room && roomIds.has(room.roomId)) repaint();
     };
-    // Withdrawing a bundled edit replaces the root's effective text without a room redaction.
-    const onReplaced = (event: MatrixEvent) => {
+    // Decrypting or replacing a root (or its edit) can change its title.
+    const onTitleChanged = (event: MatrixEvent) => {
       const roomId = event.getRoomId();
-      const id = event.getId();
+      const relation = event.getRelation();
+      const id = relation?.rel_type === 'm.replace' ? relation.event_id : event.getId();
       if (roomId && id && roomIds.has(roomId) && threadIds.has(id)) repaint();
     };
     mx.on(RoomEvent.Redaction, onRedaction);
     mx.on(RoomEvent.RedactionCancelled, onRedaction);
-    mx.on(MatrixEventEvent.Replaced, onReplaced);
+    mx.on(MatrixEventEvent.Replaced, onTitleChanged);
+    mx.on(MatrixEventEvent.Decrypted, onTitleChanged);
     return () => {
       mx.removeListener(RoomEvent.Redaction, onRedaction);
       mx.removeListener(RoomEvent.RedactionCancelled, onRedaction);
-      mx.removeListener(MatrixEventEvent.Replaced, onReplaced);
+      mx.removeListener(MatrixEventEvent.Replaced, onTitleChanged);
+      mx.removeListener(MatrixEventEvent.Decrypted, onTitleChanged);
     };
   }, [mx, actions, repaint]);
 };

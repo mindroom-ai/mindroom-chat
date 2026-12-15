@@ -16,6 +16,7 @@ import {
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
+import { useMinuteClock } from '../lib/hooks/useMinuteClock';
 import { revealDirectionControls } from '../ui/directional';
 import { KitButton } from '../ui/kit/Button';
 import { AgentActionStatusBadge } from './AgentActionStatusBadge';
@@ -212,7 +213,7 @@ export function AgentActionTimeline({
   const callTime = new Intl.DateTimeFormat(language, { timeStyle: 'medium' });
   const time = everyCall ? callTime : new Intl.DateTimeFormat(language, { timeStyle: 'short' });
   const dateLabel = new Intl.DateTimeFormat(language, { dateStyle: 'long' });
-  const today = new Date();
+  const today = new Date(useMinuteClock());
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   return (
     <div className={css.Timeline}>
