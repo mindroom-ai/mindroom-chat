@@ -316,10 +316,16 @@ test('highlights an older pasted root after its delayed context loads @webkit', 
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(isContext, async (route) => {
-    await held;
-    await route.continue();
-  });
+  // The thread bootstrap can also fetch the root by ID while context is blocked.
+  await page.route(
+    (url) =>
+      isContext(url) ||
+      decodeURIComponent(url.pathname).endsWith(`/rooms/${map}/event/${coldRoot}`),
+    async (route) => {
+      await held;
+      await route.continue();
+    }
+  );
   try {
     const context = page.waitForRequest((req) => isContext(new URL(req.url())), {
       timeout: TIMEOUT,
@@ -327,11 +333,18 @@ test('highlights an older pasted root after its delayed context loads @webkit', 
     await panel(page).getByRole('button', { name: title, exact: true }).click();
     await context;
     await expect(row(page, coldRoot)).toHaveCount(0);
-    await page.evaluate(async () => {
-      for (let frame = 0; frame < 8; frame += 1) {
-        await new Promise<void>((done) => requestAnimationFrame(() => done()));
-      }
-    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          let frames = 8;
+          const next = () => {
+            frames -= 1;
+            if (frames) requestAnimationFrame(next);
+            else done();
+          };
+          requestAnimationFrame(next);
+        })
+    );
   } finally {
     release();
   }
