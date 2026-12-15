@@ -14,6 +14,9 @@ import {
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { resolveInheritableOverviewOrigin } from '../navigation/threadNavigation';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
+import { mDirectAtom } from '../matrix/state/mDirectList';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -238,16 +241,15 @@ export const useRoomViewThreadState = ({
   // thread was opened from.
   const location = useContext(UNSAFE_LocationContext)?.location;
   const locationKey = location?.key;
-  const locationState: unknown = location?.state;
+  const roomToParents = useAtomValue(roomToParentsAtom);
+  const directRooms = useAtomValue(mDirectAtom);
 
   const resolveThreadExit = useCallback(() => {
     if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
     const browserHistoryState: unknown =
       typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
     const historyExitTarget =
-      (locationKey !== undefined || locationState !== undefined
-        ? getRoomThreadExitTargetFromHistoryState({ key: locationKey, usr: locationState })
-        : undefined) ?? getRoomThreadExitTargetFromHistoryState(browserHistoryState);
+      location ? getLocationRoomThreadExitTarget(location) : getRoomThreadExitTargetFromHistoryState(browserHistoryState);
     const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
     const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
     const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
@@ -267,8 +269,10 @@ export const useRoomViewThreadState = ({
 
     // A reply permalink can lack its own overview marker. Recover it only from the entry that
     // opened this run of the same thread, never from a different thread further back.
-    const openingTarget = validateTarget(threadOrigin?.threadExitTarget);
-    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : openingTarget;
+    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget :
+      location && !historyExitTarget ? resolveInheritableOverviewOrigin(
+        { mx, location, roomToParents, directRooms }, roomId, getActiveSession()?.sessionId
+      )?.target : undefined;
     const overviewPath = overviewTarget?.exitPath;
     const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
     const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
@@ -296,9 +300,7 @@ export const useRoomViewThreadState = ({
           ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
         }
       : undefined;
-    const openedForOrigin =
-      !!overview || (origin ? openingTarget?.returnToOrigin : currentTarget?.returnToOrigin);
-    const returnsToOverview = !!openedForOrigin && !!originPage && isThreadOverviewPage(originPage);
+    const returnsToOverview = !!overview;
     const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
     return {
       exitTarget: returnsToOverview ? overviewTarget : currentTarget,
@@ -309,7 +311,7 @@ export const useRoomViewThreadState = ({
       returnsToOverview,
       returnsToSpaceThreads,
     };
-  }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
+  }, [directRooms, effectiveThreadId, location, mx, roomId, roomToParents, sessionId, threadId]);
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {

@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { EventEmitter } from 'node:events';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
+import { accountStorageKeys, overviewSecondThreadStorageKey, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { useSecondThread, type SecondThreadScope } from './useSecondThread';
 
 const user = '@u:x';
@@ -125,7 +125,7 @@ describe('useSecondThread', () => {
     rerender({ ...initialProps, main: unresolved });
     expect(result.current.canMove(unresolved)).toBe(false);
     act(() => result.current.move(unresolved));
-    expect(stored()).toBeNull();
+    expect(localStorage.getItem(overviewSecondThreadStorageKey(user))).toBeNull();
     rerender(initialProps);
     expect(result.current.canMove(r1)).toBe(true);
     act(() => result.current.open({ ...r2, rootId: '~draft' }));

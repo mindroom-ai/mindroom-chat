@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import {
   isConfirmedMatrixEventId,
   isPendingLocalEchoThreadRoot,
@@ -9,16 +9,11 @@ import {
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
 import { isRecord } from '../lib/isRecord';
-import {
-  getSafeLocalStorage,
-  getStorageItemSafe,
-  setStorageItemSafe,
-} from '../lib/safeLocalStorage';
+import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { isInSpace } from '../matrix/state/spaceAncestors';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import {
   sameThread,
@@ -26,10 +21,8 @@ import {
   type ThreadDragData,
 } from '../navigation/secondThread';
 import {
-  getResolvingOverviewOrigin,
-  isRoomInThreadOverview,
-  resolveInheritableOverviewOrigin,
-  threadOverviewIdentity,
+  isRoomInOverviewIdentity,
+  resolveOverviewOrigin,
   type ThreadOverviewIdentity,
 } from '../navigation/threadNavigation';
 import {
@@ -59,12 +52,8 @@ const picksFor = (mx: MatrixClient) => {
 };
 
 const readAll = (key: string): Record<string, unknown> => {
-  try {
-    const value: unknown = JSON.parse(getStorageItemSafe(getSafeLocalStorage(), key) ?? '{}');
-    return isRecord(value) ? value : {};
-  } catch {
-    return {};
-  }
+  const value = getLocalStorageItem<unknown>(key, undefined);
+  return isRecord(value) ? value : {};
 };
 
 const validRootId = (id: unknown): id is string => isConfirmedMatrixEventId(id) && id.length > 1;
@@ -89,17 +78,8 @@ export const useSecondThreadOrigin = (mx: MatrixClient, roomId: string) => {
   const roomToParents = useAtomValue(roomToParentsAtom);
   const directRooms = useAtomValue(mDirectAtom);
   const sessionId = useActiveSession()?.sessionId;
-  const origin = resolveInheritableOverviewOrigin(
-    { mx, location, roomToParents, directRooms },
-    roomId,
-    sessionId
-  );
-  if (origin) return threadOverviewIdentity(mx, origin.exitPath);
-  const pending = getResolvingOverviewOrigin(mx, location, sessionId);
-  return pending?.roomId === roomId &&
-    isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
-    ? threadOverviewIdentity(mx, pending.exitPath)
-    : undefined;
+  const action = useNavigationType();
+  return resolveOverviewOrigin({ mx, location, roomToParents, directRooms }, roomId, sessionId, action)?.overview;
 };
 
 /** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */
@@ -137,11 +117,10 @@ export const useSecondThread = ({
   const direct = useAtomValue(mDirectAtom);
   const eligible = useCallback(
     (room: Room) =>
-      !room.isSpaceRoom() &&
-      (roomId === undefined || room.roomId === roomId) &&
-      (spaceId === undefined ||
-        (!direct.has(room.roomId) && isInSpace(parents, room.roomId, spaceId))),
-    [direct, parents, roomId, spaceId]
+      kind === 'room'
+        ? !room.isSpaceRoom() && room.roomId === roomId
+        : isRoomInOverviewIdentity(room, spaceId === undefined ? { kind: 'all' } : { kind: 'space', spaceId }, parents, direct),
+    [direct, kind, parents, roomId, spaceId]
   );
   const update = useCallback(
     (next: Picked | undefined) => {
@@ -154,7 +133,7 @@ export const useSecondThread = ({
       const all = readAll(key);
       if (next) all[id] = roomId ? next.rootId : next;
       else delete all[id];
-      setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(all));
+      setLocalStorageItem(key, all);
     },
     [id, key, roomId]
   );
@@ -186,9 +165,9 @@ export const useSecondThread = ({
     if (!enabled || !picked) return;
     if (invalid || (isMain && !inTransit)) close();
     else if ((picked.focus && verified) || (picked.movingFrom !== undefined && !inTransit)) {
-      update({ thread: picked.thread, movingFrom: inTransit ? locationKey : undefined });
+      update({ thread: picked.thread });
     }
-  }, [close, enabled, inTransit, invalid, isMain, locationKey, picked, update, verified]);
+  }, [close, enabled, inTransit, invalid, isMain, picked, update, verified]);
 
   useLayoutEffect(() => {
     if (enabled && !invalid && !isMain && verified && sourceRoomId && rootId) {
@@ -213,15 +192,10 @@ export const useSecondThread = ({
   );
   const mainRoomId = main?.roomId;
   const mainRootId = main?.rootId;
-  const matchesMain = useCallback(
-    ({ roomId: targetRoomId, rootId: targetRootId }: ThreadDragData) =>
-      targetRoomId === mainRoomId && targetRootId === mainRootId,
-    [mainRoomId, mainRootId]
-  );
   const offers = useCallback(
-    (target: ThreadDragData) =>
-      !matchesMain(target) && !sameThread(selected, target) && allows(target),
-    [allows, matchesMain, selected]
+    (target: ThreadDragData) => (target.roomId !== mainRoomId || target.rootId !== mainRootId) &&
+      !sameThread(selected, target) && allows(target),
+    [allows, mainRoomId, mainRootId, selected]
   );
   const canMove = (target: ThreadDragData) => {
     const room = allowedRoom(target);
@@ -236,11 +210,12 @@ export const useSecondThread = ({
     [offers, update]
   );
   const move = (target: ThreadDragData) => {
-    if (!canMove(target)) return;
+    if (!canMove(target)) return false;
     persist(target);
     saveThreadReadingPlace(mx, target);
     if (selected) saveThreadReadingPlace(mx, selected);
     update({ thread: target, movingFrom: locationKey, previous: selected });
+    return true;
   };
   return {
     controlEnabled: enabled,

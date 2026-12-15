@@ -157,7 +157,7 @@ import {
   workflowRunWidthStorageKey,
 } from '../preferences/accountStorageKeys';
 import { SecondThreadContext } from '../navigation/secondThread';
-import { SecondThreadPanel } from './SecondThreadPanel';
+import { canReturnSecondThreadFocus, SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
@@ -175,7 +175,6 @@ import { createParagraphElement } from '../editor/utils';
 import { confirmedVoiceThreadId as confirmed } from '../composer/RoomInputExtensions';
 import * as swipeCss from './RoomSidePanelSwipe.css';
 
-const SECOND_THREAD_PANEL = '[data-testid="second-thread-panel"]';
 // Prefer the addressed composer, or the room header's menu when the conversation is read-only.
 const MAIN_FOCUS_TARGETS = [THREAD_COLUMN_COMPOSER, ROOM_COMPOSER, '[data-room-more-options]'];
 
@@ -486,8 +485,8 @@ function RoomContent() {
   const pluginActions = usePluginHeaderActions(registeredPlugins, pluginClientConfig);
   const closeCall = () => setCallOpen(false);
   const closeMembers = () => setMembersOpen(false);
-  // An inherited selection was opened explicitly. The default Members drawer should not cover it,
-  // but an explicit Members request still closes the thread through useRoomPanels.
+  // Inherited picks take precedence over saved Members without changing the destination's layout.
+  // An explicit Members request still closes the thread through useRoomPanels.
   const membersShown = membersOpen && !(overviewOrigin && kept);
   // A plugin's panel belongs to the room it opened in. Over the page the members go away with the
   // navigation that shows a room, so they keep no remembered panel from opening again there.
@@ -825,29 +824,26 @@ function RoomContent() {
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
   const secondThread = useSecondThreadControl(second, roomId, request);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
-  const navigateKept = () => {
+  const promoteKept = (swapFrom?: typeof liveMain) => {
     if (!kept || !second.allows(kept)) return;
-    saveThreadReadingPlace(client, kept);
+    if (swapFrom) {
+      if (!second.move(swapFrom)) return;
+    } else saveThreadReadingPlace(client, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,
       preserveOverviewOrigin: true,
       preserveRoomOrigin: true,
     });
   };
-  const swapThreads =
-    liveMain && kept
-      ? () => {
-          if (!second.canMove(liveMain)) return;
-          second.move(liveMain);
-          navigateKept();
-        }
-      : undefined;
+  const navigateKept = () => promoteKept();
+  const swapThreads = liveMain && kept ? () => promoteKept(liveMain) : undefined;
   const keepMain =
     liveMain && !kept
       ? (exit: () => void) => {
           if (!second.canMove(liveMain)) return;
-          request('thread', () => second.move(liveMain));
-          exit();
+          request('thread', () => {
+            if (second.move(liveMain)) exit();
+          });
         }
       : undefined;
   const secondSurface = shown?.id === 'thread';
@@ -1219,10 +1215,8 @@ function RoomContent() {
     const hadFocus = secondHadFocus.current;
     secondHadFocus.current = false;
     const box = conversationRef.current;
-    if (!hadFocus || secondShown || mobile || panePaused || behindPanel || !box || hasOpenOverlay())
-      return;
-    const { activeElement, body } = box.ownerDocument;
-    if (activeElement !== body && !activeElement?.closest(SECOND_THREAD_PANEL)) return;
+    if (!hadFocus || secondShown || mobile || panePaused || behindPanel || !box ||
+      !canReturnSecondThreadFocus(box)) return;
     for (const selector of MAIN_FOCUS_TARGETS) {
       const target = Array.from(box.querySelectorAll<HTMLElement>(selector)).find(
         (element) => !element.closest('[inert], [aria-hidden="true"]')

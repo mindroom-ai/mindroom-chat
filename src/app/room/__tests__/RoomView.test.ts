@@ -223,12 +223,14 @@ vi.mock('../../matrix/hooks/usePowerLevels', () => {
   };
 });
 
+const navigationRoom = vi.hoisted(() => ({ current: undefined as Room | undefined }));
+
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({
     getRooms: () => [],
     getHomeserverUrl: () => 'https://mindroom.chat',
     getSafeUserId: () => '@alice:example.org',
-    getRoom: () => null,
+    getRoom: (id: string) => (navigationRoom.current?.roomId === id ? navigationRoom.current : null),
     on: () => undefined,
     removeListener: () => undefined,
   }),
@@ -538,6 +540,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
     );
     vi.useRealTimers();
     storageState.clear();
+    navigationRoom.current = undefined;
     syncEngine.noteRoomFocused.mockReset();
     syncEngine.clearRoomFocus.mockReset();
     bumpRecentThreadMock.mockReset();
@@ -1611,7 +1614,8 @@ describe('RoomView', { timeout: 30_000 }, () => {
   describe('with the pages the app has shown', () => {
     /** Shows `pages` one after another, as the app's router does, recording them as the app does. */
     const showPages = async (
-      pages: Array<string | { path: string; state?: unknown; replace?: boolean }>
+      pages: Array<string | { path: string; state?: unknown; replace?: boolean }>,
+      children?: React.ReactNode
     ) => {
       const { useHistoryStackRecorder } = await import('../../routes/historyStack');
       const { MemoryRouter, useNavigate } = await import('react-router-dom');
@@ -1634,7 +1638,8 @@ describe('RoomView', { timeout: 30_000 }, () => {
           React.createElement(
             MemoryRouter,
             { initialEntries: [firstEntry] },
-            React.createElement(Recorder)
+            React.createElement(Recorder),
+            children
           )
         );
       });
@@ -1766,8 +1771,42 @@ describe('RoomView', { timeout: 30_000 }, () => {
       ['directly from the overview', false, true, -2],
       ['through a linked thread', true, true, -3],
       ['through an unrelated thread open', true, false, undefined],
-    ] as const)('exits an unmarked reply opened %s', async (_label, hop, marked, steps) => {
-      const room = makeRoom(nextRoomId('room-a'));
+      ['after an explicit room open', false, true, undefined],
+    ] as const)('exits an unmarked reply opened %s', async (label, hop, marked, steps) => {
+      const room = Object.assign(makeRoom(nextRoomId('room-a')), {
+        isSpaceRoom: () => false,
+        getMyMembership: () => 'join',
+        currentState: { getStateEvents: () => null },
+        getCanonicalAlias: () => null,
+      });
+      navigationRoom.current = room as unknown as Room;
+      const { useMatrixClient } = await import('../../matrix/hooks/useMatrixClient');
+      const { roomToParentsAtom } = await import('../../matrix/state/roomToParents');
+      const { useSecondThreadOrigin } = await import('../useSecondThread');
+      const { useLocation } = await import('react-router-dom');
+      const { RoomView } = await import('../RoomView');
+      const spaceId = '!space:example.org';
+      const store = createStore();
+      store.set(roomToParentsAtom, {
+        type: 'PUT',
+        parent: spaceId,
+        children: [room.roomId],
+        chatRoom: false,
+      });
+      const seen = vi.fn();
+      const onKeepThread = vi.fn();
+      function Reply() {
+        const location = useLocation();
+        const scope = useSecondThreadOrigin(useMatrixClient(), room.roomId);
+        if (!location.pathname.endsWith('%24reply')) return null;
+        seen(scope);
+        return React.createElement(RoomView, {
+          room: room as unknown as Room,
+          threadId: '$thread',
+          onKeepThread,
+          keepThreadOverview: scope,
+        });
+      }
       const spaceThreadsPath = '/%21space%3Aexample.org/threads/?filter=open';
       const roomPath = `/%21space%3Aexample.org/${encodeURIComponent(room.roomId)}/`;
       const stateForThread = (threadId: string) =>
@@ -1778,19 +1817,36 @@ describe('RoomView', { timeout: 30_000 }, () => {
           useHistoryBack: true,
           returnToOrigin: true,
         });
-      const recorder = await showPages([
-        spaceThreadsPath,
-        ...(hop
-          ? [{ path: `${roomPath}?threadId=%24other`, state: stateForThread('$other') }]
-          : []),
-        {
-          path: `${roomPath}?threadId=%24thread`,
-          state: marked ? stateForThread('$thread') : undefined,
-        },
-        `${roomPath}%24reply?threadId=%24thread`,
-      ]);
+      const recorder = await showPages(
+        [
+          spaceThreadsPath,
+          ...(hop
+            ? [{ path: `${roomPath}?threadId=%24other`, state: stateForThread('$other') }]
+            : []),
+          {
+            path: `${roomPath}?threadId=%24thread`,
+            state: marked ? stateForThread('$thread') : undefined,
+          },
+          ...(label === 'after an explicit room open'
+            ? [{
+                path: `${roomPath}%24earlier?threadId=%24thread`,
+                state: withRoomThreadExitTargetState(undefined, {
+                  roomId: room.roomId,
+                  threadId: '$thread',
+                }),
+              }]
+            : []),
+          `${roomPath}%24reply?threadId=%24thread`,
+        ],
+        React.createElement(Provider, { store }, React.createElement(Reply))
+      );
 
-      await exitThread(room);
+      expect(seen.mock.calls).not.toHaveLength(0);
+      for (const [scope] of seen.mock.calls) {
+        expect(scope).toEqual(steps === undefined ? undefined : { kind: 'space', spaceId });
+      }
+      expect(threadContextBannerState.props?.onKeepOnSide).toBeTypeOf('function');
+      await act(async () => threadContextBannerState.props?.onExitThread?.());
 
       expect(historyBackMock).not.toHaveBeenCalled();
       if (steps === undefined) {

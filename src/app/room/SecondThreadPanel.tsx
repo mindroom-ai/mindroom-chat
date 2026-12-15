@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { hasOpenOverlay } from '../lib/openOverlay';
 import { useAtomValue } from 'jotai';
 import { RoomProvider, IsDirectRoomProvider } from '../matrix/hooks/useRoom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -26,6 +27,15 @@ import {
 import { ThreadView } from './ThreadView';
 import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
+
+const SECOND_THREAD_PANEL = 'second-thread-panel';
+
+/** The focused splitter may still be mounted in the exiting shell. */
+export const canReturnSecondThreadFocus = ({ ownerDocument }: HTMLElement): boolean => {
+  const { activeElement, body } = ownerDocument;
+  return !hasOpenOverlay() && (activeElement === body ||
+    !!activeElement?.closest(`[data-testid="${SECOND_THREAD_PANEL}"]`));
+};
 
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
@@ -137,7 +147,7 @@ export function SecondThreadPanel({
       resizeLabel={t('thread.resizeSecond')}
       collapseLabel={t('thread.close')}
       onCollapse={onClose}
-      testId="second-thread-panel"
+      testId={SECOND_THREAD_PANEL}
       onKeyDown={handleKeyDown}
       onFocus={onFocus}
       onBlur={onBlur}

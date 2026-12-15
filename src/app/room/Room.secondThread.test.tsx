@@ -54,6 +54,7 @@ const { mx, room, state } = vi.hoisted(() => {
       reportUnavailable: undefined as (() => void) | undefined,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
+      navigateRoomThread: vi.fn(),
       listeners,
       /** What a header canvas still loading answers for: its last context. */
       canvasContext: '',
@@ -292,7 +293,7 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: () => undefined }),
+  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: state.navigateRoomThread }),
 }));
 vi.mock('../plugins/pluginEntries', () => ({
   pluginEntries: [
@@ -376,6 +377,7 @@ beforeEach(() => {
   state.second = undefined;
   state.readOnly = false;
   state.focusComposer.mockClear();
+  state.navigateRoomThread.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -429,6 +431,24 @@ describe('the second thread beside the open one', () => {
     expect(panel()).toBeNull();
     expect(state.view?.shownPanel).toBe('members');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
+  });
+
+  it('does not change the kept selection when Swap finds its room has left', async () => {
+    state.origin = withRoomThreadExitTargetState(undefined, {
+      roomId: room.roomId,
+      threadId: '$a',
+      exitPath: '/threads/',
+      returnToOrigin: true,
+    });
+    const key = overviewSecondThreadStorageKey('@alice:example.org');
+    const selection = { global: { roomId: otherRoom.roomId, rootId: '$b' } };
+    localStorage.setItem(key, JSON.stringify(selection));
+    await renderRoom('$a');
+    expect(state.view?.onSwapThreads).toBeTypeOf('function');
+    vi.spyOn(otherRoom, 'getMyMembership').mockReturnValue('leave');
+    await act(async () => state.view?.onSwapThreads?.());
+    expect(state.navigateRoomThread).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual(selection);
   });
 
   it('offers neither the open thread nor the second one', async () => {
@@ -735,6 +755,32 @@ describe('the second thread beside the open one', () => {
       .getByTestId('room-view')
       .closest('[data-conversation-behind-panel]');
     expect(conversation?.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it.each([false, true])('returns splitter focus to the overview list (reduced motion: %s)', async (reducedMotion) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
+    state.pathname = '/threads/';
+    state.thread = undefined;
+    localStorage.setItem(
+      overviewSecondThreadStorageKey('@alice:example.org'),
+      JSON.stringify({ global: { roomId: room.roomId, rootId: '$b' } })
+    );
+    const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+    await act(async () => render(
+      <ScreenSizeProvider value={ScreenSize.Desktop}>
+        <SecondThreadOverviewHost scope={{ kind: 'all' }}>
+          <button type="button">Overview card</button>
+        </SecondThreadOverviewHost>
+      </ScreenSizeProvider>
+    ));
+    const shell = screen.getByTestId('second-thread-panel');
+    mockPanelExitAnimation(shell);
+    const splitter = screen.getByRole('separator');
+    splitter.focus();
+    expect(document.activeElement).toBe(splitter);
+    await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+    if (!reducedMotion) expect(shell.dataset.panelMotion).toBe('exit');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Overview card' }).parentElement);
   });
 
   it('closing narrow recovery returns focus to the overview list', async () => {

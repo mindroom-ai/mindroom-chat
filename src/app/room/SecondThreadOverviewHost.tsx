@@ -17,7 +17,7 @@ import type { AllThreadsScope } from '../threads/all/roomCatalog';
 import { hasOpenOverlay } from '../lib/openOverlay';
 import { usePanelSlot } from '../ui/panels/panelPresence';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
-import { SecondThreadPanel } from './SecondThreadPanel';
+import { canReturnSecondThreadFocus, SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
 import { saveThreadReadingPlace } from './threadHandoff';
@@ -96,8 +96,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
     const focusBack = hadFocus.current;
     hadFocus.current = false;
     const list = listRef.current;
-    if (!enabled || (thread && fits) || !focusBack || !list || hasOpenOverlay()) return;
-    if (list.ownerDocument.activeElement === list.ownerDocument.body) {
+    if (enabled && !(thread && fits) && focusBack && list && canReturnSecondThreadFocus(list)) {
       list.focus({ preventScroll: true });
     }
   }, [enabled, fits, thread]);

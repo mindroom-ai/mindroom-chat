@@ -1,8 +1,9 @@
-import type { Location, NavigateOptions, Path } from 'react-router-dom';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { Location, NavigateOptions, NavigationType, Path } from 'react-router-dom';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
 import { isDesktopApp } from '../lib/nativeShell';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { onNextFrame } from '../lib/nextPaint';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
@@ -15,21 +16,24 @@ import {
   getRouterHistoryIndex,
   setRoomThreadExitTargetForHistoryState,
   withoutPendingThreadOriginState,
-  type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
-import { decodeRouteParam, joinPathComponent } from '../routes/pathUtils';
+import { joinPathComponent } from '../routes/pathUtils';
 import {
+  findHistoryOrigin,
+  historyAt,
   historyPageOf,
   isAllThreadsPage,
   isReturnToRoom,
   isSpaceThreadsPage,
   isThreadOverviewPage,
   returnToRoomState,
+  type HistoryPage,
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isJoinedRoom } from './routeVisibility';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
+import { routeSegment, ROUTE_PARAM_SEGMENT } from './useRoomRouteParams';
 
 export type NavigateRoomThreadDirect = (
   roomId: string,
@@ -71,27 +75,33 @@ export const threadOverviewIdentity = (
     getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside
   )
     return undefined;
-  const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
+  const spaceId = resolveKnownRoomId(mx, routeSegment(page.pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias));
   return spaceId ? { kind: 'space', spaceId } : undefined;
+};
+
+export const isRoomInOverviewIdentity = (
+  room: Room,
+  overview: ThreadOverviewIdentity | undefined,
+  parents: RoomToParents,
+  direct: ReadonlySet<string>
+) => !room.isSpaceRoom() && (overview?.kind === 'all' ||
+  (overview?.kind === 'space' && !direct.has(room.roomId) && isInSpace(parents, room.roomId, overview.spaceId)));
+
+const eligibleOverview = ({ mx, roomToParents, directRooms }: Omit<OverviewRoute, 'location'>,
+  roomId: string, exitPath: string) => {
+  const room = mx.getRoom(roomId);
+  const overview = threadOverviewIdentity(mx, exitPath);
+  return room && isJoinedRoom(room) && isRoomInOverviewIdentity(room, overview, roomToParents, directRooms)
+    ? overview : undefined;
 };
 
 export const isRoomInThreadOverview = (
   mx: MatrixClient,
   roomToParents: RoomToParents,
   directRooms: ReadonlySet<string>,
-  targetRoomId: string,
+  roomId: string,
   exitPath: string
-): boolean => {
-  const room = mx.getRoom(targetRoomId);
-  if (!room || !isJoinedRoom(room) || room.isSpaceRoom()) return false;
-  const overview = threadOverviewIdentity(mx, exitPath);
-  return (
-    overview?.kind === 'all' ||
-    (overview?.kind === 'space' &&
-      !directRooms.has(targetRoomId) &&
-      isInSpace(roomToParents, targetRoomId, overview.spaceId))
-  );
-};
+) => !!eligibleOverview({ mx, roomToParents, directRooms }, roomId, exitPath);
 
 export const currentThreadOverviewPath = (
   { mx, roomToParents, directRooms, location }: OverviewRoute,
@@ -101,31 +111,56 @@ export const currentThreadOverviewPath = (
   return isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, path) ? path : undefined;
 };
 
+const roomOnPage = (mx: MatrixClient, page: HistoryPage) =>
+  resolveKnownRoomId(mx, routeSegment(page.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias));
+
+const threadOnPage = (page: HistoryPage) => new URLSearchParams(page.search).get('threadId');
+
+const sameSession = (target: { sessionId?: string }, sessionId?: string) =>
+  target.sessionId === undefined || target.sessionId === sessionId;
+
 export const resolveInheritableOverviewOrigin = (
-  { mx, roomToParents, directRooms, location }: OverviewRoute,
+  route: OverviewRoute,
   targetRoomId: string,
-  sessionId: string | undefined
-): (RoomThreadExitTarget & { exitPath: string }) | undefined => {
-  const target = getLocationRoomThreadExitTarget(location);
-  if (
-    target?.returnToOrigin !== true ||
-    !target.exitPath ||
-    (target.sessionId !== undefined && target.sessionId !== sessionId) ||
-    new URLSearchParams(location.search).get('threadId') !== target.threadId ||
-    resolveKnownRoomId(mx, decodeRouteParam(location.pathname.split('/')[2] ?? '')) !==
-      target.roomId ||
-    !isRoomInThreadOverview(mx, roomToParents, directRooms, targetRoomId, target.exitPath)
-  ) {
-    return undefined;
+  sessionId: string | undefined,
+  action?: NavigationType
+) => {
+  const { mx, location } = route;
+  const roomId = roomOnPage(mx, location);
+  const routedId = threadOnPage(location);
+  if (!roomId || !routedId) return undefined;
+  let target = getLocationRoomThreadExitTarget(location);
+  // Only resolve an aliasing thread id when the route alone cannot establish identity.
+  const room = target?.threadId !== routedId ? mx.getRoom(roomId) : null;
+  const rootId = room && resolveCanonicalThreadRootId(room, routedId);
+  const sameThreadId = (id: string | null) => id !== null && (id === routedId || id === rootId);
+  let steps = 1;
+  if (!target && routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.eventId) &&
+      !isReturnToRoom(location.state) && new URLSearchParams(location.search).get('focusEvent') !== '1') {
+    // The unmarked reply belongs to an already recorded run of this thread. A marked room
+    // open ends that run even if it names the same thread.
+    const history = historyAt(location, sessionId, action);
+    target = findHistoryOrigin(history, (page) =>
+      !sameThreadId(threadOnPage(page)) || roomOnPage(mx, page) !== roomId ||
+      (!!page.threadExitTarget && !page.threadExitTarget.returnToOrigin)
+    )?.threadExitTarget;
+    if (!target?.exitPath) return undefined;
+    const { pathname, search } = historyPageOf(target.exitPath);
+    const origin = findHistoryOrigin(history, (page) => page.pathname === pathname && page.search === search);
+    if (!origin) return undefined;
+    steps = origin.steps;
   }
-  if (target.overviewHistoryIndex === undefined && typeof window !== 'undefined') {
-    // Old builds replaced thread hops, leaving the overview one entry back.
-    const index = getRouterHistoryIndex(window.history.state);
-    if (index !== undefined && index > 0) {
-      return { ...target, exitPath: target.exitPath, overviewHistoryIndex: index - 1 };
-    }
-  }
-  return { ...target, exitPath: target.exitPath };
+  if (target?.returnToOrigin !== true || !target.exitPath || !sameSession(target, sessionId) ||
+      target.roomId !== roomId || !sameThreadId(target.threadId)) return undefined;
+  const overview = eligibleOverview(route, roomId, target.exitPath);
+  const destination = mx.getRoom(targetRoomId);
+  if (!overview || (targetRoomId !== roomId && (!destination || !isJoinedRoom(destination) ||
+      !isRoomInOverviewIdentity(destination, overview, route.roomToParents, route.directRooms)))) return undefined;
+  const index = getRouterHistoryIndex(typeof window === 'undefined' ? undefined : window.history.state);
+  return { overview, target: { ...target, exitPath: target.exitPath,
+    // Old builds left no overview index. Count the intervening entries for an unmarked reply.
+    overviewHistoryIndex: target.overviewHistoryIndex ?? (index !== undefined && index >= steps ? index - steps : undefined),
+  } };
 };
 
 export const getResolvingOverviewOrigin = (
@@ -134,7 +169,7 @@ export const getResolvingOverviewOrigin = (
   sessionId: string | undefined
 ) => {
   const pending = getRoutedPendingThreadOrigin(location);
-  if (!pending || (pending.sessionId !== undefined && pending.sessionId !== sessionId))
+  if (!pending || !sameSession(pending, sessionId))
     return undefined;
   const search = new URLSearchParams(location.search);
   if (
@@ -144,41 +179,27 @@ export const getResolvingOverviewOrigin = (
   ) {
     return undefined;
   }
-  const roomSegment = decodeRouteParam(location.pathname.split('/')[2] ?? '');
-  return resolveKnownRoomId(mx, roomSegment) === pending.roomId ? pending : undefined;
+  return roomOnPage(mx, location) === pending.roomId ? pending : undefined;
 };
 
-const resolveReplacementOverviewOrigin = (
+export const resolveOverviewOrigin = (
   route: OverviewRoute,
   roomId: string,
-  sessionId: string | undefined
+  sessionId: string | undefined,
+  action?: NavigationType
 ) => {
-  const { location, mx, roomToParents, directRooms } = route;
-  const pending = getResolvingOverviewOrigin(mx, location, sessionId);
-  if (
-    pending?.roomId === roomId &&
-    isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
-  ) {
-    const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = pending;
-    return { exitPath, useHistoryBack, sessionId, overviewHistoryIndex, returnToOrigin: true };
-  }
-  return resolveInheritableOverviewOrigin(route, roomId, sessionId);
+  const pending = getResolvingOverviewOrigin(route.mx, route.location, sessionId);
+  if (pending?.roomId !== roomId) return resolveInheritableOverviewOrigin(route, roomId, sessionId, action);
+  const { exitPath, useHistoryBack, sessionId: originSession, overviewHistoryIndex } = pending;
+  const overview = eligibleOverview(route, roomId, exitPath);
+  return overview && { overview, target: { exitPath, useHistoryBack,
+    sessionId: originSession, overviewHistoryIndex, returnToOrigin: true } };
 };
 
-const resolveSameRoomOrigin = (
-  { mx, location }: OverviewRoute,
-  roomId: string,
-  sessionId?: string
-) => {
+const resolveSameRoomOrigin = ({ mx, location }: OverviewRoute, roomId: string, sessionId?: string) => {
   const target = getLocationRoomThreadExitTarget(location);
-  return target &&
-    !target.returnToOrigin &&
-    target.roomId === roomId &&
-    (target.sessionId === undefined || target.sessionId === sessionId) &&
-    new URLSearchParams(location.search).get('threadId') === target.threadId &&
-    resolveKnownRoomId(mx, decodeRouteParam(location.pathname.split('/')[2] ?? '')) === roomId
-    ? target
-    : undefined;
+  return target && !target.returnToOrigin && target.roomId === roomId && sameSession(target, sessionId) &&
+    threadOnPage(location) === target.threadId && roomOnPage(mx, location) === roomId ? target : undefined;
 };
 
 export type RoomThreadNavigationOptions = {
@@ -218,11 +239,11 @@ export const navigateToRoomThread = ({
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
   const inheritedOverview =
     preserveOverviewOrigin && overviewRoute
-      ? (routerOpts?.replace ? resolveReplacementOverviewOrigin : resolveInheritableOverviewOrigin)(
+      ? (routerOpts?.replace ? resolveOverviewOrigin : resolveInheritableOverviewOrigin)(
           overviewRoute,
           roomId,
           getSessionId()
-        )
+        )?.target
       : undefined;
   const inherited =
     inheritedOverview ??
