@@ -1,10 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createClient } from 'matrix-js-sdk';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HS,
   disposableHomeserverIsUp,
   registerDisposableUser,
+  type DisposableUser,
 } from '../helpers/disposableAccounts';
 import {
   matrixFetch,
@@ -24,6 +26,11 @@ const ANCHOR = 'Check the bridge detour before launch.';
 const MAP = 'Review the printed trail map';
 const MAP_REPLY = 'Mark the route past the old mill.';
 const BRANCH = 'Check the bridge detour on foot';
+const MARKER = 'io.mindroom.thread.link';
+const BOOKKEEPING = { 'io.mindroom.suppress_push': true };
+const localMarker = (eventId: string) => ({
+  'm.relates_to': { rel_type: 'm.reference', event_id: eventId },
+});
 
 const links = (page: Page) => page.locator('[data-linked-threads]');
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Linked threads', exact: true });
@@ -38,7 +45,7 @@ async function shot(page: Page, name: string) {
 
 const permalink = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
 
-async function seed(page: Page, encryptMap = false) {
+async function seedRooms(encryptMap = false) {
   const user = await registerDisposableUser(
     `thread_links_${Date.now().toString(36)}_${test.info().project.name}`,
     PASSWORD
@@ -57,11 +64,32 @@ async function seed(page: Page, encryptMap = false) {
       algorithm: 'm.megolm.v1.aes-sha2',
     });
   }
-  await loginWithPassword(page, { homeserver: HS, username: user.username, password: PASSWORD });
-  await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
-  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
   return { trail, map, launch, anchor, printing, route, user, send };
 }
+
+const login = (page: Page, user: DisposableUser) =>
+  loginWithPassword(page, { homeserver: HS, username: user.username, password: PASSWORD });
+
+async function seed(page: Page, encryptMap = false) {
+  const data = await seedRooms(encryptMap);
+  await login(page, data.user);
+  await page.goto(
+    `/home/${encodeURIComponent(data.trail)}/?threadId=${encodeURIComponent(data.launch)}`
+  );
+  await expect(row(page, data.anchor)).toBeVisible({ timeout: TIMEOUT });
+  return data;
+}
+
+const sendPlainMarker = (user: DisposableUser, room: string, content: Record<string, unknown>) =>
+  matrixFetch<{ event_id: string }>(
+    HS,
+    `/rooms/${encodeURIComponent(room)}/send/${MARKER}/${crypto.randomUUID()}`,
+    {
+      accessToken: user.accessToken,
+      method: 'PUT',
+      body: JSON.stringify(content),
+    }
+  );
 
 async function checkJump(page: Page, root: string, id: string) {
   await expect.poll(() => threadId(page), { timeout: TIMEOUT }).toBe(root);
@@ -169,6 +197,115 @@ test(
     await checkJump(page, printing, printing);
   }
 );
+
+test(
+  'finds old backend-style link halves on visiting both endpoints after reload',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { user, trail, map, launch, printing, send } = await seedRooms();
+    const marker = { v: 1, op: 'link', id: 'a'.repeat(64), ...BOOKKEEPING };
+    await Promise.all([
+      sendPlainMarker(user, trail, { ...marker, ...localMarker(launch) }),
+      sendPlainMarker(user, map, { ...marker, ...localMarker(printing) }),
+    ]);
+    // Put both markers beyond normal initial sync, and make the source room most recent.
+    await Promise.all(Array.from({ length: 48 }, (_, i) => send(map, `Map archive update ${i}`)));
+    await Promise.all(
+      Array.from({ length: 48 }, (_, i) => send(trail, `Trail archive update ${i}`))
+    );
+    await login(page, user);
+    await page.goto('/threads/');
+    await page.reload();
+    const card = (id: string) =>
+      page.locator(`[data-space-threads-list] button[data-thread-root-id="${id}"]`);
+    const relationPage = (id: string) =>
+      page.waitForResponse(
+        (res) =>
+          decodeURIComponent(res.url()).includes(`/relations/${id}/m.reference/${MARKER}`) &&
+          res.ok()
+      );
+    const first = relationPage(launch);
+    await card(launch).click({ timeout: TIMEOUT });
+    await first;
+    await page.goBack();
+    const second = relationPage(printing);
+    await card(printing).click({ timeout: TIMEOUT });
+    await second;
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    await links(page).click();
+    await expect(
+      panel(page).getByRole('button', { name: 'Manually linked', exact: true })
+    ).toBeVisible();
+    await sendPlainMarker(user, trail, { ...marker, op: 'unlink', ...localMarker(launch) });
+    await expect(links(page)).toHaveCount(0);
+  }
+);
+
+for (const encrypted of [false, true]) {
+  test(
+    `reads a backend-style origin marker in a ${encrypted ? 'Megolm' : 'plain'} room`,
+    { tag: '@webkit' },
+    async ({ page }) => {
+      const { user, trail, map, launch, printing, route, send } = await seed(page, encrypted);
+      const id = 'f'.repeat(64);
+      const marker = {
+        v: 1,
+        op: 'origin',
+        id,
+        event_id: route,
+        ...localMarker(printing),
+        ...BOOKKEEPING,
+        'com.mindroom.turn_restrictions': { no_tools: true },
+      };
+      const received = await send(trail, 'The printed map is ready for the launch.', {
+        ...threadRelation(launch),
+        'io.mindroom.origin': { v: 1, id },
+      });
+      if (encrypted) {
+        const { device_id: deviceId } = await matrixFetch<{ device_id: string }>(
+          HS,
+          '/account/whoami',
+          {
+            accessToken: user.accessToken,
+          }
+        );
+        const sender = createClient({
+          baseUrl: HS,
+          userId: user.userId,
+          accessToken: user.accessToken,
+          deviceId,
+        });
+        await sender.initRustCrypto({ useIndexedDB: false });
+        try {
+          await sender.startClient();
+          await expect.poll(() => sender.isInitialSyncComplete()).toBe(true);
+          const { event_id: markerId } = await sender.sendEvent(
+            map,
+            MARKER as never,
+            marker as never
+          );
+          const encryptedEvent = await matrixFetch<{
+            type: string;
+            content: Record<string, unknown>;
+          }>(HS, `/rooms/${encodeURIComponent(map)}/event/${encodeURIComponent(markerId)}`, {
+            accessToken: user.accessToken,
+          });
+          expect(encryptedEvent.type).toBe('m.room.encrypted');
+          expect(encryptedEvent.content).not.toHaveProperty('op');
+        } finally {
+          sender.stopClient();
+        }
+      } else {
+        await sendPlainMarker(user, map, marker);
+      }
+      await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+      await page.locator('[data-thread-origin="sentFrom"]').click();
+      await checkJump(page, printing, route);
+      await page.locator('[data-thread-origin="sent"]').click();
+      await checkJump(page, launch, received);
+    }
+  );
+}
 
 test.describe('phone thread links', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
