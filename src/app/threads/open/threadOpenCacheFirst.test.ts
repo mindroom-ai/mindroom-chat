@@ -6,6 +6,7 @@ import {
   makeTimeline,
 } from '../../timeline/test-utils/RoomTimeline.test.shared';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
+import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import { runThreadOpenCacheFirst, type ScheduleReconcileFn } from './threadOpenCacheFirst';
 import * as timelineDebug from '../../diagnostics/timelineDebug';
 import { deferred } from './test-utils/deferred';
@@ -45,7 +46,7 @@ const makeDefaultOptions = () => {
   };
 };
 
-const makeCompleteCachedPage = () => ({
+const makeCompleteCachedPage = (): HydratedThreadCachePage => ({
   cacheCoverage: buildThreadCacheCoverage({
     eventCount: 2,
     backwardToken: null,
@@ -56,10 +57,7 @@ const makeCompleteCachedPage = () => ({
   }),
   events: [{ event_id: '$reply', origin_server_ts: 2 }],
   hasMoreBefore: false,
-  relationSnapshotComplete: true,
   rootEvent: { event_id: '$root', origin_server_ts: 1 },
-  snapshotComplete: true,
-  tailLoaded: true,
 });
 
 describe('runThreadOpenCacheFirst', () => {

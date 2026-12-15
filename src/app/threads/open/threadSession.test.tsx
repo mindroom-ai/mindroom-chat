@@ -1156,6 +1156,7 @@ describe('thread session opening', () => {
     expect(fixture.runtime.reconcile).toHaveBeenCalledTimes(1);
     const args = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];
     expect(args.cachedPage?.hydratedEvents?.[1]).toBe(fixture.reply);
+    expect(args.onRepaired).toBeDefined();
     expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.viewport.requestLatestPin).toHaveBeenCalled();
     expect(view.session.commands.isCurrent(lease)).toBe(true);
@@ -1165,8 +1166,12 @@ describe('thread session opening', () => {
     renderOpen(fixture.runtime, route);
     await act(async () => undefined);
     const late = threadReply(route.roomId, '$late-repair', 3);
-    act(() => args.onRepaired?.([late]));
+    const repair = [late];
+    act(() => args.onRepaired!(repair));
     expect(fixture.rendered.has('$late-repair')).toBe(false);
+    const [reopened] = vi.mocked(fixture.runtime.reconcile).mock.calls[1]!;
+    act(() => reopened.onRepaired!(repair));
+    expect(fixture.rendered.get('$late-repair')).toBe(late);
   });
 
   it('warms reconciled rows delivered after the cached thread has painted and warmed', async () => {
@@ -1265,6 +1270,8 @@ describe('thread session opening', () => {
       }
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      const live = threadTimelines.getLiveTimeline();
+      if (mode === 'partial') expect(live.getPaginationToken(Direction.Backward)).toBe('older');
       expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
       expect(view.session.targets.getPending()?.eventId).toBe('$reply');
       view.unmount();
