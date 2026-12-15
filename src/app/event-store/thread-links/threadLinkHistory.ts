@@ -37,8 +37,10 @@ export function detachedThreadLinkEvents(mx: MatrixClient, roomId: string, signa
     const copies = events
       .filter((raw) => !raw.room_id || raw.room_id === roomId)
       .map((raw) => new MatrixEvent({ ...raw, room_id: roomId }));
-    for (const copy of copies) index.record(copy, false);
     const encrypted = copies.filter((copy) => copy.isEncrypted() && !copy.isRedacted());
+    for (const copy of copies) {
+      if (!copy.isEncrypted() || copy.isRedacted()) index.record(copy, false);
+    }
     await decryptDetachedEvents(mx, encrypted, signal);
     if (signal.aborted || !valid()) return;
     for (const copy of encrypted) index.record(copy, false);
@@ -165,7 +167,9 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
         recentThreads.map(({ id }) => id),
         24
       );
-      for (const page of pages.values()) await read(page.events);
+      for (const { rootEvent, events } of pages.values()) {
+        await read(rootEvent ? [rootEvent, ...events] : events);
+      }
     }
     /* eslint-enable no-await-in-loop */
   };
@@ -203,7 +207,7 @@ export function primeThreadLinks(
   const read = detachedThreadLinkEvents(mx, room.roomId, signal);
   if (sessionId)
     void loadLatestCachedThreadEvents(sessionId, room.roomId, threadId, 96)
-      .then(({ events }) => read(events))
+      .then(({ rootEvent, events }) => read(rootEvent ? [rootEvent, ...events] : events))
       .catch(() => undefined);
   const options = { abortSignal: signal, localTimeoutMs: 8_000 };
   if (!held)

@@ -53,6 +53,7 @@ import {
   RETURN_TO_ROOM_STATE,
   roomFocusEventOf,
   showsRoom,
+  threadRoomAddressOf,
   type HistoryPage,
 } from '../routes/historyStack';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
@@ -87,6 +88,8 @@ import {
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
+import { isJoinedRoom } from '../navigation/routeVisibility';
+import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { useRecordRecentThread } from './useRecordRecentThread';
 
 export type LiveRoomPeekFocus = {
@@ -228,7 +231,8 @@ export const useRoomViewThreadState = ({
   const effectiveThreadId = threadRootId ?? threadId;
 
   // Leaving a thread leads to its room, except when opened from an All Threads overview, where it
-  // returns with the overview's selection intact. Opened from the room or an overview, it steps
+  // returns with the overview's selection intact, or from a linked conversation, where it returns
+  // to that thread. Opened from the room or an explicit origin, it steps
   // back to that entry (on native iOS and in the iOS home screen app, the origin
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
@@ -265,18 +269,27 @@ export const useRoomViewThreadState = ({
     // A reply permalink can lack its own overview marker. Recover it only from the entry that
     // opened this run of the same thread, never from a different thread further back.
     const openingTarget = validateTarget(threadOrigin?.threadExitTarget);
-    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : openingTarget;
-    const overviewPath = overviewTarget?.exitPath;
-    const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
+    const recordedTarget = currentTarget?.returnToOrigin ? currentTarget : openingTarget;
+    const recordedPath = recordedTarget?.exitPath;
+    const recordedPage = recordedPath ? historyPageOf(recordedPath) : undefined;
     const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
+    const sourceRoomId = resolveKnownRoomId(mx, recordedPage && threadRoomAddressOf(recordedPage));
+    const returnsToThread =
+      !!recordedTarget?.returnToOrigin &&
+      !!sourceRoomId &&
+      isJoinedRoom(mx.getRoom(sourceRoomId)) &&
+      !!recordedPage &&
+      !isCurrentThread(recordedPage);
+    const explicitOrigin = overview ?? (returnsToThread ? recordedPage : undefined);
     const origin =
-      overview && canLookBack
+      explicitOrigin && canLookBack
         ? previousHistoryOrigin(
-            (page) => page.pathname === overview.pathname && page.search === overview.search
+            (page) =>
+              page.pathname === explicitOrigin.pathname && page.search === explicitOrigin.search
           )
         : threadOrigin;
-    const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
-    const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
+    const originPath = explicitOrigin ? recordedPath : (origin?.path ?? currentTarget?.exitPath);
+    const originPage = explicitOrigin ?? (originPath ? historyPageOf(originPath) : undefined);
     const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
     const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
     const originTimelineFocus =
@@ -298,22 +311,22 @@ export const useRoomViewThreadState = ({
     const returnsToOverview = !!openedForOrigin && !!originPage && isThreadOverviewPage(originPage);
     const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
     return {
-      exitTarget: returnsToOverview ? overviewTarget : currentTarget,
+      exitTarget: explicitOrigin ? recordedTarget : currentTarget,
       origin,
       originPath,
       originPeekFocus,
       returnsToRoom,
       returnsToOverview,
+      returnsToThread,
       returnsToSpaceThreads,
     };
   }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {
-      const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
+      const { exitTarget, origin, originPath, returnsToRoom, returnsToThread, returnsToOverview } =
         resolveThreadExit();
-      // The room itself (with no thread open in it) or the All Threads overview that opened it.
-      if (!originPath || (!returnsToRoom && !returnsToOverview)) {
+      if (!originPath || (!returnsToRoom && !returnsToThread && !returnsToOverview)) {
         toRoom();
         return;
       }
@@ -366,8 +379,15 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
-      resolveThreadExit();
+    const {
+      originPeekFocus,
+      returnsToRoom,
+      returnsToOverview,
+      returnsToThread,
+      returnsToSpaceThreads,
+    } = resolveThreadExit();
+    // The room peek is not the linked conversation. Let a swipe use its neutral backdrop.
+    if (returnsToThread) return null;
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
     }

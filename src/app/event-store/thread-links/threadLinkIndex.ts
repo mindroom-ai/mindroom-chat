@@ -1,6 +1,7 @@
 import { EventType, RelationType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
@@ -114,7 +115,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
         !held?.redacted.has(id) &&
         !edit.isRedacted() &&
         edit.getSender() === original.getSender() &&
-        edit.getType() === EventType.RoomMessage &&
+        matchesEnum(edit.getType(), EventType.RoomMessage) &&
         edit.getRelation()?.rel_type === RelationType.Replace &&
         edit.getRelation()?.event_id === originalId &&
         isRecord(edit.getOriginalContent()['m.new_content']) &&
@@ -171,14 +172,14 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       return;
     }
     const type = incoming.getType();
-    if (
-      type !== EventType.RoomMessage &&
-      type !== EventType.RoomMessageEncrypted &&
-      type !== MINDROOM_THREAD_LINK
-    )
+    const encrypted = matchesEnum(type, EventType.RoomMessageEncrypted);
+    if (!matchesEnum(type, EventType.RoomMessage) && !encrypted && type !== MINDROOM_THREAD_LINK)
       return;
     const held = roomEvents(roomId);
-    if (held.redacted.has(id) || (!live && held.live.has(id))) return;
+    const previous = held.events.get(id);
+    const waitingForDecryption = matchesEnum(previous?.getType(), EventType.RoomMessageEncrypted);
+    if (held.redacted.has(id) || (!live && held.live.has(id) && !waitingForDecryption)) return;
+    if (encrypted && previous && !waitingForDecryption) return;
     if (live) held.live.add(id);
     held.events.set(id, incoming);
     if (messageThread(incoming) === id) held.roots.set(id, incoming);

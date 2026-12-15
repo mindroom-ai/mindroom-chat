@@ -172,6 +172,10 @@ export const showsRoom = (page: HistoryPage, addresses: string[], threadIds?: st
   routeRooms(page.pathname).some((address) => addresses.includes(address)) &&
   (!threadIds || threadIds.includes(new URLSearchParams(page.search).get('threadId') ?? ''));
 
+/** The room of a thread route, not the space or overview that hosts it. */
+export const threadRoomAddressOf = (page: HistoryPage): string | undefined =>
+  new URLSearchParams(page.search).get('threadId') ? routeRooms(page.pathname).at(-1) : undefined;
+
 /** A top-level All Threads overview, not a room or event opened from it. */
 export const isAllThreadsPage = (page: HistoryPage): boolean =>
   matchesIndexPath(page.pathname, THREADS_PATH);

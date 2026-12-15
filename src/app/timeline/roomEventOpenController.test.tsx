@@ -64,7 +64,9 @@ describe('useRoomEventOpenController thread scrub options', () => {
 
   it('queues a requested root even before a standalone thread has a rendered row or SDK Thread', async () => {
     const { controller, queueTarget } = mount(null);
-    await act(() => controller.openRoomEventRoute('$root', () => true));
+    await act(async () => {
+      await controller.openRoomEventRoute('$root', () => true, false);
+    });
     expect(queueTarget).toHaveBeenCalledWith({
       threadId: '$root',
       eventId: '$root',

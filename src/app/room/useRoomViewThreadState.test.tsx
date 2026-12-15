@@ -72,7 +72,8 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
     getSafeUserId: () => USER_ID,
     getHomeserverUrl: () => 'https://example.org',
     getRooms: () => joinedRooms.list,
-    getRoom: () => undefined,
+    getRoom: (roomId: string) =>
+      joinedRooms.list.find((entry) => (entry as Room).roomId === roomId),
   }),
 }));
 const navigation = vi.hoisted(() => ({
@@ -456,6 +457,32 @@ describe('useRoomViewThreadState', () => {
     show(undefined);
     show('$elsewhere');
     expect(latest?.threadNotFound).toBe(false);
+  });
+
+  it.each([true, false])('Back to a linked thread checks membership (joined: %s)', (joined) => {
+    const source = '!other:example.org';
+    if (joined) joinedRooms.list = [roomHolding(source)];
+    const exitPath = `/home/${encodeURIComponent(source)}/%24anchor/?threadId=%24source`;
+    const { current } = mountThreadState({
+      threadId: '$thread',
+      locationState: withRoomThreadExitTargetState(undefined, {
+        roomId: ROOM_ID,
+        threadId: '$thread',
+        exitPath,
+        returnToOrigin: true,
+        useHistoryBack: false,
+      }),
+    });
+    act(() => current().handleExitThread());
+    if (joined) {
+      expect(navigation.navigatePath).toHaveBeenCalledWith(exitPath, { replace: true });
+      expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+    } else {
+      expect(navigation.navigatePath).not.toHaveBeenCalled();
+      expect(navigation.navigateRoomFocusEvent).toHaveBeenCalledWith(ROOM_ID, '$thread', {
+        replace: true,
+      });
+    }
   });
 
   it('applies the thread filter stored for the room', () => {

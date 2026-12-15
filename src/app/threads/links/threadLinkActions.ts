@@ -167,7 +167,7 @@ export async function startLinkedThread(
   index.record(source.event);
   if (!index.root(source)) throw new Error('Unavailable source root');
   const id = source.event.getId();
-  const anchor = id && index.locate(source.roomId, id, source.threadId);
+  const anchor = id ? index.locate(source.roomId, id, source.threadId) : undefined;
   if (!anchor && id && index.event(source.roomId, id)) throw new Error('Wrong source thread');
   const content = {
     msgtype: MsgType.Text as const,

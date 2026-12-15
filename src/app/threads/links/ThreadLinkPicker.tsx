@@ -128,6 +128,7 @@ export function ThreadLinkPicker({
     >
       <div
         role="menu"
+        tabIndex={-1}
         aria-label={t('threadLinks.choose')}
         className={css.Options}
         onKeyDown={(event) => moveMenuFocus(event, event.currentTarget)}
