@@ -1,13 +1,13 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as modelCss from './ModelChangeMarker.css';
-import { focusRing, quietMarkerTrigger } from './quietMarker.css';
+import { focusRing } from './quietMarker.css';
 
 export { Marker, Title, Model as Summary } from './ModelChangeMarker.css';
 
 // Keep >= 4.5:1 WCAG AA contrast across all 23 palettes: resting P400 (0.9) is >= 5.35:1 on
 // Surface/SurfaceVariant, and highlighted Primary.OnContainer on Primary.Container is >= 7.26:1.
-export const Trigger = quietMarkerTrigger({ layout: 'wrap', highContrast: true });
+export { HighContrastTrigger as Trigger } from './quietMarker.css';
 
 export const Panel = style([
   modelCss.Panel,

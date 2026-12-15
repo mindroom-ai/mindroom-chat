@@ -19,7 +19,7 @@ type TriggerOptions = {
   canBeStatic?: boolean;
 };
 
-export const quietMarkerTrigger = ({ layout, highContrast, canBeStatic }: TriggerOptions) => {
+const quietMarkerTrigger = ({ layout, highContrast, canBeStatic }: TriggerOptions) => {
   const hover = canBeStatic ? '&:is(button):hover' : '&:hover';
   const trigger = style({
     display: 'inline-flex',
@@ -57,3 +57,9 @@ export const quietMarkerTrigger = ({ layout, highContrast, canBeStatic }: Trigge
   if (layout !== 'inline') globalStyle(`${trigger} > svg`, { flexShrink: 0 });
   return trigger;
 };
+
+export const InlineTrigger = quietMarkerTrigger({ layout: 'inline' });
+export const BoundedTrigger = quietMarkerTrigger({ layout: 'bounded' });
+// The pending model change is a status span, not an interactive trigger.
+export const WrappingTrigger = quietMarkerTrigger({ layout: 'wrap', canBeStatic: true });
+export const HighContrastTrigger = quietMarkerTrigger({ layout: 'wrap', highContrast: true });

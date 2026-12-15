@@ -1,12 +1,11 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { quietMarkerTrigger } from '../quietMarker.css';
+
+export { InlineTrigger as MarkerTrigger } from '../quietMarker.css';
 
 export const Marker = style({
   display: 'flex',
 });
-
-export const MarkerTrigger = quietMarkerTrigger({ layout: 'inline' });
 
 export const MarkerDetails = style({
   display: 'flex',

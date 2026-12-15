@@ -1,10 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { quietMarkerTrigger } from './quietMarker.css';
 
-export { MarkerStack as Marker } from './quietMarker.css';
-
-export const MarkerTrigger = quietMarkerTrigger({ layout: 'bounded' });
+export { BoundedTrigger as MarkerTrigger, MarkerStack as Marker } from './quietMarker.css';
 
 export const Name = style({
   overflowWrap: 'anywhere',

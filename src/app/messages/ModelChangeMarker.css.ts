@@ -1,11 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { quietMarkerTrigger } from './quietMarker.css';
 
-export { MarkerStack as Marker } from './quietMarker.css';
-
-// The pending model change is a status span, not an interactive trigger.
-export const Trigger = quietMarkerTrigger({ layout: 'wrap', canBeStatic: true });
+export { MarkerStack as Marker, WrappingTrigger as Trigger } from './quietMarker.css';
 
 export const Title = style({
   flex: 'none',
