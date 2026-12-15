@@ -3448,7 +3448,6 @@
     "hideDetails": "Hide details",
     "copyId": "Copy ID",
     "copied": "Copied",
-    "edit": "Edit",
     "cancel": "Cancel",
     "cancelConfirm": "Cancel this scheduled task?",
     "keep": "Keep",
@@ -3456,7 +3455,6 @@
     "cancelling": "Cancelling...",
     "cancelError": "Could not cancel task. Try again.",
     "cancellationSent": "Cancellation sent",
-    "editDraftBusy": "Clear your current draft before editing this schedule.",
     "copyFailed": "Could not copy. Select the Task ID in Details."
   },
   "roomTriggers": {

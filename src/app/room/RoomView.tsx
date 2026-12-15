@@ -500,13 +500,6 @@ export function RoomView(props: RoomViewProps) {
     },
     [behindPanel, columnFills, editor, hidden]
   );
-  const focusScheduleComposer = useCallback(
-    (targetThreadId?: string) => {
-      if (targetThreadId) focusColumn.current?.();
-      else ReactEditor.focus(editor);
-    },
-    [editor]
-  );
   useTypeToCompose(focusComposer, composerShown && !behindPanel);
 
   // The open room (and thread) keeps its history downloads; leaving the room ends them.
@@ -647,12 +640,6 @@ export function RoomView(props: RoomViewProps) {
       peekingForwardOnly,
     ]
   );
-  const canEditThreadSchedule =
-    composerShown &&
-    !isConfirmedMatrixEventId(forkAt) &&
-    !crossRoomFork &&
-    !behindPanel &&
-    !peekingForwardOnly;
   const roomHeader = useCallback(
     (headerRef: RefObject<HTMLDivElement | null>) => (
       <>
@@ -661,8 +648,6 @@ export function RoomView(props: RoomViewProps) {
           threadId={renderedThreadId}
           passive={peekingForwardOnly}
           threadFilterState={threadFilterState}
-          onFocusComposer={focusScheduleComposer}
-          canEditSchedule={canEditThreadSchedule}
           openPoll={columnFills ? openPoll : undefined}
           {...stableHeaderProps}
         />
@@ -670,9 +655,7 @@ export function RoomView(props: RoomViewProps) {
       </>
     ),
     [
-      canEditThreadSchedule,
       columnFills,
-      focusScheduleComposer,
       hasMindroomAgents,
       openPoll,
       stableHeaderProps,
@@ -742,8 +725,6 @@ export function RoomView(props: RoomViewProps) {
               passive={peekingOnly}
               threadFilterState={threadState.threadFilterState}
               threadSections={threadState.threadSections}
-              onFocusComposer={focusScheduleComposer}
-              canEditSchedule={composerShown && !hidden}
               openPoll={columnFills ? undefined : openPoll}
               {...stableHeaderProps}
               viewOverride={
@@ -812,7 +793,6 @@ export function RoomView(props: RoomViewProps) {
                     hasMindroomAgents={hasMindroomAgents}
                     threadId={openThreadId}
                     threadFilterState={threadState.threadFilterState}
-                    canEditSchedule={false}
                     {...stableHeaderProps}
                   />
                 )}

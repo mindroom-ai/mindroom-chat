@@ -7,7 +7,7 @@ import { useScheduledTaskEvents } from './useScheduledTaskEvents';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { getPendingRoomSchedules } from './roomSchedules';
 import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverlay';
-import { type EditScheduledTaskResult, RoomSchedulesDialog } from './RoomSchedulesDialog';
+import { RoomSchedulesDialog } from './RoomSchedulesDialog';
 
 /** Pending tasks from the room's current state, shared by its header, menu and dialog. */
 export function usePendingRoomSchedules(room: Room): ParsedScheduledTask[] {
@@ -24,7 +24,6 @@ type RoomSchedulesOverlayProps = {
   onClose: (dismissed?: boolean) => void;
   onOpenThread: (threadId: string) => void;
   onCancelTask?: (task: ParsedScheduledTask) => Promise<void>;
-  onEditTask?: (task: ParsedScheduledTask) => EditScheduledTaskResult;
 };
 
 /** The room's pending scheduled tasks over the room view; it follows the room state while open. */
@@ -36,7 +35,6 @@ export function RoomSchedulesOverlay({
   onClose,
   onOpenThread,
   onCancelTask,
-  onEditTask,
 }: RoomSchedulesOverlayProps) {
   return (
     <RoomDialogOverlay headerRef={headerRef} onClose={onClose}>
@@ -50,7 +48,6 @@ export function RoomSchedulesOverlay({
           onOpenThread(threadId);
         }}
         onCancelTask={onCancelTask}
-        onEditTask={onEditTask}
       />
     </RoomDialogOverlay>
   );

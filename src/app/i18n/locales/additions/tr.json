@@ -3448,7 +3448,6 @@
     "hideDetails": "Ayrıntıları gizle",
     "copyId": "Kimliği kopyala",
     "copied": "Kopyalandı",
-    "edit": "Düzenle",
     "cancel": "İptal et",
     "cancelConfirm": "Bu zamanlanmış görev iptal edilsin mi?",
     "keep": "Kalsın",
@@ -3456,7 +3455,6 @@
     "cancelling": "İptal ediliyor...",
     "cancelError": "Görev iptal edilemedi. Tekrar deneyin.",
     "cancellationSent": "İptal gönderildi",
-    "editDraftBusy": "Bu zamanlamayı düzenlemeden önce mevcut taslağınızı temizleyin.",
     "copyFailed": "Kopyalanamadı. Ayrıntılar bölümünden Görev Kimliğini seçin."
   },
   "roomTriggers": {

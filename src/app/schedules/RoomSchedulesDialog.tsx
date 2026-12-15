@@ -30,7 +30,6 @@ import { RowSubtitle } from './RowSubtitle';
 import { useScheduleCancelState } from './useScheduleCancelState';
 import * as css from './roomSchedules.css';
 
-export type EditScheduledTaskResult = 'prefilled' | 'draft-busy' | void;
 type ScheduleFilter = 'all' | 'once' | 'recurring';
 
 const COPY_FEEDBACK_MS = 2_000;
@@ -75,7 +74,6 @@ type ScheduleContext = {
   cancel: ReturnType<typeof useScheduleCancelState>;
   renderOwner: (userId: string) => ReactNode;
   onOpenThread: (threadId: string) => void;
-  onEditTask?: (task: ParsedScheduledTask) => EditScheduledTaskResult;
 };
 
 function ScheduleAccordionItem({
@@ -89,13 +87,13 @@ function ScheduleAccordionItem({
   open: boolean;
   onToggle: () => void;
 }) {
-  const { now, locale, formatter, grouped, onOpenThread, onEditTask } = ctx;
+  const { now, locale, formatter, grouped, onOpenThread } = ctx;
   const { t } = useTranslation();
   const id = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [notice, setNotice] = useState<'edit-busy' | 'copy-failed' | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   const toggleButtonRef = useRef<HTMLButtonElement>(null);
@@ -129,7 +127,7 @@ function ScheduleAccordionItem({
 
   useEffect(() => {
     if (!open || !canCancel) setConfirmingCancel(false);
-    if (!open) setNotice(null);
+    if (!open) setCopyFailed(false);
   }, [canCancel, open]);
   useEffect(() => {
     if (confirmingCancel) keepButtonRef.current?.focus();
@@ -201,7 +199,7 @@ function ScheduleAccordionItem({
     const ok = await copyToClipboard(task.taskId, trigger);
     if (!mountedRef.current) return;
     if (ok) {
-      setNotice(null);
+      setCopyFailed(false);
       setCopied(true);
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(
@@ -210,7 +208,7 @@ function ScheduleAccordionItem({
       );
     } else {
       setCopied(false);
-      setNotice('copy-failed');
+      setCopyFailed(true);
       setDetailsOpen(true);
     }
   };
@@ -230,10 +228,6 @@ function ScheduleAccordionItem({
       if (shouldRestoreFocus) toggleButtonRef.current?.focus();
     }
   };
-
-  const actionNotice = notice
-    ? t(notice === 'edit-busy' ? 'roomSchedules.editDraftBusy' : 'roomSchedules.copyFailed')
-    : undefined;
 
   return (
     <article
@@ -338,18 +332,6 @@ function ScheduleAccordionItem({
                 {copied ? t('roomSchedules.copied') : ''}
               </span>
 
-              {onEditTask && commandSafe && !task.preApprovedCall && (
-                <IconButton
-                  {...ICON_BTN}
-                  variant="SurfaceVariant"
-                  aria-label={t('roomSchedules.edit')}
-                  title={t('roomSchedules.edit')}
-                  onClick={() => setNotice(onEditTask(task) === 'draft-busy' ? 'edit-busy' : null)}
-                >
-                  <Icon size="100" src={Icons.Pencil} />
-                </IconButton>
-              )}
-
               {canCancel && (
                 <IconButton
                   ref={cancelButtonRef}
@@ -405,9 +387,9 @@ function ScheduleAccordionItem({
             role="status"
             aria-live="polite"
             data-schedule-action-status=""
-            className={actionNotice ? css.NoticeBar : css.SrOnly}
+            className={copyFailed ? css.NoticeBar : css.SrOnly}
           >
-            {actionNotice && <Text size="T200">{actionNotice}</Text>}
+            {copyFailed && <Text size="T200">{t('roomSchedules.copyFailed')}</Text>}
           </div>
 
           {detailsOpen && (
@@ -475,7 +457,6 @@ type RoomSchedulesDialogProps = {
   onClose: () => void;
   onOpenThread: (threadId: string) => void;
   onCancelTask?: (task: ParsedScheduledTask) => Promise<void>;
-  onEditTask?: (task: ParsedScheduledTask) => EditScheduledTaskResult;
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -486,7 +467,6 @@ export function RoomSchedulesDialog({
   onClose,
   onOpenThread,
   onCancelTask,
-  onEditTask,
   ref,
 }: RoomSchedulesDialogProps) {
   const { t, i18n } = useTranslation();
@@ -526,7 +506,6 @@ export function RoomSchedulesDialog({
   }, [expandedId, filter, showFilterBar, tasks]);
 
   const hasCancel = Boolean(onCancelTask);
-  const hasEdit = Boolean(onEditTask);
 
   // Recover focus inside the dialog if a focused task row, filter button, or action control unmounted.
   useLayoutEffect(() => {
@@ -539,7 +518,7 @@ export function RoomSchedulesDialog({
         '[data-expanded="true"] button[data-schedule-toggle]'
       ) ?? modal.querySelector<HTMLButtonElement>('button[data-schedule-toggle]');
     (fallback ?? closeButtonRef.current)?.focus();
-  }, [cancel.statusByTaskId, expandedId, filteredTasks, hasCancel, hasEdit, showFilterBar]);
+  }, [cancel.statusByTaskId, expandedId, filteredTasks, hasCancel, showFilterBar]);
 
   const inThread = (task: ParsedScheduledTask) =>
     openThreadId !== undefined && sched.isScheduleInThread(task, openThreadId);
@@ -580,7 +559,6 @@ export function RoomSchedulesDialog({
     cancel,
     renderOwner,
     onOpenThread,
-    onEditTask,
   };
 
   return (

@@ -3571,7 +3571,6 @@
     "hideDetails": "Nascondi dettagli",
     "copyId": "Copia ID",
     "copied": "Copiato",
-    "edit": "Modifica",
     "cancel": "Annulla",
     "cancelConfirm": "Annullare questa attività pianificata?",
     "keep": "Mantieni",
@@ -3579,7 +3578,6 @@
     "cancelling": "Annullamento...",
     "cancelError": "Impossibile annullare l'attività. Riprova.",
     "cancellationSent": "Annullamento inviato",
-    "editDraftBusy": "Cancella la bozza attuale prima di modificare questa pianificazione.",
     "copyFailed": "Impossibile copiare. Seleziona l'ID attività in Dettagli."
   },
   "roomTriggers": {

@@ -103,6 +103,7 @@ test.describe('room schedules in the chat header', () => {
     const dialog = page.getByRole('dialog', { name: 'Scheduled tasks', exact: true });
     const prompt = dialog.getByText('Summarize the weekly report', { exact: true });
     await expect(prompt).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
     // The list sits over the room view, whose width the room header spans, not the whole window.
     const roomView = await trigger.evaluate((button) => {
       const { left, width } = button.closest('header')!.getBoundingClientRect();
