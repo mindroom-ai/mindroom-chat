@@ -60,6 +60,6 @@ Keep `/manage-connections/`, portal and protected report links, all five capabil
 
 **Interfaces:** Consume the [reproducible package](../../dev/connections-package.md) without a runtime fetch or a second navigation preference.
 
-- [ ] Extend the packaged browser test for direct entry on phone and desktop, grouping after reload, search and section navigation. Verify failure against the old pin.
+- [x] Extend the packaged browser test for direct entry on phone and desktop, grouping after reload, search and section navigation. Verify failure against the old pin.
 - [ ] Compare two builds of the committed source, refresh the pin and lock, and verify the clean installation, consumer checks, browser tests and live contract.
 - [ ] Commit the pin, browser coverage and instructions. Inspect light and dark screenshots on desktop and phone.

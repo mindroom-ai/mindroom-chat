@@ -274,14 +274,16 @@ To enter an address yourself, go to **Advanced > Computer service URL** on that 
 
 #### Open the standalone portal or finish provider sign-in
 
-Select **Open in Browser** in Connections to use the standalone portal, including when the chosen server is too old for in-app Connections.
+Older server releases do not support in-app Connections. Select **Open in Browser** to use the standalone portal, which does not ask you to enter a return code in Chat.
 On web Chat, you can also open a configured private HTTP server or a room-discovered server (when your homeserver binds OpenID tokens) this way without trusting it for in-app Connections.
 You can also go directly to `/connections/` on a MindRoom backend you trust, even if you have not saved it in Chat. Sign in there if prompted.
 
 Links to known Connections pages, such as **Agent Keys** or **Model accounts**, open in Chat when the server is trusted for in-app Connections. On web Chat, if Chat knows the server only through discovery, the link can still open its exact destination in a signed-in browser popup when the homeserver binds OpenID tokens to that server.
 
+Before starting a grouped sign-in, the server checks that the eligible services match exactly the services shown in Chat. If they do not match, connect each service individually.
 When Chat shows **Continue in browser**, authorize the provider there. Automatic completion requires Chat, the MindRoom server and the callback page to share an origin, and Chat and the callback page to be open in the same browser.
-In native Chat, when the origins differ, on older servers, or whenever automatic completion does not happen, copy your own **Return code** back into the original Connections prompt and choose **Submit code**. Never paste it into a conversation.
+In native Chat, in a different browser or origin, or if delivery is blocked or otherwise fails, copy your own **Return code** into the original Connections prompt and choose **Submit code**. Never paste it into a conversation.
+Check which services are connected before retrying a sign-in.
 After opening the browser, press Escape or choose **Hide for now**, then choose **Resume sign-in** when ready. The prompt is available only while the service you started from stays open. Collapsing it, filtering it out, or switching the grouping or section discards the pending sign-in in Chat.
 If **Model accounts** gives you a device code, follow its instructions instead: enter that code on the provider's sign-in page.
 
