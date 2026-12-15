@@ -345,26 +345,40 @@ describe('SDK thread bootstrap requests', () => {
     }
   );
 
-  it('observes a citation on a cache-first open even when the fetched reply matches disk', async () => {
+  it.each(['reply', 'replacement'] as const)('rechecks matching disk citations with an unreadable %s', async (unreadable) => {
     const rootId = '$root';
     const targetId = '$target';
     const f = server();
     const room = roomFor(f.client);
     room.updateMyMembership('join');
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
     f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
     onTestFinished(recordThreadLinkHistory(f.client));
     const root = message(rootId, 1);
     const citedReply = reply(rootId, 1);
     citedReply.content.body = `Read https://matrix.to/#/${roomId}/${targetId}`;
-    f.network.relationsChunk = [citedReply];
+    const locked = {
+      ...message('$locked', 3),
+      type: 'm.room.encrypted',
+      content: {
+        ciphertext: 'opaque',
+        'm.relates_to':
+          unreadable === 'reply'
+            ? { rel_type: 'm.thread', event_id: rootId }
+            : { rel_type: 'm.replace', event_id: citedReply.event_id },
+      },
+    };
+    f.network.relationsChunk = [locked, citedReply];
     f.network.relationsEnd = true;
     await room.addLiveEvents([new MatrixEvent(root), new MatrixEvent(message(targetId, 0))], {
       addToState: false,
     });
     const index = threadLinkIndex(f.client);
-    const fromDisk = markUncheckedLinkEvent({ ...citedReply, content: { ...citedReply.content } });
-    const hydratedReply = new MatrixEvent(fromDisk);
-    index.record(hydratedReply);
+    const fromDisk = [citedReply, locked].map((raw) =>
+      markUncheckedLinkEvent({ ...raw, content: { ...raw.content } })
+    );
+    const hydrated = fromDisk.map((raw) => new MatrixEvent(raw));
+    hydrated.forEach(index.record);
     index.flush();
     expect(index.connections({ roomId, threadId: targetId })).toHaveLength(0);
 
@@ -386,17 +400,17 @@ describe('SDK thread bootstrap requests', () => {
       shouldScrollToLatestOnOpen: true,
       hydrateThreadFromCache: async () => ({
         cacheCoverage: buildThreadCacheCoverage({
-          eventCount: 2,
+          eventCount: 3,
           backwardToken: null,
           hasMoreBackward: false,
           relationSnapshotComplete: true,
           snapshotComplete: true,
           tailLoaded: true,
         }),
-        events: [fromDisk],
+        events: fromDisk,
         hasMoreBefore: false,
         rootEvent: root,
-        hydratedEvents: [hydratedReply],
+        hydratedEvents: hydrated,
       }),
       scheduleReconcile: (args) => {
         reconciliation = scheduleReconcile({
@@ -411,10 +425,18 @@ describe('SDK thread bootstrap requests', () => {
     });
 
     expect(opened.shouldContinue).toBe(false);
-    expect(await reconciliation).toMatchObject({ repaired: false, fetchedCount: 1 });
-    expect(index.connections({ roomId, threadId: targetId })[0]?.evidence).toEqual([
-      { kind: 'reference', here: targetId, there: citedReply.event_id, outgoing: false },
-    ]);
+    expect(await reconciliation).toMatchObject({ repaired: false, fetchedCount: 2 });
+    const available = unreadable === 'reply';
+    expect(index.connections({ roomId, threadId: rootId })[0]?.evidence).toEqual(
+      available
+        ? [{ kind: 'reference', here: citedReply.event_id, there: targetId, outgoing: true }]
+        : undefined
+    );
+    expect(index.connections({ roomId, threadId: targetId })[0]?.evidence).toEqual(
+      available
+        ? [{ kind: 'reference', here: targetId, there: citedReply.event_id, outgoing: false }]
+        : undefined
+    );
     expect(notifyEventsChanged).not.toHaveBeenCalled();
     expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(persistRepair).not.toHaveBeenCalled();

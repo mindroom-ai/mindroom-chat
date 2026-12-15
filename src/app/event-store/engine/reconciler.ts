@@ -468,7 +468,7 @@ const runThreadReconcilePass = async ({
     // prefer-live models whose replacements may have been hydrated from disk.
     const observation = abortDeadline(8_000, signal);
     void createThreadLinkHistoryReader(mx, room, observation.signal)
-      .record(allRaw)
+      .recordHistory(allRaw)
       .catch(() => undefined);
   }
 

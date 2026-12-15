@@ -74,6 +74,24 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
     pending.forEach((copy) => waits.wait(copy, undefined, publish));
     publish();
   };
+  const recordHistory = (events: readonly Partial<IEvent>[]) => {
+    const groups = new Map<string | undefined, Partial<IEvent>[]>();
+    for (const raw of events) {
+      // Matrix keeps relations outside the ciphertext. An unreadable edit can only
+      // change its own target, while reference sidebands can hide an unlink.
+      const relation = raw.content?.['m.relates_to'];
+      const sideband =
+        raw.type === MINDROOM_THREAD_LINK ||
+        (matchesEnum(raw.type, EventType.RoomMessageEncrypted) &&
+          relation?.rel_type === RelationType.Reference);
+      const target = relation?.rel_type === RelationType.Replace ? relation.event_id : raw.event_id;
+      const key = sideband ? undefined : JSON.stringify([target, raw.sender]);
+      const group = groups.get(key) ?? [];
+      group.push(raw);
+      groups.set(key, group);
+    }
+    return Promise.all([...groups.values()].map((group) => record(group)));
+  };
   const loadExact = async (id: string) => {
     if (!active() || index.event(roomId, id)) return;
     const owned = getThreadRootCandidate(room, id);
@@ -112,7 +130,7 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       accept();
     }
   };
-  return { record, loadExact, checkMessage, active, encrypted, relations };
+  return { record, recordHistory, loadExact, checkMessage, active, encrypted, relations };
 }
 
 /** A thread with recent replies may have obtained its root only from a point lookup. */
