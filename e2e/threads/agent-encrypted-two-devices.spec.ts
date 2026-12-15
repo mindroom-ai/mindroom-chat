@@ -5,9 +5,11 @@ import {
   createEncryptedAgentRoom,
   expect,
   expectCountedEncryptedReply,
+  homeRoomBadgeCount,
   mentionHelper,
   openNewSession,
   serverUnreadCounts,
+  showHomeRoom,
   test,
   type AgentStack,
 } from '../helpers/agentStack';
@@ -32,46 +34,27 @@ type Counts = Awaited<ReturnType<typeof serverUnreadCounts>>;
 const total = (counts: Counts): number =>
   counts.room + Object.values(counts.threads).reduce((sum, count) => sum + count, 0);
 
-/** The number on the room's badge; 0 for a dot or no badge. */
-const badgeCount = async (page: Page, roomId: string): Promise<number> => {
-  const text = await page
-    .locator(`[data-room-id="${roomId}"]`)
-    .first()
-    .innerText()
-    .catch(() => '');
-  const match = /(\d+)\+?\s*$/.exec(text.trim());
-  return match ? Number(match[1]) : 0;
-};
-
-const goHome = async (page: Page, roomId: string): Promise<void> => {
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/home/');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await expect(page.locator(`[data-room-id="${roomId}"]`).first()).toBeVisible({
-    timeout: 60_000,
-  });
-};
-
-/** Waits until both devices show `expected(server)` for five polls in a row. */
+/** Waits until the server and both devices show `expected` for five polls in a row. */
 const expectBothDevices = async (
   devices: Array<[string, Page]>,
   stack: AgentStack,
   roomId: string,
   log: string[],
   step: string,
-  expected: (server: number) => number
+  expected: number
 ): Promise<void> => {
   let held = 0;
   await expect
     .poll(
       async () => {
         const server = total(await serverUnreadCounts(stack, roomId));
-        const shown = await Promise.all(devices.map(([, page]) => badgeCount(page, roomId)));
+        const shown = await Promise.all(
+          devices.map(([, page]) => homeRoomBadgeCount(page, roomId))
+        );
         log.push(
           `${step}: ${devices.map(([who], i) => `${who} ${shown[i]}`).join(', ')}, server ${server}`
         );
-        held = shown.every((count) => count === expected(server)) ? held + 1 : 0;
+        held = server === expected && shown.every((count) => count === expected) ? held + 1 : 0;
         return held >= 5;
       },
       { timeout: 90_000, intervals: [1000], message: `${step}: both devices show the room's count` }
@@ -135,8 +118,8 @@ test('two devices of one account count an encrypted room the same, and clear it 
     await desk.goto(`/home/${room}`, { timeout: 180_000 });
     await expect(composer(desk)).toBeVisible({ timeout: 90_000 });
     await mentionHelper(desk, stack, '#slow what changed in the release?');
-    await goHome(desk, roomId);
-    await goHome(phone, roomId);
+    await showHomeRoom(desk, roomId);
+    await showHomeRoom(phone, roomId);
     // The finished reply and its title notice; then the colleague writes twice, from a client
     // without encryption, in the room's main timeline.
     await expectCountedEncryptedReply(stack, roomId, 200_000);
@@ -157,7 +140,7 @@ test('two devices of one account count an encrypted room the same, and clear it 
         message: 'the server counts the reply and both colleague messages',
       })
       .toBe(3);
-    await expectBothDevices(devices, stack, roomId, log, 'settled', (server) => server);
+    await expectBothDevices(devices, stack, roomId, log, 'settled', 3);
 
     // The room is read on another device: an unthreaded receipt on its newest event.
     await matrixFetch(
@@ -165,12 +148,12 @@ test('two devices of one account count an encrypted room the same, and clear it 
       `/rooms/${room}/receipt/m.read/${encodeURIComponent(await newestEventId(stack, roomId))}`,
       { method: 'POST', accessToken: stack.tester.accessToken, body: '{}' }
     );
-    await expectBothDevices(devices, stack, roomId, log, 'read-elsewhere', () => 0);
+    await expectBothDevices(devices, stack, roomId, log, 'read-elsewhere', 0);
 
     await Promise.all([desk.reload(), phone.reload()]);
-    await goHome(desk, roomId);
-    await goHome(phone, roomId);
-    await expectBothDevices(devices, stack, roomId, log, 'reload', () => 0);
+    await showHomeRoom(desk, roomId);
+    await showHomeRoom(phone, roomId);
+    await expectBothDevices(devices, stack, roomId, log, 'reload', 0);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);
     await webkit.close();
