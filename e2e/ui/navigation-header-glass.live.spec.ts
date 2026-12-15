@@ -8,6 +8,7 @@ import { createPrivateRoom, loginToMatrix, matrixFetch, setAccountData } from '.
 for (const [themeId, width] of [
   ['dark-theme', 390],
   ['silver-theme', 1100],
+  ['ocean-theme', 1100],
 ] as const) {
   test('all navigation headers share floating glass in ' + themeId, async ({ page }, testInfo) => {
     test.setTimeout(240_000);
@@ -102,10 +103,11 @@ for (const [themeId, width] of [
         // eslint-disable-next-line no-await-in-loop
         await navigate(path);
         const header = panel.locator('header').filter({ hasText: title });
+        const opaqueAtRest = path === '/home/';
         // eslint-disable-next-line no-await-in-loop
-        const scroll = await expectFloatingNavHeader(header);
+        if (path === '/home/') await expectRoomListToMatchRail(header, opaqueAtRest);
         // eslint-disable-next-line no-await-in-loop
-        if (path === '/home/') await expectRoomListToMatchRail(header);
+        const scroll = await expectFloatingNavHeader(header, { opaqueAtRest });
         if (path === '/home/' || path === '/direct/') {
           const lastControl = path === '/home/' ? panel.getByRole('tablist') : header;
           const dock = path === '/home/' ? panel.getByTestId('live-threads-dock') : undefined;
@@ -154,6 +156,8 @@ for (const [themeId, width] of [
             .toBe(true);
           // eslint-disable-next-line no-await-in-loop
           await expectFloatingNavHeader(header);
+          // eslint-disable-next-line no-await-in-loop
+          if (path === '/home/') await expectRoomListToMatchRail(header);
           // eslint-disable-next-line no-await-in-loop
           await scroll.getByRole('scrollbar').hover();
           // eslint-disable-next-line no-await-in-loop
@@ -220,7 +224,8 @@ for (const [themeId, width] of [
       await navigate('/home/');
       await expect(panel.getByText('No Rooms', { exact: true })).toBeVisible();
       const emptyHome = await expectFloatingNavHeader(
-        panel.locator('header').filter({ hasText: 'Home' })
+        panel.locator('header').filter({ hasText: 'Home' }),
+        { opaqueAtRest: true }
       );
       expect(
         await emptyHome.evaluate((el) => el.scrollHeight - el.clientHeight)

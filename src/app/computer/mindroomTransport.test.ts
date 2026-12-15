@@ -141,21 +141,53 @@ it('rejects both HTTP and HTTPS loopback origins on native platforms', () => {
   expect(isDirectOriginEligible('https://127.0.0.1')).toBe(false);
 });
 
-it('does not cache or install carriers and listeners for a closed Matrix client', async () => {
-  const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@viewer:matrix.example' });
-  closeClient(mx);
-  const listen = vi.spyOn(window, 'addEventListener');
-  const target = {
-    directOrigin: ORIGIN,
-    matrix: { scope: 'room' as const, roomId: '!room:matrix.example' },
-  };
-  const transport = mindroomTransport(mx, target);
-  expect(transport.hasMatrix).toBe(false);
-  await expect(transport.send(PATH)).rejects.toMatchObject({ status: 0 });
-  expect(mindroomTransport(mx, target)).not.toBe(transport);
-  expect(mindroomTransports.has(mx)).toBe(false);
-  expect(listen.mock.calls.filter(([event]) => event === 'online')).toHaveLength(0);
-});
+it.each([false, true])(
+  'reuses inert routes for a closed Matrix client (previously active: %s)',
+  async (previouslyActive) => {
+    const { mx, room } = sharedOrigin();
+    const other = createClient({
+      baseUrl: 'https://matrix.example',
+      userId: '@viewer:matrix.example',
+    });
+    const active = previouslyActive ? room() : undefined;
+    if (active) expect(mindroomTransports.has(mx)).toBe(true);
+    closeClient(mx);
+    closeClient(other);
+    if (active) await expect(active.send(PATH)).rejects.toMatchObject({ status: 0 });
+
+    const listen = vi.spyOn(window, 'addEventListener');
+    const visibility = vi.spyOn(document, 'addEventListener');
+    const sessions = vi.mocked(sessionsModule.clientSessions).mockClear();
+    const matrixTarget = (roomId = '!room:matrix.example', advertised = false) => ({
+      matrix: { scope: 'room' as const, roomId, advertised },
+    });
+    const matrix = mindroomTransport(mx, matrixTarget());
+    const hybrid = room();
+    expect(mindroomTransport(mx, matrixTarget())).toBe(matrix);
+    expect(mindroomTransport(mx, matrixTarget(undefined, true))).toBe(matrix);
+    expect(room()).toBe(hybrid);
+    expect(hybrid).not.toBe(active);
+    expect(hybrid).not.toBe(matrix);
+    expect(mindroomTransport(mx, matrixTarget('!elsewhere:matrix.example'))).not.toBe(matrix);
+    expect(mindroomTransport(other, matrixTarget())).not.toBe(matrix);
+
+    for (const transport of [matrix, hybrid]) {
+      expect(transport.hasMatrix).toBe(false);
+      expect(transport.hasDirect).toBe(false);
+      await expect(transport.send(PATH)).rejects.toMatchObject({ status: 0 });
+    }
+    const lastRequest = vi.fn(async () => undefined);
+    hybrid.beforeRevoke(lastRequest);
+    await hybrid.flushBeforeRevoke(0);
+    expect(lastRequest).not.toHaveBeenCalled();
+
+    expect(mindroomTransports.has(mx)).toBe(false);
+    expect(mindroomTransports.has(other)).toBe(false);
+    expect(sessions).not.toHaveBeenCalled();
+    expect(listen.mock.calls.filter(([event]) => event === 'online')).toHaveLength(0);
+    expect(visibility.mock.calls.filter(([event]) => event === 'visibilitychange')).toHaveLength(0);
+  }
+);
 
 it('validates cold Direct with a simple unauthenticated GET before obtaining a session', async () => {
   const { transport, request, send } = fake(true, false, true);

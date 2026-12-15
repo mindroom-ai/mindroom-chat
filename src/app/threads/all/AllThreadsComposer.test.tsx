@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { FocusTrap } from 'focus-trap-react';
 import { createStore, useAtom } from 'jotai';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
+  ALL_THREADS_SCOPE_KEY,
   keepStagedFileNames,
   readKeptFileNames,
   roomIdToMsgDraftAtomFamily,
   roomIdToUploadItemsAtomFamily,
   spaceThreadsDestinationAtomFamily,
 } from '../../composer/roomInputDrafts';
-import { clearAllThreadsLastDestinationStore } from './allThreadsLastDestination';
+import { clearRecentRoomsStore, getRecentRoomsAtom } from '../../navigation/recentRooms';
+import {
+  clearAllThreadsLastDestinationStore,
+  getAllThreadsLastDestinationAtom,
+} from './allThreadsLastDestination';
 import { cleanupDock, draftKey, makeDock, ME } from './test-utils/allThreadsComposerDock';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 
@@ -39,15 +44,18 @@ vi.mock('../../composer/RoomInput', () => ({
     stagedDraftKey,
     threadingEnabled,
     onRoomMessageSent,
+    top,
   }: {
     roomId: string;
+    top?: ReactNode;
     stagedDraftKey: string;
     threadingEnabled: boolean;
     onRoomMessageSent: (eventId: string) => void;
   }) => {
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
     return (
-      <>
+      <div data-testid="editor-frame">
+        {top}
         <textarea
           aria-label="Draft"
           value={draft.map((node) => Node.string(node)).join('\n')}
@@ -65,21 +73,26 @@ vi.mock('../../composer/RoomInput', () => ({
         >
           Send to {roomId}
         </button>
-      </>
+      </div>
     );
   },
 }));
 
-afterEach(cleanupDock);
+afterEach(() => {
+  clearRecentRoomsStore(ME);
+  cleanupDock();
+});
 
 it('offers and sends only to surviving destinations after the chosen room is excluded', () => {
   const { dock, onThreadCreated } = makeDock();
   const rooms = ['!alpha', '!beta'];
   const view = render(dock(rooms));
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
   expect(screen.getByRole('button', { name: 'Send to !beta' })).toBeTruthy();
   view.rerender(dock(rooms, ['!alpha']));
   expect(screen.queryByRole('button', { name: /!beta/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Post to !alpha', expanded: false })).toBeTruthy();
+  expect(screen.queryByRole('group', { name: 'Recent' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Send to !alpha' }));
   expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!alpha', '$sent:example.org');
   view.rerender(dock(rooms, []));
@@ -87,12 +100,90 @@ it('offers and sends only to surviving destinations after the chosen room is exc
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
 });
 
+it('keeps an explicitly confirmed default when another room becomes more active before typing', () => {
+  const { dock, onThreadCreated } = makeDock();
+  const rooms = ['!alpha', '!beta'];
+  const view = render(dock(rooms));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !alpha', expanded: false }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '!alpha', checked: true }));
+
+  const activeBeta = Object.assign(makeFakeRoom('!beta', 'Beta'), {
+    getLastActiveTimestamp: () => 1_000,
+  });
+  view.rerender(dock(rooms, rooms, activeBeta));
+  expect(screen.getByRole('button', { name: 'Post to !alpha', expanded: false })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), {
+    target: { value: 'Keep this in Alpha.' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send to !alpha' }));
+  expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!alpha', '$sent:example.org');
+});
+
+it('quick-switches ranked destinations inside the editor frame and keeps the draft and files', () => {
+  const store = createStore();
+  store.set(getAllThreadsLastDestinationAtom(ME), {
+    scopeKey: ALL_THREADS_SCOPE_KEY,
+    roomId: '!studio:example.org',
+  });
+  store.set(getRecentRoomsAtom(ME), '!gamma');
+  const { dock } = makeDock(store);
+  render(dock(['!alpha', '!beta', '!gamma', '!studio:example.org', '!workshop', '!zebra']));
+  const frame = within(screen.getByTestId('editor-frame'));
+  const picker = () => frame.getByRole('button', { name: /^Post to /, expanded: false });
+  const recent = () => within(frame.getByRole('group', { name: 'Recent' })).getAllByRole('button');
+  expect(picker().textContent).toBe('!studio:example.org');
+  expect(recent().map((button) => button.textContent)).toEqual(['!gamma', '!alpha', '!beta']);
+
+  const draft = frame.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' });
+  fireEvent.change(draft, { target: { value: 'Carry this note forward' } });
+  const file = new File(['sample'], 'notes.txt');
+  const uploads = roomIdToUploadItemsAtomFamily(draftKey);
+  const item = {
+    file,
+    originalFile: file,
+    encInfo: undefined,
+    metadata: { markedAsSpoiler: false },
+  };
+  act(() => store.set(uploads, { type: 'PUT', item }));
+
+  fireEvent.click(picker());
+  const options = screen.getAllByRole('menuitemradio');
+  expect(options.map((option) => option.textContent)).toEqual([
+    '!studio:example.org',
+    '!gamma',
+    '!alpha',
+    '!beta',
+    '!workshop',
+    '!zebra',
+  ]);
+  expect(options[0]?.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '!workshop' }));
+  expect(document.activeElement).toBe(picker());
+  fireEvent.click(picker());
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '!zebra' }));
+  expect(recent().map((button) => button.textContent)).toEqual([
+    '!studio:example.org',
+    '!gamma',
+    '!workshop',
+  ]);
+
+  fireEvent.click(
+    within(frame.getByRole('group', { name: 'Recent' })).getByRole('button', {
+      name: 'Post to !workshop',
+    })
+  );
+  expect(document.activeElement).toBe(picker());
+  expect(picker().textContent).toBe('!workshop');
+  expect(draft.value).toBe('Carry this note forward');
+  expect(store.get(uploads)).toEqual([item]);
+});
+
 it('filters destinations, skips Clear on ArrowDown, and restores results and focus on click', () => {
   const { dock } = makeDock();
-  const rooms = ['!workshop', ...Array.from({ length: 10 }, (_, index) => `!room-${index}`)];
+  const rooms = ['!workshop', '!library'];
   const workshop = makeFakeRoom('!workshop', 'Workshop', { canonicalAlias: '#wood:example.org' });
   render(dock(rooms, rooms, workshop));
-  fireEvent.click(screen.getByRole('button', { name: /^Post to / }));
+  fireEvent.click(screen.getByRole('button', { name: /^Post to /, expanded: false }));
   const search = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search destinations' });
   expect(screen.getAllByRole('menuitemradio')).toHaveLength(rooms.length);
 
@@ -191,7 +282,7 @@ it('disables threading for plain room-mode destinations', () => {
   expect(screen.getByRole('button', { name: 'Send to !room-mode' }).dataset.threadingEnabled).toBe(
     'false'
   );
-  fireEvent.click(screen.getByRole('button', { name: '!thread-mode' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !thread-mode' }));
   expect(
     screen.getByRole('button', { name: 'Send to !thread-mode' }).dataset.threadingEnabled
   ).toBe('true');
@@ -204,7 +295,7 @@ it('remembers where a message was sent across reload, without overriding Agents 
   const store = createStore();
   const { dock, onThreadCreated } = makeDock(store);
   const view = render(dock(audienceRooms));
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
   fireEvent.click(screen.getByRole('button', { name: 'Send to !beta' }));
   expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!beta', '$sent:example.org');
   expect(store.get(spaceThreadsDestinationAtomFamily(draftKey))).toBeUndefined();
@@ -226,12 +317,12 @@ it('resets an unsent manual choice on audience changes only when the composer is
   const { dock } = makeDock();
   const view = render(dock(audienceRooms));
   const agentsOnly = () => dock(audienceRooms, audienceRooms, agentRoom, 'include');
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
   view.rerender(agentsOnly());
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
 
   view.rerender(dock(audienceRooms));
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
   const text = 'A note for Beta';
   fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), { target: { value: text } });
   view.rerender(agentsOnly());
@@ -244,7 +335,7 @@ it('keeps the selected human room pinned in Agents only when a send leaves a sta
   const { dock, onThreadCreated } = makeDock(store);
   render(dock(audienceRooms, audienceRooms, agentRoom, 'include'));
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
 
   const file = new File(['sample'], 'notes.txt');
   const uploads = roomIdToUploadItemsAtomFamily(draftKey);

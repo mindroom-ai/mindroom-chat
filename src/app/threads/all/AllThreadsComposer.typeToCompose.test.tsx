@@ -25,8 +25,9 @@ const pending: PendingUploadSend = {
 
 // Keep the real Slate focus behavior and let a test open the real pending-submission pane.
 vi.mock('../../composer/RoomInput', () => ({
-  RoomInput: ({ editor, pendingThread }: RoomInputProps) => (
+  RoomInput: ({ editor, pendingThread, top }: RoomInputProps) => (
     <Slate editor={editor} initialValue={[{ type: 'paragraph', children: [{ text: '' }] }]}>
+      {top}
       <Editable aria-label="Message" />
       <button type="button" onClick={() => pendingThread?.select(pending)}>
         Show pending submission
@@ -102,7 +103,7 @@ it.each([{ role: 'dialog' }, { role: 'menu' }, { role: 'listbox' }, { 'data-keep
 
 it('leaves a cancelled keydown alone', () => {
   render(makeDock().dock([roomId]));
-  const control = screen.getByRole('button', { name: roomId });
+  const control = screen.getByRole('button', { name: `Post to ${roomId}` });
   control.focus();
   control.addEventListener('keydown', (event) => event.preventDefault());
   pressLetter(control);
@@ -138,6 +139,7 @@ it('leaves control with the pending-submission pane until it is dismissed', () =
   store.set(pendingUploadSendsAtom, new Map([[draftKey, pending]]));
   render(makeDock(store).dock([roomId], [roomId], room));
   expect(hasShortcutHandler('focusComposer')).toBe(true);
+  expect(screen.queryByRole('button', { name: /^Post to / })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Show pending submission' }));
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   const back = screen.getByRole('button', { name: 'Back' });

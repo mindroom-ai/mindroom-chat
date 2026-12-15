@@ -191,9 +191,9 @@ When migrating a plugin, replace raw `folds` surface and overlay imports and raw
 #### Text as the app shows it
 
 For text, such as an agent's, that a plugin shows as the app does, `ui` also has `useMarkdownHtml(markdown)`, the HTML of `markdown` as the app renders an agent's reply while it streams: sanitized, with the link schemes `messageRendering.additionalAllowedUriSchemes` in `config.json` adds;
-undefined until the app's Markdown renderer has loaded, which it starts loading, and rendered again once it has;
+it renders synchronously, though the return type remains `string | undefined`;
 its images keep only `mxc://` sources unless the plugin passes `useMarkdownHtml(markdown, { imageSource })`, whose mapping decides which other images load and from where: it gets an image's source and returns the absolute `https:` URL without a username or password to load it from, or undefined, and an image without such a URL is dropped;
-with `{ commonMarkHtml: true }` (since version 71), line-start raw HTML follows CommonMark before sanitization: HTML comments (`<!-- ... -->`), declarations, processing instructions and disallowed tags are parsed as HTML and stripped or discarded by the sanitizer rather than escaped as literal text (while raw HTML inside fenced, indented or inline code stays literal), and an unclosed HTML comment or line-start tag block runs per CommonMark rules;
+with `{ commonMarkHtml: true }` (since version 71), the renderer skips the default escaping of line-start HTML comments (`<!-- ... -->`), declarations, processing instructions and disallowed tags before Markdown parsing. Raw-text tags such as `<title>` are still escaped before the usual sanitization, and HTML inside fenced, indented or inline code stays literal;
 `sanitizeHtml(html)`, `html` with only what the app keeps of a message's HTML, under the app's default policy, which a plugin cannot loosen: no script, event handler or `javascript:` link, and images only from `mxc://` sources, which `mxcUrlToHttp` turns into ones a browser loads;
 and `replaceMatrixUserIdsWithDisplayNames(room, text)`, `text` with the Matrix user ID of each member of `room` replaced by the name the app shows for them there, also before trailing punctuation, as thread previews show an agent's message, which names people by their IDs;
 other IDs stay.
@@ -516,7 +516,7 @@ One that throws shows nothing there, and the failure is logged and reported with
 ## Header actions
 
 Header actions (`src/app/plugins/headerActions.ts`) are the fourth kind: `{ id, label, icon, placement?, run }`.
-Each is one of the room header's actions (`src/app/room/roomHeaderActions.tsx`), which the core ones are too: `placement` puts it in the room menu (`menu`, the default) or in the header's row of buttons, except on phones, where it goes in the room menu (`auto`); the room menu offers, in the row's order, every action its row leaves out.
+Each is one of the room header's actions (`src/app/room/roomHeaderActions.tsx`), which the core ones are too: `placement` puts it in the room menu (`menu`, the default) or in the desktop header's row of buttons when space permits (`auto`); the room menu offers, in the row's order, every action its row leaves out.
 The command palette also offers it, named by its `label`, while its room is open.
 `label` is a key of the plugin's strings, shown in the app's language as the button's tooltip and name or as the entry's text; `icon` is drawn as folds draws its icons (`Icons.Star`); `run({ roomId, threadId })` runs it in the open room, and in the thread open there once the server has its root.
 A `run` that throws, or whose promise rejects, is logged with `[plugin <id>@<version>]`.

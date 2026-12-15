@@ -15,6 +15,7 @@ import {
 for (const [themeId, width] of [
   ['dark-theme', 390],
   ['silver-theme', 1100],
+  ['ocean-theme', 1100],
 ] as const) {
   test(`space header overlays scrolling rooms in ${themeId}`, async ({ page }, testInfo) => {
     test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
@@ -130,19 +131,8 @@ for (const [themeId, width] of [
         // eslint-disable-next-line no-await-in-loop
         await expect(header).toHaveCSS(`border-${side}-width`, '0px');
       }
-      const material = await header.evaluate((element) => {
-        const style = getComputedStyle(element);
-        const alpha = Number(style.backgroundColor.split('/')[1]?.replace(')', '').trim());
-        return {
-          translucent: alpha > 0 && alpha < 1,
-          blur: style.backdropFilter || style.getPropertyValue('-webkit-backdrop-filter'),
-        };
-      });
-      expect(material.translucent).toBe(true);
-      expect(material.blur).not.toBe('none');
-      expect(material.blur).not.toContain('url(');
-      await expectFloatingNavHeader(header);
-      await expectRoomListToMatchRail(header);
+      await expectRoomListToMatchRail(header, true);
+      await expectFloatingNavHeader(header, { opaqueAtRest: true });
       await expectInsetScrollbar(page, scroller, overview, panel.getByTestId('live-threads-dock'));
       await scroller.getByRole('scrollbar').press('Home');
       await scroller.getByRole('scrollbar').evaluate((el) => (el as HTMLElement).blur());
@@ -164,6 +154,8 @@ for (const [themeId, width] of [
           })
         )
         .toBe(true);
+      await expectFloatingNavHeader(header);
+      await expectRoomListToMatchRail(header);
       // Paint order matters: the title owns the hit target over the passing rooms.
       expect(
         await header.evaluate((element) => {

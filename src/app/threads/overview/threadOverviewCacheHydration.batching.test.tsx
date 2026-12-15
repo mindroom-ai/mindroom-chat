@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { Activity, useMemo } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   createClient,
@@ -55,6 +55,21 @@ const pagesWithReply = (ids: readonly string[], summary = false) => {
   return result;
 };
 
+const readFailures = ['rejected', 'missing', 'unreadable'] as const;
+const failedRead = (ids: readonly string[], failure: (typeof readFailures)[number]) => {
+  if (failure === 'rejected') throw new Error('cache unavailable');
+  if (failure === 'missing') return new Map<string, CachedThreadEventPage>();
+  const result = pages(ids);
+  for (const page of result.values()) {
+    Object.defineProperty(page, 'events', {
+      get() {
+        throw new Error('unreadable cached events');
+      },
+    });
+  }
+  return result;
+};
+
 const encryptedPages = (roomId: string, ids: readonly string[]) => {
   const result = pages(ids);
   for (const [id, page] of result) {
@@ -108,10 +123,12 @@ afterEach(async () => {
 const mount = async ({
   rootCount = 8,
   batchSize = 2,
+  compact = true,
   configureRoom,
 }: {
   rootCount?: number;
   batchSize?: number;
+  compact?: boolean;
   configureRoom?: (mx: MatrixClient, room: Room) => void;
 } = {}) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
@@ -162,7 +179,7 @@ const mount = async ({
       room: activeRoom,
       sessionId,
       mx,
-      showCompactRoomView: true,
+      showCompactRoomView: compact,
       threadRecordMap: liveRecords,
       cachedMetadata,
       onStoreThreadSummary: storeSummary,
@@ -170,7 +187,11 @@ const mount = async ({
     return null;
   }
   await act(async () => {
-    renderer = create(<Harness />);
+    renderer = create(
+      <Activity mode="visible">
+        <Harness />
+      </Activity>
+    );
   });
   return {
     publishedSizes,
@@ -179,16 +200,18 @@ const mount = async ({
     getReplyPreviews: () => replyPreviews,
     refresh: async (
       records = new Map(initial),
-      scope: { sessionId?: string; roomId?: string } = {}
+      scope: { sessionId?: string; roomId?: string; hidden?: boolean } = {}
     ) => {
       const activeRoom = scope.roomId ? new Room(scope.roomId, mx, '@self:example.org') : room;
       await act(async () =>
         renderer?.update(
-          <Harness
-            records={new Map([...initial, ...records])}
-            activeRoom={activeRoom}
-            sessionId={scope.sessionId}
-          />
+          <Activity mode={scope.hidden ? 'hidden' : 'visible'}>
+            <Harness
+              records={new Map([...initial, ...records])}
+              activeRoom={activeRoom}
+              sessionId={scope.sessionId}
+            />
+          </Activity>
         )
       );
     },
@@ -208,6 +231,44 @@ describe('overview cache publication', () => {
       roots.slice(6, 8),
     ]);
   });
+
+  it.each(['visible', 'hidden', 'non-Compact'] as const)(
+    'bounds misses and revisits them after a write while %s',
+    async (mode) => {
+      vi.useFakeTimers();
+      const empty = {
+        events: [],
+        hasMoreBefore: false,
+        snapshotComplete: false,
+        relationSnapshotComplete: false,
+        tailLoaded: false,
+      };
+      loadBatch.mockImplementation(
+        async (_session, _room, ids) => new Map(ids.map((id) => [id, empty]))
+      );
+      const compact = mode !== 'non-Compact';
+      const { roots, refresh, getReplyPreviews } = await mount({ rootCount: 3, compact });
+      const incomplete = new Map([
+        [roots[1]!, { presentation: { rootPreviewText: 'Thinking...' } } as ThreadRecord],
+      ]);
+      for (let pass = 0; pass < 4; pass += 1) await refresh(incomplete);
+      expect(loadBatch.mock.calls.flatMap(([, , ids]) => ids)).toEqual(
+        compact ? [...roots, roots[1], roots[1]] : roots
+      );
+
+      if (mode === 'hidden') await refresh(incomplete, { hidden: true });
+      loadBatch.mockImplementation(async (_session, _room, ids) => pagesWithReply(ids));
+      notifyThreadCacheChanged('batching', '!room:example.org', '$root-2');
+      if (mode === 'hidden') {
+        await refresh(incomplete);
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+      }
+      expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
+    }
+  );
 
   it('reads each cold root exactly once in four-root chunks, even when derivation is slow', async () => {
     vi.useFakeTimers();
@@ -465,19 +526,39 @@ describe('overview cache publication', () => {
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(1);
   });
 
-  it('keeps completed batches when a later read fails and retries remaining roots', async () => {
+  it.each(readFailures)('keeps completed batches and retries a later %s read', async (failure) => {
     vi.spyOn(performance, 'now').mockReturnValue(0);
     let failed = false;
     loadBatch.mockImplementation(async (_session, _room, ids) => {
       if (ids[0] === '$root-4' && !failed) {
         failed = true;
-        throw new Error('cache unavailable');
+        return failedRead(ids, failure);
       }
       return pages(ids);
     });
     const { publishedSizes } = await mount();
-    expect(publishedSizes).toEqual([0, 2, 4, 8]);
+    expect(publishedSizes).toEqual([0, 2, failure === 'rejected' ? 4 : 6, 8]);
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(2);
+  });
+
+  it.each(readFailures)('keeps a warm root invalidated after a %s reread', async (failure) => {
+    vi.useFakeTimers();
+    loadBatch.mockImplementation(async (_session, _room, ids) => pages(ids));
+    const { publishedSizes, refresh, getReplyPreviews } = await mount({ rootCount: 3 });
+    expect(publishedSizes.at(-1)).toBe(3);
+
+    loadBatch.mockImplementationOnce(async (_session, _room, ids) => failedRead(ids, failure));
+    notifyThreadCacheChanged('batching', '!room:example.org', '$root-2');
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(loadBatch.mock.calls.at(-1)?.[2]).toEqual(['$root-2']);
+    expect(loadBatch).toHaveBeenCalledTimes(3);
+
+    loadBatch.mockImplementation(async (_session, _room, ids) => pagesWithReply(ids));
+    await refresh();
+    expect(loadBatch).toHaveBeenCalledTimes(4);
+    expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
   });
 
   it('keeps making progress when live record updates interrupt buffered publication', async () => {

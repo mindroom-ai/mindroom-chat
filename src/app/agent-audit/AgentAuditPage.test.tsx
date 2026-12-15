@@ -120,6 +120,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clients.splice(0).forEach(closeClient);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -221,31 +222,68 @@ it.each(['leaves', 'is deleted'] as const)(
 );
 
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 2, 12));
   renderAudit();
   await screen.findByRole('button', { name: /Read the checklist/ });
   showFilters();
-  const since = screen.getByLabelText('Since');
-  const until = screen.getByLabelText('Until');
-  fireEvent.change(since, { target: { value: '2026-12-02T00:00' } });
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
-  fireEvent.change(until, { target: { value: '2026-12-01T00:00' } });
+  const openDate = (name: string) => {
+    fireEvent.click(filterTrigger(name));
+    return within(screen.getByRole('dialog', { name }));
+  };
+  const applyUntil = (day: number) => {
+    const picker = openDate('Until');
+    fireEvent.click(picker.getByRole('button', { name: `December ${day}, 2026` }));
+    fireEvent.click(picker.getByRole('button', { name: 'Apply' }));
+  };
+  const lastQuery = () => new URL(mocks.send.mock.lastCall?.[0] ?? '', serverA).searchParams;
+  const expectBounds = (since: string | null, until: string | null) =>
+    waitFor(() => {
+      const query = lastQuery();
+      expect([query.get('since'), query.get('until')]).toEqual([since, until]);
+    });
+  const since = new Date(2026, 11, 2).toISOString();
+  const until = new Date(2026, 11, 2, 23, 59).toISOString();
+  const sincePicker = openDate('Since');
+  fireEvent.click(sincePicker.getByRole('button', { name: 'Next month' }));
+  fireEvent.click(sincePicker.getByRole('button', { name: 'Cancel' }));
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  const reopened = openDate('Since');
+  fireEvent.click(reopened.getByRole('button', { name: 'December 2, 2026' }));
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  fireEvent.click(reopened.getByRole('button', { name: 'Apply' }));
+  await expectBounds(since, null);
+
+  applyUntil(1);
   const alert = screen.getByRole('alert');
   expect(alert.textContent).toBe('Since must be at or before Until.');
-  for (const field of [since, until]) {
+  for (const field of [filterTrigger('Since'), filterTrigger('Until')]) {
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(field.getAttribute('data-invalid')).toBe('');
-    expect(field.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(alert.id);
   }
   expect(mocks.send).toHaveBeenCalledTimes(2);
+
+  applyUntil(2);
+  await expectBounds(since, until);
+  showFilters();
+  expect(screen.queryByRole('button', { name: 'Until' })).toBeNull();
+  showFilters();
+  fireEvent.click(openDate('Until').getByRole('button', { name: 'Clear' }));
+  await expectBounds(since, null);
+  applyUntil(2);
+  await expectBounds(since, until);
+  fireEvent.click(openDate('Since').getByRole('button', { name: 'Clear' }));
+  await expectBounds(null, until);
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));
+  await expectBounds(null, null);
+  const requests = mocks.send.mock.calls.length;
   const input = screen.getByRole('searchbox', { name: 'Search activity' });
   fireEvent.change(input, { target: { value: ' checklist ' } });
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-  expect(mocks.send).toHaveBeenCalledTimes(3);
+  expect(mocks.send).toHaveBeenCalledTimes(requests);
   fireEvent.keyDown(input, { key: 'Enter' });
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(4));
-  expect(mocks.send.mock.lastCall?.[0]).toContain('q=checklist');
+  await waitFor(() => expect(lastQuery().get('q')).toBe('checklist'));
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
   expect(input).toHaveProperty('value', '');
   expect(document.activeElement).toBe(input);

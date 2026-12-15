@@ -4,7 +4,7 @@ import { Icon, Icons, Switch } from 'folds';
 import { IconAdjustmentsHorizontal, IconRefresh } from '@tabler/icons-react';
 import { isComposingKey } from '../lib/keyboard';
 import { KitButton } from '../ui/kit/Button';
-import { DateField } from '../ui/kit/DateField';
+import { DateTimeField } from '../ui/kit/DateTimeField';
 import { Field, Label } from '../ui/kit/Fields.css';
 import { Select, type SelectProps } from '../ui/kit/Select';
 import { TextField } from '../ui/kit/TextField';
@@ -219,14 +219,14 @@ export function AgentActivityFilters({
             {(['since', 'until'] as const).map((key) => {
               const label = t(`featureUi.agentAudit.${key}`);
               return (
-                <DateField
+                <DateTimeField
                   key={key}
                   label={label}
                   ariaLabel={label}
                   aria-invalid={filterError ? true : undefined}
                   aria-describedby={filterError ? errorId : undefined}
-                  variant="field"
-                  mode="datetime"
+                  clearable
+                  defaultTime={key === 'since' ? '00:00' : '23:59'}
                   value={draft[key] ?? ''}
                   onChange={(value) => update({ [key]: value })}
                 />

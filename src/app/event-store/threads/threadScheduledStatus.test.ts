@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import {
   buildRoomThreadScheduledStatusMap,
   getThreadScheduledStatus,
@@ -20,16 +21,17 @@ const makeScheduledEvent = ({
   executeAt?: string | null;
   cronDescription?: string;
 }): MatrixEvent =>
-  ({
-    getStateKey: () => stateKey,
-    getContent: () => ({
+  new MatrixEvent({
+    type: MINDROOM_SCHEDULED_TASK_EVENT,
+    state_key: stateKey,
+    content: {
       status,
       thread_id: threadId,
       new_thread: newThread,
       execute_at: executeAt,
       cron_description: cronDescription,
-    }),
-  }) as unknown as MatrixEvent;
+    },
+  });
 
 describe('threadScheduledStatus', () => {
   it('groups pending future scheduled tasks by thread', () => {

@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "{{room}}に投稿",
+      "recent": "最近",
       "draftPinned": "{{room}}への下書き",
       "readOnly": "選択したルームには投稿できません。",
       "searchRooms": "投稿先を検索",
@@ -122,14 +123,19 @@
       "add": "+ 追加",
       "apply": "適用",
       "calendar": "カレンダー",
+      "cancel": "キャンセル",
       "choose": "オプションを選択",
       "clear": "クリア",
       "datePlaceholder": "日付を選択",
+      "dateTimePlaceholder": "日付と時刻を選択",
       "nextMonth": "翌月",
       "noOptions": "オプションがありません",
       "previousMonth": "前月",
       "remove": "{{label}}を削除",
       "search": "オプションを検索",
+      "time": "時刻",
+      "timeFormat": "24時間表記で入力してください（HH:mm または HHmm）。",
+      "timeSkipped": "お使いのタイムゾーンでは、選択した日にこの時刻は存在しません。",
       "today": "今日"
     },
     "pageScroll": {
@@ -1743,7 +1749,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "戻る",
-      "forward": "進む"
+      "forward": "進む",
+      "recentlyOpenedEmpty": "開いた場所がここに表示されます。",
+      "roomOverview": "ルームの概要"
     },
     "messages": {
       "messageModerationActions": {
@@ -3458,7 +3466,6 @@
     },
     "composer": {
       "postTo": "投稿先:",
-      "postToRoom": "#{{room}}に投稿",
       "chooseRoomAria": "投稿先のルームを選択",
       "draftPinned": "#{{room}}の下書き",
       "readOnly": "このスペースに投稿できるルームがありません。"

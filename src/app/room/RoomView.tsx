@@ -310,6 +310,7 @@ export function RoomView(props: RoomViewProps) {
     columnsAvailable,
     room,
     threadId,
+    forkAt,
     eventId,
     hasMindroomAgents,
     viewOverride: stableHeaderProps.viewOverride?.viewMode,

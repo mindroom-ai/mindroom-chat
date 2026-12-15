@@ -81,7 +81,8 @@ const notifyInvalidation = (sessionId: string) => {
 };
 
 type Lease = ReturnType<typeof captureAllThreadsWriteLease>;
-const current = (lease: Lease) => !lease.fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
+export const isAllThreadsWriteLeaseCurrent = (lease: Lease) =>
+  !lease.fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
 const stores = [META_STORE, ROOM_LEDGER_STORE];
 const roomRange = (roomId: string) =>
   IDBKeyRange.bound(factKey(roomId, ''), buildMetaKey(roomId, `${SCOPE};`), false, true);
@@ -214,7 +215,10 @@ export const saveAllThreadsFacts = async (
 ) => {
   const { sessionId, roomId, fence } = lease;
   const writable = () =>
-    isCacheWritable() && current(lease) && lease.version === fence.version && canWrite();
+    isCacheWritable() &&
+    isAllThreadsWriteLeaseCurrent(lease) &&
+    lease.version === fence.version &&
+    canWrite();
   if (!isRoomId(roomId) || !writable()) return false;
   const conflicts = new Map<string, AllThreadsFact | undefined>();
   if (!changes.size) return conflicts;
@@ -266,7 +270,7 @@ export const saveAllThreadsFacts = async (
     maybeScheduleEvictionCheck(sessionId);
     return conflicts;
   } catch (error) {
-    if (current(lease)) reportCacheWriteError('allThreadsCheckpoint', error);
+    if (isAllThreadsWriteLeaseCurrent(lease)) reportCacheWriteError('allThreadsCheckpoint', error);
     return false;
   }
 };
@@ -447,7 +451,7 @@ export const loadAllThreadsCheckpoint = async (
   for (const { roomId, fact } of [...anchors.values(), ...recent]) {
     if (--remaining < 0) break;
     const lease = leases.get(roomId)!;
-    if (!current(lease)) continue;
+    if (!isAllThreadsWriteLeaseCurrent(lease)) continue;
     const valid = lease.fence.removed.size
       ? scrubAllThreadsFact(fact, (id) => lease.fence.removed.has(id))
       : fact;

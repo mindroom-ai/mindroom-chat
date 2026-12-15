@@ -2,6 +2,7 @@ import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner'
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
   useCallback,
+  useContext,
   useEffect,
   useRef,
   type Dispatch,
@@ -55,6 +56,7 @@ import type { ThreadScheduledStatus } from '../event-store/threads/threadSchedul
 import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { countsRoomRows } from './roomTimelineClassicRows';
+import { InRoomEventRouteContext } from './inRoomEventRoute';
 
 export type OpenRoomEventOptions = {
   behavior?: ScrollBehavior;
@@ -72,12 +74,13 @@ export type OpenRoomEventHandler = (
 /**
  * Opens the event a room's address names. `returned`: the entry is a return to the room
  * (`RETURN_TO_ROOM_STATE`), which stays the room: its event would open the thread that was left.
+ * Returns true when the route settles in the room, not a thread.
  */
 export type OpenRoomEventRoute = (
   eventId: string,
   isCurrentRoute: () => boolean,
   returned: boolean
-) => Promise<void>;
+) => Promise<boolean>;
 type OpenRoomEventArgs = [...Parameters<OpenRoomEventHandler>, context?: RoomEventLoadContext];
 
 export type ApplyLoadedEventTimeline = (
@@ -444,8 +447,8 @@ export const useRoomEventOpenController = (opts: {
   const openRoomEventRoute = useCallback<OpenRoomEventRoute>(
     async (targetEventId, isCurrentRoute, returned) => {
       const o = optsRef.current;
-      if (!o.alive() || !isCurrentRoute()) return;
-      if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
+      if (!o.alive() || !isCurrentRoute()) return false;
+      if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return false;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (
@@ -458,10 +461,10 @@ export const useRoomEventOpenController = (opts: {
         (!loaded || loaded.getRelation()?.rel_type === RelationType.Replace)
       ) {
         const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId);
-        if (!o.alive() || !isCurrentRoute()) return;
+        if (!o.alive() || !isCurrentRoute()) return false;
         if (target) {
           openThreadTarget(target, targetEventId);
-          return;
+          return false;
         }
       }
       // A timeline lookup can still find the thread. Clear only once the room open settles,
@@ -481,6 +484,7 @@ export const useRoomEventOpenController = (opts: {
           optsRef.current.clearPendingThreadOrigin?.(targetEventId);
         }
       }
+      return !redirected && !o.threadId && o.alive() && isCurrentRoute();
     },
     [handleOpenEvent, openThreadTarget, optsRef, redirectRoomEventDeepLink]
   );
@@ -511,14 +515,21 @@ export const useRoomEventRouteOpenController = ({
   threadId?: string;
 }) => {
   const openRoomEventRouteRef = useLatestRef(openRoomEventRoute);
+  const setInRoomEventRoute = useContext(InRoomEventRouteContext);
 
   useEffect(() => {
     if (!eventId) return;
     // Activity can disconnect this effect without letting it observe the intervening thread route.
     let current = true;
-    void openRoomEventRouteRef.current(eventId, () => current, entryReturned);
+    const publish = threadId ? undefined : setInRoomEventRoute;
+    void openRoomEventRouteRef
+      .current(eventId, () => current, entryReturned)
+      .then((inRoom) => {
+        if (current && inRoom) publish?.({ roomId, eventId });
+      });
     return () => {
       current = false;
+      publish?.(undefined);
     };
   }, [
     effectiveViewMode,
@@ -529,6 +540,7 @@ export const useRoomEventRouteOpenController = ({
     openRoomEventRouteRef,
     roomId,
     roomOverviewOrderActive,
+    setInRoomEventRoute,
     threadId,
   ]);
 };

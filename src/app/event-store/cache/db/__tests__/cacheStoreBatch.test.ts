@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import type { IEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildMetaKey,
@@ -208,6 +209,46 @@ describe('saveThreadEventsToCacheCommitted', () => {
     expect((await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$root', 1)).beforeToken).toBe(
       'first-token'
     );
+  });
+
+  it('publishes accepted root-only changes but not replays, foreign edits or aggregates', async () => {
+    const root = { ...rawEvent('$root', 1), content: { msgtype: 'm.text', body: 'A' } };
+    const replay = { ...root, unsigned: { age: 100 }, content: { body: 'A', msgtype: 'm.text' } };
+    const edit = {
+      ...rawEvent('$edit', 2),
+      content: {
+        'm.new_content': { msgtype: 'm.text', body: 'Edited' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      },
+    };
+    const edited = (replacement: typeof edit, count: number) => ({
+      ...root,
+      unsigned: { 'm.relations': { 'm.replace': replacement, 'm.thread': { count } } },
+    });
+    const saveRoot = (event: Partial<IEvent>) =>
+      saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$root', [], event);
+    const notify = vi.fn();
+    const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify);
+    try {
+      expect(await saveRoot(root)).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root']]);
+      expect(await saveRoot(replay)).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root']]);
+      expect(await saveRoot({ ...root, content: { ...root.content, body: 'B' } })).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root'], ['$root']]);
+      expect(await saveRoot(edited(edit, 1))).toBe(true);
+      expect(await saveRoot(edited(edit, 2))).toBe(true);
+      const foreign = {
+        ...edit,
+        event_id: '$foreign',
+        origin_server_ts: 3,
+        sender: '@bob:example.org',
+      };
+      expect(await saveRoot(edited(foreign, 2))).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root'], ['$root'], ['$root']]);
+    } finally {
+      stop();
+    }
   });
 
   it('keeps waiting rooms out of IDB so an interactive read goes before them', async () => {
@@ -424,7 +465,9 @@ describe('room chunk batching', () => {
   it('commits room, thread and progress metadata with one write and one ledger baseline', async () => {
     const trace = await traceWrites();
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
-    const notified = vi.fn();
+    const notified = vi.fn<(threadId: string) => void>(() => {
+      expect(trace.order).toEqual(['write:open', 'write:complete']);
+    });
     const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notified);
     try {
       expect(await saveChunk()).toBe(true);
@@ -456,6 +499,81 @@ describe('room chunk batching', () => {
     });
   });
 
+  it.each(['committed', 'scrub aborted', 'lease revoked'] as const)(
+    'publishes the final combined root only for a committed write with a current lease (%s)',
+    async (outcome) => {
+      const root = rawEvent('$root', 1);
+      const edit = {
+        ...rawEvent('$edit', 2),
+        content: { 'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id } },
+      };
+      await saveThreadEventsToCache(SESSION_ID, ROOM_ID, root.event_id, [], {
+        ...root,
+        unsigned: { 'm.relations': { 'm.replace': edit } },
+      });
+      const finalRoot = { ...root, content: { body: 'Final root' } };
+      const redaction = {
+        ...rawEvent('$redaction', 3),
+        type: 'm.room.redaction',
+        redacts: '$edit',
+      };
+      const commits: string[] = [];
+      const notifications: { threadId: string; commits: string[] }[] = [];
+      const put = IDBObjectStore.prototype.put;
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value: { rootEvent?: Partial<IEvent> },
+        key?: IDBValidKey
+      ) {
+        const request = put.call(this, value, key);
+        if (this.name !== META_STORE || value.rootEvent?.event_id !== root.event_id) return request;
+        const phase = value.rootEvent.content?.body === 'Final root' ? 'chunk' : 'scrub';
+        this.transaction.addEventListener('complete', () => {
+          commits.push(phase);
+          if (phase === 'scrub' && outcome === 'lease revoked')
+            revokeRoomCacheStoreWrites(SESSION_ID, ROOM_ID);
+        });
+        if (phase === 'scrub' && outcome === 'scrub aborted')
+          request.addEventListener('success', () => this.transaction.abort());
+        return request;
+      });
+      const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, (threadId) => {
+        notifications.push({ threadId, commits: [...commits] });
+      });
+      try {
+        expect(
+          await saveRoomChunkToCacheCommitted({
+            sessionId: SESSION_ID,
+            roomId: ROOM_ID,
+            writeLease: captureCacheStoreWriteLease(SESSION_ID, ROOM_ID),
+            roomSave: { rawEvents: [redaction] },
+            threadSaves: [{ threadId: root.event_id, rootEvent: finalRoot, rawEvents: [] }],
+          })
+        ).toBe(outcome === 'committed');
+      } finally {
+        stop();
+      }
+      expect(commits).toEqual(
+        outcome === 'committed' ? ['scrub', 'chunk'] : outcome === 'scrub aborted' ? [] : ['scrub']
+      );
+      expect(notifications).toEqual(
+        outcome === 'committed' ? [{ threadId: root.event_id, commits: ['scrub', 'chunk'] }] : []
+      );
+      const { rootEvent } = await loadLatestCachedThreadEvents(
+        SESSION_ID,
+        ROOM_ID,
+        root.event_id,
+        5
+      );
+      expect(rootEvent?.content).toEqual(
+        outcome === 'committed' ? finalRoot.content : root.content
+      );
+      expect(rootEvent?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(
+        outcome === 'scrub aborted' ? '$edit' : undefined
+      );
+    }
+  );
+
   it('lets a foreground read go between a room write and waiting chunk and thread writes', async () => {
     const trace = await traceWrites();
     const initial = saveRoomEventsToCacheCommitted(SESSION_ID, ROOM_ID, [rawEvent('$first', 0)]);
@@ -486,8 +604,15 @@ describe('room chunk batching', () => {
       }
       return request;
     });
-    expect(await saveChunk()).toBe(false);
-    spy.mockRestore();
+    const notify = vi.fn();
+    const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify);
+    try {
+      expect(await saveChunk()).toBe(false);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      spy.mockRestore();
+    }
     expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([]);
     expect((await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$a', 10)).events).toEqual([]);
     expect(await readRoomOfflineProgress(SESSION_ID, ROOM_ID)).toEqual({});

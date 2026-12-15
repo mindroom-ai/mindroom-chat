@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { scrollAnchorPaddingDelta, type ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import type { CompactBlockGroup } from './compactBlockGroups';
 
 const BLOCK_CARDS = 12;
 const BUFFER_BLOCKS = 1;
@@ -53,7 +54,7 @@ const readFontRevision = () => {
 };
 
 type Options = {
-  groups: Record<string, string[]>;
+  groups: readonly CompactBlockGroup[];
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
   memory: ScrollAnchorMemory;
@@ -101,25 +102,25 @@ export function useCompactBlocks(options: Options) {
   const restoredScrollTopRef = useRef<number | undefined>(undefined);
   const { heights, fresh, gap } = geometry;
   const [, render] = useReducer((revision: number) => revision + 1, 0);
-  const { blocks, grouped, index } = useMemo(() => {
+  const { blocks, grouped, index, order } = useMemo(() => {
     const nextBlocks: string[][] = [];
     const nextIndex = new Map<string, number>();
-    const nextGrouped = Object.entries(groups).map(([key, ids]) => {
+    const nextGrouped = groups.map((group) => {
       const start = nextBlocks.length;
-      for (let i = 0; i < ids.length; i += BLOCK_CARDS) {
-        const block = ids.slice(i, i + BLOCK_CARDS);
+      for (let i = 0; i < group.rootIds.length; i += BLOCK_CARDS) {
+        const block = group.rootIds.slice(i, i + BLOCK_CARDS);
         block.forEach((id) => nextIndex.set(id, nextBlocks.length));
         nextBlocks.push(block);
       }
-      return { key, start, end: nextBlocks.length };
+      return { group, start, end: nextBlocks.length };
     });
-    return { blocks: nextBlocks, grouped: nextGrouped, index: nextIndex };
+    const order = JSON.stringify(groups.map(({ key, rootIds }) => [key, rootIds]));
+    return { blocks: nextBlocks, grouped: nextGrouped, index: nextIndex, order };
   }, [groups]);
   // A card that drew nothing (no view model) has no height to wait for until its record comes or
   // goes: then it is measured like a new card, so it takes its space wherever the reader is.
   const drawn = (id: string) => state.blank.get(id) !== !!records?.has(id);
   const missing = blocks.findIndex((block) => block.some((id) => !heights.has(id) && drawn(id)));
-  const order = useMemo(() => JSON.stringify(groups), [groups]);
   const small = index.size <= 2 * BLOCK_CARDS;
   // A dirty height still occupies space. Only undiscovered space delays placement.
   const extentComplete = missing < 0 || small;
@@ -202,8 +203,8 @@ export function useCompactBlocks(options: Options) {
   const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
   const projectedIds: string[] = [];
   const spacers = new Map<string, string[]>();
-  const rows = grouped.map(({ key: groupKey, start, end }) => {
-    const group: CompactBlockRow[] = [];
+  const projectedGroups = grouped.map(({ group, start, end }) => {
+    const rows: CompactBlockRow[] = [];
     for (let slot = start; slot < end; slot += 1) {
       // A band's cards mount with or without a height: only cards outside wait for the probe.
       const inBand = small || near(slot) || (state.allowProbe && slot === probe);
@@ -211,23 +212,23 @@ export function useCompactBlocks(options: Options) {
         const height = heights.get(id);
         if (inBand || retained.has(id)) {
           projectedIds.push(id);
-          group.push(id);
+          rows.push(id);
         } else if (height) {
-          const tail = group.at(-1);
+          const tail = rows.at(-1);
           if (tail && typeof tail !== 'string') {
             tail.ids.push(id);
             tail.height += height + gap;
           } else {
             // Keyed by the card before it: React then moves no mounted card around a spacer,
             // which would drop the card's focus and, with it, the place in the list.
-            const spacer = { key: `${groupKey}:${tail ?? ''}`, height, ids: [id] };
+            const spacer = { key: `${group.key}:${tail ?? ''}`, height, ids: [id] };
             spacers.set(spacer.key, spacer.ids);
-            group.push(spacer);
+            rows.push(spacer);
           }
         }
       }
     }
-    return group;
+    return { group, rows };
   });
   const mounted = useRef<string[]>([]);
   const liveIds =
@@ -563,7 +564,7 @@ export function useCompactBlocks(options: Options) {
     if (waiting) render();
   };
   return {
-    rows,
+    groups: projectedGroups,
     liveIds,
     extentComplete,
     placeReady,

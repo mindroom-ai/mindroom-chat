@@ -24,6 +24,8 @@ const OUT = process.env.SETTINGS_SPACING_OUT;
 const ROOM_COUNT = 26;
 /** The settings dialog's inset: folds `S300`. */
 const INSET = 12;
+/** Menu headings use the folds `T200` line height. */
+const MENU_HEADING_LINE_HEIGHT = 18;
 /** The tallest the desktop dialog grows, and its margin to the window's edges. */
 const DIALOG_HEIGHT = 740;
 const DIALOG_MARGIN = 16;
@@ -99,12 +101,19 @@ type MenuMeasures = {
   searchIcon: number;
   /** Each menu row (or search result): its box's distance from both edges, and its icon's. */
   rows: { name: string; start: number; end: number; icon: number | null }[];
-  /** Each group heading's text, from the column's start edge. */
-  headings: { name: string; text: number }[];
+  /** Each heading's text inset, layout height, line height and vertical centers. */
+  headings: {
+    name: string;
+    text: number;
+    height: number;
+    lineHeight: number;
+    textCenter: number;
+    boxCenter: number;
+  }[];
   /** Logout's box from the column's start, end and bottom edges, and its icon. */
   logout: { start: number; end: number; bottom: number; icon: number };
-  /** Space from the field's bottom to the first heading's text, and between the groups. */
-  belowField: number;
+  /** Space from the field's bottom to the first heading's layout box, and between the groups. */
+  belowField: number | null;
   groupGaps: number[];
   /** Space from the last row (scrolled into view) to Logout. */
   aboveLogout: number;
@@ -142,6 +151,8 @@ type PageMeasures = {
   headings: number[];
   /** The cards' rows' content from the card's start edge. */
   cardText: number[];
+  /** Direct lists' extra indentation and each item's offset from the card's start edge. */
+  cardLists: { indent: number; items: number[] }[];
   /** The Advanced fold's chevron from the cards' start edge, when the page has one. */
   advanced: number | null;
   /** Space under the page's last element once scrolled to the end. */
@@ -233,15 +244,15 @@ const measure = (dialog: Locator) =>
         scroller && scroller !== nav ? scroller.scrollHeight - scroller.clientHeight : 0;
       if (scroller && scroller !== nav) scroller.scrollTop = scroller.scrollHeight;
       const lastRow = rowElements[rowElements.length - 1]?.getBoundingClientRect();
-      const headingText = headingElements.map((heading) => textBox(heading));
-      const groupGaps = headingElements.slice(1).map((heading, index) => {
+      // Use layout boxes for gaps; text Range rects include browser-dependent font metrics.
+      const groupGaps = headingElements.slice(1).map((heading) => {
         const previous = heading.parentElement?.previousElementSibling;
         const rows = previous ? [...previous.querySelectorAll('button')] : [];
         const bottom = rows[rows.length - 1]?.getBoundingClientRect().bottom ?? 0;
-        return round(headingText[index + 1]!.top - bottom);
+        return round(heading.getBoundingClientRect().top - bottom);
       });
       if (scroller && scroller !== nav) scroller.scrollTop = 0;
-      const firstHeading = headingElements[0] ? textBox(headingElements[0]) : null;
+      const firstHeading = headingElements[0]?.getBoundingClientRect();
       result.menu = {
         fieldTop: round(fieldBox.top - frame.top),
         fieldStart: start(fieldBox, edges),
@@ -256,17 +267,27 @@ const measure = (dialog: Locator) =>
             icon: iconStart(row, edges),
           };
         }),
-        headings: headingElements.map((heading, index) => ({
-          name: heading.textContent ?? '',
-          text: start(headingText[index]!, edges),
-        })),
+        headings: headingElements.map((heading) => {
+          const headingBox = heading.getBoundingClientRect();
+          const headingText = textBox(heading);
+          // The flex heading wraps the text element that sets the line height.
+          const label = heading.firstElementChild ?? heading;
+          return {
+            name: heading.textContent ?? '',
+            text: start(headingText, edges),
+            height: round(headingBox.height),
+            lineHeight: parseFloat(getComputedStyle(label).lineHeight),
+            textCenter: center(headingText),
+            boxCenter: center(headingBox),
+          };
+        }),
         logout: {
           start: start(logoutBox, edges),
           end: end(logoutBox, edges),
           bottom: round(frame.bottom - logoutBox.bottom),
           icon: iconStart(logout, edges) ?? -1,
         },
-        belowField: firstHeading && !listbox ? round(firstHeading.top - fieldBox.bottom) : -1,
+        belowField: firstHeading && !listbox ? round(firstHeading.top - fieldBox.bottom) : null,
         groupGaps: listbox ? [] : groupGaps,
         aboveLogout: lastRow ? round(logoutBox.top - lastRow.bottom) : -1,
         menuOverflow: round(overflow),
@@ -340,31 +361,42 @@ const measure = (dialog: Locator) =>
           : cards[0]
             ? cards[0].getBoundingClientRect()
             : null;
+        const isList = (child: Element) => child.tagName === 'UL' || child.tagName === 'OL';
+        const cardText: number[] = [];
+        const cardLists: PageMeasures['cardLists'] = [];
+        let rowTextEdge = -1;
+        for (const [index, card] of cards.entries()) {
+          const children = [...card.children];
+          if (children.length === 0) continue;
+          const row = children.find((child) => !isList(child));
+          if (!row) throw new Error(`Card ${index + 1} has children but no standard row`);
+          const cardBox = card.getBoundingClientRect();
+          const padding = parseFloat(getComputedStyle(row).paddingInlineStart);
+          cardText.push(round(start(row.getBoundingClientRect(), cardBox) + padding));
+          if (index === 0) rowTextEdge = round(start(cardBox, bar) + padding);
+          for (const list of children.filter(isList)) {
+            const items = [...list.querySelectorAll(':scope > li')];
+            if (items.length === 0)
+              throw new Error(`Card ${index + 1} has an empty ${list.tagName}`);
+            cardLists.push({
+              // Leave room for outside markers beyond the standard row inset.
+              indent: 1.25 * parseFloat(getComputedStyle(list).fontSize),
+              items: items.map((item) => start(item.getBoundingClientRect(), cardBox)),
+            });
+          }
+        }
         result.page = {
           top: firstText ? round(firstText.top - bar.bottom) : -1,
           headings: headings.map((heading) => start(textBox(heading), cardOf(heading))),
-          cardText: cards.flatMap((card) => {
-            const row = card.firstElementChild;
-            if (!row) return [];
-            const padding = parseFloat(getComputedStyle(row).paddingInlineStart);
-            return [
-              round(start(row.getBoundingClientRect(), card.getBoundingClientRect()) + padding),
-            ];
-          }),
+          cardText,
+          cardLists,
           advanced:
             advanced && firstCard
               ? start(advanced.querySelector('svg')!.getBoundingClientRect(), firstCard)
               : null,
           bottom,
           scrolls,
-          textEdge: headings[0]
-            ? start(textBox(headings[0]), bar)
-            : firstCard && cards[0]!.firstElementChild
-              ? round(
-                  start(firstCard, bar) +
-                    parseFloat(getComputedStyle(cards[0]!.firstElementChild).paddingInlineStart)
-                )
-              : -1,
+          textEdge: headings[0] ? start(textBox(headings[0]), bar) : rowTextEdge,
         };
       }
     }
@@ -433,20 +465,25 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
       near(row.end, INSET, `${state}: ${row.name} from the end edge`);
       if (row.icon !== null) near(row.icon, menu.searchIcon, `${state}: ${row.name} icon`);
     }
-    for (const heading of menu.headings)
-      near(heading.text, menu.searchIcon, `${state}: heading ${heading.name}`);
+    for (const heading of menu.headings) {
+      const label = `${state}: heading ${heading.name}`;
+      near(heading.text, menu.searchIcon, label);
+      near(heading.lineHeight, MENU_HEADING_LINE_HEIGHT, `${label} line height`);
+      near(heading.height, heading.lineHeight, `${label} box height`);
+      near(heading.textCenter, heading.boxCenter, `${label} text vertically centered`);
+    }
     near(menu.logout.start, INSET, `${state}: Logout from the start edge`);
     near(menu.logout.end, INSET, `${state}: Logout from the end edge`);
     near(menu.logout.bottom, INSET, `${state}: Logout from the bottom edge`);
     near(menu.logout.icon, menu.searchIcon, `${state}: Logout icon`);
-    if (menu.belowField >= 0) near(menu.belowField, INSET, `${state}: field to first heading`);
+    if (menu.belowField !== null) near(menu.belowField, INSET, `${state}: field to first heading`);
     for (const gap of menu.groupGaps) near(gap, INSET, `${state}: between groups`);
     if (menu.aboveLogout >= 0)
       expect
         .soft(menu.aboveLogout, `${state}: last row to Logout`)
         .toBeGreaterThanOrEqual(INSET - 1);
     // Wider screens show the whole menu, Local MindRoom included.
-    if (!phone && menu.belowField >= 0)
+    if (!phone && menu.belowField !== null)
       expect.soft(menu.menuOverflow, `${state}: the menu scrolls`).toBeLessThanOrEqual(1);
   }
   if (menu && measures.menuTitle?.button) {
@@ -474,6 +511,8 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
     if (text !== undefined) {
       for (const heading of page.headings) near(heading, text, `${state}: section heading`);
       for (const row of page.cardText) near(row, text, `${state}: card row`);
+      for (const { indent, items } of page.cardLists)
+        for (const item of items) near(item, text + indent, `${state}: card list item`);
       if (page.advanced !== null) near(page.advanced, text, `${state}: Advanced chevron`);
     }
     if (page.scrolls)

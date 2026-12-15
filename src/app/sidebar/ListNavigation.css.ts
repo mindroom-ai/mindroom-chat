@@ -1,5 +1,6 @@
-import { createVar, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
+import { SCROLLED_BENEATH_ATTRIBUTE } from '../ui/glass/useScrolledBeneath';
 import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
 
 // Keep secondary copy readable on palettes with softer foregrounds; apply only one tint.
@@ -31,6 +32,15 @@ export const ListNavigation = style({
       },
     },
   },
+});
+
+export const ListChrome = style({});
+// At rest, even blurring a flat color can shift its rendered pixels. Keep both rows
+// the same solid color as the sidebar until there is scrolling content behind them.
+globalStyle(`${ListNavigation} ${ListChrome}:not([${SCROLLED_BENEATH_ATTRIBUTE}]) > *`, {
+  backgroundColor: color.Background.Container,
+  backdropFilter: 'none',
+  WebkitBackdropFilter: 'none',
 });
 
 /** Let the header's background show through idle actions. */

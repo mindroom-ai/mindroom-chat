@@ -15,17 +15,17 @@ import { useTranslation } from 'react-i18next';
 import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { copyToClipboard } from '../lib/dom';
-import { localDigits } from '../lib/localDigits';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
 import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
 import { useOwnerMention } from '../messages/useOwnerMention';
-import { renderPromptText } from '../rich-text/promptText';
 import {
   parseScheduleTimestamp,
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import * as sched from './roomSchedules';
 import { ConfirmBar } from './ConfirmBar';
+import { CountedFilterStrip } from './CountedFilterStrip';
+import { PromptPreview } from './PromptPreview';
 import { RowSubtitle } from './RowSubtitle';
 import { useScheduleCancelState } from './useScheduleCancelState';
 import * as css from './roomSchedules.css';
@@ -33,16 +33,12 @@ import * as css from './roomSchedules.css';
 export type EditScheduledTaskResult = 'prefilled' | 'draft-busy' | void;
 type ScheduleFilter = 'all' | 'once' | 'recurring';
 
-const LONG_PROMPT_CHAR_LIMIT = 180;
-const LONG_PROMPT_LINE_LIMIT = 3;
 const COPY_FEEDBACK_MS = 2_000;
 const IMMINENT_COUNTDOWN_WINDOW_MS = 120_000;
 const BTN = { type: 'button', size: '300', radii: '300' } as const;
 const COMPACT_BTN = { ...BTN, variant: 'Secondary', className: css.CompactAction } as const;
 const ICON_BTN = { ...BTN, fill: 'None', className: css.IconAction } as const;
 
-const isLongPrompt = (p: string) =>
-  p.length > LONG_PROMPT_CHAR_LIMIT || p.split('\n').length > LONG_PROMPT_LINE_LIMIT;
 const filterByType = (tasks: readonly ParsedScheduledTask[], filter: ScheduleFilter) =>
   filter === 'all'
     ? tasks
@@ -117,9 +113,7 @@ function ScheduleAccordionItem({
     };
   }, []);
 
-  const promptText = task.message;
-  const longPrompt = promptText !== undefined && isLongPrompt(promptText);
-  useEffect(() => setPromptExpanded(false), [promptText]);
+  useEffect(() => setPromptExpanded(false), [task.message]);
 
   const commandSafe = sched.isCommandSafeTaskId(task.taskId);
   const canCancel = Boolean(
@@ -292,34 +286,14 @@ function ScheduleAccordionItem({
             ))}
           </div>
 
-          <div className={css.PromptWell} role="region" aria-label={t('roomSchedules.prompt')}>
-            <Text
-              id={`${id}-prompt`}
-              as="p"
-              size="T300"
-              className={classNames(css.Prompt, longPrompt && !promptExpanded && css.PromptClamped)}
-              dir="auto"
-            >
-              {promptText !== undefined
-                ? renderPromptText(promptText)
-                : t('roomSchedules.promptUnavailable')}
-            </Text>
-            {longPrompt && (
-              <button
-                type="button"
-                className={css.PromptToggle}
-                aria-controls={`${id}-prompt`}
-                aria-expanded={promptExpanded}
-                onClick={() => setPromptExpanded((v) => !v)}
-              >
-                <Text as="span" size="T200">
-                  {t(
-                    promptExpanded ? 'roomSchedules.showLessPrompt' : 'roomSchedules.showFullPrompt'
-                  )}
-                </Text>
-              </button>
-            )}
-          </div>
+          <PromptPreview
+            id={id}
+            label={t('roomSchedules.prompt')}
+            prompt={task.message}
+            unavailable={t('roomSchedules.promptUnavailable')}
+            expanded={promptExpanded}
+            onExpandedChange={setPromptExpanded}
+          />
 
           <div className={css.ActionsRow}>
             <div className={css.ActionsPrimary}>
@@ -608,11 +582,6 @@ export function RoomSchedulesDialog({
     onOpenThread,
     onEditTask,
   };
-  const filterOptions = [
-    ['all', t('roomSchedules.filterAll'), tasks.length],
-    ['once', t('roomSchedules.once'), onceCount],
-    ['recurring', t('roomSchedules.recurring'), recurringCount],
-  ] as const;
 
   return (
     <RoomDialogFrame
@@ -630,24 +599,16 @@ export function RoomSchedulesDialog({
       ) : (
         <>
           {showFilterBar && (
-            <div role="group" aria-label={t('roomSchedules.filterLabel')} className={css.FilterBar}>
-              {filterOptions.map(([optId, label, count]) => {
-                const active = effectiveFilter === optId;
-                return (
-                  <button
-                    key={optId}
-                    type="button"
-                    aria-pressed={active}
-                    className={classNames(css.FilterPill, active && css.FilterPillActive)}
-                    onClick={() => handleSelectFilter(optId)}
-                  >
-                    {active && <Icon size="50" src={Icons.Check} aria-hidden />}
-                    <span>{label}</span>
-                    <span className={css.FilterCount}>{localDigits(String(count), locale)}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <CountedFilterStrip
+              label={t('roomSchedules.filterLabel')}
+              options={[
+                ['all', t('roomSchedules.filterAll'), tasks.length],
+                ['once', t('roomSchedules.once'), onceCount],
+                ['recurring', t('roomSchedules.recurring'), recurringCount],
+              ]}
+              value={effectiveFilter}
+              onSelect={handleSelectFilter}
+            />
           )}
 
           <Box direction="Column" gap="200">

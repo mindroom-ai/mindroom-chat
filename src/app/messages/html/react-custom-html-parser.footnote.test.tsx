@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
@@ -11,7 +12,6 @@ import { withReasoning } from '../agent-run/Reasoning';
 import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { RenderBody } from '../content/RenderBody';
 import { renderAgentMessageContent } from '../content/renderAgentMessageContent';
-import { loadLiveMarkdown, renderLiveMarkdown } from '../live/liveMarkdown';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 
@@ -58,10 +58,6 @@ const mockScrollIntoView = () => {
 };
 
 describe('Markdown footnotes rendering and navigation', () => {
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
-
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
@@ -73,10 +69,10 @@ describe('Markdown footnotes rendering and navigation', () => {
     vi.useFakeTimers();
     const scrollIntoView = mockScrollIntoView();
 
-    const msg1Html = renderLiveMarkdown(
+    const msg1Html = renderLive(
       'First[^1].\n\n[^1]: Detail one with [docs](https://mindroom.chat).'
-    )!;
-    const msg2Html = renderLiveMarkdown('Second[^1] and again[^1].\n\n[^1]: Detail two.')!;
+    );
+    const msg2Html = renderLive('Second[^1] and again[^1].\n\n[^1]: Detail two.');
     // Share one parser options object across messages, as the room timeline does.
     const parserOptions = makeParserOptions();
 
@@ -181,7 +177,7 @@ describe('Markdown footnotes rendering and navigation', () => {
       value: vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' })),
     });
 
-    const html = renderLiveMarkdown('Note[^1].\n\n[^1]: Detail.')!;
+    const html = renderLive('Note[^1].\n\n[^1]: Detail.');
     const { container } = render(
       <ClientConfigProvider value={{}}>
         <RenderBody
@@ -202,7 +198,7 @@ describe('Markdown footnotes rendering and navigation', () => {
 
     const html = sanitizeCustomHtml(
       [
-        renderLiveMarkdown('Note[^1].\n\n[^1]: Detail.')!,
+        renderLive('Note[^1].\n\n[^1]: Detail.'),
         '<p><a href="https://example.com" id="fnref1">External</a></p>',
       ].join('')
     );
@@ -254,7 +250,7 @@ describe('Markdown footnotes rendering and navigation', () => {
                 msgtype: 'm.text',
                 body,
                 format: 'org.matrix.custom.html',
-                formatted_body: renderLiveMarkdown(body)!,
+                formatted_body: renderLive(body),
                 'io.mindroom.ai_run': { version: 1, status: 'completed' },
                 'io.mindroom.tool_trace': {
                   version: 2,
@@ -331,7 +327,7 @@ describe('Markdown footnotes rendering and navigation', () => {
       msgtype: 'm.text',
       body: md,
       format: 'org.matrix.custom.html',
-      formatted_body: renderLiveMarkdown(md)!,
+      formatted_body: renderLive(md),
       'io.mindroom.interactive': {
         question_text: 'Choose a color?',
         options: { '🔴': 'red', '1': 'red', '🟢': 'green', '2': 'green' },
@@ -386,10 +382,10 @@ describe('Markdown footnotes rendering and navigation', () => {
   it('isolates footnotes in Reasoning segments from the enclosing reply body', () => {
     const scrollIntoView = mockScrollIntoView();
     const parserOptions = makeParserOptions();
-    const replyHtml = renderLiveMarkdown('Reply[^1].\n\n[^1]: Reply detail.')!;
+    const replyHtml = renderLive('Reply[^1].\n\n[^1]: Reply detail.');
     const reasoningContent = {
       'io.mindroom.reasoning': {
-        text: 'Thinking[^1].\n\n[^1]: Reasoning detail.',
+        text: 'Thinking **\u202eplan\u202c**[^1].\n\n[^1]: Reasoning detail.',
         duration_ms: 2000,
       },
     };
@@ -426,6 +422,7 @@ describe('Markdown footnotes rendering and navigation', () => {
     const replyRef = replyBody.querySelector<HTMLAnchorElement>('sup.footnote-ref a')!;
     const reasoningRef = allRefs.find((el) => el !== replyRef)!;
 
+    expect(container.querySelector('strong')?.textContent).toBe('<U+202E>plan<U+202C>');
     expect(reasoningItem).toBeDefined();
     expect(reasoningItem.id).not.toBe(replyItem.id);
     expect(reasoningRef.id).not.toBe(replyRef.id);

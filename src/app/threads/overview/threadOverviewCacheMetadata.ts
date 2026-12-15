@@ -24,6 +24,7 @@ export type ThreadOverviewCachedMetadataController = {
   rows: HistoryRows;
   lease: ReturnType<typeof captureCacheStoreWriteLease>;
   isCurrent: () => boolean;
+  /** A completed non-Compact miss can leave a zero count without publishing a row. */
   compactRootPreviewAttemptCountsRef: MutableRefObject<Map<string, number>>;
   /**
    * Threads carried over from an earlier mount or an Activity hide, until hydration re-reads them.
@@ -117,7 +118,9 @@ export const useThreadOverviewCachedMetadata = (
     }
     // Activity reconnects before hydration's passive effects. Recheck the cache as on a remount.
     const kept = roomSnapshots.get(room);
-    inheritedRootIdsRef.current = new Set(kept?.lease === lease ? kept.rows.keys() : undefined);
+    const inherited = new Set(kept?.lease === lease ? kept.rows.keys() : undefined);
+    for (const rootId of compactRootPreviewAttemptCountsRef.current.keys()) inherited.add(rootId);
+    inheritedRootIdsRef.current = inherited;
   }, [room, lease]);
   const published = useRef<RoomSnapshot>(undefined);
   useLayoutEffect(() => {

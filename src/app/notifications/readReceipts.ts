@@ -11,8 +11,12 @@ import {
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
+import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
+import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
+import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
@@ -87,6 +91,35 @@ const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
         : undefined;
     // An earlier reply's finish only wins if newer than the tail (not merely tied).
     latest = newer(finish, latest);
+  }
+  return latest;
+};
+
+/** Add receipt candidates without changing how any SDK copy contributes its own finish. */
+const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply(thread)) => {
+  const { id: rootId, replyToEvent: summary } = thread;
+  const root = resolveThreadRootRevision(room, rootId)?.event;
+  const bundled = getBundledThreadPreviews(room, root).reply;
+  const id = bundled?.getId();
+  if (!id || !bundled || !isConfirmedReply(bundled, room)) return sdkTail;
+  const sdkCopy =
+    thread.events?.find((event) => event.getId() === id) ??
+    (summary?.getId() === id ? summary : undefined);
+  if (sdkCopy ? sdkCopy.getSender() !== bundled.getSender() : hasLoadedFirstThreadPage(thread))
+    return sdkTail;
+
+  let latest = sdkTail;
+  const coldCopy = sdkCopy ? undefined : room.findEventById(id);
+  for (const reply of [bundled, coldCopy]) {
+    if (!reply || reply.threadRootId !== rootId || reply.getSender() !== bundled.getSender())
+      continue;
+    if (!isConfirmedReply(reply, room)) continue;
+    if (!sdkCopy) latest = newer(reply, latest);
+    const finish = finishingEditOf(reply, thread);
+    if (!finish || !threadEditRevision(room, id, reply.getSender(), finish, reply.getType()))
+      continue;
+    // Keep SDK ties except that a finish advances its own reply, even at the same timestamp.
+    latest = latest?.getId() === id ? newer(latest, finish) : newer(finish, latest);
   }
   return latest;
 };
@@ -226,14 +259,24 @@ const forThreadReceipt = (event: MatrixEvent, roomId: string, rootId: string): M
  * `target`, an event after it in the thread, or the edit that finished it. A receipt never moves
  * back, so none is sent then, though timestamps may tie.
  */
-const threadReceiptReads = (thread: Thread, userId: string | undefined, target: MatrixEvent) => {
+const threadReceiptReads = (
+  thread: Thread,
+  userId: string | undefined,
+  target: MatrixEvent,
+  detached?: MatrixEvent
+) => {
   const targetId = target.getId();
-  if (!targetId || getThreadReadState(thread, userId)?.readEventIds.has(targetId)) return true;
+  if (!targetId) return true;
+  const readState = getThreadReadState(thread, userId, undefined, undefined, detached);
+  if (readState?.readEventIds.has(targetId)) return true;
   if (!userId) return false;
   const events = thread.events ?? [];
   const position = (eventId: string | undefined) =>
     events.findIndex((event) => event.getId() === eventId);
   const targetPosition = position(targetId);
+  // A detached target without an SDK position must not go behind a known receipt boundary.
+  if (detached && targetPosition < 0 && target.getTs() < (readState?.readUpToTs ?? -Infinity))
+    return true;
   const finishId = getFinishingEdit(target, thread)?.getId();
   return [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) => {
     const receiptId = thread.getReadReceiptForUserId(userId, false, type)?.eventId;
@@ -349,10 +392,9 @@ export const markThreadAsRead = async (
   if (!room) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
-  const known = newer(
-    thread && !shown ? latestThreadReply(thread) : undefined,
-    isConfirmed(seen) ? seen : undefined
-  );
+  const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
+  const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
+  const known = newer(tail, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
@@ -365,12 +407,18 @@ export const markThreadAsRead = async (
         .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
-  if (thread && threadReceiptReads(thread, mx.getUserId() ?? undefined, target)) return;
+  const current = shown ? thread : room.getThread(rootId);
+  const detached = target === tail && target !== sdkTail ? target : undefined;
+  if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target, detached)) return;
   const sendThreadReceipt = () =>
     mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
       thread_id: rootId,
     });
-  const reachesTail = !shown || !thread || receiptReachesKnownTail(thread, target, shown);
+  // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
+  const liveTail = !shown && current ? wholeThreadTail(room, current) : undefined;
+  const reachesTail = shown
+    ? !current || receiptReachesKnownTail(current, target, shown)
+    : !liveTail || liveTail.getTs() <= target.getTs();
   await send(reachesTail ? sendOwnReceipt(sendThreadReceipt) : sendThreadReceipt());
 };
 

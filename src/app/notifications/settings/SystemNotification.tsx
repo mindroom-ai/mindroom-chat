@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Box, Button, Spinner, Switch, Text, color } from 'folds';
+import { Button, Spinner, Switch, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
@@ -9,11 +9,10 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getNotificationState, usePermissionState } from '../../lib/hooks/usePermission';
 import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
-import { SequenceCard } from '../../ui/SequenceCard';
 import { SettingTile } from '../../ui/SettingTile';
+import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { MINDROOM_NOTIFICATION_BRAND } from '../../ui/branding/branding';
 import { IOSPushNotification } from '../push/IOSPushNotification';
-import { SequenceCardStyle } from '../../ui/settings/styles.css';
 
 const EMAIL_PUSHER_APP_ID = 'm.email';
 
@@ -168,21 +167,11 @@ export function SystemNotification() {
   const permission = usePermissionState('notifications', getNotificationState());
 
   return (
-    <Box direction="Column" gap="100">
-      <Text size="L400" data-settings-heading="">
-        {t('featureUi.settings.notifications.systemNotification.system')}
-      </Text>
-      <SequenceCard
-        variant="SurfaceVariant"
-        className={SequenceCardStyle}
-        gap="400"
-        direction="Column"
-      >
-        {!Capacitor.isNativePlatform() && <DesktopNotificationTile permission={permission} />}
-        <NotificationSoundTile />
-        <IOSPushNotification />
-        <EmailNotification />
-      </SequenceCard>
-    </Box>
+    <SettingsSection title={t('featureUi.settings.notifications.systemNotification.system')}>
+      {!Capacitor.isNativePlatform() && <DesktopNotificationTile permission={permission} />}
+      <NotificationSoundTile />
+      <IOSPushNotification />
+      <EmailNotification />
+    </SettingsSection>
   );
 }

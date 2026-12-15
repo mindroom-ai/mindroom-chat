@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "Post to {{room}}",
+      "recent": "Recent",
       "draftPinned": "Draft for {{room}}",
       "readOnly": "No selected rooms allow posting.",
       "searchRooms": "Search destinations",
@@ -126,14 +127,19 @@
       "add": "+ Add",
       "apply": "Apply",
       "calendar": "Calendar",
+      "cancel": "Cancel",
       "choose": "Choose an option",
       "clear": "Clear",
       "datePlaceholder": "Choose a date",
+      "dateTimePlaceholder": "Choose a date and time",
       "nextMonth": "Next month",
       "noOptions": "No options",
       "previousMonth": "Previous month",
       "remove": "Remove {{label}}",
       "search": "Search options",
+      "time": "Time",
+      "timeFormat": "Use 24-hour time: HH:mm or HHmm.",
+      "timeSkipped": "This time does not exist on the selected day in your time zone.",
       "today": "Today"
     },
     "pageScroll": {
@@ -1773,7 +1779,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Back",
-      "forward": "Forward"
+      "forward": "Forward",
+      "recentlyOpenedEmpty": "Places you open will appear here.",
+      "roomOverview": "Room overview"
     },
     "messages": {
       "messageModerationActions": {
@@ -3583,7 +3591,6 @@
     },
     "composer": {
       "postTo": "Post to:",
-      "postToRoom": "Post to #{{room}}",
       "chooseRoomAria": "Choose room to post to",
       "draftPinned": "Draft for #{{room}}",
       "readOnly": "No rooms in this space allow posting."

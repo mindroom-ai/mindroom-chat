@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getAncestorSpaceIds } from '../../matrix/state/spaceAncestors';
 import type { ThreadRoomItem } from './roomCatalog';
@@ -47,13 +48,13 @@ export const scopeFixture = (spaceId?: string) => {
     if (spaceId && !ancestorSpaceIds.includes(spaceId)) continue;
     const badgeLabel =
       kind === 'dm' ? `DM · ${name}` : kind === 'agent-dm' ? `Agent · ${name}` : name;
-    rooms.push({ room, name, kind, badgeLabel, ancestorSpaceIds, accentColor: '#123456' });
+    rooms.push({ room, name, kind, badgeLabel, ancestorSpaceIds });
   }
-  const mx = {
+  const mx = Object.assign(new EventEmitter(), {
     getRoom: (id: string) => byId.get(id) ?? null,
     getHomeserverUrl: () => 'https://example.org',
-    mxcUrlToHttp: (mxc: string) => mxc.replace('mxc://', 'https://example.org/'),
-  } as unknown as MatrixClient;
+    mxcUrlToHttp: (mxc: string) => mxc.replace('mxc://', 'https://'),
+  }) as unknown as MatrixClient;
   const allRoomIds = rooms.map(({ room }) => room.roomId);
   const groups = buildRoomScopeGroups({
     mx,

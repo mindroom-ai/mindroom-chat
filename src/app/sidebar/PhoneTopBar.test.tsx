@@ -104,6 +104,7 @@ afterEach(() => {
   activity.badge = { count: 0, needsYou: false };
   railButtons.help = true;
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const renderBar = (store = createStore()) => {
@@ -143,6 +144,13 @@ describe('PhoneTopBar', () => {
       search.props.onClick();
     });
     expect(store.get(commandPaletteOpenAtom)).toBe('all');
+  });
+
+  it('leaves Find anything to the custom titlebar in the narrow desktop layout', () => {
+    vi.stubGlobal('window', { mindroomDesktop: { customTitlebar: true } });
+    const { buttons } = renderBar();
+    expect(buttons('Find anything')).toHaveLength(0);
+    expect(buttons('Navigation')).toHaveLength(1);
   });
 
   it('opens and closes the drawer with the menu button', () => {

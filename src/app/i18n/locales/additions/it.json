@@ -86,6 +86,7 @@
     },
     "composer": {
       "postToRoom": "Pubblica in {{room}}",
+      "recent": "Recenti",
       "draftPinned": "Bozza per {{room}}",
       "readOnly": "Nessuna stanza selezionata consente di pubblicare.",
       "searchRooms": "Cerca destinazioni",
@@ -130,14 +131,19 @@
       "add": "+ Aggiungi",
       "apply": "Applica",
       "calendar": "Calendario",
+      "cancel": "Annulla",
       "choose": "Scegli un’opzione",
       "clear": "Cancella",
       "datePlaceholder": "Scegli una data",
+      "dateTimePlaceholder": "Scegli una data e un’ora",
       "nextMonth": "Mese successivo",
       "noOptions": "Nessuna opzione",
       "previousMonth": "Mese precedente",
       "remove": "Rimuovi {{label}}",
       "search": "Cerca opzioni",
+      "time": "Ora",
+      "timeFormat": "Usa il formato a 24 ore: HH:mm o HHmm.",
+      "timeSkipped": "Questo orario non esiste nel giorno selezionato nel tuo fuso orario.",
       "today": "Oggi"
     },
     "pageScroll": {
@@ -1803,7 +1809,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Indietro",
-      "forward": "Avanti"
+      "forward": "Avanti",
+      "recentlyOpenedEmpty": "Le pagine che apri appariranno qui.",
+      "roomOverview": "Panoramica della stanza"
     },
     "messages": {
       "messageModerationActions": {
@@ -3708,7 +3716,6 @@
     },
     "composer": {
       "postTo": "Pubblica in:",
-      "postToRoom": "Pubblica in #{{room}}",
       "chooseRoomAria": "Scegli la stanza in cui pubblicare",
       "draftPinned": "Bozza per #{{room}}",
       "readOnly": "Nessuna stanza di questo spazio consente la pubblicazione."

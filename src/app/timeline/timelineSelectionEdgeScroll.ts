@@ -1,4 +1,4 @@
-import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 import type { SelectionRowKey } from './timelineSelectionEndpoints';
 
 type EdgeDrag = {
@@ -58,11 +58,16 @@ export const selectionEdgeScroll = (
     if (!active) return stop();
     const rect = scroll.getBoundingClientRect();
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return stop();
-    const { top, bottom } = readableScrollBounds(scroll);
-    if (bottom - top < edge * 2) return stop();
-    const offset = Math.max(0, y - bottom + edge) - Math.max(0, top + edge - y);
+    const top = rect.top + readVisibleTopInset(scroll);
+    // Match native selection's composer edge, not the full footer used for reveal and paging.
+    const bottom =
+      rect.bottom - (Number.parseFloat(win.getComputedStyle(scroll).scrollPaddingBottom) || 0);
+    if (bottom - top < 2) return stop();
+    const offset = y < top ? y - top : Math.max(0, y - bottom);
     const delta = Math.max(-edge, Math.min(edge, offset)) * 0.75;
     if (!delta) return stop();
+    // Messages can also be visible in gaps alongside the banner or dock controls.
+    if (active.inner.contains(scroll.ownerDocument.elementFromPoint(x, y))) return stop();
     const current = scroll.scrollTop;
     const rows = active.inner.getBoundingClientRect();
     const pointerY = Math.max(top + 1, Math.min(y, bottom - 1));

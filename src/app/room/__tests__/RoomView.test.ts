@@ -449,6 +449,8 @@ vi.mock('../../event-store/threads/useRoomThreadSummaryState', () => ({
 
 vi.mock('../../event-store/threads/recentThreads', () => ({
   bumpRecentThread: bumpRecentThreadMock,
+  rekeyRecentThread: vi.fn(),
+  updateRecentThreadSummary: vi.fn(),
 }));
 
 const makeRoom = (roomId: string) => ({

@@ -903,6 +903,46 @@ test('multiplier: K=3 threads, R=2 rooms, pointer remapping, merged jobs/active_
   assert.ok(jobsEvents[0].sender.endsWith(`:${mult.meta.viewerDomain}`));
 });
 
+test('multiplier: keeps copied schedule slots distinct and reuses their keys across cycles', () => {
+  const fixture = new URL(
+    '../../../src/app/matrix/protocol/__fixtures__/schedule-slot.json',
+    import.meta.url
+  );
+  const slot = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+  const rooms = { join: { [slot.room_id]: { state: { events: [slot] } } } };
+  const update = { ...slot, event_id: `${slot.event_id}-update` };
+  const liveRooms = { join: { [slot.room_id]: { state: { events: [update] } } } };
+  const durationMs = 1_000;
+  const tauMs = 750;
+  const mult = createReplayMultiplier(
+    {
+      manifest: { durationMs },
+      snapshot: { initialSync: { rooms } },
+      liveEntries: [{ tauMs, response: { rooms: liveRooms } }],
+    },
+    { multiplyThreads: 2, multiplyRooms: 2, startNowMs: slot.origin_server_ts }
+  );
+  const roomId = mapRoomId(slot.room_id, 1);
+  const copies = mult.initialState.rooms[roomId].state;
+  assert.equal(copies.length, 2);
+  assert.notEqual(copies[0].state_key, copies[1].state_key);
+  const first = mult.advance(tauMs).rooms[roomId].stateEvents;
+  const next = mult.advance(durationMs + tauMs).rooms[roomId].stateEvents;
+  const taskId = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
+  for (const [k, event] of copies.entries()) {
+    const [, token] = taskId.exec(event.content.task_id);
+    assert.equal(event.state_key, `v1:${token}`);
+    const workflow = JSON.parse(event.content.workflow);
+    assert.equal(workflow.room_id, roomId);
+    assert.equal(workflow.thread_id, `$example-thread__r1_k${k}`);
+    assert.equal(first[k].state_key, event.state_key);
+    assert.equal(first[k].content.task_id, event.content.task_id);
+    assert.equal(next[k].state_key, event.state_key);
+    assert.equal(taskId.exec(next[k].content.task_id)?.[1], token);
+    assert.notEqual(next[k].content.task_id, first[k].content.task_id);
+  }
+});
+
 test('multiplier: keeps truncated service-only snapshots passive across copies', () => {
   const bundle = makeFixtureBundle();
   const events = bundle.snapshot.initialSync.rooms.join[ROOM_ID].state.events;

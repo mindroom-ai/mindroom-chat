@@ -19,6 +19,18 @@ const sentBefore = (a: MatrixEvent, b: MatrixEvent): boolean => {
   return byTime === 0 ? (a.getId() ?? '') < (b.getId() ?? '') : byTime < 0;
 };
 
+/** Cache prepends can place tied events in either ID order. Stop at the first different time. */
+export const getClassicHistoryStart = (chain: EventTimeline[]): MatrixEvent | undefined => {
+  let first: MatrixEvent | undefined;
+  for (const part of chain) {
+    for (const event of part.getEvents()) {
+      if (first && event.getTs() !== first.getTs()) return first;
+      if (!first || sentBefore(event, first)) first = event;
+    }
+  }
+  return first;
+};
+
 /**
  * The classic view reads like a plain chat: thread replies join the room's rows by the time they
  * were sent, although the client keeps them apart from the room's timeline: the replies each

@@ -1,6 +1,6 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ScopeLine } from './scopeLabel.css';
+import { COMPACT_SETTINGS, ScopeLine } from './scopeLabel.css';
 
 // The settings dialogs take the look of a compact desktop preferences window: a wide dialog, a
 // menu of 32 px rows under a search field, a thin title bar with the page's place in the dialog,
@@ -208,6 +208,19 @@ const SETTINGS_CARD = `${SETTINGS_PAGE} [data-sequence-card]`;
 // Help and scope share a single quiet treatment on Settings glass. Tiles in other dialogs
 // keep Folds' usual description priority.
 globalStyle(`${SETTINGS_PAGE} ${ScopeLine}`, { opacity: config.opacity.P400 });
+globalStyle(`${SETTINGS_PAGE} ${ScopeLine}:not(:empty)`, {
+  '@media': {
+    [COMPACT_SETTINGS]: {
+      display: 'flex',
+      flexDirection: 'column',
+      alignItems: 'flex-start',
+      gap: config.space.S100,
+    },
+  },
+});
+globalStyle(`${SETTINGS_PAGE} ${ScopeLine} > :first-child:not(:last-child)`, {
+  '@media': { [COMPACT_SETTINGS]: { marginInlineEnd: 0 } },
+});
 
 // A section's settings are the rows of one card: the rows hold the padding, so space alone
 // (24 px between two rows) sets them apart, with no line between them.

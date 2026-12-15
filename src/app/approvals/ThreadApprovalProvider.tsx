@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,6 +31,7 @@ import {
   threadApprovalJobKind,
   type ThreadApprovalHistoryError,
 } from '../event-store/engine/threadApprovalBackfill';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 import { useLiveEventArrive } from '../event-store/timeline/roomLiveEventArrive';
 import { collectKnownRedactedEventIds } from '../matrix/eventRevision';
 import {
@@ -74,32 +76,81 @@ const Context = createContext<ThreadApprovals | undefined>(undefined);
 const historyWaiters = new WeakMap<BackfillScheduler, Map<string, number>>();
 export const useThreadApprovals = () => useContext(Context);
 
-export function ThreadApprovalProvider({
-  room,
-  threadId,
-  children,
-  focusConversation,
-  passive = false,
-}: {
+type ThreadApprovalScopeProps = {
   room: Room;
   threadId?: string;
   children: React.ReactNode;
   focusConversation?: () => void;
   /** True while mounted passively during an uncommitted swipe preview; defers history backfill. */
   passive?: boolean;
-}) {
+};
+
+export function ThreadApprovalProvider({
+  pendingThreadId,
+  ...scope
+}: ThreadApprovalScopeProps & { pendingThreadId?: string }) {
+  const { room, threadId, children } = scope;
+  const [origin, setOrigin] = useState<{ roomId: string; localId: string; confirmedId?: string }>();
+  if (pendingThreadId) {
+    if (
+      origin?.roomId !== room.roomId ||
+      origin.localId !== pendingThreadId ||
+      origin.confirmedId
+    ) {
+      setOrigin({ roomId: room.roomId, localId: pendingThreadId });
+    }
+  } else if (
+    origin &&
+    (!threadId || origin.roomId !== room.roomId || origin.confirmedId !== threadId)
+  ) {
+    // Resolve once: subsequent SDK updates need not retain the transaction association.
+    const promoted =
+      threadId &&
+      origin.roomId === room.roomId &&
+      !origin.confirmedId &&
+      resolveCanonicalThreadRootId(room, origin.localId) === threadId;
+    setOrigin(promoted ? { ...origin, confirmedId: threadId } : undefined);
+  }
+  if (origin) {
+    return <ProvisionalThreadApprovalScope key={`${origin.roomId}:${origin.localId}`} {...scope} />;
+  }
   return threadId ? (
     <ActiveThreadApprovalProvider
       key={`${room.roomId}:${threadId}`}
-      room={room}
+      {...scope}
       threadId={threadId}
-      focusConversation={focusConversation}
-      passive={passive}
-    >
-      {children}
-    </ActiveThreadApprovalProvider>
+    />
   ) : (
     <>{children}</>
+  );
+}
+
+function ProvisionalThreadApprovalScope({
+  children,
+  threadId,
+  passive,
+  ...scope
+}: ThreadApprovalScopeProps) {
+  const inherited = useThreadApprovals();
+  const [value, publish] = useState<ThreadApprovals>();
+  const [localChildren, setLocalChildren] = useState(children);
+  if (!threadId && value) publish(undefined);
+  // Keep the last local tree until its owner publishes. Confirmed children get context on their
+  // first render, and their timeline can feed the owner before discovery or repair starts.
+  const nextLocalChildren = threadId ? (value ? undefined : localChildren) : children;
+  if (nextLocalChildren !== localChildren) setLocalChildren(nextLocalChildren);
+  return (
+    <Context value={value ?? inherited}>
+      {threadId && !value ? localChildren : children}
+      {threadId && (
+        <ActiveThreadApprovalProvider
+          {...scope}
+          threadId={threadId}
+          passive={passive || !value}
+          publish={publish}
+        />
+      )}
+    </Context>
   );
 }
 
@@ -108,13 +159,15 @@ function ActiveThreadApprovalProvider({
   threadId,
   children,
   focusConversation,
-  passive,
+  passive = false,
+  publish,
 }: {
   room: Room;
   threadId: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   focusConversation?: () => void;
-  passive: boolean;
+  passive?: boolean;
+  publish?: (value: ThreadApprovals) => void;
 }) {
   const mx = useMatrixClient();
   const ignoredUsers = useIgnoredUsers();
@@ -394,5 +447,6 @@ function ActiveThreadApprovalProvider({
       focusConversation,
     ]
   );
-  return <Context value={value}>{children}</Context>;
+  useLayoutEffect(() => publish?.(value), [publish, value]);
+  return publish ? null : <Context value={value}>{children}</Context>;
 }

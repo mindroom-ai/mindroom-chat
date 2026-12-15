@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "Kirim ke {{room}}",
+      "recent": "Terbaru",
       "draftPinned": "Draf untuk {{room}}",
       "readOnly": "Tidak ada ruang terpilih yang mengizinkan pengiriman.",
       "searchRooms": "Cari tujuan",
@@ -122,14 +123,19 @@
       "add": "+ Tambahkan",
       "apply": "Terapkan",
       "calendar": "Kalender",
+      "cancel": "Batal",
       "choose": "Pilih opsi",
       "clear": "Kosongkan",
       "datePlaceholder": "Pilih tanggal",
+      "dateTimePlaceholder": "Pilih tanggal dan waktu",
       "nextMonth": "Bulan berikutnya",
       "noOptions": "Tidak ada opsi",
       "previousMonth": "Bulan sebelumnya",
       "remove": "Hapus {{label}}",
       "search": "Cari opsi",
+      "time": "Waktu",
+      "timeFormat": "Gunakan format 24 jam: HH:mm atau HHmm.",
+      "timeSkipped": "Waktu ini tidak ada pada tanggal yang dipilih di zona waktu Anda.",
       "today": "Hari ini"
     },
     "pageScroll": {
@@ -1743,7 +1749,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Kembali",
-      "forward": "Maju"
+      "forward": "Maju",
+      "recentlyOpenedEmpty": "Halaman yang Anda buka akan muncul di sini.",
+      "roomOverview": "Ikhtisar ruang"
     },
     "messages": {
       "messageModerationActions": {
@@ -3458,7 +3466,6 @@
     },
     "composer": {
       "postTo": "Kirim ke:",
-      "postToRoom": "Kirim ke #{{room}}",
       "chooseRoomAria": "Pilih ruang tujuan kirim",
       "draftPinned": "Draf untuk #{{room}}",
       "readOnly": "Tidak ada ruang di space ini yang mengizinkan pengiriman."

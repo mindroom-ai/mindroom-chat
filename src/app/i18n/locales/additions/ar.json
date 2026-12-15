@@ -92,6 +92,7 @@
     },
     "composer": {
       "postToRoom": "النشر إلى ⁨{{room}}⁩",
+      "recent": "الأخيرة",
       "draftPinned": "مسودة لـ ⁨{{room}}⁩",
       "readOnly": "لا تسمح أي غرفة محددة بالنشر.",
       "searchRooms": "البحث عن وجهة",
@@ -142,14 +143,19 @@
       "add": "+ إضافة",
       "apply": "تطبيق",
       "calendar": "التقويم",
+      "cancel": "إلغاء",
       "choose": "اختر خيارًا",
       "clear": "مسح",
       "datePlaceholder": "اختر تاريخًا",
+      "dateTimePlaceholder": "اختر تاريخًا ووقتًا",
       "nextMonth": "الشهر التالي",
       "noOptions": "لا توجد خيارات",
       "previousMonth": "الشهر السابق",
       "remove": "إزالة ⁨{{label}}⁩",
       "search": "البحث في الخيارات",
+      "time": "الوقت",
+      "timeFormat": "استخدم تنسيق 24 ساعة: ⁨HH:mm⁩ أو ⁨HHmm⁩.",
+      "timeSkipped": "هذا الوقت غير موجود في اليوم المحدد في منطقتك الزمنية.",
       "today": "اليوم"
     },
     "pageScroll": {
@@ -1893,7 +1899,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "رجوع",
-      "forward": "إلى الأمام"
+      "forward": "إلى الأمام",
+      "recentlyOpenedEmpty": "ستظهر هنا الأماكن التي تفتحها.",
+      "roomOverview": "نظرة عامة على الغرفة"
     },
     "messages": {
       "messageModerationActions": {
@@ -4083,7 +4091,6 @@
     },
     "composer": {
       "postTo": "النشر في:",
-      "postToRoom": "النشر في #⁨{{room}}⁩",
       "chooseRoomAria": "اختر غرفة للنشر فيها",
       "draftPinned": "مسودة لـ #⁨{{room}}⁩",
       "readOnly": "لا توجد غرف في هذه المساحة تسمح بالنشر."

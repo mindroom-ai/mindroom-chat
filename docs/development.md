@@ -4,7 +4,7 @@ How to run the client from a checkout, the checks every change passes, the end-t
 
 ## Setup
 
-The Nix dev shell provides Node 24, npm, Python 3, `just`, Git and, on Linux, Chromium (`CHROMIUM_PATH`); on macOS, set `CHROMIUM_PATH` to a Chromium you installed before running the end-to-end specs. Docker is needed for the test homeserver, and `flock` (part of util-linux on Linux, not shipped with macOS) for slot runs.
+The Nix dev shell provides Node 24, npm, Python 3, `just`, Git, `jq` and, on Linux, Chromium (`CHROMIUM_PATH`); on macOS, set `CHROMIUM_PATH` to a Chromium you installed before running the end-to-end specs. Docker is needed for the test homeserver, and `flock` (part of util-linux on Linux, not shipped with macOS) for slot runs.
 
 ```bash
 nix develop
@@ -12,7 +12,7 @@ just install   # npm ci; applies patches/ with patch-package
 just dev       # http://127.0.0.1:4200
 ```
 
-Without Nix, use Node 24.15+ or 26+ (`package.json` `engines`: `^24.15.0 || >=26`; some unit tests fail on Node 22), Python 3, `just` and Docker, and set `CHROMIUM_PATH` for the end-to-end specs.
+Without Nix, use Node 24.15+ or 26+ (`package.json` `engines`: `^24.15.0 || >=26`; some unit tests fail on Node 22), Python 3, `just` and Docker, and set `CHROMIUM_PATH` for the end-to-end specs. The publisher unit tests also require `jq` on your `PATH`.
 
 The dev server answers `/config.json` with `config/mindroom.json`, so the sign-in page offers `mindroom.chat` and `matrix.org`. Type any other homeserver into the Server field: a server name is looked up through `/.well-known/matrix/client`, and a URL works too. Plain HTTP is accepted only for localhost and private network addresses.
 
@@ -110,6 +110,14 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
 - **Android**: `npm run build:android` builds with the bundled client plugins (`scripts/build.sh`) and merges `config/mindroom.ios.json` into `dist/config.json`, then `npx cap sync android`, then build `android/` with Android Studio or Gradle.
 
 [`ios-release.md`](ios-release.md) covers releases and the App Store app.
+
+### Manual QA: macOS smart paste
+
+On a spare Mac with a disposable clipboard, open a room or thread reply composer in a local Electron test instance, not Home or the browser. Use Markdown mode (the default). Start with an empty draft before every paste: undo the previous paste or select all in the composer and delete without copying.
+
+1. Copy `echo paste-probe` in a terminal, switch directly to the composer, and paste. Repeat the copy and switch, wait before pasting, then paste once more without copying again. Each paste should insert inline code.
+2. Copy two terminal lines with indentation (for example, `if true; then` followed by `  echo paste-probe`). Switch back and paste. Expect a fenced code block that preserves indentation.
+3. Copy `echo paste-probe` from TextEdit, switch back, and paste. Expect plain text.
 
 ## README screenshots
 

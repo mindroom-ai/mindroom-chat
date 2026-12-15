@@ -5,7 +5,7 @@ import {
   type ThreadModelContent,
 } from '../matrix/protocol/threadModel';
 import { act, create } from 'react-test-renderer';
-import { EventStatus, IContent, MatrixError } from 'matrix-js-sdk';
+import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
@@ -100,6 +100,22 @@ const successUpload = (file: File, mxc = `mxc://mindroom/${file.name}`): Upload 
 const sentBodies = (mx: { sendMessage: Mock }): string[] =>
   mx.sendMessage.mock.calls.map((call) => (call[1] as { body: string }).body);
 
+const relationOf = (mx: { sendMessage: Mock }, index: number) =>
+  (mx.sendMessage.mock.calls[index]![1] as Record<string, unknown>)['m.relates_to'];
+
+const threadFallback = (root: string) => ({
+  'm.in_reply_to': { event_id: root },
+  event_id: root,
+  rel_type: 'm.thread',
+  is_falling_back: true,
+});
+
+const plainReplyDraft: IReplyDraft = {
+  userId: '@alice:example.org',
+  eventId: '$reply',
+  body: 'Original reply',
+};
+
 const loadingUpload = (file: File): Upload => ({
   file,
   status: UploadStatus.Loading,
@@ -134,6 +150,7 @@ const TestHarness = ({
   clearReplyDraft,
   restoreComposerFallbackForRoom,
   threadId,
+  threadingEnabled,
   forkFrom,
   takeRootModelDraft,
   roomId = '!room:example.org',
@@ -154,6 +171,7 @@ const TestHarness = ({
   clearReplyDraft: Mock;
   restoreComposerFallbackForRoom: Mock;
   threadId?: string;
+  threadingEnabled?: boolean;
   forkFrom?: ThreadForkRef;
   takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
   roomId?: string;
@@ -237,6 +255,7 @@ const TestHarness = ({
     } as never,
     roomId,
     threadId,
+    threadingEnabled,
     forkFrom,
     replyDraft,
     clearReplyDraft,
@@ -268,6 +287,7 @@ const TestHarness = ({
 const renderHarness = (
   options: {
     threadId?: string;
+    threadingEnabled?: boolean;
     forkFrom?: ThreadForkRef;
     onRoomMessageSent?: (eventId: string) => boolean | void;
     takeRootModelDraft?: (room: any) => ThreadModelContent | undefined;
@@ -307,6 +327,7 @@ const renderHarness = (
     editor,
     sendTypingStatus,
     replyDraft: options.replyDraft,
+    threadingEnabled: options.threadingEnabled,
     clearReplyDraft,
     restoreComposerFallbackForRoom,
     onRoomMessageSent: options.onRoomMessageSent,
@@ -917,7 +938,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
   });
 
   it('sends a file once when the composer moves to another thread before it goes', async () => {
-    const { api, mx, changeThread } = renderHarness({ threadId: '$first' });
+    const { api, mx, changeThread, current } = renderHarness({ threadId: '$first' });
     const file = createFile('first.txt');
     api.selectedFilesRef.current = [createUploadItem(file)];
     api.uploadsRef.current = [loadingUpload(file)];
@@ -926,13 +947,16 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     });
     changeThread('$second');
     await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'second' } });
+      await current().startSendSession({ textContent: { msgtype: 'm.text', body: 'second' } });
     });
     api.uploadsRef.current = [successUpload(file)];
     await act(async () => {
       await api.processSendSession();
     });
     await vi.waitFor(() => expect(sentBodies(mx)).toEqual(['first.txt', 'caption', 'second']));
+    expect(relationOf(mx, 0)).toEqual(threadFallback('$first'));
+    expect(relationOf(mx, 1)).toEqual(threadFallback('$first'));
+    expect(relationOf(mx, 2)).toEqual(threadFallback('$second'));
   });
 
   it('lets the composer that took a send over cancel its file, and sends what follows', async () => {
@@ -1066,12 +1090,7 @@ describe('useRoomInputSendSessionController active session query', () => {
   );
 
   it('clears a consumed reply through the captured room context', async () => {
-    const replyDraft: IReplyDraft = {
-      userId: '@alice:example.org',
-      eventId: '$reply',
-      body: 'Original reply',
-    };
-    const { api, clearReplyDraft } = renderHarness({ replyDraft });
+    const { api, clearReplyDraft } = renderHarness({ replyDraft: plainReplyDraft });
     const file = createFile('reply.txt');
     api.selectedFilesRef.current = [createUploadItem(file)];
     api.uploadsRef.current = [successUpload(file)];
@@ -1082,10 +1101,42 @@ describe('useRoomInputSendSessionController active session query', () => {
 
     expect(clearReplyDraft).toHaveBeenCalledWith({
       roomId: '!room:example.org',
-      replyDraft,
+      replyDraft: plainReplyDraft,
     });
   });
 });
+
+it.each([
+  { threadId: '$surrounding', threadingEnabled: true },
+  { threadId: undefined, threadingEnabled: true },
+  { threadId: '$surrounding', threadingEnabled: false },
+])(
+  'keeps a reply on the attachment and caption (thread: $threadId, enabled: $threadingEnabled)',
+  async ({ threadId, threadingEnabled }) => {
+    const replyDraft: IReplyDraft = {
+      ...plainReplyDraft,
+      relation: { rel_type: RelationType.Thread, event_id: '$replied-thread' },
+    };
+    const { api, mx } = renderHarness({ threadId, replyDraft, threadingEnabled });
+    const file = createFile('reply.txt');
+    api.selectedFilesRef.current = [createUploadItem(file)];
+    api.uploadsRef.current = [successUpload(file)];
+
+    await act(async () => {
+      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+    });
+
+    expect(sentBodies(mx)).toEqual(['reply.txt', 'Caption']);
+    const expected = {
+      'm.in_reply_to': { event_id: '$reply' },
+      ...(threadingEnabled
+        ? { rel_type: 'm.thread', event_id: '$replied-thread', is_falling_back: false }
+        : {}),
+    };
+    expect(relationOf(mx, 0)).toEqual(expected);
+    expect(relationOf(mx, 1)).toEqual(expected);
+  }
+);
 
 describe('useRoomInputSendSessionController prep-error uploads', () => {
   beforeEach(() => {
@@ -1907,24 +1958,28 @@ describe('useRoomInputSendSessionController sends that cannot go out yet', () =>
     });
   });
 
-  it('attaches io.mindroom.mid_turn to every event in an [upload, text] bundle', async () => {
-    const { api, mx } = renderHarness({ threadId: '$thread' });
-    const file = createFile('chart.pdf');
-    api.selectedFilesRef.current = [createUploadItem(file)];
-    api.uploadsRef.current = [successUpload(file)];
+  it.each(['steer', undefined] as const)(
+    'stamps both parts with the chosen mid-turn mode (override: %s)',
+    async (midTurnMode) => {
+      const { api, mx } = renderHarness({ threadId: '$thread' });
+      const file = createFile('chart.pdf');
+      api.selectedFilesRef.current = [createUploadItem(file)];
+      api.uploadsRef.current = [successUpload(file)];
 
-    await act(async () => {
-      await api.startSendSession({
-        textContent: { msgtype: 'm.text', body: 'Check this chart', [MID_TURN_MODE_KEY]: 'queue' },
+      await act(async () => {
+        await api.startSendSession({
+          midTurnMode,
+          textContent: { msgtype: 'm.text', body: 'Chart', [MID_TURN_MODE_KEY]: 'queue' },
+        });
       });
-    });
 
-    const sent = mx.sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
-    expect(sent.map((content) => [content.body, content[MID_TURN_MODE_KEY]])).toEqual([
-      ['chart.pdf', 'queue'],
-      ['Check this chart', 'queue'],
-    ]);
-  });
+      const sent = mx.sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
+      expect(sent.map((content) => [content.body, content[MID_TURN_MODE_KEY]])).toEqual([
+        ['chart.pdf', midTurnMode ?? 'queue'],
+        ['Chart', midTurnMode ?? 'queue'],
+      ]);
+    }
+  );
 
   it('preserves io.mindroom.mid_turn on ordinary retry and lets an explicit menu pick override it', async () => {
     const { api, mx } = renderHarness({ threadId: '$thread' });
@@ -2036,7 +2091,7 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       expect(mx.sendMessage.mock.calls[0]![1]).toMatchObject(threadForkContent(ref));
       expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('m.relates_to');
       const caption = mx.sendMessage.mock.calls[1]![1] as Record<string, unknown>;
-      expect(caption['m.relates_to']).toMatchObject({ rel_type: 'm.thread', event_id: '$event-0' });
+      expect(caption['m.relates_to']).toEqual(threadFallback('$event-0'));
       expect(caption).not.toHaveProperty('io.mindroom.fork');
       expect(onRoomMessageSent).toHaveBeenCalledTimes(1);
       expect(onRoomMessageSent).toHaveBeenCalledWith('$event-0');
@@ -2064,9 +2119,6 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       .map((call) => call[1] as Record<string, unknown>)
       .filter((content) => 'io.mindroom.fork' in content)
       .map((content) => content.body);
-  const relationOf = (mx: ReturnType<typeof renderHarness>['mx'], index: number) =>
-    (mx.sendMessage.mock.calls[index]![1] as Record<string, unknown>)['m.relates_to'];
-
   it.each([
     ['joins the thread of', true],
     ['starts the fork after', false],
@@ -2122,13 +2174,9 @@ describe('useRoomInputSendSessionController in a fork draft', () => {
       ]);
       const thread = earlierSent ? '$porto' : '$event-0';
       expect(forkStarts(mx)).toEqual(earlierSent ? ['Try Porto'] : ['Try Porto', 'photo.png']);
-      if (earlierSent) {
-        expect(relationOf(mx, 1)).toMatchObject({ rel_type: 'm.thread', event_id: thread });
-      } else {
-        expect(relationOf(mx, 1)).toBeUndefined();
-      }
-      expect(relationOf(mx, 2)).toMatchObject({ rel_type: 'm.thread', event_id: thread });
-      expect(relationOf(mx, 3)).toMatchObject({ rel_type: 'm.thread', event_id: thread });
+      expect(relationOf(mx, 1)).toEqual(earlierSent ? threadFallback(thread) : undefined);
+      expect(relationOf(mx, 2)).toEqual(threadFallback(thread));
+      expect(relationOf(mx, 3)).toEqual(threadFallback(thread));
     }
   );
 
@@ -2294,7 +2342,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
   });
 
   it('holds the files while one uploads, and marks what goes out once its upload fails', async () => {
-    const { api, mx } = renderHarness();
+    const { api, mx } = renderHarness({ replyDraft: plainReplyDraft });
     const first = createFile('first.png');
     const second = createFile('second.png');
     const third = createFile('third.png');
@@ -2311,6 +2359,9 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await api.processSendSession();
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'third.png', 'What are these?']);
+    expect(relationOf(mx, 0)).toEqual({ 'm.in_reply_to': { event_id: '$reply' } });
+    expect(relationOf(mx, 1)).toEqual(threadFallback('$event-0'));
+    expect(relationOf(mx, 2)).toEqual(threadFallback('$event-0'));
     const { id } = markerOf(mx, 0) as { id: string };
     expect([markerOf(mx, 0), markerOf(mx, 1), markerOf(mx, 2)]).toEqual([
       part(id, 0, 4, true),
@@ -2318,27 +2369,40 @@ describe('useRoomInputSendSessionController submission markers', () => {
       part(id, 3, 4, false, 'caption'),
     ]);
 
-    // The retried file goes after the caption and ends the submission again.
-    api.uploadsRef.current = [successUpload(first), successUpload(second), successUpload(third)];
+    // The sent files have left the board. The retry still joins the root and ends the submission.
+    api.uploadsRef.current = [successUpload(second)];
     await act(async () => {
       await api.processSendSession();
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'third.png', 'What are these?', 'second.png']);
+    expect(relationOf(mx, 3)).toEqual(threadFallback('$event-0'));
     expect(markerOf(mx, 3)).toEqual(part(id, 1, 4, false));
   });
 
   it('ends the submission with the caption when the root fails to send, and the root after it', async () => {
-    const { api, mx } = renderHarness();
+    const { api, mx, localEvents } = renderHarness({ replyDraft: plainReplyDraft });
     const first = createFile('first.png');
     const second = createFile('second.png');
     api.selectedFilesRef.current = [createUploadItem(first), createUploadItem(second)];
     api.uploadsRef.current = [successUpload(first), successUpload(second)];
-    mx.sendMessage.mockRejectedValueOnce(new Error('offline'));
+    const rootSend = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockImplementationOnce((roomId, _content, txnId) => {
+      localEvents.set(txnId!, { getId: () => `~${roomId}:${txnId}`, status: EventStatus.SENDING });
+      return rootSend.promise;
+    });
 
+    let sending!: Promise<void>;
     await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+      sending = api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
+    });
+    expect(sentBodies(mx)).toEqual(['first.png']);
+    await act(async () => {
+      localEvents.get('txn-0')!.status = EventStatus.NOT_SENT;
+      rootSend.reject(new Error('offline'));
+      await sending;
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption']);
+    expect(relationOf(mx, 1)).toEqual({ 'm.in_reply_to': { event_id: '$reply' } });
     const { id } = markerOf(mx, 1) as { id: string };
     expect(markerOf(mx, 1)).toEqual(part(id, 2, 3, false, 'caption'));
 
@@ -2346,6 +2410,8 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await api.startSendSession();
     });
     expect(sentBodies(mx)).toEqual(['first.png', 'Caption', 'first.png', 'second.png']);
+    expect(relationOf(mx, 2)).toEqual({ 'm.in_reply_to': { event_id: '$reply' } });
+    expect(relationOf(mx, 3)).toEqual(threadFallback('$event-1'));
     expect([markerOf(mx, 2), markerOf(mx, 3)]).toEqual([
       part(id, 0, 3, true),
       part(id, 1, 3, false),
@@ -2363,6 +2429,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
       await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'Caption' } });
     });
     expect(sentBodies(mx)).toEqual(['Caption']);
+    expect(relationOf(mx, 0)).toBeUndefined();
     const { id } = markerOf(mx, 0) as { id: string };
     expect(markerOf(mx, 0)).toEqual(part(id, 2, 3, false, 'caption'));
 

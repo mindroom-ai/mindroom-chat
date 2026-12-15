@@ -10,13 +10,13 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { openableHref } from '../../src/app/lib/externalUrl';
 import { APP_ORIGIN } from './bundleProtocol';
 import {
   guardSession,
   guardWebContents,
   isMacOSAtLeast,
   isOpenable,
-  openableHref,
   registerExternalOpenHandler,
   shouldRefuseUnsandboxedAppImage,
   stripMediaRedirectAuth,

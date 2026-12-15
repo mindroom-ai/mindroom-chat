@@ -14,7 +14,12 @@ import { INLINE_CANVAS_ATTRIBUTE, MessageInlineCanvasContext } from '../hoverToo
 import { InlineCanvasFrame } from './InlineCanvasFrame';
 import { clearInlineCanvasHeightCache } from './inlineCanvasHeightCache';
 import { inlineCanvasScale } from './SizedInlineCanvasFrame';
-import { canvasFrameWindow, CANVAS_WRAPPER_SANDBOX, type CanvasSaved } from './canvasDocument';
+import {
+  canvasFrameWindow,
+  CANVAS_LINK_MESSAGE,
+  CANVAS_WRAPPER_SANDBOX,
+  type CanvasSaved,
+} from './canvasDocument';
 import { CANVAS_RESPONSE_KEY } from './canvasMessages';
 import {
   CANVAS_GESTURE_COOLDOWN_MS,
@@ -808,6 +813,47 @@ describe('InlineCanvasFrame as a host', () => {
       [CANVAS_RESPONSE_KEY]: { canvas_event_id: '$request', label: 'Auto plan' },
     });
   });
+
+  it.each(['submission', 'link'])(
+    'requires explicit Send after a %s arrives first from a link click',
+    async (first) => {
+      render();
+      const source = frame().contentWindow!;
+      const href = 'https://example.org/field-notes';
+      const link = { type: CANVAS_LINK_MESSAGE, version: 1, href, userGesture: true };
+      const answer = submit(true, 'Pro plan', { plan: 'pro' }, true);
+      frame().focus();
+
+      // One anchor click can both submit an answer and ask to open a link.
+      if (first === 'submission') {
+        post(answer, source);
+        expect(container.querySelector('[data-auto-send]')).not.toBeNull();
+        post(link, source);
+      } else {
+        act(() => {
+          for (const data of [link, answer]) {
+            window.dispatchEvent(new MessageEvent('message', { data, origin: 'null', source }));
+          }
+        });
+      }
+
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain(href);
+      await later(CANVAS_UNDO_DELAY_MS + 1);
+      expect(sendMessage).not.toHaveBeenCalled();
+
+      const cancel = [...dialog.querySelectorAll('button')].find(
+        (btn) => btn.textContent === 'Cancel'
+      );
+      act(() => cancel!.click());
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(discardButton()?.textContent).toBe('Undo');
+      await later(CANVAS_UNDO_DELAY_MS + 1);
+      expect(sendMessage).not.toHaveBeenCalled();
+      act(() => sendButton()!.click());
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('saves what the user enters without restarting the page, and starts from it again', () => {
     render();

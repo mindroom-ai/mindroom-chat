@@ -40,7 +40,6 @@ const item = (roomId: string, options: RoomFixture = {}): ThreadRoomItem => {
     badgeLabel: label,
     kind,
     ancestorSpaceIds: [],
-    accentColor: '#123456',
   };
 };
 const roster = (router: string, ...accounts: string[]) => {

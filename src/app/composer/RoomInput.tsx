@@ -168,6 +168,8 @@ export type RoomInputProps = {
   stagedDraftKey?: string;
   /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
   pauseModelDiscovery?: boolean;
+  /** Optional header inside the editor surface. Its controls don't expand the editor. */
+  top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
   onRestoreDestination?: (roomId: string) => void;
   /**
@@ -292,6 +294,7 @@ export function RoomInput({
   stagedDraftKey,
   pauseModelDiscovery,
   onRestoreDestination,
+  top,
   ask,
   ref,
 }: RoomInputProps) {
@@ -318,8 +321,8 @@ export function RoomInput({
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
   // new thread only where every agent of the room answers in threads (mode `thread`); mixed or
-  // unknown modes promise nothing. Files sent with text, or several files, start a thread of their
-  // own (`getRoomInputSendMode`); the placeholder speaks for text alone.
+  // unknown modes promise nothing. The placeholder speaks for text alone: with threading enabled
+  // and no explicit thread, files sent with text or other files can start their own thread.
   const roomThreadMode = useRoomThreadMode(roomId, true);
   const newThread =
     !ask &&
@@ -1435,6 +1438,7 @@ export function RoomInput({
         onPaste={attachments.onPaste}
         top={
           <>
+            {top && <div data-composer-header>{top}</div>}
             <ComposerAiEdit ai={aiEdit} phone={phone} />
             {replyDraft ? (
               <RoomInputReplyPreview

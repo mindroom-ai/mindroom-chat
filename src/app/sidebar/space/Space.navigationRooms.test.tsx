@@ -464,6 +464,7 @@ describe('Space navigation', () => {
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
+    vi.unstubAllGlobals();
     screen.size = 'Desktop';
     selected.roomId = undefined;
     shortcutCalls.length = 0;
@@ -576,6 +577,12 @@ describe('Space navigation', () => {
     screen.size = 'Mobile';
     renderSpace([rooms.ids.space]);
     expect(findFields()).toHaveLength(0);
+  });
+
+  it('leaves Find anything to the custom titlebar on desktop', () => {
+    vi.stubGlobal('mindroomDesktop', { customTitlebar: true });
+    renderSpace([rooms.ids.space]);
+    expect(renderer!.root.findAllByProps({ 'data-find-anything': true })).toHaveLength(0);
   });
 
   it('labels both page links for this space and selects only the matching scoped page', () => {

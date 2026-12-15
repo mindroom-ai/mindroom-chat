@@ -1,3 +1,4 @@
+import { openableHref } from '../../lib/externalUrl';
 import type { CanvasMediaUsage } from '../../diagnostics/mediaMemory';
 import { CANVAS_LIBRARY_NAMES, canvasLibraries } from './canvasLibraries';
 import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canvasTheme';
@@ -5,12 +6,30 @@ import { canvasThemeCss, FALLBACK_CANVAS_THEMES, type CanvasTheme } from './canv
 export { canvasFrameWindow } from '../../diagnostics/mediaMemory';
 
 export const CANVAS_SUBMIT_MESSAGE = 'mindroom.canvas.submit';
+export const CANVAS_LINK_MESSAGE = 'mindroom.canvas.link';
 export const CANVAS_ESCAPE_MESSAGE = 'mindroom.canvas.escaped';
 export const HTML_ATTACHMENT_CLOSE_MESSAGE = 'mindroom.htmlAttachment.close';
 export const CANVAS_ERROR_MESSAGE = 'mindroom.canvas.error';
 export const CANVAS_STATE_MESSAGE = 'mindroom.canvas.state';
 export const CANVAS_SIZE_MESSAGE = 'mindroom.canvas.size';
 export const CANVAS_MEDIA_MESSAGE = 'mindroom.canvas.media';
+
+const ABSOLUTE_HTTP_LINK = /^https?:\/\//i;
+
+/** Read a link intent only after the host has checked its wrapper source and origin. */
+export const readCanvasLinkRequest = (message: unknown): string | undefined => {
+  if (!message || typeof message !== 'object') return undefined;
+  const { version, userGesture, href } = message as Record<string, unknown>;
+  if (
+    version !== 1 ||
+    userGesture !== true ||
+    typeof href !== 'string' ||
+    !ABSOLUTE_HTTP_LINK.test(href.trim())
+  ) {
+    return undefined;
+  }
+  return openableHref(href);
+};
 
 /** Only the opaque page inside this host may resize its frame. */
 export const readCanvasSize = (
@@ -378,6 +397,41 @@ export const WEBRTC_LOCKDOWN_SCRIPT = `
   });
 `;
 
+// The browser also dispatches click for Enter on an anchor.
+const linkScript = `
+  const httpHref = (link) => {
+    if (link.isContentEditable || link.hasAttribute('download')) return;
+    const href = link instanceof SVGAElement ? link.href.animVal : link.getAttribute('href');
+    if (href && ${ABSOLUTE_HTTP_LINK}.test(href.trim())) return href;
+  };
+  const listenForLink = (event) => {
+    if (!event.isTrusted || !event.cancelable || event.altKey ||
+        event.button !== (event.type === 'click' ? 0 : 1)) return;
+    const path = event.composedPath();
+    const link = path.find((node) => node instanceof HTMLAnchorElement || node instanceof SVGAElement);
+    if (!link) return;
+    const listeners = new AbortController();
+    const finish = (next) => {
+      if (next !== event || (!next.cancelBubble && next.currentTarget !== window)) return;
+      listeners.abort();
+      if (event.defaultPrevented) return;
+      const href = httpHref(link);
+      if (!href) return;
+      event.preventDefault();
+      parent.postMessage({ type: '${CANVAS_LINK_MESSAGE}', version: 1, href }, '*');
+    };
+    // Finish after the page's handlers on window, or on the node that stopped propagation.
+    for (const node of path) {
+      node.addEventListener(event.type, finish, { signal: listeners.signal });
+      if (node !== window) node.addEventListener(event.type, finish, { capture: true, signal: listeners.signal });
+    }
+    // A handler can stop all remaining listeners with stopImmediatePropagation().
+    setTimeout(() => listeners.abort(), 0);
+  };
+  addEventListener('click', listenForLink, true);
+  addEventListener('auxclick', listenForLink, true);
+`;
+
 // Runs before any agent script. Forms are captured here because the sandbox
 // cannot submit them anywhere; everything else calls window.mindroom.submit,
 // which only offers a snapshot to the host. The host decides whether to send it.
@@ -387,7 +441,8 @@ const bridgeScript = (
   lineOffset: number,
   saved: CanvasSaved,
   inline: boolean,
-  unknownLibraries: string[]
+  unknownLibraries: string[],
+  externalLinks: boolean
 ): string => `(() => {
   // Whether the user has clicked or typed in this page, which no script can fake; undefined where unknown.
   const userActive = () => navigator.userActivation ? navigator.userActivation.hasBeenActive : undefined;
@@ -463,7 +518,7 @@ ${unknownLibraries
       state: ${stateLiteral(saved.json)},
       saveState,
     }),
-  });${inputsScript(saved.inputs)}
+  });${inputsScript(saved.inputs)}${externalLinks ? linkScript : ''}
   document.addEventListener(
     'submit',
     (event) => {
@@ -494,6 +549,8 @@ export type CanvasDisplay = {
   width?: number;
   remote?: boolean;
   pinned?: readonly string[];
+  /** Only the interactive host can ask to open an external link. */
+  externalLinks?: boolean;
 };
 
 /** A frame with both schemes uses the browser's preferred one, whatever Chat's theme is. */
@@ -521,7 +578,7 @@ export const buildCanvasPage = (
   theme: CanvasTheme = FALLBACK_CANVAS_THEMES[colorScheme],
   libraries = false,
   saved: CanvasSaved = {},
-  { inline = false, raw = false, remote = false, pinned }: CanvasDisplay = {}
+  { inline = false, raw = false, remote = false, pinned, externalLinks = false }: CanvasDisplay = {}
 ): string => {
   const served = canvasLibraries(pinned);
   const head = (lineOffset: number) =>
@@ -530,7 +587,7 @@ export const buildCanvasPage = (
       raw ? '' : `<meta name="color-scheme" content="${colorScheme}">`,
       VIEWPORT_META,
       raw ? '' : pageStyle(theme, inline),
-      `<script>${bridgeScript(colorScheme, lineOffset, saved, inline, served.unknown)}</script>`,
+      `<script>${bridgeScript(colorScheme, lineOffset, saved, inline, served.unknown, externalLinks)}</script>`,
       // After the bridge, so a library that fails to load is reported.
       served.tags,
       '</head><body>',
@@ -540,16 +597,26 @@ export const buildCanvasPage = (
   return `${head(lineOffset)}${html}</body></html>`;
 };
 
-// Relay submissions with the wrapper's own userActivation, which propagates up from clicks
-// inside the canvas frame, never down from Chat, and cannot be tampered with by agent scripts.
-const SUBMIT_RELAY = [
-  "window.addEventListener('message', (event) => {",
-  "  if (event.source !== frame.contentWindow || event.origin !== 'null') return;",
-  '  const data = event.data;',
-  `  if (!data || typeof data !== 'object' || data.type !== '${CANVAS_SUBMIT_MESSAGE}' || data.version !== 1) return;`,
-  `  parent.postMessage({ type: '${CANVAS_SUBMIT_MESSAGE}', version: 1, data: data.data, label: data.label, userGesture: Boolean(navigator.userActivation && navigator.userActivation.isActive) }, '*');`,
-  '});',
-].join('');
+// The wrapper's own activation propagates up from clicks inside the canvas frame, never down
+// from Chat, and cannot be tampered with by agent scripts. It attests recent canvas activation,
+// not that the user clicked a particular link.
+const canvasRelay = (externalLinks: boolean) => `
+  window.addEventListener('message', (event) => {
+    if (event.source !== frame.contentWindow || event.origin !== 'null') return;
+    const data = event.data;
+    if (!data || typeof data !== 'object' || data.version !== 1) return;
+    const userGesture = Boolean(navigator.userActivation && navigator.userActivation.isActive);
+    if (data.type === '${CANVAS_SUBMIT_MESSAGE}') {
+      parent.postMessage({ type: data.type, version: 1, data: data.data, label: data.label, userGesture }, '*');
+    }${
+      externalLinks
+        ? ` else if (data.type === '${CANVAS_LINK_MESSAGE}' && userGesture && typeof data.href === 'string') {
+      parent.postMessage({ type: data.type, version: 1, href: data.href, userGesture }, '*');
+    }`
+        : ''
+    }
+  });
+`;
 
 // A key pressed inside the opaque preview does not bubble to the viewer's document.
 const ATTACHMENT_CLOSE_ON_ESCAPE = `
@@ -604,7 +671,7 @@ const wrapCanvasPage = (
     '})();</script></body></html>',
   ].join('');
 
-/** The document of the panel's frame, with the agent submission relay enabled. */
+/** The document of an agent canvas frame, with the agent submission relay enabled. */
 export const buildCanvasDocument = (
   html: string,
   colorScheme: CanvasColorScheme,
@@ -623,7 +690,7 @@ export const buildCanvasDocument = (
     {
       // A fitted page whose height is off by a pixel must not take the thread's wheel in WebKit.
       suppressScroll: display.inline && !display.raw && display.width === undefined,
-      relayScript: SUBMIT_RELAY,
+      relayScript: canvasRelay(display.externalLinks === true),
     }
   );
 

@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "{{room}} में पोस्ट करें",
+      "recent": "हाल के",
       "draftPinned": "{{room}} के लिए ड्राफ़्ट",
       "readOnly": "किसी भी चुने हुए कमरे में पोस्ट करने की अनुमति नहीं है।",
       "searchRooms": "गंतव्य खोजें",
@@ -126,14 +127,19 @@
       "add": "+ जोड़ें",
       "apply": "लागू करें",
       "calendar": "कैलेंडर",
+      "cancel": "रद्द करें",
       "choose": "एक विकल्प चुनें",
       "clear": "साफ़ करें",
       "datePlaceholder": "एक तारीख चुनें",
+      "dateTimePlaceholder": "तारीख और समय चुनें",
       "nextMonth": "अगला महीना",
       "noOptions": "कोई विकल्प नहीं",
       "previousMonth": "पिछला महीना",
       "remove": "{{label}} हटाएँ",
       "search": "विकल्प खोजें",
+      "time": "समय",
+      "timeFormat": "24 घंटे के प्रारूप का उपयोग करें: HH:mm या HHmm।",
+      "timeSkipped": "चुने गए दिन आपके समय क्षेत्र में यह समय मौजूद नहीं है।",
       "today": "आज"
     },
     "pageScroll": {
@@ -1773,7 +1779,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "वापस",
-      "forward": "आगे"
+      "forward": "आगे",
+      "recentlyOpenedEmpty": "आप जो जगहें खोलेंगे, वे यहाँ दिखेंगी।",
+      "roomOverview": "रूम का अवलोकन"
     },
     "messages": {
       "messageModerationActions": {
@@ -3583,7 +3591,6 @@
     },
     "composer": {
       "postTo": "यहाँ पोस्ट करें:",
-      "postToRoom": "#{{room}} में पोस्ट करें",
       "chooseRoomAria": "पोस्ट करने के लिए रूम चुनें",
       "draftPinned": "#{{room}} के लिए ड्राफ़्ट",
       "readOnly": "इस स्पेस के किसी भी रूम में पोस्ट करने की अनुमति नहीं है।"

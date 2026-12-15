@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { usePhoneHeaderSlots } from './phoneHeaderActions';
+import { useRoomHeaderSlots } from './phoneHeaderActions';
 
 it('mounts an active header at its previous slot count, then checks the real width', () => {
   const commits = vi.fn();
   function Header() {
-    const { headerRef, mandatoryTailRef, slots } = usePhoneHeaderSlots(true);
+    const { headerRef, tailRef, slots } = useRoomHeaderSlots(true);
     commits(slots);
     return (
       <header ref={headerRef}>
-        <div ref={mandatoryTailRef}>
+        <div ref={tailRef}>
           <button data-room-more-options />
         </div>
       </header>
@@ -34,11 +34,11 @@ it('mounts an active header at its previous slot count, then checks the real wid
 });
 
 it('reuses matching geometry across mounts and passive activation, but not different actions or font scale', () => {
-  function Header({ passive, signature }: { passive?: boolean; signature: string }) {
-    const { headerRef, mandatoryTailRef } = usePhoneHeaderSlots(true, passive, signature);
+  function Header({ passive, fixedPluginSlots }: { passive?: boolean; fixedPluginSlots: number }) {
+    const { headerRef, tailRef } = useRoomHeaderSlots(true, passive, fixedPluginSlots);
     return (
       <header ref={headerRef}>
-        <div ref={mandatoryTailRef}>
+        <div ref={tailRef}>
           <button data-room-more-options />
         </div>
       </header>
@@ -50,19 +50,19 @@ it('reuses matching geometry across mounts and passive activation, but not diffe
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockReturnValue(new DOMRect(0, 0, 40, 40));
   try {
-    render(<Header signature="base" />).unmount();
+    render(<Header fixedPluginSlots={0} />).unmount();
     expect(measure).toHaveBeenCalled();
     measure.mockClear();
-    render(<Header signature="base" />).unmount();
-    const parked = render(<Header passive signature="base" />);
-    parked.rerender(<Header signature="base" />);
+    render(<Header fixedPluginSlots={0} />).unmount();
+    const parked = render(<Header passive fixedPluginSlots={0} />);
+    parked.rerender(<Header fixedPluginSlots={0} />);
     expect(measure).not.toHaveBeenCalled();
-    parked.rerender(<Header signature="new-action" />);
+    parked.rerender(<Header fixedPluginSlots={1} />);
     expect(measure).toHaveBeenCalled();
     measure.mockClear();
     boxWidth.mockReturnValue(50);
-    parked.rerender(<Header passive signature="new-action" />);
-    parked.rerender(<Header signature="new-action" />);
+    parked.rerender(<Header passive fixedPluginSlots={1} />);
+    parked.rerender(<Header fixedPluginSlots={1} />);
     expect(measure).toHaveBeenCalled();
     parked.unmount();
   } finally {
@@ -74,10 +74,10 @@ it('reuses matching geometry across mounts and passive activation, but not diffe
 
 it('remeasures after app zoom changes between mounts even when rounded widths match', () => {
   function Header() {
-    const { headerRef, mandatoryTailRef, slots } = usePhoneHeaderSlots(true);
+    const { headerRef, tailRef, slots } = useRoomHeaderSlots(true);
     return (
       <header ref={headerRef}>
-        <div ref={mandatoryTailRef}>
+        <div ref={tailRef}>
           <button data-room-more-options />
         </div>
         <output>{slots}</output>

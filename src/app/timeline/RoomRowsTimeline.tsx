@@ -57,7 +57,9 @@ import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/thr
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
+import { useReaderScrollWait } from './useReaderScrollWait';
 import {
+  canPageRoom,
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
   useWindowHoldsWholeFolds,
@@ -165,6 +167,11 @@ export function RoomRowsTimeline({
     scrollToBottomRef: state.scrollToBottomRef,
   });
   const { scrollRef, scrollElement, getScrollElement, latestAtTopRef, bottomFollow } = scroll;
+  const getReaderScrollWait = useReaderScrollWait(showThreadRepliesInRoom ? scrollElement : null, {
+    atLiveEndRef: state.atLiveEndRef,
+    latestAtTopRef,
+    scrollToBottomRef: state.scrollToBottomRef,
+  });
   const unreadMarkerShown = useShownInScrollArea(unreadMarker, scrollElement);
   const readerScrolledRef = useViewScopedFlag(viewKey);
 
@@ -174,6 +181,7 @@ export function RoomRowsTimeline({
     editor: props.editor,
     scrollRef,
     showThreadRepliesInRoom,
+    getReaderScrollWait,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
@@ -582,23 +590,18 @@ export function RoomRowsTimeline({
     settleInitialGeometry,
   });
 
-  // Read live SDK tokens directly so an empty back-page updates showRoomIntro on this render.
-  const canPaginateRoomBack =
-    typeof firstRoomTimelineRef.current?.getPaginationToken(Direction.Backward) === 'string';
-  const canPaginateRoomFront =
-    typeof lastRoomTimelineRef.current?.getPaginationToken(Direction.Forward) === 'string';
+  // Read the SDK edges directly: empty pages can reach the start, and a relink can add history.
+  const hasOlderRoomHistory =
+    canPageRoom(firstRoomTimelineRef.current, Direction.Backward) || state.roomHasMoreCachedBack;
+  const canPaginateRoomFront = canPageRoom(lastRoomTimelineRef.current, Direction.Forward);
   const showRoomIntro =
-    state.liveTimelineLinked &&
-    activeTimelineRange.start === 0 &&
-    !canPaginateRoomBack &&
-    !state.roomHasMoreCachedBack;
+    state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const hasRoomLeadingIntro = showRoomIntro && !latestAtTop;
   const hasRoomLeadingTile = !latestAtTop && (hasRoomLeadingIntro || roomWindowRows.length > 0);
   const roomLeadingOffset = hasRoomLeadingTile ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
   const itemCount = roomWindowRows.length + roomLeadingOffset;
-  const showRoomBackSentinel =
-    activeTimelineRange.start > 0 || canPaginateRoomBack || state.roomHasMoreCachedBack;
+  const showRoomBackSentinel = activeTimelineRange.start > 0 || hasOlderRoomHistory;
   const showRoomFrontSentinel = activeTimelineRange.end < roomRows.length || canPaginateRoomFront;
   const [showToolCalls] = useToolCallsShown(room.roomId);
   const readingLayout = usePhoneReadingLayout(settings.messageLayout);
@@ -1004,7 +1007,7 @@ export function RoomRowsTimeline({
       return scrollToItem(index, { align: 'center' });
     },
     older: {
-      hasMore: canPaginateRoomBack || state.roomHasMoreCachedBack,
+      hasMore: hasOlderRoomHistory,
       pending: state.roomPaginatingBackRef.current,
       load: () => state.paginateRoom(true),
     },

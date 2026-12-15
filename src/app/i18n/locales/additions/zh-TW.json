@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "傳送至{{room}}",
+      "recent": "最近",
       "draftPinned": "傳送至{{room}}的草稿",
       "readOnly": "所選聊天室皆不允許發言。",
       "searchRooms": "搜尋傳送目標",
@@ -122,14 +123,19 @@
       "add": "+ 新增",
       "apply": "套用",
       "calendar": "月曆",
+      "cancel": "取消",
       "choose": "選擇一個選項",
       "clear": "清除",
       "datePlaceholder": "選擇日期",
+      "dateTimePlaceholder": "選擇日期和時間",
       "nextMonth": "下個月",
       "noOptions": "沒有選項",
       "previousMonth": "上個月",
       "remove": "移除{{label}}",
       "search": "搜尋選項",
+      "time": "時間",
+      "timeFormat": "請使用 24 小時制：HH:mm 或 HHmm。",
+      "timeSkipped": "在您的時區中，所選日期沒有這個時間。",
       "today": "今天"
     },
     "pageScroll": {
@@ -1743,7 +1749,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "返回",
-      "forward": "前進"
+      "forward": "前進",
+      "recentlyOpenedEmpty": "開啟過的位置會顯示在這裡。",
+      "roomOverview": "房間概覽"
     },
     "messages": {
       "messageModerationActions": {
@@ -3458,7 +3466,6 @@
     },
     "composer": {
       "postTo": "傳送到：",
-      "postToRoom": "傳送到 #{{room}}",
       "chooseRoomAria": "選擇要傳送到的房間",
       "draftPinned": "#{{room}} 的草稿",
       "readOnly": "此空間中沒有允許傳送訊息的房間。"

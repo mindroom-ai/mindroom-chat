@@ -80,7 +80,7 @@ export const FULL_RIDE_BUDGETS: RideBudgets = {
 export type RideViolation = { budget: keyof RideBudgets; actual: number; allowed: number };
 
 export const analyzeRide = (
-  report: RideReport,
+  report: Pick<RideReport, 'frames'>,
   budgets: RideBudgets = FULL_RIDE_BUDGETS
 ): { violations: RideViolation[]; maxGapPx: number; maxJumpPx: number; totalJumpPx: number } => {
   const maxGapPx = Math.round(Math.max(0, ...report.frames.map((f) => f.gapPx)));
@@ -114,7 +114,7 @@ export const analyzeRide = (
 export const installScrollWriteProbe = async (page: Page): Promise<void> => {
   await page.addInitScript(() => {
     const w = window as Window & {
-      __appScrollWrites?: { kind: string; value: number; t: number }[];
+      __appScrollWrites?: RideReport['appWrites'];
       __driverDepth?: number;
     };
     w.__appScrollWrites = [];
@@ -295,7 +295,7 @@ const recordFlickRide = (
   page.evaluate(async (rideOpts) => {
     const w = window as Window &
       FlickRideHandshake & {
-        __appScrollWrites?: { kind: string; value: number; t: number }[];
+        __appScrollWrites?: RideReport['appWrites'];
         __driverDepth?: number;
         __MINDROOM_CACHE_PROBE__?: { snapshot: () => Record<string, number | undefined> };
       };
@@ -341,7 +341,6 @@ const recordFlickRide = (
         )
       );
     };
-    type TileSnap = { i: string | null; id: string | null; top: number; h: number };
     const readTileSnaps = (): TileSnap[] =>
       Array.from(scroller.querySelectorAll('[data-index]')).map((tile) => ({
         i: tile.getAttribute('data-index'),
@@ -398,18 +397,8 @@ const recordFlickRide = (
       return best;
     };
 
-    const frames: {
-      t: number;
-      scrollTop: number;
-      scrollHeight: number;
-      gapPx: number;
-      jumpPx: number;
-      driven: number;
-      threadCount: number;
-      distFromBottom: number;
-      ledgerPx: number;
-    }[] = [];
-    const jumpEvents: { t: number; jump: number; before: TileSnap[]; after: TileSnap[] }[] = [];
+    const frames: (RideFrame & { ledgerPx: number })[] = [];
+    const jumpEvents: RideReport['jumpEvents'] = [];
     let jumpAnchor: Element | null = null;
     let jumpAnchorTop = 0;
     let lastTileSnaps: TileSnap[] = [];
@@ -576,6 +565,32 @@ export const runFlickRide = async (
   return ride;
 };
 
+type GapExtent = {
+  gapPx: number;
+  // Coordinates are relative to the start of the sampled 10%..90% viewport core.
+  startInCorePx: number;
+  coreHeightPx: number;
+  coveringSpans: number;
+  spansInCore: number;
+};
+type GapSample = { t: number; current: GapExtent; lead?: GapExtent };
+type SampledRide = Pick<
+  RideReport,
+  'frames' | 'appWrites' | 'threadCountStart' | 'threadCountEnd'
+> & {
+  firstGaps: Partial<Record<'current' | 'lead', GapSample>>;
+};
+type RideSamplingWindow = Window & {
+  __appScrollWrites?: RideReport['appWrites'];
+  __rideSampling?: {
+    stop: boolean;
+    frames: Omit<RideFrame, 'driven'>[];
+    threadCountStart: number;
+    writesBefore: number;
+    firstGaps: SampledRide['firstGaps'];
+  };
+};
+
 /**
  * Continuous in-page sampling for COMPOSITOR-driven rides (CDP touch
  * fling): sampling cannot be interleaved with a JS driver loop because
@@ -587,26 +602,13 @@ export const runFlickRide = async (
 export const startRideSampling = (
   page: Page,
   { measureVisualTravel = false }: { measureVisualTravel?: boolean } = {}
-): Promise<void> =>
-  page.evaluate((sampleVisualTravel) => {
-    const w = window as Window & {
-      __appScrollWrites?: unknown[];
-      __rideSampling?: {
-        stop: boolean;
-        frames: {
-          t: number;
-          scrollTop: number;
-          scrollHeight: number;
-          gapPx: number;
-          jumpPx: number;
-          visualDeltaPx?: number;
-          leadGapPx?: number;
-          threadCount: number;
-          distFromBottom: number;
-        }[];
-        threadCountStart: number;
-      };
-    };
+): Promise<void> => {
+  const options = {
+    sampleVisualTravel: measureVisualTravel,
+    gapBudgetPx: FULL_RIDE_BUDGETS.maxGapPx,
+  };
+  return page.evaluate(({ sampleVisualTravel, gapBudgetPx }) => {
+    const w = window as RideSamplingWindow;
     const row = document.querySelector('[data-message-item]');
     let candidate: HTMLElement | null = row?.parentElement ?? null;
     while (candidate) {
@@ -651,7 +653,7 @@ export const startRideSampling = (
       return covering.map(({ top, bottom }) => ({ top, bottom }));
     };
     // scrollPx moves the spans as scrolling by that much would.
-    const readGap = (covering: Span[], scrollPx = 0): number => {
+    const readGap = (covering: Span[], scrollPx = 0): GapExtent => {
       const rect = scroller.getBoundingClientRect();
       const top = rect.top + rect.height * 0.1;
       const bottom = rect.bottom - rect.height * 0.1;
@@ -661,12 +663,27 @@ export const startRideSampling = (
         .sort((a, b) => a.top - b.top);
       let cursor = top;
       let maxGap = 0;
-      tiles.forEach((r) => {
-        if (r.top > cursor) maxGap = Math.max(maxGap, r.top - cursor);
-        cursor = Math.max(cursor, r.bottom);
-      });
-      if (cursor < bottom) maxGap = Math.max(maxGap, bottom - cursor);
-      return maxGap;
+      let gapStart = top;
+      for (const tile of tiles) {
+        const gap = tile.top - cursor;
+        if (gap > maxGap) {
+          gapStart = cursor;
+          maxGap = gap;
+        }
+        cursor = Math.max(cursor, tile.bottom);
+      }
+      const trailingGap = bottom - cursor;
+      if (trailingGap > maxGap) {
+        gapStart = cursor;
+        maxGap = trailingGap;
+      }
+      return {
+        gapPx: Math.round(maxGap),
+        startInCorePx: gapStart - top,
+        coreHeightPx: bottom - top,
+        coveringSpans: covering.length,
+        spansInCore: tiles.length,
+      };
     };
     const pickAnchor = (visibleOnly = false): Element | null => {
       const rows = Array.from(document.querySelectorAll('[data-message-item]'));
@@ -685,26 +702,18 @@ export const startRideSampling = (
       });
       return best;
     };
-    const state = {
+    const state: NonNullable<RideSamplingWindow['__rideSampling']> = {
       stop: false,
-      frames: [] as {
-        t: number;
-        scrollTop: number;
-        scrollHeight: number;
-        gapPx: number;
-        jumpPx: number;
-        visualDeltaPx?: number;
-        leadGapPx?: number;
-        threadCount: number;
-        distFromBottom: number;
-      }[],
+      frames: [],
       threadCountStart: readThreadCount(),
+      writesBefore: w.__appScrollWrites?.length ?? 0,
+      firstGaps: {},
     };
     w.__rideSampling = state;
     let anchor: Element | null = null;
     let anchorTop = 0;
     let lastScrollTop = scroller.scrollTop;
-    let lastWriteCount = w.__appScrollWrites?.length ?? 0;
+    let lastWriteCount = state.writesBefore;
     let lastCovering: Span[] | undefined;
     let visualAnchor: Element | null = null;
     let visualAnchorTop = 0;
@@ -741,56 +750,55 @@ export const startRideSampling = (
       // An app write (a ledger settle) moves the offset in the same commit
       // as the rows, so the compositor never showed the old rows there.
       const writeCount = w.__appScrollWrites?.length ?? 0;
-      const leadGapPx =
+      const lead =
         lastCovering && writeCount === lastWriteCount
-          ? Math.round(readGap(lastCovering, scrollTop - lastScrollTop))
+          ? readGap(lastCovering, scrollTop - lastScrollTop)
           : undefined;
       lastCovering = covering;
       lastWriteCount = writeCount;
       lastScrollTop = scrollTop;
+      const t = performance.now();
+      const scrollHeight = scroller.scrollHeight;
+      const current = readGap(covering);
+      // Keep both measurements at each first budget breach, without retaining tile snapshots.
+      if (!state.firstGaps.current && current.gapPx >= gapBudgetPx) {
+        state.firstGaps.current = { t, current, lead };
+      }
+      if (!state.firstGaps.lead && lead && lead.gapPx >= gapBudgetPx) {
+        state.firstGaps.lead = { t, current, lead };
+      }
       state.frames.push({
-        t: performance.now(),
+        t,
         scrollTop,
-        scrollHeight: scroller.scrollHeight,
-        gapPx: Math.round(readGap(covering)),
+        scrollHeight,
+        gapPx: current.gapPx,
         jumpPx: Math.round(jumpPx),
         ...(sampleVisualTravel ? { visualDeltaPx } : {}),
-        leadGapPx,
+        leadGapPx: lead?.gapPx,
         threadCount: readThreadCount(),
         distFromBottom: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
       });
       window.requestAnimationFrame(loop);
     };
     window.requestAnimationFrame(loop);
-  }, measureVisualTravel);
+  }, options);
+};
 
-export const stopRideSampling = (
-  page: Page
-): Promise<{ frames: RideFrame[]; threadCountStart: number; threadCountEnd: number }> =>
+export const stopRideSampling = (page: Page): Promise<SampledRide> =>
   page.evaluate(() => {
-    const w = window as Window & {
-      __rideSampling?: {
-        stop: boolean;
-        frames: (RideFrameShape & { jumpPx: number })[];
-        threadCountStart: number;
-      };
-    };
-    type RideFrameShape = {
-      t: number;
-      scrollTop: number;
-      scrollHeight: number;
-      gapPx: number;
-      threadCount: number;
-      distFromBottom: number;
-    };
+    const w = window as RideSamplingWindow;
     const state = w.__rideSampling;
-    if (!state) return { frames: [], threadCountStart: -1, threadCountEnd: -1 };
+    if (!state) {
+      return { frames: [], threadCountStart: -1, threadCountEnd: -1, appWrites: [], firstGaps: {} };
+    }
     state.stop = true;
     const frames = state.frames.map((frame) => ({ ...frame, driven: 0 }));
     return {
       frames,
       threadCountStart: state.threadCountStart,
       threadCountEnd: frames[frames.length - 1]?.threadCount ?? -1,
+      appWrites: w.__appScrollWrites?.slice(state.writesBefore) ?? [],
+      firstGaps: state.firstGaps,
     };
   });
 

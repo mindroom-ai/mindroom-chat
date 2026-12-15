@@ -329,7 +329,7 @@ test("a thread's column filling the page has the banner under its own header, on
     await expect(inColumn.locator('[data-example-plugin-dropped]')).toHaveText(
       'Dropped: Example item'
     );
-    await roomHeader(page).getByRole('button', { name: 'Example panel', exact: true }).click();
+    await panel.getByRole('button', { name: 'Close Example panel', exact: true }).click();
     await expect(panel).toHaveCount(0);
     // A file dropped on that header goes to the thread's composer, not the room's under it.
     await dropFile(column.locator('h1'), DROPPED_FILE);

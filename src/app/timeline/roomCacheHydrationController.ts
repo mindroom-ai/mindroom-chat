@@ -175,12 +175,13 @@ export const useRoomCacheHydrationController = ({
       if (eventsToInsert.length > 0) {
         await insertCachedRoomTimeline({ mx, room, events: eventsToInsert });
       }
-      // The Classic view also shows the thread replies of what the room now holds, which the
-      // cache keeps apart: from the oldest saved event put before the room's events (the room's
-      // timeline may not take it, such as an edit of an older reply), else from its earliest.
+      // Classic also shows cached thread replies. On prepend, use the page's cache-order start,
+      // which may already be loaded for suffix-only peers or may not be placed by the timeline.
       const hydratedChain = getLinkedTimelines(getLiveTimeline(room));
       const earliestHydrated = getRoomCursorAnchor(
-        (prependEvents[0] ?? getEarliestLoadedRoomEvent(room, hydratedChain))?.event
+        prependEvents.length > 0
+          ? hydrationSnapshot.cachedPage.events[0]
+          : getEarliestLoadedRoomEvent(room, hydratedChain)?.event
       );
       if (
         recalibrateFilterOptsRef.current?.showThreadRepliesInRoom &&

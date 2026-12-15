@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "发送到{{room}}",
+      "recent": "最近",
       "draftPinned": "发往{{room}}的草稿",
       "readOnly": "选中的房间均不允许发言。",
       "searchRooms": "搜索发送目标",
@@ -122,14 +123,19 @@
       "add": "+ 添加",
       "apply": "应用",
       "calendar": "日历",
+      "cancel": "取消",
       "choose": "选择一个选项",
       "clear": "清除",
       "datePlaceholder": "选择日期",
+      "dateTimePlaceholder": "选择日期和时间",
       "nextMonth": "下个月",
       "noOptions": "没有选项",
       "previousMonth": "上个月",
       "remove": "移除{{label}}",
       "search": "搜索选项",
+      "time": "时间",
+      "timeFormat": "请使用 24 小时制：HH:mm 或 HHmm。",
+      "timeSkipped": "在您的时区中，所选日期没有这个时间。",
       "today": "今天"
     },
     "pageScroll": {
@@ -1743,7 +1749,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "后退",
-      "forward": "前进"
+      "forward": "前进",
+      "recentlyOpenedEmpty": "打开过的位置会显示在这里。",
+      "roomOverview": "房间概览"
     },
     "messages": {
       "messageModerationActions": {
@@ -3458,7 +3466,6 @@
     },
     "composer": {
       "postTo": "发送到：",
-      "postToRoom": "发送到 #{{room}}",
       "chooseRoomAria": "选择要发送到的房间",
       "draftPinned": "#{{room}} 的草稿",
       "readOnly": "此空间中没有允许发送消息的房间。"

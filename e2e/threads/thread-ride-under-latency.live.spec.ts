@@ -250,9 +250,11 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
     await throttleRelationsContinuations(page, 1_500);
     await throttleCpu(page, 4);
 
-    const gestureCenter = {
+    const gesture = {
       x: Math.round(iphone.viewport.width / 2),
       y: Math.round(iphone.viewport.height * 0.55),
+      distance: 700,
+      speed: 4_500,
     };
     // Driver-tagged teleport into the auto-paginate trigger zone (no
     // gesture marked — the real touch flicks below provide the intent),
@@ -284,7 +286,7 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
     await page.evaluate(() => {
       const events: { type: string; t: number; trusted: boolean }[] = [];
       (window as Window & { __touchDelivery?: typeof events }).__touchDelivery = events;
-      ['touchstart', 'touchmove', 'touchend'].forEach((type) => {
+      ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach((type) => {
         window.addEventListener(
           type,
           (event) => events.push({ type, t: performance.now(), trusted: event.isTrusted }),
@@ -301,11 +303,14 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
     const pausesMs = [120, 400, 120, 120, 500, 120, 400, 120, 600, 400];
     for (const pauseMs of pausesMs) {
       // eslint-disable-next-line no-await-in-loop
-      await synthesizeFlickUp(page, { ...gestureCenter, distance: 700, speed: 4_500 });
+      await synthesizeFlickUp(page, gesture);
       // eslint-disable-next-line no-await-in-loop
       await page.waitForTimeout(pauseMs);
     }
-    const gestureEnd = await page.evaluate(() => performance.now());
+    const { gestureEnd, timeOrigin } = await page.evaluate(() => ({
+      gestureEnd: performance.now(),
+      timeOrigin: performance.timeOrigin,
+    }));
     await page.waitForTimeout(2_500);
     const ride = await stopRideSampling(page);
     const delivery = await page.evaluate(
@@ -326,8 +331,8 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
     const maxLeadGapPx = Math.max(0, ...leadTracked.map((frame) => frame.leadGapPx ?? 0));
     const travelPx = tracked.reduce((sum, frame) => sum + (frame.visualDeltaPx ?? 0), 0);
     const releases = delivery.filter((event) => event.type === 'touchend');
-    // Both ends of an interval must follow release and precede the next
-    // contact. Ledger folds contribute zero surviving-row displacement.
+    // Both ends must fall between a real touchend and the next contact (or gesture end).
+    // Keep all signed row movement in the gate, including motion across writes and prepends.
     const inertia = releases.map((release) => {
       const nextStart =
         delivery.find((event) => event.type === 'touchstart' && event.t > release.t)?.t ??
@@ -335,20 +340,49 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
       const framesAfterRelease = gestureFrames.filter(
         (frame) => frame.t > release.t && frame.t < nextStart
       );
+      const releaseIntervals = framesAfterRelease.slice(1);
+      const signedTravelPx = releaseIntervals.reduce(
+        (sum, frame) => sum + (frame.visualDeltaPx ?? 0),
+        0
+      );
+
+      // Offset and layout attribution below is diagnostic only.
+      const countOrHeightChanges: number[] = [];
+      let scrollPx = 0;
+      const withoutWritesOrCountHeightChanges = { intervals: 0, scrollPx: 0, travelPx: 0 };
+      for (const [index, frame] of releaseIntervals.entries()) {
+        const before = framesAfterRelease[index]!;
+        const delta = before.scrollTop - frame.scrollTop;
+        scrollPx += delta;
+        const changed =
+          frame.threadCount !== before.threadCount || frame.scrollHeight !== before.scrollHeight;
+        if (changed) countOrHeightChanges.push(frame.t);
+        // Within a sampled pair the lead metric is absent when the write probe saw a write.
+        // This subset is diagnostic only: unchanged count/height cannot rule out all reflow.
+        if (changed || frame.leadGapPx === undefined || !Number.isFinite(frame.visualDeltaPx)) {
+          continue;
+        }
+        withoutWritesOrCountHeightChanges.intervals += 1;
+        withoutWritesOrCountHeightChanges.scrollPx += delta;
+        withoutWritesOrCountHeightChanges.travelPx += frame.visualDeltaPx ?? 0;
+      }
       return {
         release: release.t,
         nextStart,
-        intervals: Math.max(0, framesAfterRelease.length - 1),
-        travelPx: framesAfterRelease
-          .slice(1)
-          .reduce((sum, frame) => sum + (frame.visualDeltaPx ?? 0), 0),
+        intervals: releaseIntervals.length,
+        travelPx: signedTravelPx,
+        scrollPx,
+        appWriteCount: ride.appWrites.filter(({ t }) => t > release.t && t < nextStart).length,
+        countOrHeightChanges,
+        withoutWritesOrCountHeightChanges,
       };
     });
     const inertiaPx = inertia.reduce((sum, release) => sum + release.travelPx, 0);
     const movement = {
       gestureEnd,
-      commandedDistancePx: 7_000,
-      speedPxPerSecond: 4_500,
+      timeOrigin,
+      commandedDistancePx: pausesMs.length * gesture.distance,
+      speedPxPerSecond: gesture.speed,
       travelPx,
       trackedIntervals: tracked.length,
       intervals: intervals.length,
@@ -358,16 +392,10 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
     };
     const frames = await screencast.stop();
     const blank = await analyzeBlankBands(page, frames);
-    const analysis = analyzeRide(
-      { ...ride, appWrites: [], jumpEvents: [], probes: {}, error: undefined },
-      FULL_RIDE_BUDGETS
-    );
+    const analysis = analyzeRide(ride, FULL_RIDE_BUDGETS);
     const maxBlankPct = Math.max(0, ...blank.map((frame) => frame.blankPct));
-    const blankFrames = blank.filter((frame) => frame.blankPct >= 35).length;
-    for (const [index, sample] of blank
-      .filter((frame) => frame.blankPct >= 35)
-      .slice(0, 5)
-      .entries()) {
+    const blankFrames = blank.filter((frame) => frame.blankPct >= 35);
+    for (const [index, sample] of blankFrames.slice(0, 5).entries()) {
       const frame = frames.find((candidate) => candidate.t === sample.t);
       if (frame) {
         // eslint-disable-next-line no-await-in-loop
@@ -391,12 +419,12 @@ test.describe('thread rides under production-shaped latency (iPhone-emulated, CP
         maxJumpPx: analysis.maxJumpPx,
         totalJumpPx: analysis.totalJumpPx,
         maxBlankPct,
-        blankFrames,
+        blankFrames: blankFrames.length,
         violations: analysis.violations,
       })}`
     );
     await testInfo.attach('compositor-ride.json', {
-      body: JSON.stringify({ ride, blank, analysis, movement }, null, 2),
+      body: JSON.stringify({ ride, blank, analysis, maxLeadGapPx, movement }, null, 2),
       contentType: 'application/json',
     });
 

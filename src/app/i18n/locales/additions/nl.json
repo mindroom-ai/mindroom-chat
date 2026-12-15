@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "Plaatsen in {{room}}",
+      "recent": "Recent",
       "draftPinned": "Concept voor {{room}}",
       "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
       "searchRooms": "Bestemmingen zoeken",
@@ -126,14 +127,19 @@
       "add": "+ Toevoegen",
       "apply": "Toepassen",
       "calendar": "Kalender",
+      "cancel": "Annuleren",
       "choose": "Kies een optie",
       "clear": "Wissen",
       "datePlaceholder": "Kies een datum",
+      "dateTimePlaceholder": "Kies een datum en tijd",
       "nextMonth": "Volgende maand",
       "noOptions": "Geen opties",
       "previousMonth": "Vorige maand",
       "remove": "{{label}} verwijderen",
       "search": "Zoek opties",
+      "time": "Tijd",
+      "timeFormat": "Gebruik de 24-uursnotatie: HH:mm of HHmm.",
+      "timeSkipped": "Deze tijd bestaat op de gekozen dag niet in je tijdzone.",
       "today": "Vandaag"
     },
     "pageScroll": {
@@ -1773,7 +1779,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Terug",
-      "forward": "Vooruit"
+      "forward": "Vooruit",
+      "recentlyOpenedEmpty": "Wat je opent, verschijnt hier.",
+      "roomOverview": "Kameroverzicht"
     },
     "messages": {
       "messageModerationActions": {
@@ -3583,7 +3591,6 @@
     },
     "composer": {
       "postTo": "Plaatsen in:",
-      "postToRoom": "Plaatsen in #{{room}}",
       "chooseRoomAria": "Kies een kamer om in te plaatsen",
       "draftPinned": "Concept voor #{{room}}",
       "readOnly": "In geen enkele kamer in deze ruimte kun je berichten plaatsen."

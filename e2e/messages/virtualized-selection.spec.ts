@@ -8,7 +8,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 import { wordPoint } from '../helpers/wordPoint';
 
@@ -31,13 +31,19 @@ const seed = async () => {
     `mrc_select_${randomUUID().slice(0, 8)}`,
     randomUUID()
   );
+  const follower = await registerDisposableUser(
+    `follower_${randomUUID().slice(0, 8)}`,
+    randomUUID()
+  );
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: 'Virtualized selection',
+    invite: [follower.userId],
   });
   const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
     body: ROOT_TITLE,
   });
+  let latestReplyId = rootId;
   for (let i = 1; i <= REPLIES; i += 1) {
     // Avoid timestamp ties, which the timeline breaks by event ID, not send order.
     // eslint-disable-next-line no-await-in-loop
@@ -49,7 +55,7 @@ const seed = async () => {
       `${after} text`,
     ];
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    latestReplyId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
       msgtype: 'm.text',
       body: lines.join('\n'),
       format: 'org.matrix.custom.html',
@@ -62,7 +68,7 @@ const seed = async () => {
       },
     });
   }
-  return { reader, roomId, rootId };
+  return { reader, follower, roomId, rootId, latestReplyId };
 };
 
 const open = async (page: Page, { reader, roomId, rootId }: Awaited<ReturnType<typeof seed>>) => {
@@ -273,18 +279,19 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       await expect(down ? last : first).toHaveCount(0);
       await page.mouse.move(start.x, start.y);
       await page.mouse.down();
-      const { y, initialTop } = await scroller.evaluate((el, towardsEnd) => {
+      const { y, edge, initialTop } = await scroller.evaluate((el, towardsEnd) => {
         const rect = el.getBoundingClientRect();
-        const style = getComputedStyle(el);
+        const edge = towardsEnd
+          ? rect.bottom - parseFloat(getComputedStyle(el).scrollPaddingBottom)
+          : el.querySelector('[data-thread-header-banner]')!.getBoundingClientRect().bottom;
         return {
-          y: towardsEnd
-            ? rect.bottom - parseFloat(style.scrollPaddingBottom) - 3
-            : rect.top + parseFloat(style.scrollPaddingTop) + 3,
+          y: edge + (towardsEnd ? 24 : -24),
+          edge,
           initialTop: el.scrollTop,
         };
       }, down);
       await page.mouse.move(start.x, y, { steps: 8 });
-      await test.step('holding the pointer at the readable edge scrolls past the overlay', async () => {
+      await test.step('holding past the readable edge scrolls the timeline', async () => {
         await expect
           .poll(
             () =>
@@ -303,14 +310,14 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
         .poll(
           () =>
             scroller.evaluate(
-              (el, { towardsEnd, pointerY }) => {
+              (el, { towardsEnd, readableEdge }) => {
                 const list = el.querySelector('[data-timeline-rows]')!.getBoundingClientRect();
                 const fromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
                 return towardsEnd
-                  ? Math.min(fromBottom, list.bottom - pointerY)
-                  : Math.min(el.scrollTop, pointerY - list.top);
+                  ? Math.min(fromBottom, list.bottom - readableEdge)
+                  : Math.min(el.scrollTop, readableEdge - list.top);
               },
-              { towardsEnd: down, pointerY: y }
+              { towardsEnd: down, readableEdge: edge }
             ),
           { timeout: 30_000 }
         )
@@ -324,6 +331,124 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       ).toBe(true);
       const text = await selection(page);
       expect(normalize(await copiedText(page))).toBe(normalize(text));
+    });
+  }
+
+  for (const gap of [
+    'below the banner',
+    'beside the collapsed banner',
+    'beside the read receipt pill',
+  ]) {
+    const besideDock = gap === 'beside the read receipt pill';
+    const besideBanner = gap === 'beside the collapsed banner';
+    test(`holding a horizontal drag in the visible gap ${gap} does not scroll`, async ({
+      page,
+    }) => {
+      const { rows, scroller } = await open(page, fixture);
+      if (besideBanner) {
+        const banner = scroller.locator('[data-thread-header-banner]');
+        await banner.getByRole('button', { name: 'Thread options' }).click();
+        await page
+          .getByRole('menu', { name: 'Thread options' })
+          .locator('[data-thread-action="hideDetails"]')
+          .click();
+        const showDetails = banner.getByRole('button', { name: 'Show thread details' });
+        await expect(showDetails).toBeFocused();
+        // The focus rule already removes the banner from native padding. Test the unfocused pill.
+        await showDetails.blur();
+      }
+      if (besideDock) {
+        const { follower, roomId, rootId, latestReplyId } = fixture;
+        await joinRoom(HOMESERVER, follower.accessToken, roomId);
+        await matrixFetch(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(latestReplyId)}`,
+          {
+            method: 'POST',
+            accessToken: follower.accessToken,
+            body: JSON.stringify({ thread_id: rootId }),
+          }
+        );
+        await expect(page.locator('[data-room-following]')).toBeVisible();
+      }
+      // The last words on the longer line sit clear of the collapsed banner's buttons.
+      const marker = besideBanner ? 'the virtual window' : label(REPLIES / 2);
+      const row = target(rows, REPLIES / 2);
+      await scroller.evaluate((el) => {
+        el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
+      });
+      await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const line = (align: boolean) =>
+        row.evaluate(
+          (el, { align, besideBanner, besideDock, marker }) => {
+            const scroll = el.closest('[data-thread-header-scroller]')!;
+            const overlay = besideDock
+              ? scroll.closest('[data-page-panel-sibling]')!.querySelector('[data-room-following]')!
+              : scroll.querySelector('[data-thread-header-banner]')!;
+            const edge = overlay.getBoundingClientRect();
+            const targetY = besideDock
+              ? edge.top + 12
+              : besideBanner
+                ? edge.bottom - 12
+                : edge.bottom + 11;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const offset = node.textContent?.indexOf(marker) ?? -1;
+              if (offset < 0) continue;
+              const range = document.createRange();
+              range.setStart(node, offset);
+              range.setEnd(node, offset + marker.length);
+              const rect = range.getBoundingClientRect();
+              const y = Math.round(rect.top + rect.height / 2);
+              const x1 = Math.ceil(rect.left);
+              const x2 = Math.floor(rect.right);
+              const onRow =
+                (!besideBanner || x1 > edge.right) &&
+                [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
+              const port = scroll.getBoundingClientRect();
+              const style = getComputedStyle(scroll);
+              const inPadding = besideDock
+                ? y > port.bottom - parseFloat(style.scrollPaddingBottom) &&
+                  y < port.bottom - parseFloat(style.getPropertyValue('--room-composer-height'))
+                : y < port.top + parseFloat(style.scrollPaddingTop);
+              if (align) scroll.scrollTop += y - targetY;
+              return { x1, x2, y, onRow, inPadding, targetY };
+            }
+            throw new Error(`Cannot measure ${marker}`);
+          },
+          { align, besideBanner, besideDock, marker }
+        );
+      await expect
+        .poll(async () => {
+          const { y, targetY } = await line(true);
+          return Math.abs(y - targetY);
+        })
+        .toBeLessThanOrEqual(1);
+      const { x1, x2, y, onRow, inPadding } = await line(false);
+      expect(onRow).toBe(true);
+      expect(inPadding).toBe(true);
+
+      const snapshot = () =>
+        scroller.evaluate((el, besideDock) => {
+          const style = getComputedStyle(el);
+          return {
+            top: el.scrollTop,
+            remaining: besideDock ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop,
+            text: document.getSelection()?.toString(),
+            padding: besideDock ? style.scrollPaddingBottom : style.scrollPaddingTop,
+          };
+        }, besideDock);
+      await page.mouse.move(x1, y);
+      const initial = await snapshot();
+      expect(initial.remaining).toBeGreaterThan(1000); // Room to scroll if autoscroll kicks in.
+      await page.mouse.down();
+      await page.mouse.move(x2, y);
+      await delay(1050); // Leave the mouse stationary with the left button held.
+      const held = await snapshot();
+      await page.mouse.up();
+      expect.soft(held.top).toBe(initial.top);
+      expect.soft(held.text).toBe(marker);
+      expect(await snapshot()).toEqual({ ...initial, text: marker });
     });
   }
 });

@@ -1,5 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { describe, expect, it } from 'vitest';
+import slot from './__fixtures__/schedule-slot.json';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   parseScheduledTaskStateEvent,
@@ -16,7 +17,71 @@ const makeScheduledTaskEvent = (content: Record<string, unknown>, stateKey = 'ta
     type: MINDROOM_SCHEDULED_TASK_EVENT,
   });
 
+const slotWorkflow = JSON.parse(slot.content.workflow) as Record<string, unknown>;
+
 describe('parseScheduledTaskStateEvent', () => {
+  it('reads the backend fixture using its full logical ID, not its state key', () => {
+    expect(parseScheduledTaskStateEvent(new MatrixEvent(slot))).toMatchObject({
+      taskId: slot.content.task_id,
+      threadId: '$example-thread',
+      status: 'pending',
+    });
+  });
+
+  it.each([
+    { task_id: undefined },
+    { task_id: 's1_ABCD-EFGHIJKLMNO_ABC_DEFGHIJKLMNO' },
+    { task_id: `${slot.content.task_id}x` },
+    { owner: undefined },
+    { status: 'unknown' },
+    { revision: '' },
+    { workflow: slot.content.workflow.replace(slot.room_id, '!other:example.org') },
+    { workflow: '{bad json', thread_id: '$fallback', new_thread: false },
+    { workflow: JSON.stringify({ room_id: slot.room_id }) },
+    ...[
+      { schedule_type: 'unsupported' },
+      { message: null },
+      { description: 5 },
+      { created_by: '' },
+    ].map((fields) => ({ workflow: JSON.stringify({ ...slotWorkflow, ...fields }) })),
+  ])('rejects a malformed or misbound slot (%o)', (overrides) => {
+    expect(
+      parseScheduledTaskStateEvent(
+        new MatrixEvent({ ...slot, content: { ...slot.content, ...overrides } })
+      )
+    ).toBeNull();
+  });
+
+  it('routes slots by the workflow and keeps timestamps and cron descriptions from state content', () => {
+    const content = {
+      ...slot.content,
+      thread_id: '$wrong-thread',
+      new_thread: true,
+      execute_at: '2030-01-03T12:00:00Z',
+      schedule_type: 'cron',
+      updated_at: '2030-01-01T13:00:00Z',
+      cron_description: 'Every day',
+    };
+    expect(parseScheduledTaskStateEvent(new MatrixEvent({ ...slot, content }))).toMatchObject({
+      threadId: '$example-thread',
+      newThread: false,
+      executeAt: '2030-01-02T12:00:00Z',
+      scheduleType: 'once',
+      createdAt: content.created_at,
+      updatedAt: content.updated_at,
+      cronDescription: 'Every day',
+    });
+  });
+
+  it('ignores legacy content IDs and reserves slot-shaped IDs for bound slots', () => {
+    expect(parseScheduledTaskStateEvent(makeScheduledTaskEvent(slot.content))?.taskId).toBe(
+      'task-1'
+    );
+    expect(
+      parseScheduledTaskStateEvent(makeScheduledTaskEvent(slot.content, slot.content.task_id))
+    ).toBeNull();
+  });
+
   it.each([null, 0, 12])('preserves history limit %s', (historyLimit) => {
     const task = parseScheduledTaskStateEvent(
       makeScheduledTaskEvent({

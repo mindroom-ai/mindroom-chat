@@ -1,34 +1,39 @@
+/** Only present while a primary mouse selection gesture is held on the timeline. */
+export const TIMELINE_SELECTION_DRAG_ATTRIBUTE = 'data-timeline-selection-drag';
+
 /** Marks the scroller a thread's sticky header (ThreadTimelineHeader) sits in, while it is mounted. */
 export const THREAD_HEADER_SCROLLER_ATTRIBUTE = 'data-thread-header-scroller';
-/** Transparent space between the painted banner and the bottom of its sticky wrapper. */
+/** Measured transparent space between the painted banner and the bottom of its sticky wrapper. */
 export const THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE = 'data-thread-header-bottom-gap';
+export const THREAD_HEADER_BOTTOM_GAP_VAR = '--thread-header-bottom-gap';
 /** Marks that sticky header. */
 export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 /** Marks the painted banner inside the sticky header. */
 export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 /**
- * Set on the scroller by the rule that takes the thread header out of its scroll padding while a
- * control or caret has focus inside the header (`:focus-within` in ThreadTimelineHeader.css.ts).
- * A browser without `:has()` leaves the padding whole and the flag unset.
+ * Set when native scroll padding omits the thread header: while focus is inside the header or
+ * during a mouse selection around the collapsed banner. App inset readers still count the header.
+ * These rules use `:has()`; without it the flag stays unset.
  */
 export const HEADER_OUT_OF_PADDING = '--thread-header-out-of-padding';
 
-/**
- * How far down from a scroller's top the bars over its rows reach (the room header and a thread's
- * banner): its `scroll-padding-top` in px, plus the banner's height (which ThreadTimelineHeader
- * writes in px as `--room-thread-header-height` on the scroller's parent) while the rule above
- * leaves the banner out of the padding.
- */
+const readBottomGap = (scroller: Element) => {
+  const gap = Number(scroller.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE));
+  return Number.isFinite(gap) ? gap : 0;
+};
+
+/** The full top inset for rows, even when focus or mouse selection reduces the native padding. */
 export const readTopInset = (scroller: Element): number => {
   const style = getComputedStyle(scroller);
   const padding = Number.parseFloat(style.scrollPaddingTop);
   const top = Number.isFinite(padding) ? padding : 0;
   // Some tests stand in a computed style with the padding alone.
-  const flag =
-    typeof style.getPropertyValue === 'function'
-      ? style.getPropertyValue(HEADER_OUT_OF_PADDING)
-      : '';
-  if (!flag.trim()) return top;
+  if (typeof style.getPropertyValue !== 'function') return top;
+  if (!style.getPropertyValue(HEADER_OUT_OF_PADDING).trim()) {
+    return scroller.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
+      ? top + readBottomGap(scroller)
+      : top;
+  }
   const banner = Number.parseFloat(
     scroller.parentElement?.style.getPropertyValue('--room-thread-header-height') ?? ''
   );
@@ -37,18 +42,17 @@ export const readTopInset = (scroller: Element): number => {
 
 /** The bottom of the painted header, excluding transparent thread spacing. */
 export const readVisibleTopInset = (scroller: Element): number => {
-  const gap = Number(scroller.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE));
-  return Math.max(0, readTopInset(scroller) - (Number.isFinite(gap) ? gap : 0));
+  return Math.max(0, readTopInset(scroller) - readBottomGap(scroller));
 };
 
-/**
- * Scroll padding covering the top (header and thread banner) and bottom (floating composer) bands
- * of a scroller, in px.
- */
+/** Full header and footer (composer plus dock) insets for app scrolling, even during selection. */
 export const readScrollPadding = (scrollElement: HTMLElement): { top: number; bottom: number } => {
   if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 };
   const style = getComputedStyle(scrollElement);
-  const bottom = Number.parseFloat(style.scrollPaddingBottom ?? '');
+  const footer = scrollElement.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
+    ? style.getPropertyValue?.('--room-footer-height').trim()
+    : '';
+  const bottom = Number.parseFloat(footer || style.scrollPaddingBottom || '');
   return { top: readTopInset(scrollElement), bottom: Number.isFinite(bottom) ? bottom : 0 };
 };
 

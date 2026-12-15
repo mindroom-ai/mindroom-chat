@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import { RoomSchedulesDialog } from './RoomSchedulesDialog';
+import { getPendingRoomSchedules } from './roomSchedules';
 
 const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(async () => true),
@@ -230,6 +233,53 @@ describe('RoomSchedulesDialog', () => {
     expect(view.host.textContent).toContain('Once task');
   });
 
+  it.each([
+    ['180 characters', 'x'.repeat(180), false],
+    ['181 characters', 'x'.repeat(181), true],
+    ['three lines', 'Run `report` for @helper.\nCheck totals.\nPost results.', false],
+    ['four lines', 'Run `report` for @helper.\nCheck totals.\nPost results.\nLog it.', true],
+  ])('only offers full prompt beyond the cutoff: %s', async (_label, message, long) => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask({ message })],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+    const region = view.host.querySelector('[role="region"][aria-label="Prompt"]')!;
+    const paragraph = region.querySelector('p')!;
+    expect(paragraph.dir).toBe('auto');
+    expect(paragraph.classList.contains('prompt-clamped')).toBe(long);
+    const toggle = btnText(region, 'Show full prompt');
+    if (!long) {
+      expect(toggle).toBeUndefined();
+      return;
+    }
+    expect(toggle?.getAttribute('aria-controls')).toBe(paragraph.id);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle!);
+    expect(btnText(region, 'Show less')).toBe(toggle);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(paragraph.classList.contains('prompt-clamped')).toBe(false);
+    if (message.includes('`report`')) {
+      expect(paragraph.querySelector('code')?.textContent).toBe('report');
+      expect(paragraph.querySelector('bdi')?.textContent).toBe('@helper');
+    }
+  });
+
+  it('keeps the labeled prompt region for a schedule without a prompt', () => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask()],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+    const region = view.host.querySelector('[role="region"][aria-label="Prompt"]');
+    expect(region?.textContent).toBe('Prompt unavailable');
+    expect(region?.querySelector('button')).toBeNull();
+  });
+
   it('toggles Show full prompt / Show less and renders Details metadata while hiding equal Updated time', async () => {
     mocks.renderMatrixMention.mockReturnValue(
       React.createElement('a', { href: '#alice' }, '@Alice')
@@ -296,8 +346,8 @@ describe('RoomSchedulesDialog', () => {
   it('copies task ID with status feedback and opens Details with notice on clipboard failure', async () => {
     vi.useFakeTimers();
     const view = mountDialog({
-      roomId: '!r:example.org',
-      tasks: [makeTask({ taskId: 'copy-me' })],
+      roomId: slot.room_id,
+      tasks: getPendingRoomSchedules([new MatrixEvent(slot)]),
       onClose: vi.fn(),
       onOpenThread: vi.fn(),
     });
@@ -305,7 +355,7 @@ describe('RoomSchedulesDialog', () => {
 
     const copyBtn = btnText(view.host, 'Copy ID')!;
     await click(copyBtn);
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith('copy-me', copyBtn);
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(slot.content.task_id, copyBtn);
     expect(view.host.querySelector('.copied-status')?.textContent).toBe('Copied');
     act(() => {
       vi.advanceTimersByTime(2_100);
@@ -314,7 +364,7 @@ describe('RoomSchedulesDialog', () => {
 
     mocks.copyToClipboard.mockResolvedValueOnce(false);
     await click(copyBtn);
-    expect(view.host.querySelector('dl code.task-id')?.textContent).toBe('copy-me');
+    expect(view.host.querySelector('dl code.task-id')?.textContent).toBe(slot.content.task_id);
     expect(view.host.querySelector('[data-schedule-action-status]')?.textContent).toBe(
       'Could not copy. Select the Task ID in Details.'
     );

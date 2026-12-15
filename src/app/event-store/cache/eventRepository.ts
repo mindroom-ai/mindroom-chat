@@ -89,6 +89,7 @@ export {
 } from './db/cacheStoreThreadFacts';
 export {
   captureAllThreadsWriteLease,
+  isAllThreadsWriteLeaseCurrent,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
@@ -642,9 +643,19 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
     ? cachedPage.events.findIndex((rawEvent) => rawEvent.event_id === earliestLoadedId)
     : -1;
   const loadedIds = new Set(loadedEvents.map((event) => event.getId()));
+  const overlapTs = cachedPage.events[overlapIndex]?.origin_server_ts;
+  // ID order cannot tell which events of the overlap's millisecond were older on the server.
+  // Include missing peers here even without a cache-order prefix; leave possible appends to the tail.
   const rawPrependEvents =
-    overlapIndex > 0
-      ? cachedPage.events.slice(0, overlapIndex).filter((event) => !loadedIds.has(event.event_id))
+    overlapIndex >= 0
+      ? cachedPage.events.filter(
+          (event, index) =>
+            !loadedIds.has(event.event_id) &&
+            (index < overlapIndex ||
+              (event.origin_server_ts === overlapTs &&
+                cachedHistoryJoinsBefore(gap, event.event_id) &&
+                !(cachedTailIsNewer && shouldHydrateLatestRoomCache(loadedLatestEvent, event))))
+        )
       : [];
   const prependIds = new Set<string | undefined>(rawPrependEvents.map((event) => event.event_id));
   const rawEventsToHydrate = filterLatestRoomCacheHydrationEvents(
@@ -671,7 +682,11 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
   );
 
   return {
-    cachedPage,
+    // Suffix-only peers do not move the cache-order anchor, so preserve the SDK cursor.
+    cachedPage:
+      overlapIndex === 0 && prependEvents.length > 0
+        ? { ...cachedPage, beforeToken: undefined }
+        : cachedPage,
     events,
     prependEvents,
     loadedRoomCount: loadedEvents.length,

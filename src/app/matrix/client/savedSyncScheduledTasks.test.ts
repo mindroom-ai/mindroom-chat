@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
+import slot from '../protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../protocol/scheduledTaskContract';
 import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 
@@ -90,6 +91,12 @@ describe('dropSettledScheduledTasks', () => {
       syncOf([
         task('pending', { status: 'pending' }),
         task('done', { status: 'completed' }),
+        slot,
+        stateEvent(slot.type, 'v1:ABCD-EFGHIJKLMNO', {
+          ...slot.content,
+          task_id: 's1_ABCD-EFGHIJKLMNO_ABC_DEFGHIJKLMNO',
+          status: 'completed',
+        }),
         stateEvent('m.room.name', '', { name: 'Room' }),
       ])
     );
@@ -101,6 +108,10 @@ describe('dropSettledScheduledTasks', () => {
     expect(
       stateKeysOf(room?.['org.matrix.msc4222.state_after']?.events, MINDROOM_SCHEDULED_TASK_EVENT)
     ).toEqual(['pending']);
+    expect(stateKeysOf(room?.state?.events, slot.type)).toEqual([slot.state_key]);
+    expect(stateKeysOf(room?.['org.matrix.msc4222.state_after']?.events, slot.type)).toEqual([
+      slot.state_key,
+    ]);
     expect(stateKeysOf(room?.state?.events, 'm.room.name')).toEqual(['']);
   });
 });

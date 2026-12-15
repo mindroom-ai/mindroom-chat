@@ -81,7 +81,7 @@ export function MenuEntry({
   const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
   const labelText = (
-    <Text as="span" size="T300" truncate style={{ ...labelStyle, ...dimmed }}>
+    <Text as="span" size="T300" truncate className={css.Label} style={{ ...labelStyle, ...dimmed }}>
       {label}
     </Text>
   );

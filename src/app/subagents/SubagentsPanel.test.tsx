@@ -4,7 +4,7 @@ import { act } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { IconButton } from 'folds';
 import { getDefaultStore } from 'jotai';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -12,7 +12,6 @@ import type { LiveDocs } from '../matrix/protocol/liveFrame';
 import type { SubagentFrame, SubagentMeta, SubagentStatus } from '../matrix/protocol/subagentFrame';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
 import { MessageTextBody as MessageTextBodyCss } from '../messages/layout/layout.css';
-import { loadLiveMarkdown } from '../messages/live/liveMarkdown';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { getSettings, settingsAtom } from '../preferences/settings';
@@ -42,17 +41,6 @@ vi.mock('../navigation/useRoomNavigate', () => ({
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
 }));
-const markdownState = vi.hoisted(() => ({ readyOverride: undefined as boolean | undefined }));
-vi.mock('../messages/live/liveMarkdown', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../messages/live/liveMarkdown')>();
-  return {
-    ...actual,
-    useLiveMarkdownReady: (wanted?: boolean) => {
-      const ready = actual.useLiveMarkdownReady(wanted);
-      return markdownState.readyOverride ?? ready;
-    },
-  };
-});
 // The room's background jobs, which an open run's Stop cancels, and whether the viewer may.
 const jobsState = vi.hoisted(() => ({
   jobs: [] as import('../matrix/protocol/backgroundJobsContract').BackgroundJob[],
@@ -196,10 +184,6 @@ const open = (run: string) => act(() => card(run).click());
 const transcript = () => view()?.querySelector<HTMLElement>('[data-subagent-transcript]') ?? null;
 const heading = () => container.querySelector('header h2')?.textContent;
 
-beforeAll(async () => {
-  await loadLiveMarkdown();
-});
-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW * 1000 });
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -210,7 +194,6 @@ beforeEach(() => {
   navigation.navigateRoomThread.mockReset();
   onClose.mockReset();
   edgeSwipe.enabled = false;
-  markdownState.readyOverride = undefined;
   jobsState.jobs = [];
   jobsState.canCancel = true;
   sendEvent.mockReset();
@@ -603,25 +586,6 @@ describe('SubagentsPanel', () => {
     expect(task?.textContent).toContain('safe');
     expect(task?.querySelector('[data-message-disclosure], [data-tool-index]')).toBeNull();
     expect(task?.textContent).toContain('🔧 run_shell_command [1] ⏳');
-  });
-
-  it('uses pre-wrap while the Markdown renderer is not ready, then switches to HTML', () => {
-    markdownState.readyOverride = false;
-    ingest('run', meta('running', { task: '## Plan\n\nKeep **line breaks**.' }), docs('Working.'));
-    render();
-    open('run');
-
-    const preWrapClass = MessageTextBodyCss.classNames.variants.preWrap.true;
-    const task = () => view()?.querySelector<HTMLElement>('[data-subagent-task]');
-    expect(task()?.classList.contains(preWrapClass)).toBe(true);
-    expect(task()?.querySelector('h2, strong')).toBeNull();
-    expect(task()?.textContent).toBe('## Plan\n\nKeep **line breaks**.');
-
-    markdownState.readyOverride = undefined;
-    render();
-    expect(task()?.classList.contains(preWrapClass)).toBe(false);
-    expect(task()?.querySelector('h2')?.textContent).toBe('Plan');
-    expect(task()?.querySelector('strong')?.textContent).toBe('line breaks');
   });
 
   it('shows how long a running tool call has run once it ran 10 seconds, on one ticking clock', () => {

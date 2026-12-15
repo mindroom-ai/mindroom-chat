@@ -14,8 +14,8 @@
 // dialog" opens the dialog of its room entry (below), and "Clear example selection" unmarks the
 // row. They are the app's own pieces, from the client SDK's `ui` subpath, so they look like the
 // app's and mirror in right-to-left languages.
-// Its toggle, under a leaf icon, shows in the room header's row, except on phones, where it goes in
-// the room menu. It also shows the greeting a card asked it to show: in a room, each greeting has
+// Its leaf-icon toggle shows in the desktop header row when space permits, otherwise in More.
+// The panel also shows the greeting a card asked it to show: in a room, each greeting has
 // "Show in panel", and "Close panel" while the panel shows. A greeting that begins a thread opens
 // the panel beside that thread as the thread shows. The panel stays open in its room across reloads
 // (`remember`), so a card hands it only the greeting's event ID, and it reads the greeting itself.
@@ -42,8 +42,8 @@
 // plugin outside this repository, it imports the app only through the client SDK.
 // While the room shows a thread, the banner also says "Thread: <root event ID>", that thread's root
 // also when the room's address names a reply in it, and nothing in the room's own timeline.
-// A header action, "Wave" ("Winken" in German), shows in the room header's row, except on phones,
-// where it goes in the room menu, and says where it ran in an alert.
+// A header action, "Wave" ("Winken" in German), shows in the desktop header row when space
+// permits, otherwise in More, and says where it ran in an alert.
 // Its storage notes each greeting the signed-in account saw, when it shows and when it goes, and a
 // greeting the account saw in an earlier page load also shows "Seen before".
 // Its page at /p/example/ keeps the app's rail and links to its page at /p/example/window, which
@@ -622,7 +622,7 @@ function RoomComputers({ roomId }: { roomId: string }) {
 
 /**
  * A greeting's text as the app renders an agent's reply, Markdown with its HTML sanitized, and with
- * the room's members by name; plain until the app's Markdown renderer has loaded.
+ * the room's members by name.
  */
 function GreetingText({ room, text }: { room: Room | null; text: string }) {
   const named = room ? replaceMatrixUserIdsWithDisplayNames(room, text) : text;

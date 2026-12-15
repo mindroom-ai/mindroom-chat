@@ -27,7 +27,7 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
-import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
+import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
 import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
@@ -50,7 +50,7 @@ import { scanStandaloneThreadEntries, type StandaloneRoomEntries } from './stand
 const DEBOUNCE_MS = 150;
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
   MINDROOM_THREAD_TAGS_EVENT,
-  MINDROOM_SCHEDULED_TASK_EVENT,
+  ...SCHEDULED_TASK_EVENT_TYPES,
   MINDROOM_ACTIVE_RUNS_EVENT,
   MINDROOM_BACKGROUND_JOBS_EVENT,
 ]);
@@ -175,19 +175,6 @@ export const useAllThreadsRooms = (
     if (due.length) refreshStandalone(latest.current.roomById, due, mx.getSafeUserId());
   }, [latest, mx, refreshStandalone]);
   useWorkflowDeadline(refreshExpired, nextExpiryTs);
-
-  // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
-  useEffect(() => {
-    if (passive || indexOnly) return;
-    const previous = standaloneCache.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
-    if (missing.length === 0 && previous.size === roomById.size) return;
-    refreshStandalone(
-      roomById,
-      missing.map((room) => room.roomId),
-      mx.getSafeUserId()
-    );
-  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {
     if (passive && indexOnly) return undefined;
@@ -361,6 +348,28 @@ export const useAllThreadsRooms = (
     };
   }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
 
+  // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
+  useEffect(() => {
+    // Outside does not subscribe to standalone updates and cannot reuse this snapshot.
+    if (indexOnly) {
+      if (standaloneCache.current.size) {
+        const empty = new Map<string, StandaloneRoomEntries>();
+        standaloneCache.current = empty;
+        setStandalone(empty);
+      }
+      return;
+    }
+    if (passive) return;
+    const previous = standaloneCache.current;
+    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
+    if (missing.length === 0 && previous.size === roomById.size) return;
+    refreshStandalone(
+      roomById,
+      missing.map((room) => room.roomId),
+      mx.getSafeUserId()
+    );
+  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
+
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
     if (passive) return undefined;
@@ -387,5 +396,6 @@ export const useAllThreadsRooms = (
     metaVersion,
     checkpointVersion: { metadata: metaVersion + trustVersion, roomReads },
     standalone,
+    standalonesReady: conversationRooms.every((room) => standalone.get(room.roomId)?.room === room),
   };
 };

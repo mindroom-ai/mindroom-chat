@@ -88,6 +88,7 @@
     },
     "composer": {
       "postToRoom": "Опубликовать в {{room}}",
+      "recent": "Недавние",
       "draftPinned": "Черновик для {{room}}",
       "readOnly": "Ни одна выбранная комната не разрешает публикацию.",
       "searchRooms": "Найти место публикации",
@@ -134,14 +135,19 @@
       "add": "+ Добавить",
       "apply": "Применить",
       "calendar": "Календарь",
+      "cancel": "Отмена",
       "choose": "Выберите вариант",
       "clear": "Очистить",
       "datePlaceholder": "Выберите дату",
+      "dateTimePlaceholder": "Выберите дату и время",
       "nextMonth": "Следующий месяц",
       "noOptions": "Нет вариантов",
       "previousMonth": "Предыдущий месяц",
       "remove": "Удалить {{label}}",
       "search": "Поиск вариантов",
+      "time": "Время",
+      "timeFormat": "Используйте 24-часовой формат: HH:mm или HHmm.",
+      "timeSkipped": "В выбранный день такого времени в вашем часовом поясе нет.",
       "today": "Сегодня"
     },
     "pageScroll": {
@@ -1833,7 +1839,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Назад",
-      "forward": "Вперёд"
+      "forward": "Вперёд",
+      "recentlyOpenedEmpty": "Здесь будут показаны страницы, которые вы открываете.",
+      "roomOverview": "Обзор комнаты"
     },
     "messages": {
       "messageModerationActions": {
@@ -3833,7 +3841,6 @@
     },
     "composer": {
       "postTo": "Отправить в:",
-      "postToRoom": "Отправить в #{{room}}",
       "chooseRoomAria": "Выберите комнату для отправки",
       "draftPinned": "Черновик для #{{room}}",
       "readOnly": "В этом пространстве нет комнат с правом отправки сообщений."

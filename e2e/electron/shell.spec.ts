@@ -598,6 +598,15 @@ test.describe('Electron desktop shell', () => {
 
       const windowedControlsLeft = `${macosTitlebarGeometry().controlsLeft}px`;
       const controls = page.locator('#root [data-titlebar-controls]');
+      const sidebar = controls.locator('[data-titlebar-sidebar]');
+      const launcher = controls.getByRole('button', { name: 'Find anything' });
+      const welcomeCard = page
+        .getByRole('main')
+        .locator(':scope > *')
+        .filter({ has: page.getByRole('heading', { level: 1 }) });
+      const recent = controls.getByRole('button', { name: 'Recently opened' });
+      const recentMenu = page.getByRole('menu', { name: 'Recently opened' });
+      const palette = page.locator('[data-command-palette-shell]');
       const collapse = controls.getByRole('button', { name: 'Collapse navigation panel' });
       const expand = controls.getByRole('button', { name: 'Expand navigation panel' });
       const back = controls.getByRole('button', { name: 'Back', exact: true });
@@ -617,23 +626,54 @@ test.describe('Electron desktop shell', () => {
         await expect(forward).toBeDisabled();
       };
 
-      await expect(controls).toHaveCSS('left', windowedControlsLeft);
+      await expect(sidebar).toHaveCSS('left', windowedControlsLeft);
       await expect(collapse).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(page.getByRole('button', { name: 'Collapse navigation panel' })).toHaveCount(1);
       await expect(forward).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toHaveCount(1);
+      await expect(sidebar).toHaveCSS('width', '28px');
+      await expect(sidebar).toHaveCSS('height', '28px');
+      await expect(launcher).toHaveCSS('height', '28px');
+      await expect.poll(async () => (await launcher.boundingBox())?.y).toBe(4);
+      await expect.poll(async () => (await welcomeCard.boundingBox())?.y).toBe(38);
+      expect(
+        await launcher.evaluate((el) => {
+          const { left, width } = el.getBoundingClientRect();
+          return Math.abs(left + width / 2 - window.innerWidth / 2);
+        })
+      ).toBeLessThan(1);
+      await expect(launcher).toHaveCSS('-webkit-app-region', 'no-drag');
+      await expect(recent).toHaveCSS('-webkit-app-region', 'no-drag');
+      await expect(controls).toHaveCSS('pointer-events', 'none');
+      await expect(page.locator('[data-titlebar-drag]')).toHaveCSS('-webkit-app-region', 'drag');
+      await launcher.click();
+      await expect(palette).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(palette).toHaveCount(0);
+      await page.keyboard.press('Meta+k');
+      await expect(palette).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(palette).toHaveCount(0);
+
+      await recent.focus();
+      await page.keyboard.press('Enter');
+      await expect(recentMenu.getByText('Places you open will appear here.')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(recentMenu).toHaveCount(0);
+      await expect(recent).toBeFocused();
       await exerciseControls('Direct Messages', '/home/', '/direct/');
 
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]?.setFullScreen(true)
       );
-      await expect(controls).toHaveCSS('left', '12px');
+      await expect(sidebar).toHaveCSS('left', '12px');
       await expect(page.locator('#root')).toHaveCSS('padding-top', '36px');
       await exerciseControls('Home', '/direct/', '/home/');
 
       await app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]?.setFullScreen(false)
       );
-      await expect(controls).toHaveCSS('left', windowedControlsLeft);
+      await expect(sidebar).toHaveCSS('left', windowedControlsLeft);
     } finally {
       await session.close();
     }

@@ -6,6 +6,7 @@ import {
   makeRecentThreadsAtom,
   rekeyRecentThread,
   removeRecentThread,
+  updateRecentThreadSummary,
 } from './recentThreads';
 import { setImperativeJotaiStore } from '../../lib/state/jotaiStore';
 
@@ -292,7 +293,8 @@ describe('recentThreads', () => {
       openedAt: 200,
     });
 
-    bumpRecentThread('!room:example.org', '$older', 100, 'Stored preview');
+    updateRecentThreadSummary('!room:example.org', '$older', 'Stored preview');
+    updateRecentThreadSummary('!room:example.org', '$never-opened', 'Not a visit');
 
     expect(providerStore.get(recentThreadsAtom)).toEqual([
       {

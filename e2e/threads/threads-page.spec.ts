@@ -8,6 +8,7 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectScrollbarBounds } from '../helpers/insetScrollbar';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -355,6 +356,26 @@ test('All threads can remove a saved DM sidebar pin without offering to add it a
     .toContain('"pinnedThreadKeys":[]');
 });
 
+test('the first mouse click opens or switches destinations in a collapsed phone-width composer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+
+  const composer = page.locator('[data-space-composer] [data-composer-expanded="false"]');
+  const picker = composer.locator('[data-space-composer-picker] button');
+  await picker.click();
+  await expect(page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+
+  const shortcut = composer.getByRole('group', { name: 'Recent' }).getByRole('button').first();
+  const destination = (await shortcut.getAttribute('aria-label'))!;
+  await shortcut.click();
+  await expect(picker).toHaveAccessibleName(destination);
+});
+
 test.describe('on phones', () => {
   test.use({
     viewport: { width: 390, height: 844 },
@@ -363,17 +384,34 @@ test.describe('on phones', () => {
     reducedMotion: 'reduce',
   });
 
-  test('the destination picker clears the expanded filters on a short screen', async ({ page }) => {
+  test('Send and the destination picker stay reachable on a short screen', async ({ page }) => {
     await page.goto('/threads/');
     await expectThreads(page, TITLES);
 
     const composer = page.locator('[data-space-composer]');
     const editor = composer.locator('[contenteditable="true"]');
     await editor.fill('Fold the paper.');
-    for (let line = 0; line < 6; line += 1) {
+    for (let line = 0; line < 9; line += 1) {
       await editor.press('Shift+Enter');
       await page.keyboard.insertText('Press the crease.');
     }
+    const recent = composer.getByRole('group', { name: 'Recent' });
+    await expect(recent).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 270 });
+    const send = composer.getByRole('button', { name: 'Send message', exact: true });
+    await expect
+      .poll(() =>
+        send.evaluate((button) => {
+          const { left, width, top, bottom } = button.getBoundingClientRect();
+          return [top + 1, (top + bottom) / 2, bottom - 1].every((y) =>
+            button.contains(document.elementFromPoint(left + width / 2, y))
+          );
+        })
+      )
+      .toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(recent).toBeVisible();
+
     const bar = overview(page);
     await bar.getByRole('button', { name: 'Search threads', exact: true }).tap();
     await expect(bar.getByRole('textbox', { name: 'Search threads', exact: true })).toBeVisible();
@@ -392,6 +430,90 @@ test.describe('on phones', () => {
     await expect(
       page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })
     ).toBeVisible();
+  });
+
+  test('a multiline draft scrolls without hiding Send or room shortcuts above the keyboard', async ({
+    page,
+  }) => {
+    await standInVisualViewport(page.context());
+    await page.goto('/threads/');
+    const composer = page.locator('[data-space-composer]');
+    const editor = composer.locator('[contenteditable="true"]');
+    await editor.fill('Fold the paper.');
+    for (let line = 0; line < 9; line += 1) {
+      await editor.press('Shift+Enter');
+      await page.keyboard.insertText('Press the crease.');
+    }
+    const scrollport = composer.locator('[data-composer-editor-scrollport]');
+    const expectDraftAtHeight = async (height: number) => {
+      await page.evaluate((height) => window.__setKeyboardViewport?.(height, 0, 'resize'), height);
+      await expect(page.locator('html')).toHaveCSS('--app-height', `${height}px`);
+      await expect(editor).toBeFocused();
+      expect(
+        await scrollport.evaluate((el) => {
+          const text = el.querySelector('[contenteditable="true"]')!;
+          const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
+          const { left, top, width } = el.getBoundingClientRect();
+          return (
+            el.clientHeight >= lineHeight &&
+            el.scrollHeight > el.clientHeight &&
+            el.contains(document.elementFromPoint(left + width / 2, top + lineHeight - 1))
+          );
+        }),
+        `a full line fits inside the scrollport with ${height}px visible`
+      ).toBe(true);
+    };
+    await expectDraftAtHeight(310);
+    await expectDraftAtHeight(508);
+    // Tap can scroll a clipped ancestor into view, so check the initial geometry first.
+    const send = composer.getByRole('button', { name: 'Send message', exact: true });
+    expect(
+      await send.evaluate((el) => {
+        const clip = el.closest('[data-space-composer]')!.parentElement!;
+        return el.getBoundingClientRect().bottom - clip.getBoundingClientRect().bottom;
+      })
+    ).toBeLessThanOrEqual(1);
+    await send.tap({ trial: true });
+    await composer
+      .getByRole('group', { name: 'Recent' })
+      .getByRole('button')
+      .first()
+      .tap({ trial: true });
+    const picker = composer.locator('[data-space-composer-picker] button');
+    await picker.tap();
+    const sheet = page.getByRole('dialog', { name: 'Choose room to post to' });
+    const search = sheet.getByRole('searchbox', { name: 'Search destinations' });
+    await search.fill(CUTTING_ROOM);
+    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+    await expect(page.locator('html')).toHaveCSS('--app-height', '508px');
+    const result = sheet.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true });
+    await expect(sheet.getByRole('menuitemradio')).toHaveCount(1);
+    expect(
+      await result.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return (
+          y + height <= 508 && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        );
+      })
+    ).toBe(true);
+    await result.tap();
+    await expect(picker).toHaveAccessibleName(`Post to ${CUTTING_ROOM}`);
+    await expect(picker).toBeFocused();
+    await expect(editor).toContainText('Fold the paper.');
+
+    await picker.press('Enter');
+    await search.fill(CUTTING_ROOM);
+    await search.press('ArrowDown');
+    await expect(result).toBeFocused();
+    await result.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(picker).toBeFocused();
+
+    await overview(page).getByRole('button', { name: 'Search threads', exact: true }).tap();
+    await overview(page).locator('[data-search-input]').fill('Unmatched paper sample');
+    await expect(noMatches(page)).toBeVisible();
+    await editor.focus();
+    await expectDraftAtHeight(380);
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
@@ -663,11 +785,16 @@ test('composer follows the audience and keeps the last post ahead of a more rece
   await applyView(page, 'Humans only');
   await expect(composer).not.toHaveAttribute(target, agentDmId);
 
-  await composer.locator('[data-space-composer-picker] button').click();
-  await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();
   const note = 'Fold a paper sample';
   const editor = composer.locator('[contenteditable="true"]');
   await editor.fill(note);
+  const picker = composer.locator('[data-space-composer-picker] button');
+  await picker.click();
+  await page.getByRole('searchbox', { name: 'Search destinations' }).fill('cutting');
+  await expect(page.getByRole('menuitemradio')).toHaveCount(1);
+  await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();
+  await expect(picker).toHaveAccessibleName(`Post to ${CUTTING_ROOM}`);
+  await expect(editor).toHaveText(note);
   await editor.press('Enter');
   await expect(page).toHaveURL(new RegExp(encodeURIComponent(cuttingRoomId)), { timeout: 20_000 });
   await expect(page.getByText(note, { exact: true }).first()).toBeVisible();

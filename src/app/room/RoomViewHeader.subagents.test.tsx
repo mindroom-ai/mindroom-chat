@@ -14,7 +14,7 @@ import {
   type PopOutProps,
 } from 'folds';
 import { AgentCallHeaderButton } from '../calls/agent/AgentCallHeaderButton';
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../matrix/protocol/scheduledTaskContract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SubagentMeta, SubagentStatus } from '../matrix/protocol/subagentFrame';
@@ -96,7 +96,10 @@ vi.mock('../matrix/hooks/useRoomMeta', () => ({
 }));
 vi.mock('../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined }));
 vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
-vi.mock('../matrix/hooks/useStateEvents', () => ({ useStateEvents: () => schedules.events }));
+vi.mock('../matrix/hooks/useStateEvents', () => ({
+  useStateEvents: (_room: Room, type: string) =>
+    schedules.events.filter((event) => event.getType() === type),
+}));
 vi.mock('../messages/useMentionClickHandler', () => ({ useMentionClickHandler: () => vi.fn() }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   usePowerLevels: () => ({}),
@@ -820,8 +823,8 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     expect(unmount).not.toHaveBeenCalled();
   });
 
-  it('remeasures the room for optional buttons after two call controls finish loading', async () => {
-    screen.size = 'Mobile';
+  it.each(['Mobile', 'Desktop'])('measures lazy calls on %s', async (size) => {
+    screen.size = size;
     run('running');
     schedules.events = [schedule('orchard', THREAD)];
     const layout = phoneLayout(430, 0, 1);
@@ -833,6 +836,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     renderHeader(
       {
         hasMindroomAgents: true,
+        threadId: THREAD,
         calls: (
           <Suspense fallback={null}>
             <CallButtons />
@@ -935,30 +939,60 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   });
 
-  it('opens the only canvas from More Options without forcing focus back to the menu button', async () => {
-    screen.size = 'Mobile';
-    const onCanvasOpen = vi.fn();
-    const { host, unmount } = renderDomHeader(
-      { canvases: canvases.slice(0, 1), onCanvasOpen, onCanvasClose: vi.fn() },
-      250
-    );
+  it('returns focus to More Options when a focused overflow toggle closes the menu', async () => {
+    const { host, unmount } = renderDomHeader({ hasMindroomAgents: true }, 210);
     const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
     try {
       actInDom(() => more.click());
-      const item = Array.from(host.querySelectorAll('button')).find(
-        (button) => button.textContent === 'Show Canvas'
+      const item = host.querySelector<HTMLButtonElement>(
+        '[data-thread-filter-bar-toggle][role="menuitemcheckbox"]'
       )!;
       item.focus();
       expect(document.activeElement).toBe(item);
       actInDom(() => item.click());
-      expect(onCanvasOpen).toHaveBeenCalledWith(canvases[0]?.canvasId);
       expect(item.isConnected).toBe(false);
       await nextFrame();
-      expect(document.activeElement).toBe(document.body);
+      expect(document.activeElement).toBe(more);
     } finally {
       unmount();
     }
   });
+
+  it.each(['Mobile', 'Desktop'])(
+    'toggles a single canvas from More Options on %s',
+    async (size) => {
+      screen.size = size;
+      const phone = size === 'Mobile';
+      const onCanvasOpen = vi.fn();
+      const onCanvasClose = vi.fn();
+      const { host, unmount } = renderDomHeader(
+        {
+          canvases: canvases.slice(0, 1),
+          openCanvasId: phone ? undefined : canvases[0]?.canvasId,
+          onCanvasOpen,
+          onCanvasClose,
+        },
+        210
+      );
+      const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
+      try {
+        actInDom(() => more.click());
+        const item = Array.from(host.querySelectorAll('button')).find(
+          (button) => button.textContent === (phone ? 'Show Canvas' : 'Hide Canvas')
+        )!;
+        item.focus();
+        expect(document.activeElement).toBe(item);
+        actInDom(() => item.click());
+        if (phone) expect(onCanvasOpen).toHaveBeenCalledWith(canvases[0]?.canvasId);
+        else expect(onCanvasClose).toHaveBeenCalledOnce();
+        expect(item.isConnected).toBe(false);
+        await nextFrame();
+        expect(document.activeElement).toBe(phone ? document.body : more);
+      } finally {
+        unmount();
+      }
+    }
+  );
 
   it.each(['removed', 'hidden'])('closes the chooser when its opener is %s', async (loss) => {
     screen.size = 'Mobile';

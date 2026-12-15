@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "{{room}}에 게시",
+      "recent": "최근",
       "draftPinned": "{{room}}에 게시할 초안",
       "readOnly": "선택한 방 중 게시할 수 있는 곳이 없습니다.",
       "searchRooms": "게시할 곳 검색",
@@ -122,14 +123,19 @@
       "add": "+ 추가",
       "apply": "적용",
       "calendar": "달력",
+      "cancel": "취소",
       "choose": "옵션 선택",
       "clear": "지우기",
       "datePlaceholder": "날짜 선택",
+      "dateTimePlaceholder": "날짜와 시간 선택",
       "nextMonth": "다음 달",
       "noOptions": "옵션이 없습니다",
       "previousMonth": "이전 달",
       "remove": "{{label}} 제거",
       "search": "옵션 검색",
+      "time": "시간",
+      "timeFormat": "24시간 형식을 사용하세요: HH:mm 또는 HHmm.",
+      "timeSkipped": "선택한 날짜에 현재 시간대에서 이 시각은 존재하지 않습니다.",
       "today": "오늘"
     },
     "pageScroll": {
@@ -1743,7 +1749,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "뒤로",
-      "forward": "앞으로"
+      "forward": "앞으로",
+      "recentlyOpenedEmpty": "열어 본 곳이 여기에 표시됩니다.",
+      "roomOverview": "방 개요"
     },
     "messages": {
       "messageModerationActions": {
@@ -3458,7 +3466,6 @@
     },
     "composer": {
       "postTo": "게시 대상:",
-      "postToRoom": "#{{room}}에 게시",
       "chooseRoomAria": "게시할 방 선택",
       "draftPinned": "#{{room}} 임시 저장",
       "readOnly": "이 스페이스에 게시할 수 있는 방이 없습니다."

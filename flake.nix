@@ -16,6 +16,7 @@
             pkgs.python3
             pkgs.just
             pkgs.git
+            pkgs.jq
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.chromium ];
 
           shellHook = ''

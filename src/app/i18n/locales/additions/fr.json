@@ -86,6 +86,7 @@
     },
     "composer": {
       "postToRoom": "Publier dans {{room}}",
+      "recent": "Récents",
       "draftPinned": "Brouillon pour {{room}}",
       "readOnly": "Aucun salon sélectionné ne permet de publier.",
       "searchRooms": "Rechercher une destination",
@@ -130,14 +131,19 @@
       "add": "+ Ajouter",
       "apply": "Appliquer",
       "calendar": "Calendrier",
+      "cancel": "Annuler",
       "choose": "Choisir une option",
       "clear": "Effacer",
       "datePlaceholder": "Choisir une date",
+      "dateTimePlaceholder": "Choisir une date et une heure",
       "nextMonth": "Mois suivant",
       "noOptions": "Aucune option",
       "previousMonth": "Mois précédent",
       "remove": "Retirer {{label}}",
       "search": "Rechercher des options",
+      "time": "Heure",
+      "timeFormat": "Utilisez le format 24 heures : HH:mm ou HHmm.",
+      "timeSkipped": "Cette heure n’existe pas le jour sélectionné dans votre fuseau horaire.",
       "today": "Aujourd’hui"
     },
     "pageScroll": {
@@ -1803,7 +1809,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Retour",
-      "forward": "Avancer"
+      "forward": "Avancer",
+      "recentlyOpenedEmpty": "Les pages que vous ouvrez s’afficheront ici.",
+      "roomOverview": "Vue d’ensemble du salon"
     },
     "messages": {
       "messageModerationActions": {
@@ -3708,7 +3716,6 @@
     },
     "composer": {
       "postTo": "Publier dans :",
-      "postToRoom": "Publier dans #{{room}}",
       "chooseRoomAria": "Choisir le salon de publication",
       "draftPinned": "Brouillon pour #{{room}}",
       "readOnly": "Aucun salon de cet espace ne permet de publier."

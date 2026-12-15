@@ -14,12 +14,12 @@ import { useHomeCreateSelected } from '../../routes/useHomeSelected';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { useRevealCurrentNavLink } from '../../ui/nav/useRevealCurrentNavLink';
+import { useScrolledBeneath } from '../../ui/glass/useScrolledBeneath';
 import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
-import { ListInset, ListNavigation } from '../ListNavigation.css';
-import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
-import * as searchFieldCss from '../../ui/SearchField.css';
+import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
+import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import { THREADS_PATH } from '../../routes/paths';
@@ -60,6 +60,7 @@ function HomeNavigation({ userId }: { userId: string }) {
   const tabsId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
+  const stickyChromeRef = useScrolledBeneath(chromeRef, true);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   // Keep the sticky controls mounted. The active list starts only once its viewport exists.
   useLayoutEffect(() => setViewport(scrollRef.current), []);
@@ -163,13 +164,13 @@ function HomeNavigation({ userId }: { userId: string }) {
         scrollRef={scrollRef}
         className={ListInset}
         header={
-          <div ref={chromeRef}>
+          <div ref={stickyChromeRef} className={ListChrome}>
             <HomeHeader
               roomIds={allMarkReadRoomIds}
               activityTimes={tab === 'rooms' && !isEmptyHome ? rooms.roomOrder : undefined}
             />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
-              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <SidebarSearchLauncher phone={phone} />
               <NavItem radii="400" variant="Background">
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent

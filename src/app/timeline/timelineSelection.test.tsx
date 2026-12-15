@@ -2,6 +2,11 @@
 import { useCallback, useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
+import {
+  HEADER_OUT_OF_PADDING,
+  THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
 import { mergeSelectionIntoRange } from './timelineSelection';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
@@ -50,6 +55,11 @@ const pointerdown = (node: Node, shiftKey = false) => {
     pointerId: 1,
   });
   node.dispatchEvent(event);
+};
+const pointermove = (clientX: number, clientY: number) => {
+  window.dispatchEvent(
+    new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 1, clientX, clientY })
+  );
 };
 const notifySelection = () => {
   document.dispatchEvent(new Event('selectionchange'));
@@ -371,7 +381,7 @@ it('leaves an intro-only selection alone when it ends at the first message bound
 });
 
 it('stops bridging after a mouse move shows the primary button was released', () => {
-  const { text, tile, scrollTo, getLedger } = mount();
+  const { scroll, text, tile, scrollTo, getLedger } = mount(true, []);
   const anchor = text('row-2');
   act(() => {
     pointerdown(anchor);
@@ -379,6 +389,7 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(60);
   });
   expect(tile('row-30')).not.toBeNull();
+  expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
   act(() => {
     const move = new MouseEvent('pointermove', { buttons: 0 });
     Object.defineProperty(move, 'pointerType', { value: 'mouse' });
@@ -386,8 +397,24 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(140);
   });
   expect(tile('row-30')).toBeNull();
+  expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
   expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 2, end: 4 });
 });
+
+it.each(['pointercancel', 'dragstart', 'blur', 'unmount'])(
+  'ends the native padding override on %s',
+  (end) => {
+    const { scroll, text } = mount(true);
+    act(() => pointerdown(text('row-2')));
+    expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
+    if (end === 'unmount') cleanup();
+    else
+      act(() => {
+        window.dispatchEvent(new Event(end));
+      });
+    expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
+  }
+);
 
 it.each(['banner', 'composer'] as const)(
   'releasing on the %s does not select distant unmounted rows',
@@ -450,6 +477,68 @@ it.each([true, false])(
   }
 );
 
+it.for(['expanded banner', 'collapsed banner', 'composer'] as const)(
+  'only assists a held selection over the %s',
+  (edge, { onTestFinished }) => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    });
+    const top = edge !== 'composer';
+    const { scroll, list, text, scrollTo, banner, composer } = mount(top);
+    scroll.style.scrollPaddingTop = '100px';
+    scroll.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '32');
+    scroll.style.scrollPaddingBottom = '80px';
+    scroll.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
+    list().getBoundingClientRect = () => new DOMRect(0, -500, 600, 16000);
+    const [boundary, direction] = top ? [68, -1] : [352, 1];
+    const overlay = top ? banner() : composer();
+    Object.assign(document, {
+      elementFromPoint: (x: number, y: number) =>
+        x >= 90 && (y - boundary) * direction > 0 ? overlay : text('row-5').parentElement,
+    });
+    act(() => {
+      scrollTo(5);
+      pointerdown(text('row-5'));
+      // Simulate the computed padding during a drag; the assist still uses the overlay geometry.
+      if (edge === 'collapsed banner') {
+        const parent = scroll.parentElement!;
+        parent.style.setProperty('--room-thread-header-height', '100px');
+        onTestFinished(() => {
+          parent.style.removeProperty('--room-thread-header-height');
+        });
+        scroll.style.scrollPaddingTop = '0px';
+        scroll.style.setProperty(HEADER_OUT_OF_PADDING, '1');
+      } else if (top) scroll.style.scrollPaddingTop = '68px';
+      else {
+        scroll.style.setProperty('--room-footer-height', '80px');
+        scroll.style.scrollPaddingBottom = '48px';
+      }
+      selection().setBaseAndExtent(text('row-5'), 0, text('row-5'), 3);
+    });
+    const moveTo = (x: number, y: number) => {
+      act(() => {
+        pointermove(x, y);
+        vi.advanceTimersToNextFrame();
+      });
+    };
+    moveTo(90, boundary - direction); // A sideways drag on the 1 px visible sliver.
+    expect(scroll.scrollTop).toBe(500);
+    moveTo(30, top ? boundary + 4 * direction : 324); // Still over text alongside the overlay.
+    expect(scroll.scrollTop).toBe(500);
+    const penetration = top ? 4 : 1; // Enter the composer by just one pixel.
+    const firstStep = penetration * direction * 0.75;
+    moveTo(90, boundary + penetration * direction);
+    expect(scroll.scrollTop).toBe(500 + firstStep);
+    moveTo(90, boundary - direction);
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(scroll.scrollTop).toBe(500 + firstStep);
+  }
+);
+
 const checkHeldEdgeDragPrepend = (
   timing: 'immediate' | 'paused',
   { onTestFinished }: TestContext
@@ -466,6 +555,7 @@ const checkHeldEdgeDragPrepend = (
   scroll.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
   list().getBoundingClientRect = () => new DOMRect(0, -scroll.scrollTop, 600, scroll.scrollHeight);
   const hit = (_x: number, y: number) => {
+    if (y < 100) return scroll.querySelector('[data-banner]');
     const index = Math.floor((scroll.scrollTop + y) / 100);
     return list().querySelector(`[data-index="${index}"] span`);
   };
@@ -496,9 +586,7 @@ const checkHeldEdgeDragPrepend = (
     paginateBack.mockClear();
     pointerdown(anchor);
     selection().setBaseAndExtent(anchor, 2, text('row-1'), 1);
-    const move = new MouseEvent('pointermove', { buttons: 1, clientX: 30, clientY: 104 });
-    Object.defineProperty(move, 'pointerType', { value: 'mouse' });
-    window.dispatchEvent(move);
+    pointermove(30, 76);
     scrollTo(1.12);
     expect(virtualizer.scrollDirection).toBe('backward');
     expect(virtualizer.itemSizeCache.has('row-0')).toBe(false);
