@@ -23,6 +23,8 @@ import {
   loadThreadCachedPaginationSnapshot,
 } from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
 
@@ -329,6 +331,104 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
 
     next.sync({ ...legacyEdit, event_id: '$newLiveCitation', origin_server_ts: 4 });
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+  });
+
+  it('keeps the synced citation when a streamed reply has more edits than one replay page', async () => {
+    await observeWarm();
+    const original = text(cite, 'Streaming…', origin);
+    const revisions = Array.from({ length: 24 }, (_, i) => ({
+      ...edit,
+      event_id: `$stream-${i}`,
+      origin_server_ts: i + 2,
+      content: {
+        ...edit.content,
+        [STREAM_STATUS_KEY]: i === 23 ? 'completed' : 'streaming',
+        'm.new_content': i === 23 ? citation.content : { msgtype: 'm.text', body: `Chunk ${i}` },
+      },
+    }));
+    const next = cold({ citations: [original] });
+    cleanups.push(keepSyncedEdits(next.mx));
+    const sdkCopy = new MatrixEvent(original);
+    next.room.getUnfilteredTimelineSet().addLiveEvent(sdkCopy, { addToState: false });
+    sdkCopy.makeReplacement(new MatrixEvent(revisions.at(-1)!));
+    next.mx.emit(ClientEvent.Event, sdkCopy);
+    next.sync(a, halfA, halfB, ...revisions);
+    const fallback = next.relations.getMockImplementation()!;
+    next.relations.mockImplementation((room, id, relation, ...options) =>
+      id === cite && relation === 'm.replace'
+        ? // Backward pagination is not a guarantee of global origin_server_ts order.
+          Promise.resolve({ chunk: revisions.slice(0, 16).reverse(), next_batch: 'more' })
+        : fallback(room, id, relation, ...options)
+    );
+    const index = threadLinkIndex(next.mx);
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+    const duringVisit: unknown[] = [];
+    cleanups.push(index.subscribe(() => duringVisit.push(next.evidence(destination))));
+    next.open();
+    await vi.waitFor(() => {
+      expect(next.relations).toHaveBeenCalledWith(
+        roomId,
+        cite,
+        'm.replace',
+        expect.anything(),
+        expect.anything()
+      );
+    });
+    expect(next.evidence(destination)).toMatchObject(expected);
+    duringVisit.forEach((evidence) => expect(evidence).toMatchObject(expected));
+  });
+
+  it('accepts a fresh sync edit after an aborted replay without reviving unchecked cache edits', async () => {
+    await observeWarm();
+    const original = text(cite, 'No citation', origin);
+    const stale = {
+      ...edit,
+      origin_server_ts: 3,
+      content: {
+        ...edit.content,
+        'm.new_content': {
+          ...citation.content,
+          body: `https://matrix.to/#/${roomId}/${b.event_id}`,
+        },
+      },
+    };
+    const next = cold({ citations: [original] });
+    const index = threadLinkIndex(next.mx);
+    next.sync(a, original, halfA, halfB);
+    // A bundled or previously loaded standalone edit can predate a server redaction.
+    index.record(new MatrixEvent(stale), false);
+    index.flush();
+    expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual', 'reference']);
+
+    const fallback = next.pointRead.getMockImplementation()!;
+    next.pointRead.mockImplementation((room, id, options) =>
+      id === cite
+        ? new Promise((_resolve, reject) => {
+            options?.abortSignal?.addEventListener('abort', () => reject(new Error('Aborted')), {
+              once: true,
+            });
+          })
+        : fallback(room, id, options)
+    );
+    next.open();
+    await vi.waitFor(() => {
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything());
+      expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+    });
+    next.controller.abort();
+    index.record(new MatrixEvent(stale), false);
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+
+    next.sync({
+      ...edit,
+      event_id: '$liveCitation',
+      origin_server_ts: 2,
+      content: { ...edit.content, 'm.new_content': citation.content },
+    });
     index.flush();
     expect(next.evidence(destination)).toMatchObject(expected);
   });

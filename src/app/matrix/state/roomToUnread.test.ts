@@ -1,7 +1,9 @@
 import { EventType, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SUPPRESS_PUSH_KEY } from '../protocol/aiRun';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../protocol/silentScheduleRun';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { clearSeenThreadRoots, rememberSeenThreadRoot } from '../seenThreadRoots';
 import { computeUnreadInfo, getRoomUnreadAction } from './roomToUnread';
 
@@ -448,6 +450,36 @@ describe('getRoomUnreadAction for roots opened on this device', () => {
       roomId: ROOM_ID,
     });
   });
+
+  it.each([
+    { sender: USER_ID, op: 'link', encrypted: false },
+    { sender: USER_ID, op: 'unlink', encrypted: true },
+    { sender: '@bob:example.org', op: 'link', encrypted: false },
+    { sender: '@bob:example.org', op: 'unlink', encrypted: true },
+  ] as const)(
+    'keeps a seen root read after a $op from $sender (encrypted: $encrypted)',
+    ({ sender, op, encrypted }) => {
+      seen('$root');
+      const content = linkRecordContent({ id: 'a'.repeat(64), threadId: '$root', op });
+      const marker = new MatrixEvent({
+        ...makeMessageEvent('$marker', sender, 2).event,
+        type: encrypted ? EventType.RoomMessageEncrypted : MINDROOM_THREAD_LINK,
+        content: encrypted
+          ? {
+              ciphertext: 'cipher',
+              'm.relates_to': content['m.relates_to'],
+              [SUPPRESS_PUSH_KEY]: true,
+            }
+          : content,
+      });
+      // The count is from the seen root, not the silent marker, even with All Messages enabled.
+      const room = makeRoom({ events: [makeMessageEvent('$root'), marker], total: 1 });
+      expect(getRoomUnreadAction(makeClient() as never, room as never)).toEqual({
+        type: 'DELETE',
+        roomId: ROOM_ID,
+      });
+    }
+  );
 
   it('stops looking for suppressed events once loaded unread covers both counts', () => {
     const room = makeRoom({

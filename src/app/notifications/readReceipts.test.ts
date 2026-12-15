@@ -323,6 +323,38 @@ describe('markRoomAndThreadsAsRead', () => {
     }
   );
 
+  it('reads the unloaded room head behind a hidden thread link marker', async () => {
+    const local = makeMessageEvent('$main', 1);
+    const server = makeMessageEvent('$unloaded', 2);
+    const marker = {
+      ...makeMessageEvent('$marker', 3).event,
+      type: 'io.mindroom.thread.link',
+      content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$main' } },
+    };
+    const room = {
+      ...makeRoom([local]),
+      getUnreadNotificationCount: () => 1,
+      getReadReceiptForUserId: () => ({ eventId: '$main', data: { ts: 1 } }),
+    };
+    const mx = {
+      ...makeClient(room),
+      createMessagesRequest: vi.fn(async (_roomId: string, from: string | null, limit: number) => {
+        const events =
+          from === 'behind-marker'
+            ? [server.event, local.event]
+            : [marker, server.event, local.event];
+        return {
+          chunk: events.slice(0, limit),
+          end: from === null && limit === 1 ? 'behind-marker' : undefined,
+        };
+      }),
+    };
+
+    await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+
+    expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(server, ReceiptType.Read, true);
+  });
+
   it.each([0, 1])('makes no lookup in a loaded main-only room (total: %i)', async (total) => {
     const latest = makeMessageEvent('$main', 3);
     const room = {
