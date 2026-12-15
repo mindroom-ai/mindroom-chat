@@ -16,6 +16,8 @@ import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/ini
 import { createSyncEngine } from '../event-store/engine';
 import { createSyncEngine as createRealSyncEngine } from '../event-store/engine/syncEngine';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { markClientClosed } from '../matrix/client/closeClient';
+import { deferred } from '../threads/open/test-utils/deferred';
 
 // The screen shown when an account cannot start says why in the app's language.
 
@@ -141,6 +143,33 @@ describe('ClientRoot when an account cannot start', () => {
   /** The text of a rendered node, interpolated values included. */
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map(textOf).join('');
+
+  it('does not start the recorder when the client closes during its import', async () => {
+    const mx = createClient({ baseUrl: SESSION.baseUrl, userId: SESSION.userId });
+    const loaded = deferred<void>();
+    const record = vi.fn(() => () => undefined);
+    vi.mocked(initClient).mockResolvedValue(mx);
+    vi.mocked(createSyncEngine).mockReturnValue(createRealSyncEngine({ mx }));
+    vi.mocked(startClient).mockResolvedValue(undefined);
+    vi.doMock('../event-store/thread-links/threadLinkHistory', async () => {
+      await loaded.promise;
+      return { recordThreadLinkHistory: record };
+    });
+    onTestFinished(() => {
+      loaded.resolve();
+      vi.doUnmock('../event-store/thread-links/threadLinkHistory');
+    });
+
+    await renderAccount();
+    expect(createSyncEngine).toHaveBeenCalledOnce();
+    act(() => markClientClosed(mx));
+    await act(async () => {
+      loaded.resolve();
+      await vi.dynamicImportSettled();
+    });
+    expect(record).not.toHaveBeenCalled();
+    expect(startClient).not.toHaveBeenCalled();
+  });
 
   it.each(['import', 'setup'] as const)(
     'does not leave the engine active on recorder %s failure',

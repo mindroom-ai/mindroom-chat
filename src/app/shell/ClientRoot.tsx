@@ -38,7 +38,7 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient } from '../matrix/client/closeClient';
+import { closeClient, onClientClose } from '../matrix/client/closeClient';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import {
@@ -545,6 +545,12 @@ function ClientSession({ session, children }: ClientSessionProps) {
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
     let abandoned = false;
     let stopRecording: (() => void) | undefined;
+    const cancelRecording = () => {
+      if (abandoned) return;
+      abandoned = true;
+      stopRecording?.();
+    };
+    const unregisterClose = onClientClose(mx, cancelRecording);
     // Keep the recorder out of the entry bundle; publishing the engine releases the sync gate.
     import('../event-store/thread-links/threadLinkHistory')
       .then(({ recordThreadLinkHistory }) => {
@@ -559,8 +565,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
         setStartup({ status: 'error', mx, error });
       });
     return () => {
-      abandoned = true;
-      stopRecording?.();
+      unregisterClose();
+      cancelRecording();
       created.stop();
       setEngine((current) => (current === created ? undefined : current));
     };

@@ -27,6 +27,7 @@ import {
   removeCurrentClientSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
+import { markClientClosed } from '../matrix/client/closeClient';
 import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -777,6 +778,14 @@ describe('ClientRoot', () => {
     expect(restarted.markerDelivered).toHaveBeenCalledOnce();
     expect(connections(restarted)).toEqual(pair);
     expect(connections(other)).toEqual([[], []]);
+
+    // Explicit account exit closes the client before React unmounts the session.
+    act(() => {
+      markClientClosed(restarted.mx);
+      expect(connections(restarted)).toEqual([[], []]);
+      restarted.mx.emit(ClientEvent.Event, new MatrixEvent(message(work.roomId, work.threadId)));
+      expect(threadLinkIndex(restarted.mx).root(work)).toBeUndefined();
+    });
   });
 
   it('does not initialize a client when there is no active session', async () => {
