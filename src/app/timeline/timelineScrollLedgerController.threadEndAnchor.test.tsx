@@ -11,6 +11,7 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import {
   appendMeasuredRow,
   scrollGeometry,
@@ -98,7 +99,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub = false
+    coldStub?: 'hidden' | 'visible'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -125,6 +126,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const paginateBack = vi.fn(async () => undefined);
     const initialKeys = coldStub
       ? STUB_KEYS
       : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
@@ -204,6 +206,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
+      useThreadAutoPaginateBack({
+        scrollElement,
+        virtualizerRef: useRef(controller.virtualizer),
+        threadId: '$thread-1',
+        paginatingBack: false,
+        showLoadOlder: coldStub !== undefined,
+        hasUserScrollIntent: readerScrolledRef.current.value,
+        paginateBack,
+      });
       useTimelineLiveEnd({
         bottomFollow,
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
@@ -216,8 +227,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
         onReaderGesture,
-        threadOpeningReaderTookOver: () =>
-          readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
+        threadOpeningRowsHidden: opensAtLatest && coldStub === 'hidden',
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -263,6 +273,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       writes,
       pins,
       bottomFollow,
+      paginateBack,
       initialKeys,
       firstRows,
       render,
@@ -286,7 +297,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const { scrollElement, getVirtualizer, render, scrollTo, writes } = await mountThread(
         undefined,
         false,
-        true
+        'visible'
       );
       const v = getVirtualizer();
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
@@ -304,13 +315,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it('keeps the opening pin after a wheel before the thread has any scroll range', async () => {
-    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, false, true);
+  it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
+    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');
     const wheelDown = () =>
       scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
     wheelDown();
-    expect(scrollElement.scrollTop).toBe(0);
 
     const keys = ['$root', ...PAGE_ONE, '$latest'];
     render(keys);
@@ -325,6 +335,17 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     getVirtualizer().resizeItem(keys.length - 1, ROW_HEIGHT + 200);
     render();
     expect(scrollElement.scrollTop).toBe(bottom);
+  });
+
+  it('pages older replies on wheel over visible rows even with no scroll range', async () => {
+    const { scrollElement, paginateBack, render } = await mountThread(undefined, true, 'visible');
+    const wheelUp = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelUp();
+    render(); // Commit the reader's first gesture before the next wheel checks for older rows.
+    wheelUp();
+    expect(paginateBack).toHaveBeenCalled();
   });
 
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {

@@ -1459,7 +1459,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
-    threadOpeningReaderTookOver: opensAtLatest ? readerTookOver : undefined,
+    threadOpeningRowsHidden: opensAtLatest && hideOpeningThreadRows,
     matchesReply: (id) =>
       id !== displayOnlyEvent?.getId() &&
       (ownThreadEventIndexMapRef.current.has(id) ||

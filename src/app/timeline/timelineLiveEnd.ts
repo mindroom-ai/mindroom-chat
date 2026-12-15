@@ -398,8 +398,8 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   focusItem?: RoomTimelineFocusItem;
   /** Runs at each gesture or scroll that hands the position to the reader. */
   onReaderGesture?: () => void;
-  /** For an untargeted thread opening at latest, whether the reader or a jump took over. */
-  threadOpeningReaderTookOver?: () => boolean;
+  /** Whether an untargeted thread opening at latest still hides its rows. */
+  threadOpeningRowsHidden?: boolean;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow: BottomFollowOwner;
@@ -784,11 +784,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
-        // A wheel with no scroll range cannot take over an opening thread's position.
+        // A wheel over hidden rows with no scroll range must leave the opening pin in place.
         if (
           event.type === 'wheel' &&
           openingRef.current &&
-          latestRef.current.threadOpeningReaderTookOver?.() === false &&
+          latestRef.current.threadOpeningRowsHidden &&
           scrollElement.scrollHeight <= scrollElement.clientHeight
         ) {
           return;
