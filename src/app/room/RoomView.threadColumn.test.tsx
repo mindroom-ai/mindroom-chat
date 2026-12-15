@@ -157,6 +157,7 @@ vi.mock('./RoomViewHeader', () => ({
       <div
         data-testid="room-header"
         data-passive={props.passive ? 'true' : 'false'}
+        data-view-mode={props.viewOverride?.viewMode ?? state.viewMode}
         data-open-thread-id={props.openThreadId ?? ''}
         data-thread-id={props.threadId ?? ''}
       >
@@ -1403,6 +1404,21 @@ it('live room peek forwards direct-exit and unsaved focused-entry targets while 
   expect(state.main!.compactRoomScrollStateRef!.current.get(room.roomId)).toEqual(
     savedCompactScroll
   );
+
+  const review = { eventId: '$approval', focusRoomTimeline: true };
+  act(() => {
+    live = state.enterLiveRoomPeek?.(review) ?? null;
+  });
+  expect(state.main).toMatchObject({
+    eventId: '$approval',
+    focusEventInRoom: true,
+    viewMode: 'threaded',
+  });
+  expect(within(live!.under).getByTestId('room-header').dataset).toMatchObject({
+    passive: 'true',
+    viewMode: 'threaded',
+  });
+  act(() => live!.exit(false));
 
   // 2. Focused room entry with saved compact scroll (onlyIfUnsaved): omits focus override.
   act(() => {
