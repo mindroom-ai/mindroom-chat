@@ -25,6 +25,7 @@ import {
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -356,9 +357,11 @@ export function useAllThreadsCheckpoint({
 
   useEffect(() => {
     if (!sessionId) return undefined;
-    const stopSeen = onSeenThreadRootsChange((id) => {
+    const refreshIfHeld = (id: string) => {
       if (visit.rooms.has(id)) refreshWindow();
-    });
+    };
+    const stopSeen = onSeenThreadRootsChange(refreshIfHeld);
+    const stopReceiptTargets = onReceiptTargetTsChange(refreshIfHeld);
     const stopEdits = onSyncedEdit(
       (client, edit, targetId) => {
         const roomId = edit.getRoomId();
@@ -381,6 +384,7 @@ export function useAllThreadsCheckpoint({
     }
     return () => {
       stopSeen();
+      stopReceiptTargets();
       stopEdits();
     };
   }, [global, mx, sessionId, visit]);

@@ -10,7 +10,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
+import { SAVED_RECEIPT_EVENT_TS_KEY, trustSavedReceiptEvents } from './client/savedSyncReceipts';
 import {
   contextReceiptReadTs,
   keepUnthreadedReceiptEvents,
@@ -288,24 +288,24 @@ describe('receiptEventsVersion', () => {
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
     const stop = keepUnthreadedReceiptEvents(mx);
     try {
-      room.addReceipt(
-        new MatrixEvent({
-          type: 'm.receipt',
-          room_id: room.roomId,
-          content: {
-            '$trimmed-main': {
-              'm.read': {
-                '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
-              },
-            },
-            '$trimmed-unthreaded': {
-              'm.read': {
-                '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
-              },
+      const savedReceipt = {
+        type: 'm.receipt',
+        room_id: room.roomId,
+        content: {
+          '$trimmed-main': {
+            'm.read': {
+              '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
             },
           },
-        })
-      );
+          '$trimmed-unthreaded': {
+            'm.read': {
+              '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
+            },
+          },
+        },
+      };
+      trustSavedReceiptEvents([savedReceipt]);
+      room.addReceipt(new MatrixEvent(savedReceipt));
 
       const lookup: RoomReceiptLookup = { room, targets: new Map() };
       expect(receiptReadTs(room, room, '$trimmed-main', 5000, lookup)).toBe(1300);

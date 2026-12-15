@@ -19,6 +19,7 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { rememberReceiptTargetTs } from '../matrix/receiptReadTs';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { getThreadRootReadAction } from '../matrix/room';
@@ -254,6 +255,22 @@ const forThreadReceipt = (event: MatrixEvent, roomId: string, rootId: string): M
   return copy;
 };
 
+const sendThreadReadReceipt = (
+  mx: MatrixClient,
+  roomId: string,
+  rootId: string,
+  event: MatrixEvent,
+  hideActivity: boolean
+) => {
+  // A sent local echo can have its server ID before it has the server's timestamp.
+  const room = mx.getRoom?.(roomId);
+  if (room && event.status == null)
+    rememberReceiptTargetTs(room, event.getId()!, event.getTs(), rootId);
+  return mx.sendReceipt(forThreadReceipt(event, roomId, rootId), receiptTypeFor(hideActivity), {
+    thread_id: rootId,
+  });
+};
+
 /**
  * Whether the reader's receipt in the thread, public or private, already reads `target`: it names
  * `target`, an event after it in the thread, or the edit that finished it. A receipt never moves
@@ -323,11 +340,7 @@ export const markThreadFinishAsRead = async (
   if (isThreadFinishRead(thread, userId, finish)) return;
 
   const sendFinish = () =>
-    mx.sendReceipt(
-      forThreadReceipt(finish, thread.roomId, thread.id),
-      receiptTypeFor(hideActivity),
-      { thread_id: thread.id }
-    );
+    sendThreadReadReceipt(mx, thread.roomId, thread.id, finish, hideActivity);
   await send(
     receiptReachesKnownTail(thread, finish, loadedTail) ? sendOwnReceipt(sendFinish) : sendFinish()
   );
@@ -410,10 +423,7 @@ export const markThreadAsRead = async (
   const current = shown ? thread : room.getThread(rootId);
   const detached = target === tail && target !== sdkTail ? target : undefined;
   if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target, detached)) return;
-  const sendThreadReceipt = () =>
-    mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
-      thread_id: rootId,
-    });
+  const sendThreadReceipt = () => sendThreadReadReceipt(mx, roomId, rootId, target, hideActivity);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
   const liveTail = !shown && current ? wholeThreadTail(room, current) : undefined;
   const reachesTail = shown
@@ -447,11 +457,7 @@ const readShownThreadReplies = async (
           : seen;
       if (!target || (thread && threadReceiptReads(thread, userId, target))) return;
       await send(
-        sendOwnReceipt(() =>
-          mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
-            thread_id: rootId,
-          })
-        )
+        sendOwnReceipt(() => sendThreadReadReceipt(mx, roomId, rootId, target, hideActivity))
       );
     })
   );

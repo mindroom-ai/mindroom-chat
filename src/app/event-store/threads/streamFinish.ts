@@ -1,5 +1,5 @@
 import { MatrixEvent } from 'matrix-js-sdk';
-import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
+import { threadedReceiptEventIds } from '../../matrix/receiptReadTs';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { hasOwnTerminalStreamMetadata, readOwnReplyPhase } from '../../matrix/protocol/aiRun';
 import {
@@ -53,9 +53,4 @@ export const getThreadReplyActivityTs = (reply: MatrixEvent, finish?: MatrixEven
 
 /** Whether the user's receipt in the thread, public or private, names `eventId`. */
 export const threadReceiptNamesEvent = (thread: Thread, userId: string, eventId: string) =>
-  [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) =>
-    [false, true].some(
-      (ignoreSynthesized) =>
-        thread.getReadReceiptForUserId(userId, ignoreSynthesized, type)?.eventId === eventId
-    )
-  );
+  threadedReceiptEventIds(thread.room, userId, thread.id, thread).has(eventId);

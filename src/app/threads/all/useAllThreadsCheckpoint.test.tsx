@@ -23,7 +23,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
-import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { keepUnthreadedReceiptEvents, rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
@@ -1347,7 +1347,7 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
 }, 15000);
 
 it.each([false, true])(
-  'applies a thread receipt without a live thread (parked: %s)',
+  'requires exact receipt evidence without a live thread (parked: %s)',
   async (parked) => {
     await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
@@ -1372,12 +1372,15 @@ it.each([false, true])(
       if (parked) view.rerender(page(true));
       const receipt = new MatrixEvent({
         type: 'm.receipt',
-        content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+        content: { '$trimmed-target': { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
       });
       act(() => {
         mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
       });
       if (parked) view.rerender(page(false));
+      expect(entry(ORCHARD)?.isUnread).toBe(true);
+      capture.mockClear();
+      act(() => rememberReceiptTargetTs(roomById.get(ORCHARD)!, '$trimmed-target', 250, '$root'));
       expect(entry(ORCHARD)?.isUnread).toBe(false);
       // A parked view also refreshes its whole catalogue on reveal.
       if (!parked) {

@@ -15,7 +15,12 @@ import {
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
-import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
+import {
+  contextReceiptReadTs,
+  exactThreadContextReceiptReadTs,
+  onReceiptTargetTsChange,
+  receiptReadTs,
+} from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
@@ -145,6 +150,13 @@ const readUpTo = (
   userId: string,
   ownReadTs: number
 ): number => {
+  if (context !== room) {
+    const thread = context as Thread;
+    return Math.max(
+      ownReadTs,
+      exactThreadContextReceiptReadTs(room, userId, thread, undefined, thread.id) ?? -Infinity
+    );
+  }
   let readTs = Math.max(ownReadTs, contextReceiptReadTs(room, userId, context) ?? -Infinity);
   [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((receiptType) => {
     [true, false].forEach((realOnly) => {
@@ -306,6 +318,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
   };
+  const stopReceiptTargets = onReceiptTargetTsChange(schedule);
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
@@ -325,6 +338,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
     unsubscribeTrust();
+    stopReceiptTargets();
     queued.clear();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(MatrixEventEvent.Decrypted, onEvent);

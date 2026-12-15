@@ -1,7 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
-import { RoomEvent, type Room } from 'matrix-js-sdk';
+import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { useOptionalSyncEngine } from '../../event-store/engine';
+import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
+import { resolveThreadReceiptTargets } from '../../event-store/threads/resolveThreadReceiptTargets';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -93,6 +96,32 @@ export const useCompactThreadSections = ({
     };
   }, [enabled, room]);
   const running = enabled && !paused;
+  const engine = useOptionalSyncEngine();
+  const recovery = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    if (!running || !engine) return undefined;
+    const scope = new AbortController();
+    recovery.current = scope;
+    return () => {
+      scope.abort();
+      recovery.current = undefined;
+    };
+  }, [engine, room, running]);
+  // Older sync archives have no saved timestamp. Repair only receipts that could change an
+  // unread reply, without waiting for shown-card dwell or loading the whole thread history.
+  useEffect(() => {
+    const owner = recovery.current?.signal;
+    if (!owner || !engine) return;
+    const lookup = { room, targets: new Map<string, MatrixEvent | null>() };
+    for (const record of threadRecordMap.values()) {
+      if (!record.status.isUnread) continue;
+      const thread = room.getThread(record.threadRootId);
+      if (!thread) continue;
+      const missing = new Set<string>();
+      if (getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) && missing.size)
+        resolveThreadReceiptTargets(engine, room, thread.id, missing, owner);
+    }
+  }, [engine, room, running, threadRecordMap]);
   const quietClock = useQuietClock(running);
   const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
 

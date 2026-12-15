@@ -1,12 +1,17 @@
 /* eslint-disable no-console */
 
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
-import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
-import { unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import {
+  isForeignReceiptTarget,
+  receiptTargetTs,
+  threadedReceiptEventIds,
+  unthreadedReceiptReadTs,
+  type RoomReceiptLookup,
+} from '../../matrix/receiptReadTs';
 import { getEditedEvent } from '../../matrix/room';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
@@ -73,7 +78,8 @@ export const getThreadReadState = (
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
   knownTargets?: ReadonlyMap<string, MatrixEvent>,
-  detached?: MatrixEvent
+  detached?: MatrixEvent,
+  missingTargets?: Set<string>
 ): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
 
@@ -81,14 +87,8 @@ export const getThreadReadState = (
   // known only through the bundled summary. Resolve those receipt IDs here too.
   let readUpToTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
   const readUpToId = getThreadEventReadUpTo(thread, userId, readUpToTs);
-  const readEventIds = new Set([readUpToId]);
-  for (const receiptType of [ReceiptType.Read, ReceiptType.ReadPrivate]) {
-    // A retained local echo can mask a newer server receipt outside the timeline.
-    for (const ignoreSynthesized of [false, true]) {
-      const receipt = thread.getReadReceiptForUserId(userId, ignoreSynthesized, receiptType);
-      if (receipt && receipt.data.thread_id === thread.id) readEventIds.add(receipt.eventId);
-    }
-  }
+  const receiptIds = threadedReceiptEventIds(thread.room, userId, thread.id, thread);
+  const readEventIds = new Set([readUpToId, ...receiptIds]);
   const validReadEventIds = new Set<string>();
   for (const eventId of readEventIds) {
     if (!eventId) continue;
@@ -97,12 +97,28 @@ export const getThreadReadState = (
       detached?.getId() === eventId
         ? detached
         : (knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId));
-    if (!event) continue;
-    validReadEventIds.add(eventId);
-    const eventTs = event.getTs();
-    if (readUpToTs === undefined || eventTs > readUpToTs) {
-      readUpToTs = eventTs;
+    // An explicit threaded receipt may name an unloaded event. Never use its taken time.
+    if (!event && !receiptIds.has(eventId)) continue;
+    const preview = !event && extraReplies(thread).find((reply) => reply?.getId?.() === eventId);
+    if (
+      preview &&
+      isForeignReceiptTarget(preview, thread.id, (id) => thread.room?.findEventById(id))
+    )
+      continue;
+    const eventTs =
+      event?.getTs() ?? receiptTargetTs(thread.room, thread, eventId, lookup, detached, thread.id);
+    if (eventTs === undefined) {
+      if (
+        missingTargets &&
+        eventId !== thread.id &&
+        !thread.findEventById?.(eventId) &&
+        !thread.room?.findEventById?.(eventId)
+      )
+        missingTargets.add(eventId);
+      continue;
     }
+    validReadEventIds.add(eventId);
+    readUpToTs = Math.max(readUpToTs ?? -Infinity, eventTs);
   }
   return { readEventIds: validReadEventIds, readUpToTs };
 };
@@ -155,7 +171,8 @@ export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent
+  detached?: MatrixEvent,
+  missingTargets?: Set<string>
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
@@ -166,8 +183,9 @@ export const getUnreadThreadReply = (
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
-  if (!latest) return undefined;
-  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
+  if (!latest || latest.getSender() === userId) return undefined;
+  const state = getThreadReadState(thread, userId, lookup, undefined, detached, missingTargets);
+  return isReplyUnread(thread, userId, latest, state, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (

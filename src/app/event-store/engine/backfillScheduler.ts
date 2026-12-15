@@ -67,6 +67,7 @@ export type BackfillJobKind =
   | 'thread-backfill'
   | 'thread-approvals'
   | 'thread-approval-repair'
+  | 'receipt-target'
   | 'thread-seed'
   | 'reconcile';
 

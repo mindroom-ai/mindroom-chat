@@ -6,6 +6,7 @@ import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import {
   keepEveryReceiptInSavedSync,
   readSavedReceiptEventTs,
+  rememberObservedReceiptTargetTs,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
 
@@ -299,6 +300,34 @@ describe('keepEveryReceiptInSavedSync', () => {
     expect(forgedKnown[SAVED_RECEIPT_EVENT_TS_KEY as keyof RawReceipt]).toBe(999999);
     expect(readSavedReceiptEventTs(receiptFrom(live, '$known'))).toBe(120);
   });
+
+  it.each([true, false])(
+    'persists an off-timeline target across reload (event first: %s)',
+    (eventFirst) => {
+      const live = new SyncAccumulator();
+      const id = eventFirst ? '$observed-first' : '$receipt-first';
+      const observe = () => rememberObservedReceiptTargetTs(ROOM_ID, id, 240);
+      if (eventFirst) observe();
+      live.accumulate(
+        syncBatch('s1', [], [receiptEvent(id, ReceiptType.Read, { ts: 500, thread_id: '$thread' })])
+      );
+      if (!eventFirst) {
+        expect(readSavedReceiptEventTs(receiptFrom(live, id))).toBeUndefined();
+        observe();
+      }
+      expect(readSavedReceiptEventTs(receiptFrom(live, id))).toBe(240);
+      const { nextBatch, roomsData } = JSON.parse(JSON.stringify(live.getJSON())) as ReturnType<
+        SyncAccumulator['getJSON']
+      >;
+      const restored = new SyncAccumulator();
+      restored.accumulate(
+        { next_batch: nextBatch, rooms: roomsData } as Parameters<SyncAccumulator['accumulate']>[0],
+        true
+      );
+      expect(readSavedReceiptEventTs(receiptFrom(restored, id))).toBe(240);
+      expect(restored.getJSON().roomsData.join[ROOM_ID]?.timeline.events).toEqual([]);
+    }
+  );
 
   it('resets saved-timestamp trust even if a database accumulate throws', () => {
     const broken = new SyncAccumulator({ maxTimelineEntries: 40 });

@@ -7,7 +7,10 @@ import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
-import { contextReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import {
+  exactThreadContextReceiptReadTs,
+  type RoomReceiptLookup,
+} from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -526,7 +529,14 @@ export const createCheckpointRoomReader = (
       (!decreased || previousUnread.eventId === evidence.replyId) &&
       previousUnread.ts > (unreadReply?.ts ?? -Infinity)
     ) {
-      const readTs = contextReceiptReadTs(room, userId, thread ?? room, receipts, id, detached);
+      const readTs = exactThreadContextReceiptReadTs(
+        room,
+        userId,
+        thread ?? room,
+        receipts,
+        id,
+        detached
+      );
       unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
     }
     // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
@@ -542,7 +552,8 @@ export const createCheckpointRoomReader = (
         ? isReplyUnread(thread, userId, detached, undefined, receipts, detached)
         : detached.getSender() !== userId &&
           finish.getTs() >
-            (contextReceiptReadTs(room, userId, room, receipts, id, detached) ?? -Infinity))
+            (exactThreadContextReceiptReadTs(room, userId, room, receipts, id, detached) ??
+              -Infinity))
     )
       unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
     const unread = !!unreadReply || rootUnread;

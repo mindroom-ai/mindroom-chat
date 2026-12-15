@@ -29,7 +29,59 @@ type SavedReceipt = ReceiptEntry & { type: string; userId: string };
 
 const RECEIPT_TYPES = new Set<string>([ReceiptType.Read, ReceiptType.ReadPrivate]);
 const savedReceipts = new WeakMap<ReceiptAccumulator, Map<string, SavedReceipt>>();
+const savedTargets = new WeakMap<ReceiptAccumulator, Map<string, Set<SavedReceipt>>>();
 let trustingSavedEventTs = false;
+
+// Event observations may precede /sync, or arrive after its receipts have been accumulated.
+const observedTargets = new Map<string, Map<string, number>>();
+const syncs = new Set<WeakRef<SyncAccumulator>>();
+const registeredSyncs = new WeakSet<SyncAccumulator>();
+const storedRooms = (sync: SyncAccumulator) =>
+  (
+    sync as unknown as {
+      joinRooms?: Record<string, { _timeline?: unknown[]; _receipts?: unknown }>;
+    }
+  ).joinRooms;
+
+export const observedReceiptTargetTs = (roomId: string, eventId: string): number | undefined =>
+  observedTargets.get(roomId)?.get(eventId);
+
+export const rememberObservedReceiptTargetTs = (
+  roomId: string,
+  eventId: string,
+  ts: number
+): void => {
+  if (!eventId.startsWith('$') || !Number.isFinite(ts)) return;
+  const targets = observedTargets.get(roomId) ?? new Map<string, number>();
+  if (targets.get(eventId) === ts) return;
+  observedTargets.delete(roomId);
+  observedTargets.set(roomId, targets);
+  targets.delete(eventId);
+  targets.set(eventId, ts);
+  if (targets.size > 512) targets.delete(targets.keys().next().value!);
+  if (observedTargets.size > 256) observedTargets.delete(observedTargets.keys().next().value!);
+  for (const ref of syncs) {
+    const sync = ref.deref();
+    if (!sync) syncs.delete(ref);
+    const receipts = sync && storedRooms(sync)?.[roomId]?._receipts;
+    if (receipts instanceof ReceiptAccumulator) {
+      for (const entry of savedTargets.get(receipts)?.get(eventId) ?? []) stampTarget(entry, ts);
+    }
+  }
+};
+
+const stampTarget = (entry: ReceiptEntry, ts: number | undefined) => {
+  if (ts !== undefined && readSavedReceiptEventTs(entry.data) === undefined)
+    entry.data = { ...entry.data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
+};
+
+// `RoomEvent.Receipt` is emitted before setSyncData sanitizes the network payload. Only events
+// obtained from the local store, not arbitrary receipts with a saved key, can seed live reads.
+const replayedReceipts = new WeakSet<object>();
+export const trustSavedReceiptEvents = (events: readonly IMinimalEvent[]): void => {
+  for (const event of events) if (event.type === 'm.receipt') replayedReceipts.add(event);
+};
+export const isSavedReceiptEvent = (event: object): boolean => replayedReceipts.has(event);
 
 const receiptsOf = (accumulator: ReceiptAccumulator): Map<string, SavedReceipt> => {
   let receipts = savedReceipts.get(accumulator);
@@ -99,6 +151,8 @@ export const preserveReceiptEventTimestamps = (
 
 function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[] | undefined) {
   const receipts = receiptsOf(this);
+  const byTarget = savedTargets.get(this) ?? new Map<string, Set<SavedReceipt>>();
+  savedTargets.set(this, byTarget);
   events?.forEach((event) => {
     if (event.type !== 'm.receipt' || !isRecord(event.content)) return;
     Object.entries(event.content).forEach(([eventId, byType]) => {
@@ -114,7 +168,17 @@ function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[
             data: sanitizeReceiptData(data, receipts, eventId),
           };
           // The server sends a user's receipts of one type and thread in order: the last wins.
-          receipts.set(JSON.stringify([threadOf(receipt) ?? '', type, userId]), receipt);
+          const key = JSON.stringify([threadOf(receipt) ?? '', type, userId]);
+          const previous = receipts.get(key);
+          if (previous) {
+            const refs = byTarget.get(previous.eventId);
+            refs?.delete(previous);
+            if (refs?.size === 0) byTarget.delete(previous.eventId);
+          }
+          receipts.set(key, receipt);
+          const refs = byTarget.get(eventId) ?? new Set<SavedReceipt>();
+          refs.add(receipt);
+          byTarget.set(eventId, refs);
         });
       });
     });
@@ -153,7 +217,7 @@ export const keepEveryReceiptInSavedSync = (): void => {
 
   const syncProto = SyncAccumulator.prototype as unknown as {
     accumulateJoinState: (
-      this: { joinRooms?: Record<string, { _timeline?: unknown[]; _receipts?: unknown }> },
+      this: SyncAccumulator,
       roomId: string,
       data: Record<string, unknown>,
       fromDatabase?: boolean
@@ -161,7 +225,11 @@ export const keepEveryReceiptInSavedSync = (): void => {
   };
   const sdkAccumulateJoinState = syncProto.accumulateJoinState;
   syncProto.accumulateJoinState = function accumulateJoinState(roomId, data, fromDatabase = false) {
-    const prevTimeline = this.joinRooms?.[roomId]?._timeline;
+    if (!registeredSyncs.has(this)) {
+      registeredSyncs.add(this);
+      syncs.add(new WeakRef(this));
+    }
+    const prevTimeline = storedRooms(this)?.[roomId]?._timeline;
     const previousTrust = trustingSavedEventTs;
     trustingSavedEventTs = Boolean(fromDatabase);
     try {
@@ -169,11 +237,18 @@ export const keepEveryReceiptInSavedSync = (): void => {
     } finally {
       trustingSavedEventTs = previousTrust;
     }
-    const room = this.joinRooms?.[roomId];
+    const room = storedRooms(this)?.[roomId];
     const incoming =
       isRecord(data.timeline) && Array.isArray(data.timeline.events)
         ? data.timeline.events
         : undefined;
-    if (room) preserveReceiptEventTimestamps(room._receipts, incoming, prevTimeline);
+    if (room?._receipts instanceof ReceiptAccumulator) {
+      preserveReceiptEventTimestamps(room._receipts, incoming, prevTimeline);
+      const targets = observedTargets.get(roomId);
+      if (targets) {
+        for (const entry of receiptsOf(room._receipts).values())
+          stampTarget(entry, targets.get(entry.eventId));
+      }
+    }
   };
 };
