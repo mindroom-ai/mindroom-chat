@@ -289,10 +289,17 @@ export function CompactOpenColumnBody({
     const index = row && first + row.index;
     const key = index === undefined ? undefined : cardId(index);
     if (!row || !key) return;
-    requestCard(key, () => {
+    requestCard(key, (card) => {
       // Use the model: neighbours can be measured before their DOM tops update.
       const item = virtual.getVirtualItems().find((item) => item.index === index);
-      if (item && bodyRef.current) bodyRef.current.scrollTop = item.start - row.offset;
+      const body = bodyRef.current;
+      if (!item || !body) return;
+      const top = item.start - row.offset;
+      const extent = cardTile(body, card)?.parentElement;
+      // Near the bottom the browser clamps against the old extent until it grows.
+      if (extent && top > body.scrollHeight - body.clientHeight)
+        extent.style.height = `${virtual.getTotalSize()}px`;
+      body.scrollTop = top;
     });
   }, [cardId, first, requestCard, virtual]);
 
