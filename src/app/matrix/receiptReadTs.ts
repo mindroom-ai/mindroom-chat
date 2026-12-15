@@ -248,7 +248,9 @@ export const isForeignReceiptTarget = (
   if (event.threadRootId) return event.threadRootId !== threadId;
   const relation = event.getRelation();
   const parent = relation?.event_id && find(relation.event_id);
-  return parent ? parent.threadRootId !== threadId : false;
+  return parent
+    ? parent.threadRootId !== threadId
+    : !relation && !event.isEncrypted() && !event.isRedacted();
 };
 
 /** The timestamp of the named event, never the timestamp of the receipt. */
@@ -367,8 +369,7 @@ export const contextReceiptReadTs = (
   context: Room | Thread = room,
   lookup?: RoomReceiptLookup,
   threadId = context === room ? MAIN_ROOM_TIMELINE : (context as Thread).id,
-  detached?: MatrixEvent,
-  detachedFinish?: MatrixEvent
+  detached?: MatrixEvent
 ): number | undefined =>
   maxOf(
     unthreadedReceiptReadTs(room, userId, context, lookup, detached),

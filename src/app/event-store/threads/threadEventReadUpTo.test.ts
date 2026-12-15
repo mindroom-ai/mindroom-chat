@@ -216,6 +216,15 @@ describe('getThreadEventReadUpTo', () => {
     async (targetTs) => {
       const later = message('$next', 2000, '$root');
       const { room, thread } = await setupThread([later]);
+      thread.rootEvent!.setUnsigned({
+        'm.relations': {
+          'm.thread': {
+            count: 2,
+            latest_event: later.event,
+            'io.mindroom.latest_reply': later.event,
+          },
+        },
+      });
       room.addReceipt(receipt(USER_ID, '$root', 1800, 'main'));
       // The prior reply's terminal replacement is newer than the latest original reply, but
       // neither the original nor the edit was synced or included in the root's thread summary.
@@ -258,6 +267,16 @@ describe('getThreadEventReadUpTo', () => {
       ).toEqual([{ id: unread ? 'needsYou' : 'quiet', rootIds: ['$root'] }]);
     }
   );
+
+  it('rejects exact timestamp evidence that contradicts a locally held thread', async () => {
+    const { room, thread } = await setupThread();
+    const foreign = message('$foreign-target', 8500, '$other-root');
+    room.getUnfilteredTimelineSet().addLiveEvent(foreign, { addToState: false });
+    rememberReceiptTargetTs(room, '$foreign-target', 8500);
+    room.addReceipt(receipt(USER_ID, '$foreign-target', 9000, '$root'));
+    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBeUndefined();
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
 
   it('marks only the affected card when a detached receipt target arrives', async () => {
     const { room, thread } = await setupThread();
