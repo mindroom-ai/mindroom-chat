@@ -132,7 +132,7 @@ export const Choice = style({
 
 export const Block = style({ display: 'block' });
 
-export const PickerDetail = style([Block, WrapText, { fontFamily: 'monospace' }]);
+export const PickerDetail = style([Block, WrapText, { fontFamily: 'var(--font-mono)' }]);
 
 export const PickerRow = style({
   width: '100%',
@@ -246,10 +246,7 @@ export const ChecklistRow = style({
   },
 });
 
-export const MonospaceText = style([
-  WrapText,
-  { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' },
-]);
+export const MonospaceText = style([WrapText, { fontFamily: 'var(--font-mono)' }]);
 
 // Keep ordinary IDs readable in full and allow inspection even when an ID exceeds three lines.
 export const ApprovalId = style([MonospaceText, { maxBlockSize: '3lh', overflowY: 'auto' }]);

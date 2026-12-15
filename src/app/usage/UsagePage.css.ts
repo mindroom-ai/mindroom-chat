@@ -6,7 +6,7 @@ const insetFocusRing = {
   outline: `${toRem(2)} solid ${color.Primary.Main}`,
   outlineOffset: toRem(-2),
 };
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+const MONO = 'var(--font-mono)';
 const border = `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`;
 const card = {
   display: 'flex' as const,

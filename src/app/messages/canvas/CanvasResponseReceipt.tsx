@@ -11,7 +11,7 @@ const summaryStyle: React.CSSProperties = {
   listStyle: 'none',
 };
 const dataStyle: React.CSSProperties = {
-  fontFamily: 'monospace',
+  fontFamily: 'var(--font-mono)',
   margin: '4px 0 0',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',

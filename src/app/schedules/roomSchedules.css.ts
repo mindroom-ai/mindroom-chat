@@ -7,7 +7,7 @@ const surfaceMix = (pct: number) =>
   `color-mix(in srgb, ${color.Surface.OnContainer} ${pct}%, transparent)`;
 const subtleBorder = surfaceMix(10);
 const activePillBorder = `color-mix(in srgb, ${color.Primary.OnContainer} 35%, transparent)`;
-const monoFont = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+const monoFont = 'var(--font-mono)';
 const tones = {
   primary: color.Primary,
   success: color.Success,

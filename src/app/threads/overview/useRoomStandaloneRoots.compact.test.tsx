@@ -2,7 +2,7 @@
 import { act, render, renderHook } from '@testing-library/react';
 import { Direction, MatrixEvent, MatrixEventEvent, type IEvent } from 'matrix-js-sdk';
 import { useMemo } from 'react';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { saveRoomEventsToCache } from '../../event-store/cache/db';
 import { updateRoomOfflineProgress } from '../../event-store/cache/db/cacheStoreMeta';
 import { loadLatestCachedRoomEvents } from '../../event-store/cache/eventRepository';
@@ -29,6 +29,7 @@ import { putSession, removeSession } from '../../matrix/session/sessions';
 import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
+import { stubColumnLayout } from './compactBlocks.test.shared';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
@@ -135,6 +136,7 @@ it('recovers a standalone silent-marked text from IndexedDB when the sender lose
 });
 
 it('discovers 614 resolved roots and one older open root from IDB with no network or remount scan', async () => {
+  onTestFinished(stubColumnLayout());
   const { mx, room, request, wrapper } = setup();
   const now = Date.now();
   const roots = Array.from({ length: 615 }, (_, i) => text(`$question${i}`, now - i));

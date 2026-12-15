@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, create } from 'react-test-renderer';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useFooterBottomPin } from './useFooterBottomPin';
 import type { WidthReflowControl } from './useWidthReflowAnchor';
@@ -12,23 +12,25 @@ afterEach(() => {
  * The pin on a scroll area 600 px tall over 3000 px of rows, with the reader at the bottom.
  * `resize` is one report of its ResizeObserver; `wheelTo` is the reader's own scroll.
  */
-const mount = (reflow?: WidthReflowControl) => {
+const mount = (reflow?: WidthReflowControl, sticky = false) => {
   const widthReflow = reflow ? { current: reflow } : undefined;
-  const reports: (() => void)[] = [];
+  const reports = new Map<object, () => void>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(report: () => void) {
-        reports.push(report);
+      constructor(private readonly report: () => void) {}
+
+      observe(target: Element) {
+        reports.set(target, this.report);
       }
 
-      observe() {}
-
-      disconnect() {}
+      disconnect() {
+        for (const [target, report] of reports) if (report === this.report) reports.delete(target);
+      }
     }
   );
-  const layout = { width: 700.109375, inset: 80 };
-  const scrollListeners: (() => void)[] = [];
+  const layout = { width: 700.109375, inset: 80, topInset: 133 };
+  const scrollListeners = new Set<() => void>();
   const scroll = {
     scrollHeight: 3000,
     clientHeight: 600,
@@ -36,8 +38,8 @@ const mount = (reflow?: WidthReflowControl) => {
     // A width that crosses no whole pixel keeps this.
     clientWidth: 700,
     getBoundingClientRect: () => ({ width: layout.width }),
-    addEventListener: (_type: string, listener: () => void) => scrollListeners.push(listener),
-    removeEventListener() {},
+    addEventListener: (_type: string, listener: () => void) => scrollListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => scrollListeners.delete(listener),
   };
   const probeRef = {
     current: {
@@ -46,19 +48,40 @@ const mount = (reflow?: WidthReflowControl) => {
       },
     } as HTMLElement,
   };
+  const topSpacer = {
+    get offsetHeight() {
+      return layout.topInset;
+    },
+  } as HTMLElement;
   const followLatestRows = vi.fn();
-  function Pin() {
-    useFooterBottomPin(scroll as unknown as HTMLElement, probeRef, followLatestRows, widthReflow);
+  function Pin({ sticky = false }: { sticky?: boolean }) {
+    useFooterBottomPin(
+      scroll as unknown as HTMLElement,
+      probeRef,
+      followLatestRows,
+      widthReflow,
+      undefined,
+      false,
+      sticky ? topSpacer : null
+    );
     return null;
   }
+  let renderer!: ReactTestRenderer;
   act(() => {
-    create(<Pin />);
+    renderer = create(<Pin sticky={sticky} />);
   });
   return {
+    showSticky: (sticky: boolean) => act(() => renderer.update(<Pin sticky={sticky} />)),
+    topIsObserved: () => reports.has(topSpacer),
+    growTop: (delta: number) => {
+      layout.topInset += delta;
+      scroll.scrollHeight += delta;
+      reports.get(topSpacer)?.();
+    },
     followLatestRows,
     layout,
     scroll,
-    resize: () => reports.forEach((report) => report()),
+    resize: () => reports.get(scroll)?.(),
     wheelTo: (scrollTop: number) => {
       scroll.scrollTop = scrollTop;
       scrollListeners.forEach((listener) => listener());
@@ -78,14 +101,17 @@ it('follows the newest row when a width change of a fraction of a pixel wraps th
   expect(followLatestRows).toHaveBeenCalledExactlyOnceWith(false);
 });
 
-it('defers a footer-only growth pin during a core hold without dropping bottom intent', () => {
+it.each(['footer', 'top spacer'])('defers %s growth without losing bottom intent', (inset) => {
   let held = true;
   const reflow: WidthReflowControl = { ownsHeldOffset: () => held };
-  const { followLatestRows, layout, resize, scroll, wheelTo } = mount(reflow);
+  const { followLatestRows, growTop, layout, resize, scroll, wheelTo } = mount(reflow, true);
 
-  layout.inset += 180;
-  scroll.scrollHeight += 180;
-  resize();
+  if (inset === 'top spacer') growTop(180);
+  else {
+    layout.inset += 180;
+    scroll.scrollHeight += 180;
+    resize();
+  }
 
   expect(scroll.scrollTop).toBe(2400);
   expect(reflow.readWasNearBottom?.()).toBe(true);
@@ -145,13 +171,17 @@ it('does not promote a history reader when widening shrinks the tail in successi
   expect(followLatestRows).not.toHaveBeenCalled();
 });
 
-it('does not follow or cover the footer during a link-owned rewrap at the live end', () => {
+it('does not cover either inset during a link-owned rewrap at the live end', () => {
   let active = true;
-  const reflow: WidthReflowControl = { isActive: () => active, onWidthChange: () => false };
-  const { followLatestRows, layout, resize, scroll } = mount(reflow);
+  const reflow: WidthReflowControl = {
+    isActive: () => active,
+    onViewportResize: () => (active ? false : undefined),
+  };
+  const { followLatestRows, growTop, layout, resize, scroll } = mount(reflow, true);
   layout.width = 640;
   scroll.clientHeight = 550;
   resize();
+  growTop(3);
   expect(followLatestRows).not.toHaveBeenCalled();
   expect(scroll.scrollTop).toBe(2400);
   active = false;
@@ -160,3 +190,29 @@ it('does not follow or cover the footer during a link-owned rewrap at the live e
   resize();
   expect(scroll.scrollTop).toBe(2400);
 });
+
+it.each([0, 3])(
+  'preserves bottom ownership with a %dpx gap through late top inset growth',
+  (gap) => {
+    const {
+      followLatestRows,
+      growTop,
+      layout,
+      resize,
+      scroll,
+      showSticky,
+      topIsObserved,
+      wheelTo,
+    } = mount();
+    showSticky(true);
+    wheelTo(2400 - gap);
+    growTop(3); // The viewport, footer, and banner did not resize.
+    expect(scroll.scrollTop).toBe(gap === 0 ? 2403 : 2397);
+
+    layout.width = 640;
+    resize();
+    expect(followLatestRows).toHaveBeenCalledTimes(gap === 0 ? 1 : 0);
+    showSticky(false);
+    expect(topIsObserved()).toBe(false);
+  }
+);

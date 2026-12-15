@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personnalisé"
+    }
+  },
   "threadFilter": {
     "layout": "Disposition des fils",
     "list": "Liste",
@@ -2321,6 +2326,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reprise",
+      "jobAge": "Âge de la tâche",
+      "turnElapsed": "Ce tour",
+      "previousModel": "Modèle vu plus tôt : {{model}}",
+      "requestedModel": "Modèle demandé à l’origine : {{model}}",
       "serviceRunning": "Service en cours d’exécution",
       "serviceRunningFor": "Service en cours d’exécution : {{tool}}",
       "serviceCount_one": "{{count}} service",
@@ -3448,7 +3458,6 @@
     "collapseColumn": "Replier {{section}} ({{count}})",
     "expandColumn": "Déplier {{section}} ({{count}})",
     "foldColumn": "Replier",
-    "showMoreInColumn": "Afficher {{count}} de plus",
     "live": {
       "title": "Fils actifs",
       "resize": "Redimensionner les fils actifs",

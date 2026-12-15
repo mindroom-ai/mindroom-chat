@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Custom"
+    }
+  },
   "threadFilter": {
     "layout": "Thread layout",
     "list": "List",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Resumed",
+      "jobAge": "Job age",
+      "turnElapsed": "This turn",
+      "previousModel": "Model seen earlier: {{model}}",
+      "requestedModel": "Originally requested model: {{model}}",
       "serviceRunning": "Service running",
       "serviceRunningFor": "Service running: {{tool}}",
       "serviceCount_one": "{{count}} service",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
-    "showMoreInColumn": "Show {{count}} more",
     "live": {
       "title": "Live threads",
       "resize": "Resize Live threads",

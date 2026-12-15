@@ -1,5 +1,10 @@
 import { createVar, globalStyle } from '@vanilla-extract/css';
-import { ALL_THEME_NAMES, DARK_THEMES, LIGHT_THEMES } from '../../preferences/themeNames';
+import {
+  ALL_THEME_NAMES,
+  CUSTOM_THEME_ID,
+  DARK_THEMES,
+  LIGHT_THEMES,
+} from '../../preferences/themeNames';
 import { PARTICLE_THEMES } from './particleBackgroundTheme';
 
 export const particleBackgroundColorVar = createVar();
@@ -42,4 +47,11 @@ ALL_THEME_NAMES.forEach((name) => {
       [particleColorVar]: theme.particleColor,
     },
   });
+});
+
+globalStyle(`:root.${CUSTOM_THEME_ID}`, {
+  vars: {
+    [particleBackgroundColorVar]: `var(--app-bg-color, ${PARTICLE_THEMES.dark.backgroundColor})`,
+    [particleColorVar]: `var(--app-primary-color, ${PARTICLE_THEMES.dark.particleColor})`,
+  },
 });

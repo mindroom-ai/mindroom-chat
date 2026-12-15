@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { setTimeout as wait } from 'node:timers/promises';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,6 +13,12 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import {
+  openingThreadNeedsRows,
+  THREAD_REVEAL_AFTER_MS,
+  useThreadOpeningReveal,
+} from './useThreadOpeningReveal';
+import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import {
   appendMeasuredRow,
   scrollGeometry,
@@ -98,7 +106,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub = false
+    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -125,9 +133,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-    const initialKeys = coldStub
-      ? STUB_KEYS
-      : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
+    const paginateBack = vi.fn(async () => undefined);
+    const paginatable = coldStub === 'hidden' || coldStub === 'visible';
+    const empty = coldStub === 'empty' || coldStub === 'spinner';
+    const initialKeys = empty
+      ? []
+      : paginatable
+        ? STUB_KEYS
+        : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
     function ThreadHarness({ keys, openPending }: { keys: string[]; openPending: boolean }) {
@@ -141,15 +154,17 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const { startOpen } = opened;
       useEffect(() => startOpen(), [startOpen]);
 
+      const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
+      const itemCount = keys.length + Number(showLoadingSpinner);
       const controller = useTimelineScrollLedgerController({
         estimateSize: () => ROW_HEIGHT,
-        getItemKey: (index) => keys[index] ?? index,
+        getItemKey: (index) => (showLoadingSpinner ? 'load-older' : (keys[index] ?? index)),
         getScrollElement,
-        itemCount: keys.length,
+        itemCount,
         roomId: '!room:example.org',
         threadId: '$thread-1',
         opensAtLatest,
-        anchorSkipLeading: coldStub ? 1 : 0,
+        anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
@@ -204,10 +219,27 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
+      useThreadAutoPaginateBack({
+        scrollElement,
+        virtualizerRef: useRef(controller.virtualizer),
+        threadId: '$thread-1',
+        paginatingBack: showLoadingSpinner,
+        showLoadOlder: paginatable || showLoadingSpinner,
+        hasUserScrollIntent: readerScrolledRef.current.value,
+        paginateBack,
+      });
+      const hiddenByReveal = useThreadOpeningReveal({
+        viewKey: '!room:example.org|$thread-1',
+        opensAtLatest: empty,
+        rows: keys.map((event_id) => new MatrixEvent({ event_id })),
+        scrollRef,
+        readerTookOver: backController.isOpenBottomPinSuppressed,
+      });
+      const hideRows = coldStub === 'hidden' || hiddenByReveal;
       useTimelineLiveEnd({
         bottomFollow,
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
-        itemCount: keys.length,
+        itemCount,
         virtualizer: controller.virtualizer,
         opensAtLatest: true,
         roomId: '!room:example.org',
@@ -216,6 +248,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
         onReaderGesture,
+        openingWheelNeedsRange:
+          opensAtLatest && openingThreadNeedsRows(hideRows, keys.length, empty),
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -229,7 +263,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
               fn();
             }
           }}
-          style={{ height: renderedListHeight }}
+          style={{ height: renderedListHeight, visibility: hideRows ? 'hidden' : undefined }}
         />
       );
     }
@@ -241,10 +275,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       flushSync(() => root.render(<ThreadHarness keys={keys} openPending={openPending} />));
     };
     render(initialKeys, true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await wait(0);
     render(initialKeys, true);
     render(initialKeys, false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await wait(0);
     if (initialScrollTop !== undefined) {
       scrollElement.dispatchEvent(new Event('pointerdown'));
       scrollElement.scrollTop = initialScrollTop;
@@ -261,6 +295,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       writes,
       pins,
       bottomFollow,
+      paginateBack,
       initialKeys,
       firstRows,
       render,
@@ -284,7 +319,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const { scrollElement, getVirtualizer, render, scrollTo, writes } = await mountThread(
         undefined,
         false,
-        true
+        'visible'
       );
       const v = getVirtualizer();
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
@@ -299,6 +334,60 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollElement.scrollTop).toBe(takeover ? 0 : bottom);
       expect(v.scrollOffset ?? Infinity).toBeLessThanOrEqual(bottom);
       expect(scrollInternals(v)._clampedAdjustment).toBeNull();
+    }
+  );
+
+  it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
+    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');
+    const wheelDown = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelDown();
+
+    const keys = ['$root', ...PAGE_ONE, '$latest'];
+    render(keys);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(bottom);
+
+    // The same wheel hands off to the reader once the list can scroll, even at the clamp.
+    const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
+    wheelDown();
+    expect(cancelScroll).toHaveBeenCalledTimes(1);
+    getVirtualizer().resizeItem(keys.length - 1, ROW_HEIGHT + 200);
+    render();
+    expect(scrollElement.scrollTop).toBe(bottom);
+  });
+
+  it('pages older replies on wheel over visible rows even with no scroll range', async () => {
+    const { scrollElement, paginateBack, render } = await mountThread(undefined, true, 'visible');
+    const wheelUp = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelUp();
+    render(); // Commit the reader's first gesture before the next wheel checks for older rows.
+    wheelUp();
+    expect(paginateBack).toHaveBeenCalled();
+  });
+
+  it.each(['empty', 'spinner'] as const)(
+    'keeps the opening pin after the reveal timer expires on a loading pane (%s)',
+    async (stub) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, stub);
+      const inner = scrollElement.firstElementChild as HTMLElement;
+      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
+      expect(inner.style.visibility).toBe('hidden');
+      flushSync(() => vi.advanceTimersByTime(1));
+      expect(inner.style.visibility).toBe('');
+      expect(getVirtualizer().options.count).toBe(stub === 'spinner' ? 1 : 0);
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+
+      render(['$root', ...PAGE_ONE, '$latest']);
+      const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+      expect(bottom).toBeGreaterThan(0);
+      expect(scrollElement.scrollTop).toBe(bottom);
     }
   );
 

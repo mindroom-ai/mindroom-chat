@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Benutzerdefiniert"
+    }
+  },
   "threadFilter": {
     "layout": "Thread-Layout",
     "list": "Liste",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Fortgesetzt",
+      "jobAge": "Jobalter",
+      "turnElapsed": "Dieser Lauf",
+      "previousModel": "Früher gesehenes Modell: {{model}}",
+      "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",
       "serviceRunningFor": "Dienst läuft: {{tool}}",
       "serviceCount_one": "{{count}} Dienst",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "{{section}} einklappen ({{count}})",
     "expandColumn": "{{section}} ausklappen ({{count}})",
     "foldColumn": "Einklappen",
-    "showMoreInColumn": "{{count}} weitere anzeigen",
     "live": {
       "title": "Aktive Threads",
       "resize": "Größe der aktiven Threads ändern",
