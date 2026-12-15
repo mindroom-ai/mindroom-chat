@@ -414,7 +414,7 @@ type RowPricingFacts = {
   event: MatrixEvent;
   content: ContentRecord;
   layout: Layout;
-  hasSidecar: boolean;
+  previewsInsideFold: boolean;
   previewPx: number;
   isAgent: boolean;
   isSummaryMarker: boolean;
@@ -429,7 +429,7 @@ const priceMessageRow = ({
   event,
   content,
   layout,
-  hasSidecar,
+  previewsInsideFold,
   previewPx,
   isAgent,
   isSummaryMarker,
@@ -488,11 +488,11 @@ const priceMessageRow = ({
       : innerPx + minCard;
   }
   const cap = inFull ? MAX_LINES * LINE_PX : foldedBodyPx;
-  // Sidecars put both the body and its previews inside the same fold.
-  if (hasSidecar) innerPx += previewPx;
+  // Sidecars and grouped captions can put their previews inside the body fold.
+  if (previewsInsideFold) innerPx += previewPx;
   // Saturating the bounded line scan reaches the fold even when zoom makes it taller.
   if (!inFull && innerPx >= FOLDED_BODY_PX) innerPx = cap;
-  return base + Math.min(innerPx, cap) + (hasSidecar ? 0 : previewPx);
+  return base + Math.min(innerPx, cap) + (previewsInsideFold ? 0 : previewPx);
 };
 
 type RowEstimate = PollEstimateState & {
@@ -540,6 +540,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const expandAll = opts.expandAll ?? false;
   // A remembered outer fold overrides the bulk baseline, not the agent work controls.
   const bodyExpanded = opts.manualExpanded ?? expandAll;
+  const previewsInCaptionFold = !hasInlinePastes && opts.attachmentCaption?.event === event;
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
   const replContent = recordOf(repl?.getContent());
@@ -578,6 +579,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,
+    previewsInCaptionFold,
   ];
   const key = [...messageKey, ...editKey, ...layoutKey, urlPreviewCacheOwner, matchMessageLink];
   const sender = event.getSender() ?? undefined;
@@ -668,7 +670,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     event,
     content,
     layout,
-    hasSidecar: !!longTextSource,
+    previewsInsideFold: previewsInCaptionFold || !!longTextSource,
     previewPx,
     isAgent,
     isSummaryMarker,

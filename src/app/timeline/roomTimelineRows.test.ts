@@ -152,8 +152,8 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
     const common = { compactLayout: false, coarsePointer: true, manualExpansionState, ...options };
     return list === 'room'
       ? roomTimelineRowSizing({
-          ...common,
           timelineSet,
+          ...common,
           roomRowsRef: { current: events },
           roomWindowRows: events,
         })
@@ -168,7 +168,8 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
   expect(row.getItemKey(0)).toBe('$first');
   if (list === 'thread') expect([row.estimateSize(1), row.estimateSize(2)]).toEqual([0, 0]);
   manualExpansionState.set('$caption', false);
-  expect(row.estimateSize(0)).toBe(size([ordinary]).estimateSize(0) + 56);
+  const foldedPx = row.estimateSize(0);
+  expect(foldedPx).toBe(size([ordinary]).estimateSize(0) + 56);
 
   const pasteAttachments = planPasteAttachments({
     events: [anchor, photo, caption],
@@ -190,6 +191,13 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
   const coldPx = ordinaryInline.estimateSize(0);
   expect(groupedInline.estimateSize(0)).toBe(coldPx + 200);
   await fetchUrlPreview(urlPreviewCacheOwner, url, ordinary.getTs());
+  // The same caption puts its warm preview outside the fold when it owns the row.
+  const standalone = size([caption], { timelineSet: threadSet, urlPreviewCacheOwner });
+  const warmStandalonePx = standalone.estimateSize(0);
+  expect(warmStandalonePx).toBeGreaterThan(foldedPx - 56);
+  expect(size(rows, { ...grouped, urlPreviewCacheOwner }).estimateSize(0)).toBe(foldedPx);
+  expect(standalone.estimateSize(0)).toBe(warmStandalonePx);
+
   const warmPx = ordinaryInline.estimateSize(0);
   expect(warmPx).toBeGreaterThan(coldPx);
   expect(groupedInline.estimateSize(0)).toBe(warmPx + 200);
