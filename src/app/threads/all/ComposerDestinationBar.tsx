@@ -186,7 +186,7 @@ export function ComposerDestinationBar({
         </div>
         {onSelect && recent.length > 0 && (
           <div className={css.RecentDestinations} role="group" aria-label={recentLabel}>
-            <Text as="span" size="T200" priority="300" className={css.RecentDestinationLabel}>
+            <Text as="span" size="T200" priority="300" className={css.DestinationLabel}>
               {recentLabel}
             </Text>
             <span className={css.RecentDestinationClock} aria-hidden="true">
@@ -206,11 +206,7 @@ export function ComposerDestinationBar({
                   onSelect(item.room.roomId);
                 }}
               >
-                <ThreadRoomAvatar
-                  item={item}
-                  size="control"
-                  className={css.RecentDestinationAvatar}
-                />
+                <ThreadRoomAvatar item={item} size="recent" />
                 <Text
                   as="span"
                   size="T200"

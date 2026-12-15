@@ -229,7 +229,7 @@ export const ComposerDestination = style({
   minInlineSize: 0,
   '@container': { [narrowDestinations]: { gap: config.space.S100 } },
 });
-const DestinationCaption = style({
+export const DestinationLabel = style({
   flexShrink: 0,
   whiteSpace: 'nowrap',
   '@container': {
@@ -238,12 +238,9 @@ const DestinationCaption = style({
       overflow: 'hidden',
       textOverflow: 'ellipsis',
     },
+    [tightDestinations]: { display: 'none' },
   },
 });
-export const DestinationLabel = style([
-  DestinationCaption,
-  { '@container': { [tightDestinations]: { display: 'none' } } },
-]);
 export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
 const compactPickerSpace = `min(4px, ${config.space.S100})`;
 export const DestinationTrigger = style({
@@ -300,10 +297,6 @@ export const RecentDestination = style({
     },
   },
 });
-export const RecentDestinationLabel = style([
-  DestinationCaption,
-  { '@container': { [tightDestinations]: { display: 'none' } } },
-]);
 export const RecentDestinationClock = style({
   display: 'none',
   color: color.SurfaceVariant.OnContainer,
@@ -315,6 +308,13 @@ export const RecentDestinationClock = style({
 });
 export const RecentDestinationAvatar = style({
   '@container': { [narrowDestinations]: { minInlineSize: toRem(24), minBlockSize: toRem(24) } },
+});
+export const RecentDestinationInitial = style({
+  display: 'none',
+  '@container': { [narrowDestinations]: { display: 'inline' } },
+});
+globalStyle(`${RecentDestinationInitial} + svg`, {
+  '@container': { [narrowDestinations]: { display: 'none' } },
 });
 export const RecentDestinationName = style({
   '@container': { [narrowDestinations]: { display: 'none' } },

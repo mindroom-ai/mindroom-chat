@@ -663,6 +663,7 @@ test.describe.serial('Space Threads overview', () => {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
         await expect(button).toHaveAttribute('title', name);
         await expect(button.getByText(name, { exact: true })).toBeHidden();
+        await expect(button.getByText(name.charAt(0), { exact: true })).toBeVisible();
       }
       await expect(postTo).toBeHidden();
       await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
