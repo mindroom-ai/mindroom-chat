@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'events';
-import { StrictMode, useLayoutEffect } from 'react';
+import { StrictMode } from 'react';
 import { render } from '@testing-library/react';
 import {
   ClientEvent,
@@ -149,19 +149,11 @@ const renderOpen = (
 ) => {
   let session!: ThreadSession;
   let renderer!: ReactTestRenderer;
-  const targetIndexes: number[] = [];
   const snapshots: ThreadSession['snapshot'][] = [];
   function Harness({ route }: { route: ThreadRoute }) {
     session = useThreadSession(route);
     snapshots.push(session.snapshot);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
-    useLayoutEffect(() => {
-      const pending = session.targets.getPending();
-      if (pending) {
-        const events = runtime.render.getEvents(pending.threadId);
-        targetIndexes.push(events.findIndex((event) => event.getId() === pending.eventId));
-      }
-    });
     return null;
   }
   act(() => {
@@ -173,7 +165,6 @@ const renderOpen = (
     get session() {
       return session;
     },
-    targetIndexes,
     rerender(route: ThreadRoute) {
       snapshots.length = 0;
       act(() => renderer.update(<Harness route={route} />));
@@ -1219,8 +1210,6 @@ describe('thread session opening', () => {
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
       expect(view.session.targets.getPending()?.eventId).toBe('$reply');
-      expect(view.targetIndexes.length).toBeGreaterThan(0);
-      expect(view.targetIndexes.at(-1)).toBe(mode === 'partial' ? 1 : -1);
       view.unmount();
     }
   );
@@ -1334,13 +1323,13 @@ describe('thread session opening', () => {
     expect(rendered.has('$stale-b')).toBe(false);
 
     const { editResetEpoch } = view.session.snapshot.open;
-    expect(view.targetIndexes).toEqual([]);
+    expect(view.session.targets.getPending()).toBeUndefined();
     view.rerender({ ...route, eventId: '$current-a' });
     await act(async () => undefined);
     const pending = view.session.targets.getPending();
     expect(view.session.snapshot.open.editResetEpoch).toBe(editResetEpoch + 1);
     expect(pending).toMatchObject({ threadId: '$a', eventId: '$current-a', highlight: true });
-    expect(view.targetIndexes.at(-1)).toBeGreaterThanOrEqual(0);
+    expect(rendered.get('$current-a')).toBe(current);
     act(() => view.session.commands.notifyEventsChanged());
     expect(view.session.targets.getPending()).toBe(pending);
     expect(view.session.commands.isCurrent(reopenedLease)).toBe(true);

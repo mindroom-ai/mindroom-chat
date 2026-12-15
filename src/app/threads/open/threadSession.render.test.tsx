@@ -140,6 +140,7 @@ const mountThreadSession = async ({
 } & OpenWorkOptions) => {
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
+  let firstTargetIndex: number | undefined | null = null;
   const requestLatestPin = vi.fn();
   function Harness({ threadId }: { threadId: string }) {
     const { route, session, timeline, runtime } = useRenderedThreadSession({
@@ -194,6 +195,12 @@ const mountThreadSession = async ({
       showHiddenEvents: false,
     });
     const target = session.targets.getPending();
+    useLayoutEffect(() => {
+      // Capture the first available row, even if its committed ref is missing the index.
+      if (firstTargetIndex === null && target && timeline.threadEventIndexMap.has(target.eventId)) {
+        firstTargetIndex = timeline.threadEventIndexMapRef.current.get(target.eventId);
+      }
+    });
     return (
       <div
         data-sdk-ready={session.snapshot.open.sdkReady}
@@ -222,6 +229,7 @@ const mountThreadSession = async ({
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     history: () => renderer.root.findByType('div').props['data-history'] as string,
     highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
+    firstTargetIndex: () => firstTargetIndex,
     tailLoaded: () => renderer.root.findByType('div').props['data-tail-loaded'] === true,
     backwardBoundaryConfirmed: () =>
       renderer.root.findByType('div').props['data-backward-boundary-confirmed'] === true,
@@ -623,7 +631,9 @@ it.each(hiddenRootCases)(
     const room = new Room(roomId, mx, '@reader:example.org', { timelineSupport: true });
     mx.store.storeRoom(room);
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    if (sdkPageAvailable) {
+      vi.mocked(loadThreadCachedSnapshot).mockRejectedValue(new Error('Cache unavailable'));
+    } else vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
     const support = Thread.hasServerSideSupport;
     const forwardSupport = Thread.hasServerSideFwdPaginationSupport;
     Thread.hasServerSideSupport = FeatureSupport.Stable;
@@ -651,6 +661,8 @@ it.each(hiddenRootCases)(
       expect(room.getThread('$root')).toBe(thread);
       expect(view.tailLoaded()).toBe(newerInSync);
       if (sdkPageAvailable) {
+        expect(loadThreadCachedSnapshot).toHaveBeenCalled();
+        expect(view.firstTargetIndex()).toBe(0);
         expect(thread?.events.map((event) => event.getId())).toEqual(['$reply', '$newer']);
         expect(view.history()).toBe('$reply $newer');
         expect(requestPaths.some((path) => path.endsWith('/event/$reply'))).toBe(false);
