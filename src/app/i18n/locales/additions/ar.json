@@ -3359,7 +3359,7 @@
     "keepOnSide": "إبقاء على الجانب",
     "swapSides": "تبديل الجانبين",
     "expandSide": "توسيع",
-    "restoreSide": "فتح السلسلة الجانبية: {{name}}",
+    "restoreSide": "فتح السلسلة الجانبية: ⁨{{name}}⁩",
     "dropSecond": "أفلِت للفتح في العمود الثاني",
     "newUnknown": "جديدة",
     "newAndReplies": "⁨{{news}}⁩ · ⁨{{replies}}⁩",

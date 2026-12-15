@@ -112,6 +112,7 @@ for (const scope of ['global', 'space'] as const) {
     };
     const a = await makeThread(roomA, 'Fold a paper lantern', scope === 'global' ? 20 : 1);
     const b = await makeThread(roomB, 'Mix blue ink', 2);
+    const ordinary = await makeThread(roomB, 'Wash the ink brushes', 1);
     await page.setViewportSize({ width: 1680, height: 900 });
     await loginWithPassword(page, { homeserver, ...credentials });
     await expectLoggedInShellStable(page);
@@ -120,7 +121,7 @@ for (const scope of ['global', 'space'] as const) {
       ({ owner, room, root }) => {
         localStorage.setItem(`mindroom.secondThread:${owner}`, JSON.stringify({ [room]: root }));
       },
-      { owner: userId, room: roomB, root: b.ids[0] }
+      { owner: userId, room: roomB, root: ordinary.root }
     );
     await page.goto(path);
     await expect(card(page, a.root)).toBeVisible({ timeout: 30_000 });
@@ -209,6 +210,8 @@ for (const scope of ['global', 'space'] as const) {
     await card(page, b.root).click();
     await expect(row(main(page), b.ids[1]!)).toBeVisible();
     await expect(side(page)).toHaveCount(1);
+    await expect(side(page).getByText(source, { exact: true })).toBeVisible();
+    await expect(side(page).getByText('Wash the ink brushes', { exact: true })).toHaveCount(0);
     await expect(keep).toHaveCount(0);
     await expect(main(page).getByText('notes.txt', { exact: true })).toHaveCount(0);
     if (writer) {
@@ -254,7 +257,24 @@ for (const scope of ['global', 'space'] as const) {
       await expect(composer(main(page))).toHaveText('A separate lantern draft');
       await expect(main(page).getByText('notes.txt', { exact: true })).toBeVisible();
     } else await composer(side(page)).fill('B separate ink draft');
+    const sent = page.waitForResponse(
+      (response) =>
+        response.ok() &&
+        decodeURIComponent(new URL(response.url()).pathname).includes(
+          `/rooms/${roomB}/send/m.room.message/`
+        ) &&
+        (response.request().postDataJSON() as { body?: string }).body === 'B separate ink draft'
+    );
     await composer(side(page)).press('Enter');
+    if (writer) {
+      expect((await sent).request().postDataJSON()).toMatchObject({
+        'm.relates_to': {
+          rel_type: 'm.thread',
+          event_id: b.root,
+          'm.in_reply_to': { event_id: b.ids[1] },
+        },
+      });
+    } else await sent;
     await expect(side(page).getByText('B separate ink draft', { exact: true })).toBeVisible();
     await expect(main(page).getByText('B separate ink draft', { exact: true })).toHaveCount(0);
     await banner(main(page)).getByRole('button', { name: 'Back', exact: true }).click();
