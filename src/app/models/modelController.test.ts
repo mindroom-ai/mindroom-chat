@@ -2761,7 +2761,12 @@ describe('model mutation acknowledgement', () => {
     expect(h.sent.length).toBe(asked + 1);
   });
 
-  it.each(['!model', '/model'])('drops an offer pick after a %s reply', async (command) => {
+  it.each([
+    ['!model', 'open'],
+    ['/model', 'open'],
+    ['!model', 'away'],
+    ['/model', 'away'],
+  ])('drops an offer pick after a %s reply while %s', async (command, view) => {
     const h = setup();
     const { roomId } = h.room;
     const models = [
@@ -2775,7 +2780,7 @@ describe('model mutation acknowledgement', () => {
       { key: 'deep', provider: 'anthropic', id: 'b' },
     ];
     await h.discover({ models, selection: { override: null, inherited: [] } }, h.room, '$earlier');
-    h.controller.subscribe(h.room, '$root', () => {});
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
     h.controller.selectModel(h.room, '$root', 'fast', 'low');
     await flush();
     h.ack({ model: 'fast@low', override: 'fast@low' });
@@ -2799,6 +2804,7 @@ describe('model mutation acknowledgement', () => {
 
     const previousQuery = h.request().request_id;
     h.message(viewer, `${command} deep`, '$typed');
+    if (view === 'away') leave();
     if (command === '!model') {
       h.ack(
         { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
@@ -2809,6 +2815,11 @@ describe('model mutation acknowledgement', () => {
         eventId: '$typed',
         isFallback: false,
       });
+    }
+    if (view === 'away') {
+      await flush();
+      expect(h.request().request_id).toBe(previousQuery);
+      h.controller.subscribe(h.room, '$root', () => {});
     }
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.request().request_id).not.toBe(previousQuery);

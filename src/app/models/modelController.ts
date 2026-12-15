@@ -1109,7 +1109,7 @@ export class ModelController {
     void this.receiveResult(event).catch(() => undefined);
   };
 
-  /** A joined agent's answer to a typed model command triggers discovery again. */
+  /** A joined agent's answer can invalidate a room-offer choice, even while the picker is away. */
   private receiveTypedCommand(event: MatrixEvent): void {
     const relation = event.getRelation();
     if (
@@ -1121,12 +1121,13 @@ export class ModelController {
     )
       return;
     const scope = this.scopes.get(JSON.stringify([event.getRoomId(), relation.event_id]));
-    if (!scope?.listeners.size || scope.command) return;
+    if (!scope || scope.command) return;
     const content = event.getContent<Record<string, unknown>>();
     const { body } = content;
     const eventId = event.getId();
     const { typedCommands } = scope;
     if (eventId && typeof body === 'string' && /^[!/]model(\s|$)/i.test(body.trim())) {
+      if (!scope.listeners.size) return;
       typedCommands.add(eventId);
       if (typedCommands.size > 4) {
         const [oldest] = typedCommands;
@@ -1159,7 +1160,7 @@ export class ModelController {
       this.updateThreadOverrides(scope, [[offer.runtime.id, null]], false);
       this.publish(scope, { override: null, reasoning: null, selectionUnknown: true });
     }
-    this.refresh(scope.room, scope.threadId);
+    if (scope.listeners.size) this.refreshScope(scope);
   }
 
   private async receiveResult(event: MatrixEvent): Promise<void> {
