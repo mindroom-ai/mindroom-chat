@@ -16,13 +16,15 @@ export const HostSurface = style({
   minInlineSize: 0,
   overflow: 'auto',
   vars: {
-    '--mindroom-connections-background': color.Surface.Container,
+    '--mindroom-connections-background': `color-mix(in srgb, ${color.Background.Container} 82%, ${color.Primary.Container})`,
+    '--mindroom-connections-card': color.Surface.Container,
     '--mindroom-connections-foreground': color.Surface.OnContainer,
-    '--mindroom-connections-muted': color.SurfaceVariant.OnContainer,
+    '--mindroom-connections-muted': `color-mix(in srgb, ${color.Surface.OnContainer} 87%, ${color.Surface.Container})`,
     '--mindroom-connections-border': color.Surface.ContainerLine,
     '--mindroom-connections-surface': color.SurfaceVariant.Container,
     '--mindroom-connections-accent': color.Primary.Main,
     '--mindroom-connections-accent-foreground': color.Primary.OnMain,
+    '--mindroom-connections-scrim': color.Other.Overlay,
   },
 });
 
