@@ -1,6 +1,6 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import {
   useCallback,
   useContext,
@@ -46,6 +46,8 @@ import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
+
+const contentInsetStop = { ...overviewInsetStop, '--room-footer-height': '0px' } as CSSProperties;
 
 const getSpaceRowId = (row: Element): string | undefined => {
   const anchor = row.getAttribute('data-scroll-anchor');
@@ -307,7 +309,7 @@ export function AllThreadsList({
       variant="page"
       hostClassName={css.ThreadListHost}
       scrollbarClassName={Scrollbar}
-      contentStyle={overviewInsetStop}
+      contentStyle={contentInsetStop}
       scopeKey={scrollMemoryKey}
       itemIds={entryKeys}
       pinnedIds={pinnedKeys}

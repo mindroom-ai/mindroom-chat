@@ -206,7 +206,9 @@ test('keyboard Back restores focus to the warm All Threads Columns card', async 
   await expect(card).toBeFocused();
 });
 
-test('All Threads cards scroll behind the filter bar in List and Group', async ({ page }) => {
+test('All Threads cards scroll behind the filter bar and composer in List and Group', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/threads/');
@@ -216,6 +218,27 @@ test('All Threads cards scroll behind the filter bar in List and Group', async (
   const scroller = list(page);
   const composer = page.locator('[data-space-composer]');
   const firstCard = scroller.locator('[data-thread-root-id]').first();
+  const glass = composer.locator('[data-composer-expanded] > :has(> [data-editor-layout])');
+  const glassBox = (await glass.boundingBox())!;
+  for (const surface of [bar, firstCard]) {
+    const { x, width } = (await surface.boundingBox())!;
+    expect(glassBox.x).toBeCloseTo(x, 0);
+    expect(glassBox.x + glassBox.width).toBeCloseTo(x + width, 0);
+  }
+  const content = scroller.locator('[data-allow-body-swipe]');
+  const expectClearOfComposer = async () => {
+    const dock = (await composer.boundingBox())!;
+    const viewport = (await scroller.boundingBox())!;
+    expect(
+      viewport.y + viewport.height,
+      'the viewport extends behind the composer'
+    ).toBeGreaterThan(dock.y + dock.height - 1);
+    await expectScrollbarBounds(scroller, bar, composer);
+    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    const end = (await content.boundingBox())!;
+    expect((await composer.boundingBox())!.y).toBeCloseTo(dock.y, 0);
+    expect(end.y + end.height, 'the end scrolls clear of the composer').toBeLessThan(dock.y);
+  };
   const checkLayout = async (layout: 'list' | 'group') => {
     await selectThreadLayout(bar, layout);
     await scroller.evaluate((el) => (el.scrollTop = 0));
@@ -237,7 +260,6 @@ test('All Threads cards scroll behind the filter bar in List and Group', async (
     await scroller.evaluate((el) => (el.scrollTop = 0));
 
     const { y, height } = (await bar.boundingBox())!;
-    const content = scroller.locator('[data-allow-body-swipe]');
     expect(
       (await content.boundingBox())!.y,
       'content clears the bar at rest'
@@ -259,9 +281,36 @@ test('All Threads cards scroll behind the filter bar in List and Group', async (
     );
     expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
     expect(exposedTop, `${layout}: card is not clipped below the bar`).toBeLessThan(y + height - 8);
+    await expectClearOfComposer();
   };
   await checkLayout('list');
+  const endScroll = await scroller.evaluate((el) => el.scrollTop);
+  await scroller
+    .getByRole('button', { name: /^Open thread:/ })
+    .last()
+    .click();
+  const thread = page.locator('[data-thread-context-banner]');
+  await thread.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page).toHaveURL(/\/threads\/$/);
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeCloseTo(endScroll, 0);
+
   await checkLayout('group');
+
+  await expect(composer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(composer).toHaveCSS('border-top-width', '0px');
+  const initialHeight = (await composer.boundingBox())!.height;
+  await composer.locator('[contenteditable="true"]').fill('Fold the paper.\n'.repeat(4).trimEnd());
+  await expect
+    .poll(async () => (await composer.boundingBox())!.height)
+    .toBeGreaterThan(initialHeight);
+  await expectClearOfComposer();
+
+  await selectThreadLayout(bar, 'columns');
+  const board = (await scroller.locator('[data-compact-columns-board]').boundingBox())!;
+  expect(
+    board.y + board.height,
+    'the board and its native scrollbars clear the composer'
+  ).toBeLessThan((await composer.boundingBox())!.y);
 });
 
 test('Home opens Welcome and links to the full-width All Threads view', async ({
@@ -373,11 +422,13 @@ test('All threads can remove a saved DM sidebar pin without offering to add it a
 test('the first mouse click opens or switches destinations in a collapsed phone-width composer', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 440, height: 844 });
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
 
   const composer = page.locator('[data-space-composer] [data-composer-expanded="false"]');
+  await expect(composer).toHaveCSS('margin-inline-start', '16px');
+  await expect(composer).toHaveCSS('margin-inline-end', '16px');
   const picker = composer.locator('[data-space-composer-picker] button');
   await picker.click();
   await expect(page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })).toBeVisible();
@@ -396,6 +447,17 @@ test.describe('on phones', () => {
     hasTouch: true,
     isMobile: true,
     reducedMotion: 'reduce',
+  });
+
+  test('a wide touch viewport keeps the composer gutters', async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto('/threads/');
+    await expectThreads(page, TITLES);
+    expect(await page.evaluate(() => window.innerWidth)).toBe(1180);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const composer = page.locator('[data-space-composer] [data-composer-expanded]');
+    await expect(composer).toHaveCSS('margin-inline-start', '16px');
+    await expect(composer).toHaveCSS('margin-inline-end', '16px');
   });
 
   test('Send and the destination picker stay reachable on a short screen', async ({ page }) => {
@@ -463,19 +525,22 @@ test.describe('on phones', () => {
       await page.evaluate((height) => window.__setKeyboardViewport?.(height, 0, 'resize'), height);
       await expect(page.locator('html')).toHaveCSS('--app-height', `${height}px`);
       await expect(editor).toBeFocused();
-      expect(
-        await scrollport.evaluate((el) => {
-          const text = el.querySelector('[contenteditable="true"]')!;
-          const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
-          const { left, top, width } = el.getBoundingClientRect();
-          return (
-            el.clientHeight >= lineHeight &&
-            el.scrollHeight > el.clientHeight &&
-            el.contains(document.elementFromPoint(left + width / 2, top + lineHeight - 1))
-          );
-        }),
-        `a full line fits inside the scrollport with ${height}px visible`
-      ).toBe(true);
+      await expect
+        .poll(
+          () =>
+            scrollport.evaluate((el) => {
+              const text = el.querySelector('[contenteditable="true"]')!;
+              const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
+              const { left, top, width } = el.getBoundingClientRect();
+              return (
+                el.clientHeight >= lineHeight &&
+                el.scrollHeight > el.clientHeight &&
+                el.contains(document.elementFromPoint(left + width / 2, top + lineHeight - 1))
+              );
+            }),
+          { message: `a full line fits inside the scrollport with ${height}px visible` }
+        )
+        .toBe(true);
     };
     await expectDraftAtHeight(310);
     await expectDraftAtHeight(508);
