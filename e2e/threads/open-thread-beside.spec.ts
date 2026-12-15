@@ -186,6 +186,14 @@ test('Open in second column shows a second thread in its own column at each widt
   });
   await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
 
+  // From a direct room route the quiet Keep control returns to that room, not an overview.
+  await second(page).getByRole('button', { name: 'Close thread' }).click();
+  await expect(second(page)).toHaveCount(0);
+  await column(page).getByRole('button', { name: 'Keep on the side' }).click();
+  await expect(page).toHaveURL(new RegExp(`/home/${encodeURIComponent(roomId)}/?$`));
+  await expect(second(page).getByText('Example thread beta reply')).toBeVisible();
+  await expect(column(page)).toHaveCount(0);
+
   // A phone does not offer it.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/home/${encodeURIComponent(roomId)}`);

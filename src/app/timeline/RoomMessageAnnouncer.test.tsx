@@ -160,6 +160,35 @@ describe('RoomMessageAnnouncer', () => {
     expect(logLines(view)).toEqual(['Code: In this thread']);
   });
 
+  it('leaves a same-room side reply to the side announcer', () => {
+    const { room, receive } = createRoom();
+    act(() => {
+      renderer = create(
+        <>
+          <RoomMessageAnnouncer
+            room={room}
+            threadId={undefined}
+            excludeThreadId="$b"
+            myUserId={ME}
+          />
+          <RoomMessageAnnouncer room={room} threadId="$b" myUserId={ME} />
+        </>
+      );
+    });
+    receive(message(AGENT, { msgtype: 'm.text', body: 'In the room' }));
+    receive(
+      message(AGENT, {
+        msgtype: 'm.text',
+        body: 'In the side thread',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$b' },
+      })
+    );
+    const logs = renderer!.root.findAllByProps({ role: 'log' });
+    expect(logs.map((log) => log.findAllByType('p').map((line) => line.children.join('')))).toEqual(
+      [['Code: In the room'], ['Code: In the side thread']]
+    );
+  });
+
   it('drops a message that decrypts after the reader left its room', () => {
     const first = createRoom();
     const second = createRoom();

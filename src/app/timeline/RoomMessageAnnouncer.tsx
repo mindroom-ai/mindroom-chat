@@ -83,17 +83,29 @@ export const announcementBody = (
   return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY - 1).trimEnd()}…` : text;
 };
 
-type Scope = { myUserId: string; threadId: string | undefined; excludeThreadId?: string; since: number };
+type Scope = {
+  myUserId: string;
+  threadId: string | undefined;
+  excludeThreadId?: string;
+  since: number;
+};
 
 /**
  * Whether `event` is a new message from someone else in the open room, or in the open thread
  * when one is open. Thread titles, edits and redactions are not new messages.
  */
-const isAnnounceable = (event: MatrixEvent, { myUserId, threadId, excludeThreadId, since }: Scope) => {
+const isAnnounceable = (
+  event: MatrixEvent,
+  { myUserId, threadId, excludeThreadId, since }: Scope
+) => {
   if (!matchesEnum(event.getType(), EventType.RoomMessage) || event.isRedacted()) return false;
   if (event.getSender() === myUserId || event.getTs() < since - STALE_MS) return false;
   if (event.getContent<Content>()[THREAD_SUMMARY_KEY] !== undefined) return false;
-  if (excludeThreadId && (event.getId() === excludeThreadId || event.threadRootId === excludeThreadId)) return false;
+  if (
+    excludeThreadId &&
+    (event.getId() === excludeThreadId || event.threadRootId === excludeThreadId)
+  )
+    return false;
   if (!threadId) return true;
   return event.getId() === threadId || event.threadRootId === threadId;
 };
