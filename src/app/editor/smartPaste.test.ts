@@ -91,6 +91,19 @@ describe('pasting web links on selected text', () => {
     expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(expected);
   });
 
+  it('links part of a marked leaf if its Markdown survives the split', () => {
+    const draft = '||secret|| Read the guide, please.';
+    const editor = editorWith([{ type: 'paragraph', children: [{ text: draft, italic: true }] }]);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('the guide') },
+      focus: { path: [0, 0], offset: draft.indexOf(',') },
+    });
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><i><span data-mx-spoiler>secret</span> Read </i><a href="${url}"><i>the guide</i></a><i>, please.</i></p>`
+    );
+  });
+
   it.each([
     'https://',
     'https:example.org',

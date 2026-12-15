@@ -24,7 +24,7 @@ import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
 import { findMessageCommand, sendsAsTyped } from './messageCommand';
-import { linkTags } from './output';
+import { linkTags, textMarkTags } from './output';
 import { BlockType } from './types';
 import { createLinkElement, createParagraphElement, rangeTouchesCode } from './utils';
 
@@ -349,23 +349,28 @@ export const insertLinkPaste = (
   )
     return undefined;
   let escapes = '';
-  const label = Array.from(
-    Editor.nodes<Text>(editor, { at: selection, match: Text.isText }),
-    ([node, path]) => {
-      const part = node.text.slice(
-        Path.equals(path, start.path) ? start.offset : 0,
-        Path.equals(path, end.path) ? end.offset : undefined
-      );
-      const escaped = markdown
-        ? part.replace(/\\[\s\S]|[[\]\\]/g, (character) => {
-            if (character.length > 1) return character;
-            escapes += '\\';
-            return `\\${character}`;
-          })
-        : part;
-      return { ...node, text: escaped };
+  const label: Text[] = [];
+  for (const [node, path] of Editor.nodes<Text>(editor, { at: selection, match: Text.isText })) {
+    const startOffset = Path.equals(path, start.path) ? start.offset : 0;
+    const endOffset = Path.equals(path, end.path) ? end.offset : node.text.length;
+    const part = node.text.slice(startOffset, endOffset);
+    const escaped = markdown
+      ? part.replace(/\\[\s\S]|[[\]\\]/g, (character) => {
+          if (character.length > 1) return character;
+          escapes += '\\';
+          return `\\${character}`;
+        })
+      : part;
+    if (markdown && escaped !== node.text && textMarkTags(node).open) {
+      // Sending parses each marked leaf separately. The unmarked link delimiters split the
+      // leaf, so only wrap it if parsing the pieces preserves all of its Markdown (e.g. spoilers).
+      const skip = command && Path.equals(path, [0, 0]) ? command.length : 0;
+      const render = (source: string) => renderComposerMarkdown(source, linkSchemes, true);
+      const pieces = [node.text.slice(skip, startOffset), escaped, node.text.slice(endOffset)];
+      if (render(node.text.slice(skip)) !== pieces.map(render).join('')) return undefined;
     }
-  );
+    label.push({ ...node, text: escaped });
+  }
   if (markdown) {
     const escapedLabel = label.map((leaf) => leaf.text).join('');
     if (

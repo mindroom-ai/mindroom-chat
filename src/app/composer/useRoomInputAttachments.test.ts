@@ -304,6 +304,35 @@ describe('smart paste routing', () => {
     }
   );
 
+  it('keeps a Markdown spoiler hidden when pasting into an italicized leaf', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    const draft = '||secret release date||';
+    editor.insertText(draft);
+    Transforms.select(editor, Editor.range(editor, []));
+    Editor.addMark(editor, 'italic', true);
+    expect(composeTextMessage(editor, true, undefined)?.formatted_body).toBe(
+      '<p><i><span data-mx-spoiler>secret release date</span></i></p>'
+    );
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('release') },
+      focus: { path: [0, 0], offset: draft.lastIndexOf('||') },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) editor.insertText(url);
+    });
+
+    const composed = composeTextMessage(editor, true, undefined);
+    expect(composed).toMatchObject({
+      body: `||secret ${url}||`,
+      formatted_body: `<p><i><span data-mx-spoiler>secret ${url}</span></i></p>`,
+    });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['/notice', 'm.notice', true],
     ['/me', 'm.emote', true],
