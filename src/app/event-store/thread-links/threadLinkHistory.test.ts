@@ -624,6 +624,16 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toMatchObject([incomingReference]);
     expect(held.getContent().body).toBe('Citation removed');
     expect(index.currentContent(roomId, held).body).toBe(citationBody);
+
+    // A later verified edit can still display via a matching SDK copy after eviction.
+    const fresh = { ...edit, event_id: '$laterEdit', origin_server_ts: 3 };
+    next.sync(fresh);
+    const applied = new MatrixEvent(structuredClone(fresh));
+    held.makeReplaced(applied);
+    expect(index.displayRevision(roomId, held)?.shown).toBe(applied);
+    for (let i = 0; i < 1024; i += 1) next.sync(text(`$otherDetached${i}`, 'Detached history'));
+    expect(index.event(roomId, fresh.event_id)).toBeUndefined();
+    expect(index.displayRevision(roomId, held)?.shown).toBe(applied);
   });
 
   it('keeps a new sync edit when the earlier replacement check completes', async () => {
@@ -877,6 +887,7 @@ describe('previously observed links on a cold destination', () => {
         mx.emit(ClientEvent.Event, updated);
         index.flush();
         expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+        expect(index.displayRevision(roomId, updated)?.shown?.getId()).toBe(fresh.event_id);
       }
     }
   );

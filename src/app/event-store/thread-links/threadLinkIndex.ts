@@ -247,13 +247,16 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const id = original.getId();
     if (!room || !id) return undefined;
     const held = rooms.get(roomId);
+    const revisions = held?.edits.get(id);
+    const citation = held?.citations.get(wireBody(original.event));
+    const complete = citation?.id === id && citation.original?.source === 'complete';
     const edits = new Set<MatrixEvent>();
     const missingEdits: ReplacementRevision[] = [];
-    for (const revision of held?.edits.get(id)?.values() ?? []) {
+    for (const revision of revisions?.values() ?? []) {
       if (revision.sender !== original.getSender() || revision.type !== original.getType())
         continue;
       const copy = event(roomId, revision.eventId);
-      if (copy) edits.add(copy);
+      if (copy && !isUncheckedLinkBody(copy)) edits.add(copy);
       else missingEdits.push(revision);
     }
     const timeline = room.getThread(original.threadRootId ?? id)?.getUnfilteredTimelineSet();
@@ -261,6 +264,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
       edits: new Map([[id, edits]]),
       missingEdits,
       redacted: held?.redacted,
+      // An SDK attachment can carry a confirmed revision, but cannot outvote complete history.
+      acceptsEdit: complete
+        ? (edit) => {
+            const revision = revisions?.get(edit.getId() ?? '');
+            if (!revision || revision.ts !== edit.getTs()) return false;
+            const checked = event(roomId, revision.eventId);
+            return checked && !isUncheckedLinkBody(checked)
+              ? matchesRoomEventBody(checked.event, edit.event)
+              : !isUncheckedLinkBody(edit);
+          }
+        : undefined,
     });
   };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {

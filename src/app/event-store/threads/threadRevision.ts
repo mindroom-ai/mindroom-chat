@@ -42,6 +42,7 @@ export type ThreadRevisionPage = {
   removed?: readonly string[];
   redacted?: ReadonlySet<string>;
   missingEdits?: readonly ReplacementRevision[];
+  acceptsEdit?: (edit: MatrixEvent) => boolean;
   edits?: ReadonlyMap<string, ReadonlySet<MatrixEvent>>;
 };
 
@@ -140,7 +141,7 @@ export const resolveThreadRevision = (
       : {
           shown: undefined,
           content:
-            event instanceof MatrixEvent && event.replacingEvent()
+            event instanceof MatrixEvent
               ? event.getOriginalContent()
               : (getEventPreviewContent(event) ?? undefined),
         };
@@ -178,8 +179,10 @@ export const resolveThreadRevision = (
         : [];
     const detached = page?.edits?.get(id);
     if (detached) candidates.push(...detached);
-    const edits = candidates.filter((edit) =>
-      threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
+    const edits = candidates.filter(
+      (edit) =>
+        (!page?.acceptsEdit || page.acceptsEdit(edit)) &&
+        threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
     );
     observe(event, edits);
     // Sync or timeline relations can mask a copy's completed edit. Keep the copy's
