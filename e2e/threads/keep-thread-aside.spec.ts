@@ -1,0 +1,225 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
+import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
+import {
+  addRoomToSpace,
+  createPrivateRoom,
+  createPrivateSpace,
+  loginToMatrix,
+  sendRoomMessage,
+} from '../helpers/matrix';
+
+const main = (page: Page) => page.getByTestId('thread-column');
+const side = (page: Page) => page.getByTestId('second-thread-panel');
+const card = (page: Page, id: string) =>
+  page.locator(`[data-space-threads-list] [data-thread-root-id="${id}"]`);
+const composer = (pane: Locator) => pane.locator('[data-editable-name="RoomInput"]');
+const banner = (pane: Locator) => pane.locator('[data-thread-context-banner]');
+const row = (pane: Locator, id: string) => pane.locator(`[data-message-id="${id}"]`);
+
+const drag = async (page: Page, source: Locator, { header = false, cancel = false } = {}) => {
+  const dropZone = page.getByTestId('second-thread-drop-zone');
+  const from = (await source.boundingBox())!;
+  const x = from.x + from.width / 3;
+  const y = from.y + (header ? 6 : from.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y + 5, { steps: 5 });
+  await expect(dropZone).toBeVisible();
+  const to = (await dropZone.boundingBox())!;
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await expect(dropZone).toHaveAttribute('data-over', 'true');
+  if (cancel) await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(dropZone).toHaveCount(0);
+};
+
+const replyTo = async (target: Locator) => {
+  await target.hover();
+  await target.getByRole('button', { name: 'Reply', exact: true }).click();
+};
+
+for (const scope of ['global', 'space'] as const) {
+  test(`keeps a thread and uses one cross-room second column in ${scope} All Threads`, async ({
+    page,
+  }) => {
+    test.skip(!hasPrimaryCredentials(), 'Local Matrix accounts required');
+    test.slow();
+    const homeserver = getHomeserver();
+    const credentials = getPrimaryCredentials();
+    const { accessToken, userId } = await loginToMatrix(
+      homeserver,
+      credentials.username,
+      credentials.password
+    );
+    const source = `Paper workshop ${scope}`;
+    const roomA = await createPrivateRoom(homeserver, accessToken, { name: source });
+    const roomB = await createPrivateRoom(homeserver, accessToken, {
+      name: `Ink workshop ${scope}`,
+    });
+    let path = '/threads/';
+    if (scope === 'space') {
+      const spaceId = await createPrivateSpace(homeserver, accessToken, { name: 'Drafting club' });
+      await addRoomToSpace(homeserver, accessToken, spaceId, roomA);
+      await addRoomToSpace(homeserver, accessToken, spaceId, roomB);
+      path = `/${encodeURIComponent(spaceId)}/threads/`;
+    }
+    const makeThread = async (roomId: string, title: string, length: number) => {
+      const root = await sendRoomMessage(homeserver, accessToken, roomId, {
+        msgtype: 'm.text',
+        body: title,
+      });
+      const ids = [];
+      for (let i = 1; i <= length; i += 1) {
+        ids.push(
+          await sendRoomMessage(homeserver, accessToken, roomId, {
+            msgtype: 'm.text',
+            body: `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`,
+            'm.relates_to': {
+              rel_type: 'm.thread',
+              event_id: root,
+              is_falling_back: true,
+              'm.in_reply_to': { event_id: root },
+            },
+          })
+        );
+      }
+      return { root, ids };
+    };
+    const a = await makeThread(roomA, 'Fold a paper lantern', scope === 'global' ? 20 : 1);
+    const b = await makeThread(roomB, 'Mix blue ink', 2);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await loginWithPassword(page, { homeserver, ...credentials });
+    await expectLoggedInShellStable(page);
+    // An unrelated per-room pick must not displace the overview's pick when its card opens.
+    await page.evaluate(
+      ({ owner, room, root }) => {
+        localStorage.setItem(`mindroom.secondThread:${owner}`, JSON.stringify({ [room]: root }));
+      },
+      { owner: userId, room: roomB, root: b.ids[0] }
+    );
+    await page.goto(path);
+    await expect(card(page, a.root)).toBeVisible({ timeout: 30_000 });
+    const listUrl = page.url();
+    const openBeside = async (id: string) => {
+      await card(page, id).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Open in second column' }).click();
+    };
+    await openBeside(b.root);
+    await expect(row(side(page), b.ids[1]!)).toBeVisible();
+    await expect(page).toHaveURL(listUrl);
+    await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+    await expect(side(page)).toHaveCount(0);
+
+    if (scope === 'space') {
+      await drag(page, card(page, b.root));
+      await expect(row(side(page), b.ids[1]!)).toBeVisible();
+      await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+      await expect(side(page)).toHaveCount(0);
+      await card(page, b.root).focus();
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(row(side(page), b.ids[1]!)).toBeVisible();
+      await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+      await expect(side(page)).toHaveCount(0);
+    }
+
+    await card(page, a.root).click();
+    await expect(main(page)).toHaveAttribute('data-filled', 'true');
+    const keep = banner(main(page)).getByRole('button', { name: 'Keep on the side' });
+    await expect(keep).toBeVisible();
+    if (scope === 'global') {
+      const reply = a.ids[19]!;
+      await replyTo(row(main(page), reply));
+      await composer(main(page)).fill('A separate lantern draft');
+      const chooser = page.waitForEvent('filechooser');
+      await main(page).getByRole('button', { name: 'Attach files' }).click();
+      await (
+        await chooser
+      ).setFiles([
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Paper notes') },
+      ]);
+      await expect(main(page).getByText('notes.txt', { exact: true })).toBeVisible();
+      await row(main(page), reply).hover();
+      await page.mouse.wheel(0, -700);
+      const firstVisible = async (pane: Locator) =>
+        pane.locator('[data-timeline-rows]').evaluate((rows) => {
+          let scroller = rows.parentElement;
+          while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY)) {
+            scroller = scroller.parentElement;
+          }
+          if (!scroller) return undefined;
+          const area = scroller.getBoundingClientRect();
+          return [...rows.querySelectorAll<HTMLElement>('[data-message-id]')].find((message) => {
+            const rect = message.getBoundingClientRect();
+            return (
+              rect.bottom >
+                area.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop || '0') &&
+              rect.top < area.bottom
+            );
+          })?.dataset.messageId;
+        });
+      await expect.poll(() => firstVisible(main(page))).not.toBe(reply);
+      const readingAt = await firstVisible(main(page));
+      expect(readingAt).toBeTruthy();
+      await drag(page, banner(main(page)), { header: true, cancel: true });
+      await expect(keep).toBeVisible();
+      await expect(side(page)).toHaveCount(0);
+      await drag(page, banner(main(page)), { header: true });
+      await expect(page).toHaveURL(listUrl);
+      await expect.poll(() => firstVisible(side(page))).toBe(readingAt);
+      await expect(side(page).getByText('notes.txt', { exact: true })).toBeVisible();
+      await expect(composer(side(page))).toHaveText('A separate lantern draft');
+      await expect(side(page).getByRole('button', { name: 'Cancel reply' })).toBeVisible();
+    } else {
+      await banner(main(page)).getByRole('button', { name: 'Thread options' }).click();
+      await page.getByRole('menuitem', { name: 'Keep on the side' }).click();
+    }
+    await expect(page).toHaveURL(listUrl);
+    await expect(side(page).getByText(source, { exact: true })).toBeVisible();
+    await card(page, b.root).click();
+    await expect(row(main(page), b.ids[1]!)).toBeVisible();
+    await expect(side(page)).toHaveCount(1);
+    await expect(keep).toHaveCount(0);
+    await expect(main(page).getByText('notes.txt', { exact: true })).toHaveCount(0);
+    if (scope === 'global') {
+      await replyTo(row(main(page), b.ids[1]!));
+      await composer(main(page)).fill('B separate ink draft');
+    }
+
+    await side(page).getByRole('button', { name: 'Swap sides' }).click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(a.root).replaceAll('$', '\\$')));
+    await expect(row(side(page), b.ids[1]!)).toBeVisible();
+    if (scope === 'global') {
+      await expect(composer(side(page))).toHaveText('B separate ink draft');
+      await expect(side(page).getByRole('button', { name: 'Cancel reply' })).toBeVisible();
+      await expect(composer(main(page))).toHaveText('A separate lantern draft');
+      await expect(main(page).getByText('notes.txt', { exact: true })).toBeVisible();
+    } else await composer(side(page)).fill('B separate ink draft');
+    await composer(side(page)).press('Enter');
+    await expect(side(page).getByText('B separate ink draft', { exact: true })).toBeVisible();
+    await expect(main(page).getByText('B separate ink draft', { exact: true })).toHaveCount(0);
+    await banner(main(page)).getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).toHaveURL(listUrl);
+    await expect(side(page)).toHaveCount(1);
+    await expect(side(page).getByText('B separate ink draft', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(row(side(page), b.ids[1]!)).toBeVisible({ timeout: 30_000 });
+    await expect(composer(side(page))).not.toBeFocused();
+
+    if (scope === 'space') {
+      await page.setViewportSize({ width: 790, height: 840 });
+      await expect(side(page)).toHaveCount(0);
+      await expect(
+        page.getByRole('button', { name: 'Open side thread: Mix blue ink' })
+      ).toBeVisible();
+      await page.setViewportSize({ width: 1680, height: 900 });
+      await expect(side(page)).toBeVisible();
+    }
+    await side(page).getByRole('button', { name: 'Expand', exact: true }).click();
+    await expect(row(main(page), b.ids[1]!)).toBeVisible();
+    await expect(side(page)).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(keep).toHaveCount(0);
+    await expect(page.getByTestId('second-thread-recovery')).toHaveCount(0);
+  });
+}

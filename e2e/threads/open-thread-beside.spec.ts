@@ -9,13 +9,7 @@ import {
   sendRoomMessage,
 } from '../helpers/matrix';
 
-// Open in second column: a thread card's menu keeps the open thread (A) and shows the card's thread
-// (B) in a second column, a side panel of the room with its own banner, timeline and composer. On
-// a wide page the room's messages stay beside A while B shows (three columns), whatever layout is
-// stored; narrower, A fills the page beside B. B survives a reload, Close removes it and takes the
-// focus back to A's composer, the stored layout holding again. A card dragged to the room's end
-// edge opens there too, and a phone does not offer it.
-
+// Full remains Full with a second thread; a deliberately chosen Beside can use three columns.
 const column = (page: Page): Locator => page.getByTestId('thread-column');
 const second = (page: Page): Locator => page.getByTestId('second-thread-panel');
 const composerIn = (scope: Locator): Locator => scope.locator('[data-editable-name="RoomInput"]');
@@ -31,7 +25,7 @@ const openCardMenu = async (page: Page, rootId: string) => {
 
 test('Open in second column shows a second thread in its own column at each width', async ({
   page,
-}, testInfo) => {
+}) => {
   test.skip(!hasPrimaryCredentials(), 'Local Matrix accounts required');
   test.slow();
   const homeserver = getHomeserver();
@@ -99,15 +93,14 @@ test('Open in second column shows a second thread in its own column at each widt
   });
   await expect(column(page).getByText('Example message beta', { exact: true })).toHaveCount(0);
 
-  // Opening A keeps the messages beside it while B shows: messages | A | B.
+  // Opening A leaves the stored Full layout alone: A | B.
   await card(page, alpha).click();
   await expect(column(page).getByText('Example thread alpha reply')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
-  await expect(card(page, alpha)).toBeVisible();
+  await expect(column(page)).toHaveAttribute('data-filled', 'true');
+  await expect(card(page, alpha)).toHaveCount(0);
   await expect(second(page)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('open-beside-1920.png') });
 
   // B survives a reload.
   await page.reload();
@@ -123,7 +116,6 @@ test('Open in second column shows a second thread in its own column at each widt
   await expect(second(page)).toBeVisible();
   const [a, b] = await Promise.all([column(page).boundingBox(), second(page).boundingBox()]);
   expect(a && b && a.x + a.width <= b.x + 1).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('open-beside-1280.png') });
 
   // Close takes the focus to A's composer.
   await composerIn(second(page)).click();
