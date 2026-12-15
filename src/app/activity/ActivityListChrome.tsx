@@ -1,21 +1,11 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  Button,
-  Chip,
-  Icon,
-  IconButton,
-  Icons,
-  Switch,
-  Text,
-  Tooltip,
-  type IconSrc,
-} from 'folds';
+import { Avatar, Button, Chip, Icon, IconButton, Icons, Switch, Text, type IconSrc } from 'folds';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
-import { TooltipProvider, ownDirectionLine } from '../ui/directional';
+import { ownDirectionLine } from '../ui/directional';
+import { IconTooltip } from '../ui/IconTooltip';
 import { useInlineScrollFade } from '../ui/useInlineScrollFade';
 import type { ActivityKind, ActivityTab } from './activityRows';
 import * as css from './ActivityList.css';
@@ -58,11 +48,6 @@ export function ActivityListHeader({
   onExpand,
 }: ActivityListHeaderProps) {
   const { t } = useTranslation();
-  const tooltip = (label: string) => (
-    <Tooltip>
-      <Text size="T200">{label}</Text>
-    </Tooltip>
-  );
   return (
     <div className={css.Header}>
       {/* The sheet's own header names it already. */}
@@ -82,11 +67,7 @@ export function ActivityListHeader({
             </Text>
             <Switch value={unreadOnly} onChange={onUnreadOnlyChange} />
           </label>
-          <TooltipProvider
-            position="Bottom"
-            offset={4}
-            tooltip={tooltip(t('activity.markAllRead'))}
-          >
+          <IconTooltip label={t('activity.markAllRead')} size="T200">
             {(triggerRef) => (
               <IconButton
                 ref={triggerRef}
@@ -98,11 +79,11 @@ export function ActivityListHeader({
                 <Icon size="100" src={Icons.CheckTwice} />
               </IconButton>
             )}
-          </TooltipProvider>
+          </IconTooltip>
         </>
       )}
       {onExpand && (
-        <TooltipProvider position="Bottom" offset={4} tooltip={tooltip(t('activity.openAsPage'))}>
+        <IconTooltip label={t('activity.openAsPage')} size="T200">
           {(triggerRef) => (
             <IconButton
               ref={triggerRef}
@@ -114,7 +95,7 @@ export function ActivityListHeader({
               <Icon size="100" src={Icons.External} />
             </IconButton>
           )}
-        </TooltipProvider>
+        </IconTooltip>
       )}
     </div>
   );

@@ -251,7 +251,7 @@ test.describe('agent reasoning header', () => {
     // Right to left: the collapsed chevrons point left, the open one still points down.
     await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
     await turnedChevron(reply).toBe('matrix(-1, 0, 0, -1, 0, 0)');
-    expect((await headerGeometry(thinking)).chevronTransform).toBe('matrix(-1, 0, 0, -1, 0, 0)');
+    await turnedChevron(thinking).toBe('matrix(-1, 0, 0, -1, 0, 0)');
     await toggle.click();
     await turnedChevron(reply).toBe('matrix(0, 1, -1, 0, 0, 0)');
     await toggle.click();

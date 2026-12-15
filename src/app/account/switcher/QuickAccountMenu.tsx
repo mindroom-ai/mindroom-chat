@@ -1,8 +1,9 @@
-import { type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type Ref, useLayoutEffect, useMemo, useRef } from 'react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { PopOut, ownDirectionLine } from '../../ui/directional';
 import { Menu } from '../../ui/glass/GlassPrimitives';
+import { useViewportMenuPlacement } from '../../ui/useViewportMenuPlacement';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { nameInitials } from '../../lib/common';
 import type { AccountMenuAccount } from './AccountMenu';
@@ -41,31 +42,9 @@ export function QuickAccountMenu({
 }: QuickAccountMenuProps) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
-  const measure = useCallback(
-    () => ({
-      anchorRect: anchor.getBoundingClientRect(),
-      viewportHeight: document.documentElement.clientHeight || window.innerHeight,
-    }),
-    [anchor]
-  );
-  const [{ anchorRect, viewportHeight }, setMeasured] = useState(measure);
-  useLayoutEffect(() => {
-    setMeasured(measure());
-    const onResize = () => setMeasured(measure());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [measure]);
-
-  const maxBlockSize = useMemo(() => {
-    const viewportCap =
-      'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))';
-    if (viewportHeight <= 0) return viewportCap;
-    const available = below
-      ? Math.max(viewportHeight - anchorRect.bottom, anchorRect.top) - 16
-      : Math.max(anchorRect.bottom, viewportHeight - anchorRect.top) - 8;
-    if (available <= 0) return viewportCap;
-    return `min(${Math.floor(available)}px, ${viewportCap})`;
-  }, [anchorRect, viewportHeight, below]);
+  const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below, {
+    remeasureOnLayout: true,
+  });
 
   // Closest-to-thumb ordering: below the top-right avatar MRU stays at the top; beside the
   // bottom-left rail MRU sits at the bottom right next to the avatar.
