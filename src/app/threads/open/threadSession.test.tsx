@@ -864,6 +864,21 @@ describe('thread session opening', () => {
     }
   });
 
+  it.each([403, 404] as const)('reports unavailable history (HTTP %s) to the side host', async (status) => {
+    const { runtime, route, fetchTarget, onThreadLoadError } = missingContextFixture(status);
+    const onThreadHistoryUnavailable = vi.fn();
+    runtime.onThreadHistoryUnavailable = onThreadHistoryUnavailable;
+    const view = renderOpen(runtime, { roomId: route.roomId, threadId: route.threadId });
+    try {
+      await act(async () => undefined);
+      expect(onThreadHistoryUnavailable).toHaveBeenCalledOnce();
+      expect(onThreadLoadError).not.toHaveBeenCalled();
+      expect(fetchTarget).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each<[string, Partial<IEvent>]>([
     [
       'redacted',

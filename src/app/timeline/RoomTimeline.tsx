@@ -73,6 +73,8 @@ export type RoomTimelineProps = {
   editor: Editor;
   /** Called when the open thread's root cannot be loaded at all. */
   onThreadLoadError?: (threadId: string) => void;
+  /** A side thread cannot stay open if the server denies its history. */
+  onThreadHistoryUnavailable?: () => void;
   /** Shown above an open thread's rows, inside its scroll area. */
   threadHeader?: ReactNode;
   threadReadingMemory?: ThreadReadingMemory;

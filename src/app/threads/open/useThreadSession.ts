@@ -625,7 +625,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
               pinThreadToBottomOnOpen,
-              onHistoryUnavailable: targetSession.onHistoryUnavailable,
+              onHistoryUnavailable: async (reportMissing) => {
+                if (runtime.onThreadHistoryUnavailable) runtime.onThreadHistoryUnavailable();
+                else await targetSession.onHistoryUnavailable(reportMissing);
+              },
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {

@@ -240,6 +240,20 @@ it('shows no reply box where the account may not post, nor in an upgraded room',
   expect(composer()).toBeNull();
 });
 
+it('loads a saved root without showing a composer or registering the conversation as read', () => {
+  const onThreadHistoryUnavailable = vi.fn();
+  const store = getDefaultStore();
+  const props = { room, threadId: THREAD, onThreadHistoryUnavailable };
+  const { rerender } = render(<ThreadView {...props} loadingRoot />);
+  expect(screen.getByTestId('timeline')).toBeDefined();
+  expect(state.timeline?.onThreadHistoryUnavailable).toBe(onThreadHistoryUnavailable);
+  expect(composer()).toBeNull();
+  expect(store.get(shownConversationViewsAtom)).toEqual([]);
+  rerender(<ThreadView {...props} />);
+  expect(composer()).not.toBeNull();
+  expect(store.get(shownConversationViewsAtom)).toMatchObject([{ roomId: room.roomId, threadId: THREAD }]);
+});
+
 it('forwards the poll opener observer only for the visible thread composer', () => {
   const onPollOpenerChange = vi.fn();
   const props = { room, threadId: THREAD, onPollOpenerChange };

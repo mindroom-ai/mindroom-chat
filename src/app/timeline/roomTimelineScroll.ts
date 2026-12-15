@@ -17,6 +17,7 @@ import type {
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
+  isAtLatestEdge,
   isScrollNearBottom,
   TIMELINE_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -144,14 +145,15 @@ export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => 
 export const useThreadReadingPlace = (
   memory: ThreadReadingMemory | undefined,
   scrollElement: HTMLElement | null,
-  suspended: boolean
+  suspended: boolean,
+  atLiveEndRef: MutableRefObject<boolean>
 ) => {
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
     const capture = () => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
-      if (scrollElement.scrollHeight - scrollElement.clientHeight - scrollElement.scrollTop <= 2) {
+      if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
         memory.place = undefined;
         return;
       }
@@ -178,7 +180,7 @@ export const useThreadReadingPlace = (
       if (memory.capture === forMove) memory.capture = undefined;
       scrollElement.removeEventListener('scroll', capture);
     };
-  }, [memory, scrollElement, suspended]);
+  }, [atLiveEndRef, memory, scrollElement, suspended]);
 };
 
 /**

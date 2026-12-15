@@ -13,7 +13,12 @@ import {
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
-import { useReaderGestureNotification, useTimelineRowJumps } from './roomTimelineScroll';
+import {
+  useReaderGestureNotification,
+  useThreadReadingPlace,
+  useTimelineRowJumps,
+  type ThreadReadingMemory,
+} from './roomTimelineScroll';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import {
@@ -851,6 +856,25 @@ describe('focus lifetime', () => {
   });
 });
 
+it('treats the bottom of a history window as a reading place, not the live end', () => {
+  const area = makeScrollArea('$reply');
+  const row = firstRow(area);
+  vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 200));
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, -100, 320, 300));
+  const memory: ThreadReadingMemory = {};
+  const atLiveEnd = { current: false };
+  function ReadingPlace() {
+    useThreadReadingPlace(memory, area, false, atLiveEnd);
+    return null;
+  }
+  render(<ReadingPlace />);
+  memory.capture?.();
+  expect(memory.place).toEqual({ eventId: '$reply', offset: -100 });
+  atLiveEnd.current = true;
+  memory.capture?.();
+  expect(memory.place).toBeUndefined();
+});
+
 describe('jump target in an open thread', () => {
   const target: PendingThreadTarget = {
     requestId: 5,
@@ -885,6 +909,22 @@ describe('jump target in an open thread', () => {
     expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
   });
+
+  it.each([[400, -250], [160, 0]])(
+    'restores the partly visible reply after reflow to %i px at offset %i',
+    (height, offset) => {
+      const area = makeScrollArea(target.eventId);
+      const row = firstRow(area);
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, height));
+      const threadTargets = makeTargets({ ...target, highlight: false, restoreOffset: -250 });
+      const { options, mocks } = setup(area, { threadId: target.threadId, threadTargets });
+      render(<Harness options={options} />);
+      expect(mocks.scrollToElement).toHaveBeenCalledWith(row, {
+        align: 'start', behavior: 'instant', offset,
+      });
+      expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
+    }
+  );
 
   it('discards a target meant for another thread', () => {
     const area = makeScrollArea('$reply-3');

@@ -47,6 +47,7 @@ const { mx, room, state } = vi.hoisted(() => {
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
+      reportUnavailable: undefined as (() => void) | undefined,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
       listeners,
@@ -167,12 +168,17 @@ vi.mock('./ThreadView', () => ({
     header,
     focusRef,
     autoFocus,
+    loadingRoot,
+    onThreadHistoryUnavailable,
   }: {
     threadId: string;
     header: React.ReactNode;
     focusRef: MutableRefObject<(() => void) | undefined>;
     autoFocus?: boolean;
+    loadingRoot?: boolean;
+    onThreadHistoryUnavailable?: () => void;
   }) => {
+    state.reportUnavailable = onThreadHistoryUnavailable;
     // As ThreadView, it reads autoFocus as it mounts.
     const [focusOnMount] = useState(!!autoFocus);
     const composer = useRef<HTMLDivElement>(null);
@@ -186,14 +192,16 @@ vi.mock('./ThreadView', () => ({
     return (
       <div data-thread-view={threadId} data-auto-focus={String(focusOnMount)}>
         {header}
-        <div
-          ref={composer}
-          contentEditable
-          role="textbox"
-          tabIndex={0}
-          data-editable-name="RoomInput"
-          data-testid="b-composer"
-        />
+        {!loadingRoot && (
+          <div
+            ref={composer}
+            contentEditable
+            role="textbox"
+            tabIndex={0}
+            data-editable-name="RoomInput"
+            data-testid="b-composer"
+          />
+        )}
         <p data-testid="b-timeline" tabIndex={-1}>
           beta
         </p>
@@ -599,6 +607,19 @@ describe('the second thread beside the open one', () => {
     state.thread = '$b';
     await rerenderRoom?.();
     expect(panel()).toBeNull();
+  });
+
+  it('drops a saved side pick when history is forbidden and never composes into an unknown root', async () => {
+    const rootId = '$forbidden';
+    localStorage.setItem(storageKey, JSON.stringify({ [room.roomId]: rootId }));
+    await renderRoom('$a');
+    expect(panel()).not.toBeNull();
+    expect(screen.queryByTestId('b-composer')).toBeNull();
+    expect(announcers()).toEqual(['$a']);
+    expect(state.reportUnavailable).toBeTypeOf('function');
+    await act(async () => state.reportUnavailable?.());
+    expect(panel()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
   });
 
   it('Close removes B and forgets it', async () => {

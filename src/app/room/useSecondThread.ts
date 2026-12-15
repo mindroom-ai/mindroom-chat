@@ -4,6 +4,8 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useLocation } from 'react-router-dom';
 import {
   isConfirmedMatrixEventId,
+  isPendingLocalEchoThreadRoot,
+  isThreadRouteReady,
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
 import { isRecord } from '../lib/isRecord';
@@ -31,6 +33,7 @@ import {
   secondThreadStorageKey,
 } from '../preferences/accountStorageKeys';
 
+import { useThreadRootEvent } from '../threads/useThreadRootEvent';
 import { saveThreadReadingPlace, useRetainKeptThread } from './threadHandoff';
 
 export type SecondThreadScope = ThreadOverviewIdentity | { kind: 'room'; roomId: string };
@@ -61,6 +64,13 @@ const readAll = (key: string): Record<string, unknown> => {
 };
 
 const validRootId = (id: unknown): id is string => isConfirmedMatrixEventId(id) && id.length > 1;
+const secondThreadRootStatus = (room: Room, id: string) => {
+  if (!validRootId(id)) return 'invalid';
+  if (!isThreadRouteReady(room, id)) return 'loading';
+  return resolveCanonicalThreadRootId(room, id) === id && !isPendingLocalEchoThreadRoot(room, id)
+    ? 'ready'
+    : 'invalid';
+};
 const savedPick = (key: string, id: string, roomId: string | undefined): Picked | undefined => {
   const saved = readAll(key)[id];
   if (roomId && validRootId(saved)) return { thread: { roomId, rootId: saved } };
@@ -120,13 +130,11 @@ export const useSecondThread = ({
   const parents = useAtomValue(roomToParentsAtom);
   const direct = useAtomValue(mDirectAtom);
   const eligible = useCallback(
-    (room: Room, rootId: string) =>
+    (room: Room) =>
       !room.isSpaceRoom() &&
-      validRootId(rootId) &&
       (roomId === undefined || room.roomId === roomId) &&
       (spaceId === undefined ||
-        (!direct.has(room.roomId) && isInSpace(parents, room.roomId, spaceId))) &&
-      resolveCanonicalThreadRootId(room, rootId) === rootId,
+        (!direct.has(room.roomId) && isInSpace(parents, room.roomId, spaceId))),
     [direct, parents, roomId, spaceId]
   );
   const update = useCallback(
@@ -135,24 +143,31 @@ export const useSecondThread = ({
     },
     [index, picksAtom, store]
   );
-  const remember = useCallback(
-    (next: Picked | undefined) => {
-      update(next);
+  const persist = useCallback(
+    (next: ThreadDragData | undefined) => {
       const all = readAll(key);
-      if (next) all[id] = roomId ? next.thread.rootId : next.thread;
+      if (next) all[id] = roomId ? next.rootId : next;
       else delete all[id];
       setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(all));
     },
-    [id, key, roomId, update]
+    [id, key, roomId]
   );
-  const close = useCallback(() => remember(undefined), [remember]);
+  const close = useCallback(() => {
+    update(undefined);
+    persist(undefined);
+  }, [persist, update]);
   const isMain = sameThread(main, picked?.thread);
   const inTransit = picked?.movingFrom === locationKey;
+  const rootId = picked?.thread.rootId;
+  const sourceRoomId = picked?.thread.roomId;
+  useThreadRootEvent(joined, rootId);
+  const rootStatus = joined && rootId ? secondThreadRootStatus(joined, rootId) : 'loading';
+  const verified = rootStatus === 'ready';
   const source = picked && enabled ? mx.getRoom(picked.thread.roomId) : undefined;
   const invalid =
     picked &&
     ((source && source.getMyMembership() && !isJoinedRoom(source)) ||
-      (joined && !eligible(joined, picked.thread.rootId)));
+      (joined && (!eligible(joined) || rootStatus === 'invalid')));
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
   useRetainKeptThread(mx, retainDrafts && !invalid ? picked?.thread : undefined);
   useRetainKeptThread(mx, retainDrafts && inTransit ? picked?.previous : undefined);
@@ -160,24 +175,38 @@ export const useSecondThread = ({
   useLayoutEffect(() => {
     if (!enabled || !picked) return;
     if (invalid || (isMain && !inTransit)) close();
-    else if (picked.focus || (picked.movingFrom !== undefined && !inTransit)) {
+    else if ((picked.focus && verified) || (picked.movingFrom !== undefined && !inTransit)) {
       update({ thread: picked.thread, movingFrom: inTransit ? locationKey : undefined });
     }
-  }, [close, enabled, inTransit, invalid, isMain, locationKey, picked, update]);
+  }, [close, enabled, inTransit, invalid, isMain, locationKey, picked, update, verified]);
 
-  const allows = (target: ThreadDragData) => {
+  useLayoutEffect(() => {
+    if (enabled && !invalid && !isMain && verified && sourceRoomId && rootId) {
+      persist({ roomId: sourceRoomId, rootId });
+    }
+  }, [enabled, invalid, isMain, persist, rootId, sourceRoomId, verified]);
+
+  const allowedRoom = (target: ThreadDragData) => {
     const room = enabled ? mx.getRoom(target.roomId) : undefined;
-    return !!room && isJoinedRoom(room) && eligible(room, target.rootId);
+    return room && isJoinedRoom(room) && eligible(room) ? room : undefined;
+  };
+  // A cold saved pick can be promoted by the narrow recovery control, like opening a link.
+  const allows = (target: ThreadDragData) => {
+    const room = allowedRoom(target);
+    return !!room && secondThreadRootStatus(room, target.rootId) !== 'invalid';
   };
   const offers = (target: ThreadDragData) =>
     !sameThread(main, target) && !sameThread(picked?.thread, target) && allows(target);
   const open = (target: ThreadDragData, { moving = false } = {}) => {
-    if (!(moving ? allows(target) && sameThread(main, target) : offers(target))) return;
     if (moving) {
+      const room = allowedRoom(target);
+      if (!room || !sameThread(main, target) || secondThreadRootStatus(room, target.rootId) !== 'ready')
+        return;
+      persist(target);
       saveThreadReadingPlace(mx, target);
       if (picked) saveThreadReadingPlace(mx, picked.thread);
-    }
-    remember({
+    } else if (!offers(target)) return;
+    update({
       thread: target,
       focus: !moving,
       movingFrom: moving ? locationKey : undefined,
@@ -187,6 +216,7 @@ export const useSecondThread = ({
   return {
     thread,
     room: thread ? joined : undefined,
+    verified,
     focus: !!thread && !!picked?.focus,
     open,
     close,

@@ -62,6 +62,7 @@ export function SecondThreadPanel({
   room,
   threadId,
   autoFocus,
+  verified,
   onClose,
   showRoomName,
   onSwap,
@@ -72,6 +73,7 @@ export function SecondThreadPanel({
   room: Room;
   threadId: string;
   autoFocus: boolean;
+  verified: boolean;
   onClose: () => void;
   showRoomName?: boolean;
   onSwap?: () => void;
@@ -96,7 +98,7 @@ export function SecondThreadPanel({
   useShortcut(
     'focusComposer',
     () => {
-      if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
+      if (closing || !verified || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
         return false;
       focusComposer.current();
       return true;
@@ -108,7 +110,7 @@ export function SecondThreadPanel({
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
     if (closing) return;
     noteThreadViewKey(evt, room.roomId, threadId);
-    if (evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
+    if (!verified || evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
     focusComposer.current?.();
   };
 
@@ -138,11 +140,13 @@ export function SecondThreadPanel({
           <RoomProvider value={room}>
             <IsDirectRoomProvider value={direct}>
               <SecondThreadContext value={undefined}>
-                <RoomMessageAnnouncer
-                  room={room}
-                  threadId={threadId}
-                  myUserId={mx.getSafeUserId()}
-                />
+                {verified && (
+                  <RoomMessageAnnouncer
+                    room={room}
+                    threadId={threadId}
+                    myUserId={mx.getSafeUserId()}
+                  />
+                )}
                 <ThreadView
                   key={`${room.roomId}:${threadId}`}
                   appOwned
@@ -156,13 +160,14 @@ export function SecondThreadPanel({
                       onExitThread={onClose}
                       onClose={onClose}
                       sourceName={showRoomName ? room.name : undefined}
-                      onSwap={onSwap}
-                      onExpand={onExpand}
+                      onSwap={verified ? onSwap : undefined}
+                      onExpand={verified ? onExpand : undefined}
                     />
                   }
                   autoFocus={autoFocus}
                   focusRef={focusComposer}
-                  onThreadLoadError={onClose}
+                  loadingRoot={!verified}
+                  onThreadHistoryUnavailable={onClose}
                   fileDropContainerRef={columnRef}
                 />
               </SecondThreadContext>

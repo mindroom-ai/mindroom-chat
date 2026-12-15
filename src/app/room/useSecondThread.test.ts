@@ -16,13 +16,15 @@ const global = { kind: 'all' } as const;
 const fixture = () => {
   const rooms = new Map<string, ReturnType<typeof makeRoom>>();
   function makeRoom(roomId: string) {
-    const room = {
+    const room = Object.assign(new EventEmitter(), {
       roomId,
       getMyMembership: vi.fn(() => 'join'),
       isSpaceRoom: () => false,
       getThread: () => undefined,
-      findEventById: () => undefined,
-    };
+      findEventById: vi.fn((id: string) =>
+        id === r1.rootId || id === r2.rootId ? { getId: () => id } : undefined
+      ),
+    });
     rooms.set(roomId, room);
     return room;
   }
@@ -129,6 +131,23 @@ describe('useSecondThread', () => {
     expect(result.current.thread).toBeUndefined();
     rerender({ main: undefined, locationKey: 'list' });
     expect(result.current.thread).toBeUndefined();
+  });
+
+  it('loads an unknown pick before persisting it, including from a cold list card', () => {
+    const { mx, rooms } = fixture();
+    const target = { ...r1, rootId: '$notLoaded' };
+    const host = () => useSecondThread({ mx, scope: roomScope(r1.roomId), locationKey: 'room' });
+    const view = renderHook(host);
+    act(() => view.result.current.open(target));
+    expect(view.result.current.thread).toEqual(target);
+    expect(view.result.current.verified).toBe(false);
+    expect(stored()).toBeNull();
+
+    const room = rooms.get(r1.roomId)!;
+    room.findEventById.mockReturnValue({ getId: () => target.rootId });
+    act(() => void room.emit('Room.timeline', undefined, room));
+    expect(view.result.current.verified).toBe(true);
+    expect(stored()).toEqual({ [r1.roomId]: target.rootId });
   });
 
   it('ignores malformed identities and includes both selection keys in sign-out cleanup', () => {

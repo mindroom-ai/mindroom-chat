@@ -798,6 +798,7 @@ function RoomContent() {
                   onExpand={navigateKept}
                   onSwap={swapThreads}
                   autoFocus={second.focus}
+                  verified={second.verified}
                   onClose={closeSecond}
                   onGone={(hadFocus) => {
                     secondHadFocus.current = hadFocus;
@@ -856,6 +857,7 @@ function RoomContent() {
   const keepMain =
     liveMain && !kept
       ? (exit: () => void) => {
+          if (!second.allows(liveMain)) return;
           request('thread', () => second.open(liveMain, { moving: true }));
           exit();
         }
@@ -1558,6 +1560,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
                     onSwapThreads={secondShown ? swapThreads : undefined}
                     {...headerPanels}

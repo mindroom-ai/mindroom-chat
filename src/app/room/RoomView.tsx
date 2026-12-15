@@ -48,6 +48,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
+import { threadOverviewIdentity, type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
@@ -120,6 +121,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
+  keepThreadOverview?: ThreadOverviewIdentity;
   allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
 };
@@ -149,6 +151,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    keepThreadOverview,
     allowKeepDrag,
     onSwapThreads,
     ...headerProps
@@ -604,11 +607,26 @@ export function RoomView(props: RoomViewProps) {
   const { handleExitThread, threadFilterState } = threadState;
   const canMoveThread =
     !phone && !peekingForwardOnly && !parentPassive && !parentCollapsed && !behindPanel;
-  const currentKeep = useLatestRef(canMoveThread && onKeepThread ? onKeepThread : undefined);
-  const keepThread = useCallback(
-    () => currentKeep.current?.(handleExitThread),
-    [currentKeep, handleExitThread]
+  // Keep must write to the same scope the Back action will actually show.
+  const canKeepAtExit = () => {
+    const path = threadState.getOverviewExitPath();
+    if (!path) return !keepThreadOverview;
+    const overview = threadOverviewIdentity(client, path);
+    return overview?.kind === 'all'
+      ? keepThreadOverview?.kind === 'all'
+      : overview?.kind === 'space' &&
+          keepThreadOverview?.kind === 'space' &&
+          overview.spaceId === keepThreadOverview.spaceId;
+  };
+  const canKeep = canMoveThread && !!onKeepThread && canKeepAtExit();
+  const currentKeep = useLatestRef(
+    canKeep
+      ? () => {
+          if (canKeepAtExit()) onKeepThread(handleExitThread);
+        }
+      : undefined
   );
+  const keepThread = useCallback(() => currentKeep.current?.(), [currentKeep]);
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
     () =>
@@ -630,7 +648,7 @@ export function RoomView(props: RoomViewProps) {
             onExitThread={peekingForwardOnly ? NOOP : handleExitThread}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
-            onKeepOnSide={canMoveThread && onKeepThread ? keepThread : undefined}
+            onKeepOnSide={canKeep ? keepThread : undefined}
             allowKeepDrag={allowKeepDrag}
             onSwap={canMoveThread ? onSwapThreads : undefined}
           />
@@ -647,7 +665,7 @@ export function RoomView(props: RoomViewProps) {
       onShowFull,
       canMoveThread,
       allowKeepDrag,
-      onKeepThread,
+      canKeep,
       keepThread,
       onSwapThreads,
       renderedThreadId,

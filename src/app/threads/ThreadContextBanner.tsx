@@ -728,7 +728,6 @@ export function ThreadContextBanner({
                             <ThreadRootTitle
                               text={title}
                               hint={hint}
-                              data-thread-title-edit={hint ? '' : undefined}
                               onDoubleClick={onDoubleClick}
                               whole={wholeTitle}
                             />

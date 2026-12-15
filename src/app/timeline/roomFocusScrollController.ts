@@ -467,7 +467,12 @@ const useThreadJumpTarget = (o: Options) => {
         row,
         restoreOffset === undefined
           ? { align: 'center', behavior: 'instant', stopInView: true }
-          : { align: 'start', behavior: 'instant', offset: restoreOffset }
+          : {
+              align: 'start',
+              behavior: 'instant',
+              // A wrapped row can shrink enough that the old offset hides it entirely.
+              offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
+            }
       );
       threadTargets.complete(requestId, true);
       if (restoreOffset !== undefined) onThreadPlaceRestored?.();

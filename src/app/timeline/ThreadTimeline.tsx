@@ -345,6 +345,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
   const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
+  const { onThreadHistoryUnavailable } = props;
   const requestThreadOpenBottomPin = useCallback(() => {
     if (!backController.requestOpenBottomPin(scrollToBottomRef)) return false;
     bottomFollow.arm();
@@ -377,6 +378,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       debugTraceId: threadDebugTraceId,
       isForkDraft: !!forkAt,
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
+      onThreadHistoryUnavailable,
     }),
     [
       backController,
@@ -384,6 +386,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       engine.scheduler,
       forkAt,
       mx,
+      onThreadHistoryUnavailable,
       onThreadLoadErrorRef,
       pinnedAtLatest,
       renderPort,
@@ -400,7 +403,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
   const restoring = !!restore && restored !== restore && !threadUserScrolled;
-  useThreadReadingPlace(threadReadingMemory, scrollElement, restoring);
 
   const feature = useTimelineMessageFeature({
     room,
@@ -990,6 +992,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTailLoaded,
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
+  useThreadReadingPlace(threadReadingMemory, scrollElement, restoring, atLiveEndRef);
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
     const extra = [
@@ -1292,7 +1295,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setFocusItem,
     {
       clearHoldOffset,
-      eventId: forkAt ? undefined : eventId,
+      eventId: forkAt ? undefined : explicitEventId,
       atBottom,
       atBottomRef,
       atLiveEndRef,

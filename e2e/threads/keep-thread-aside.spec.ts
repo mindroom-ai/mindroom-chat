@@ -159,6 +159,13 @@ for (const scope of ['global', 'space'] as const) {
     const keep = banner(main(page)).getByRole('button', { name: 'Keep on the side' });
     await expect(keep).toBeVisible();
     if (scope === 'global') {
+      const rootTitle = banner(main(page)).locator('[data-thread-context-root-title]');
+      await expect(rootTitle).toHaveAttribute('data-thread-title-edit', '');
+      await rootTitle.hover();
+      await page.mouse.down();
+      await expect(banner(main(page))).not.toHaveAttribute('draggable', 'true');
+      await page.mouse.up();
+
       const reply = a.ids[19]!;
       await replyTo(row(main(page), reply));
       await composer(main(page)).fill('A separate lantern draft');
@@ -201,6 +208,16 @@ for (const scope of ['global', 'space'] as const) {
       await expect(side(page).getByText('notes.txt', { exact: true })).toBeVisible();
       await expect(composer(side(page))).toHaveText('A separate lantern draft');
       await expect(side(page).getByRole('button', { name: 'Cancel reply' })).toBeVisible();
+
+      const jump = side(page).getByRole('button', { name: 'Jump to Latest', exact: true });
+      await jump.click();
+      await expect(page).toHaveURL(listUrl);
+      await expect(row(side(page), reply)).toBeInViewport();
+      await expect(jump).toBeHidden();
+      await expect(side(page)).toHaveCount(1);
+      await row(side(page), reply).hover();
+      await page.mouse.wheel(0, -700);
+      await expect(jump).toBeVisible();
     } else {
       await banner(main(page)).getByRole('button', { name: 'Thread options' }).click();
       await page.getByRole('menuitem', { name: 'Keep on the side' }).click();

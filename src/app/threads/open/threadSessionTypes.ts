@@ -81,6 +81,7 @@ export type ThreadOpenRuntime = {
   debugTraceId?: string;
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
+  onThreadHistoryUnavailable?: () => void;
 };
 export type ThreadPageCommit =
   | {

@@ -85,6 +85,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
         showRoomName
         widthKey={widthKey}
         autoFocus={second.focus}
+        verified={second.verified}
         onClose={close}
         onExpand={expand}
         onGone={(focused) => {

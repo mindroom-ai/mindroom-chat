@@ -645,7 +645,9 @@ export const voiceComposerKey = ({
   threadView ? JSON.stringify([roomId, threadId]) : roomId;
 
 /** The composers of thread views that are mounted, by `voiceComposerKey`, each one entry. */
-export const threadViewVoiceComposersAtom = atom<readonly { key: string; view: string }[]>([]);
+export const threadViewVoiceComposersAtom = atom<
+  readonly { key: string; view: string; draftView?: string }[]
+>([]);
 
 /**
  * A destination's composers against an offered draft: empty, holding the offer, or busy with its
@@ -659,14 +661,16 @@ export const composerOfferAtom = (
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [, roomId, threadId] = key;
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const views = threadId
-      ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
+    const draftViews = threadId
+      ? get(threadViewVoiceComposersAtom).flatMap((c) =>
+          c.key === owner ? [c.draftView ?? c.view] : []
+        )
       : [undefined];
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
     const busy =
       (!!parked && voiceComposerKey(parked) === owner) ||
-      views.some(
+      draftViews.some(
         (v) =>
           get(composerUploadItemsAtom(roomId, v)).length || get(composerReplyDraftAtom(roomId, v))
       );
