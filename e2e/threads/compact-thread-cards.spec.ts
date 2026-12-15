@@ -218,21 +218,28 @@ test(
   async ({ page, browserName }) => {
     await openColumns(page, 'brokenColumn');
     const column = page.locator('[data-compact-column-body="done"]');
-    const first = column.locator('[data-thread-root-id="$thread-100"]');
-    const action = column.locator('[data-scroll-anchor="$thread-101"] [data-compact-thread-more]');
-    const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
-    await expect(action).toBeVisible();
-    await first.focus();
-    await page.keyboard.press(tab);
-    await expect(action).toBeFocused();
+    const card = (id: number) => column.locator(`[data-thread-root-id="$thread-${id}"]`);
+    const shell = column.locator('[data-scroll-anchor="$thread-101"]');
+    const pin = shell.locator('[data-compact-thread-pin]');
+    const menu = shell.locator('[data-compact-thread-more]');
+    const option = browserName === 'webkit' ? 'Alt+' : '';
+    await expect(pin).toBeVisible();
+    await card(100).focus();
+    await page.keyboard.press(`${option}Tab`);
+    await expect(pin).toBeFocused();
 
-    await first.focus();
-    await jumpToBottom(column);
-    await expect(action).toHaveCount(0);
-    await expect(first).toBeFocused();
-    await page.keyboard.press(tab);
-    await expect(action).toBeFocused();
-    await expect(action).toBeInViewport();
+    for (const [id, key, action] of [
+      [100, 'Tab', pin],
+      [102, 'Shift+Tab', menu],
+    ] as const) {
+      await card(id).focus();
+      await jumpToBottom(column);
+      await expect(shell).toHaveCount(0);
+      await expect(card(id)).toBeFocused();
+      await page.keyboard.press(`${option}${key}`);
+      await expect(action).toBeFocused();
+      await expect(action).toBeInViewport();
+    }
   }
 );
 

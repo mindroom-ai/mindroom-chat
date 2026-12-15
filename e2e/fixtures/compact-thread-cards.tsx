@@ -511,7 +511,7 @@ function ColumnsFixture() {
                       <BrokenContent />
                       <CompactCardActions
                         pinned={false}
-                        showPinAction={false}
+                        showPinAction
                         showResolveAction={false}
                         onPin={() => undefined}
                         onResolve={() => undefined}

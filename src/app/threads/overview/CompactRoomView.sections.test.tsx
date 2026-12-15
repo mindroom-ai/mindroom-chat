@@ -1596,19 +1596,22 @@ describe('the Compact room in sections', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
 
     // Leaving a pushed entry before its destination mounts must not finish that reveal.
-    const abandonedReq = { ...pushedReq, eventId: '$col-4', entryKey: 'abandoned-link' };
-    expect(document.querySelector('button[data-thread-root-id="$col-4"]')).toBeNull();
+    workingColumn().scrollTop = 0;
+    fireEvent.scroll(workingColumn());
+    const abandonedReq = { ...pushedReq, eventId: '$col-50', entryKey: 'abandoned-link' };
+    expect(document.querySelector('button[data-thread-root-id="$col-50"]')).toBeNull();
     scrollIntoView.mockClear();
     pushedRender.rerender(roomView(freshMemory, abandonedReq));
     pushedRender.rerender(roomView(freshMemory));
     fireEvent.scroll(workingColumn());
-    expect(document.querySelector('button[data-thread-root-id="$col-4"]')).not.toBeNull();
+    expect(document.querySelector('button[data-thread-root-id="$col-50"]')).not.toBeNull();
     expect(scrollIntoView).not.toHaveBeenCalled();
     expect(isCompactFocusRequestOpen(freshMemory, abandonedReq)).toBe(true);
 
     // Fresh-tab direct ?focusEvent=1 link (entryKey: "default", non-pushed) targeting an unmounted card scrolls once.
     cleanup();
     scrollIntoView.mockClear();
+    state.viewModelRequests.length = 0;
     const directMemory: ScrollAnchorMemory = new Map();
     const directReq: CompactFocusRequest = { eventId: '$col-65', entryKey: 'default' };
     takeCompactFocusRequest(directMemory, ROOM_ID, directReq);
@@ -1628,6 +1631,8 @@ describe('the Compact room in sections', () => {
     fireEvent.scroll(workingColumn());
     expect(workingColumn().scrollTop).toBe(0);
     expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(state.viewModelRequests.length).toBeGreaterThan(0);
+    expect(state.viewModelRequests.every((ids) => ids.length < 24)).toBe(true);
   });
 
   it('shows the cards as before while Sections are off', () => {
