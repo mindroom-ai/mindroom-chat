@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import { settlePaint } from '../helpers/threadHistory';
 import {
@@ -276,11 +277,12 @@ const checkFirstOpen = async (page: Page, afterSpeculation: boolean) => {
   const card = page.locator(`[data-thread-root-id="${rootId}"]`);
   const showCard = async () => {
     await page.getByRole('link', { name: roomName }).first().click();
+    const view = page.locator(COMPACT_VIEW);
     // Backfill can move this older thread into the trailing compact block. Scroll there once
     // backfill has landed so the card mounts and stays attached before clicking.
-    await expect(page.getByText('Room note 2', { exact: true })).toBeVisible({ timeout: 60_000 });
-    await page.locator('[data-compact-room-view]').evaluate((view) => {
-      view.scrollTop = view.scrollHeight;
+    await expectCompactCardCount(view, ROOM_MESSAGES_AFTER + 1, { timeout: 60_000 });
+    await view.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
     });
     await expect(card).toBeVisible({ timeout: 60_000 });
   };
