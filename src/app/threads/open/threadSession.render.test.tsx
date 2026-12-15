@@ -31,6 +31,7 @@ import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
+import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
@@ -354,6 +355,97 @@ it.each(anchorScenarios)('shows only the exact offline permalink anchor (%s)', a
     });
     expect(readBodies(renderer)).not.toContain(anchorBody);
   }
+});
+
+it('never shows a superseded body on an exact offline linked jump', async () => {
+  const { mx, room } = makeReaderRoom();
+  room.updateMyMembership('join');
+  const threadId = '$root';
+  const index = threadLinkIndex(mx);
+  const original = placeholderRoot(room, 1);
+  const sender = original.getSender()!;
+  const amend = (id: string, ts: number, body: string) => ({
+    event_id: id,
+    room_id: room.roomId,
+    sender,
+    origin_server_ts: ts,
+    type: 'm.room.message',
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: threadId },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<span data-mx-spoiler>${body}</span>`,
+      },
+    },
+  });
+  const verified = amend('$spoiler', 2, 'First spoiler revision');
+  const read = new AbortController();
+  const point = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original.event);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [verified] });
+  const finish = index.checkReplay(room.roomId, threadId, read.signal)!;
+  await createThreadLinkHistoryReader(mx, room, read.signal).checkMessage(threadId, finish);
+  read.abort();
+  index.flush();
+  point.mockRejectedValue(new ConnectionError('offline'));
+  vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(new ConnectionError('offline'));
+  const persist = vi.fn();
+  const beginCacheWrite = () => persist;
+  function Harness() {
+    const { timeline } = useRenderedThreadSession({
+      mx,
+      room,
+      threadId,
+      eventId: threadId,
+      beginCacheWrite,
+    });
+    return renderBodies(timeline.threadEvents);
+  }
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  rendererCleanup.track(renderer);
+  const obsolete = original.getContent().body;
+  expect(readBodies(renderer)).toEqual(['First spoiler revision']);
+  await act(async () => {
+    index.record(new MatrixEvent(amend('$newer', 3, 'Updated spoiler revision')));
+    index.flush();
+  });
+  expect(readBodies(renderer)).toEqual(['Updated spoiler revision']);
+  const redact = (id: string) =>
+    index.record(
+      new MatrixEvent({
+        event_id: `$redacts-${id}`,
+        room_id: room.roomId,
+        type: 'm.room.redaction',
+        redacts: id,
+      })
+    );
+  await act(async () => {
+    redact('$newer');
+    index.flush();
+  });
+  expect(readBodies(renderer)).toEqual(['First spoiler revision']);
+  await act(async () => {
+    for (let i = 0; i < 1024; i++) index.record(threadMessage(room.roomId, `$filler${i}`, i));
+    // The exact anchor remains available; its detached replacement has been evicted.
+    index.record(original);
+    index.flush();
+  });
+  expect(index.event(room.roomId, threadId)).toBeDefined();
+  expect(readBodies(renderer)).not.toContain(obsolete);
+  expect(readBodies(renderer)).toEqual([]);
+  await act(async () => {
+    redact(threadId);
+    index.flush();
+  });
+  expect(readBodies(renderer)).toEqual([]);
+  expect(original.replacingEvent()).toBeNull();
+  expect(room.findEventById(threadId)).toBeUndefined();
+  expect(persist).not.toHaveBeenCalled();
+  expect(point).toHaveBeenCalledTimes(1);
 });
 
 it('highlights a listed root permalink when its first renderable row arrives', async () => {

@@ -3,8 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { useState } from 'react';
-import { createClient, MatrixError, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, MatrixError, MatrixEvent, M_POLL_START, Room, type IEvent } from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { buildPollEditContent, buildPollStartContent } from '../../event-store/polls/pollProtocol';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
@@ -278,3 +279,68 @@ it('names a detached linked root using its replayed spoiler edit in the panel an
   expect(screen.getByRole('button', { name: 'Started → Spoiler' })).toBeTruthy();
   expect(screen.queryByText(/Obsolete plaintext/)).toBeNull();
 });
+
+it.each([M_POLL_START.name, M_POLL_START.altName])(
+  'uses the replayed poll edit in a linked preview without treating it as a citation (%s)',
+  async (type) => {
+    const fixture = setup();
+    const { mx, room } = fixture;
+    const sender = mx.getSafeUserId();
+    const index = threadLinkIndex(mx);
+    const draft = {
+      question: 'Superseded question?',
+      kind: 'disclosed' as const,
+      answers: [
+        { id: 'one', text: 'One' },
+        { id: 'two', text: 'Two' },
+      ],
+      maxSelections: 1,
+    };
+    const original = {
+      room_id: room.roomId,
+      sender,
+      event_id: '$target',
+      origin_server_ts: 1,
+      type,
+      content: buildPollStartContent(draft, type),
+    } satisfies IEvent;
+    const edit = {
+      ...original,
+      event_id: '$pollEdit',
+      origin_server_ts: 2,
+      content: buildPollEditContent(type, '$target', {
+        ...draft,
+        question: 'Current question?',
+      }),
+    };
+    // If the edit were parsed as a text citation, it would add a reference connection.
+    edit.content['m.new_content'].body += ` https://matrix.to/#/${room.roomId}/$source`;
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, relation, eventType) => ({
+      chunk: id === '$target' && relation === 'm.replace' && eventType === type ? [edit] : [],
+    }));
+    const controller = new AbortController();
+    onTestFinished(() => controller.abort());
+    const finish = index.checkReplay(room.roomId, '$target', controller.signal)!;
+    await createThreadLinkHistoryReader(mx, room, controller.signal).checkMessage('$target', finish);
+    index.flush();
+    expect(index.connections({ roomId: room.roomId, threadId: '$source' })).toHaveLength(0);
+    for (const id of ['$source', '$target']) {
+      index.record(
+        new MatrixEvent({
+          room_id: room.roomId,
+          sender,
+          event_id: `$half${id}`,
+          type: MINDROOM_THREAD_LINK,
+          content: linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: id }),
+        })
+      );
+    }
+    index.flush();
+    mount(fixture, <LinkedThreadsChip room={room} threadId="$source" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+    expect(await screen.findByRole('button', { name: 'Current question?' })).toBeTruthy();
+    expect(screen.queryByText(/Superseded question/)).toBeNull();
+    expect(room.findEventById('$target')).toBeUndefined();
+  }
+);
