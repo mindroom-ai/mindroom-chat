@@ -2,6 +2,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { act, type ReactNode, type SetStateAction } from 'react';
 import { getDefaultStore } from 'jotai';
+import { color } from 'folds';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -61,10 +62,16 @@ vi.mock('./useCanvasStateShare', () => ({
     return (record: CanvasSaved) => shares.saves.push(record);
   },
 }));
-const appTheme = vi.hoisted(() => ({ kind: 'light' }));
+const appTheme = vi.hoisted(() => ({
+  kind: 'light',
+  paletteOverrides: [] as Array<readonly [string, string]>,
+}));
 vi.mock('../../theme/useTheme', () => ({
   ThemeKind: { Dark: 'dark' },
-  useTheme: () => ({ kind: appTheme.kind, id: appTheme.kind }),
+  useTheme: () => ({
+    ...appTheme,
+    id: appTheme.paletteOverrides.length ? 'custom-theme' : appTheme.kind,
+  }),
 }));
 
 let root: Root;
@@ -415,6 +422,27 @@ describe('InlineCanvasFrame', () => {
     expect(liveDark).toBe(liveLight);
     appTheme.kind = 'light';
     vi.unstubAllGlobals();
+  });
+  it('re-reads the palette for a live refresh with the same custom theme ID and kind', async () => {
+    const request = event();
+    const key = color.Primary.Main.slice(4, -1);
+    const refresh = (accent: string) => {
+      appTheme.paletteOverrides = [[key, accent]];
+      document.body.style.setProperty(key, accent);
+      render(request, true, false, { readOnly: true });
+    };
+    try {
+      refresh('#112233');
+      expect(pageSource()).toContain('--mr-accent:#112233');
+      refresh('#334455');
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(pageSource()).toContain('--mr-accent:#334455');
+    } finally {
+      appTheme.paletteOverrides = [];
+      document.body.style.removeProperty(key);
+    }
   });
   it('fits a themed page to its content, past any window', () => {
     render();

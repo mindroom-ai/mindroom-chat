@@ -50,7 +50,7 @@ function LoadedCanvasPanel({
   const colorScheme = appTheme.kind === ThemeKind.Dark ? 'dark' : 'light';
   const [theme, setTheme] = useState(() => readCanvasTheme(colorScheme));
   useEffect(() => {
-    // The theme manager applies the new theme in its own effect, after this one; read a frame later.
+    // Read after the app has applied the new theme to the document.
     const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
     return () => cancelAnimationFrame(frame);
   }, [colorScheme, appTheme.id, appTheme.paletteOverrides, appTheme.fonts]);
