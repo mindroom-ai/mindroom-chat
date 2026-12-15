@@ -838,7 +838,7 @@ const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: 
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('expanded search fills the phone toolbar and clears in place', async ({ page }) => {
+  test('expanded search fills the phone toolbar and clears in place @webkit', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);
     const toggle = toolbar.locator('[data-search-toggle]');
@@ -913,7 +913,7 @@ test.describe('375 px', () => {
     await expectInsideViewport(toolbar);
   });
 
-  test('phone controls stay inside the toolbar while chips wrap inside Filters', async ({
+  test('phone controls stay inside the toolbar while chips wrap inside Filters @webkit', async ({
     page,
   }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
