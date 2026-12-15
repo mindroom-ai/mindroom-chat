@@ -167,9 +167,7 @@ export const renderTextWithLatex = (
     renderTextWithMatrixMath(shown, {
       ...params,
       renderStyledText,
-      renderProse: roomMention
-        ? (part, regex) => renderRoomMentions(part, (value) => renderStyledText(value, regex))
-        : undefined,
+      renderProse: roomMention ? renderRoomMentions : undefined,
     });
   // Only text with a dollar sign can hold math, which typesets once KaTeX has loaded.
   return shown.includes('$') ? <WithKatex render={render} /> : render();

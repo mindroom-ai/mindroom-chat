@@ -225,8 +225,11 @@ describe('RenderMessageContent with a plain body', () => {
     expect(prose && renderedText(prose)).toContain('@room:example.org');
   });
 
-  it('requires room-wide metadata even for a plain @room token', () => {
-    const plain = { msgtype: 'm.text', body: '@room see `@room` and https://example.org/@room' };
+  it.each([
+    '@room see `@room` and https://example.org/@room',
+    '@room:www.example.org please @room',
+  ])('requires room-wide metadata and highlights only the prose token in %s', (body) => {
+    const plain = { msgtype: 'm.text', body };
     render(PERSON, plain, true);
     expect(mentions()).toHaveLength(0);
     render(PERSON, { ...plain, 'm.mentions': { room: true } }, true);
