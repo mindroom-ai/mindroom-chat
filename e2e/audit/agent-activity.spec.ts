@@ -240,6 +240,9 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('until')).toBe(day.iso);
   expect(hits.list.at(-1)?.searchParams.has('since')).toBe(false);
 
+  await auditView.getByRole('button', { name: 'Reset filters', exact: true }).press('Enter');
+  await expect(filters).toBeFocused();
+
   await first.click();
   const dialog = page.getByRole('dialog', { name: 'Action detail' });
   await expect(dialog.getByText(result, { exact: true })).toBeVisible();
