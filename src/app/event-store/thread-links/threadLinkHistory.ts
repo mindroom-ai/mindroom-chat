@@ -12,6 +12,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { decryptDetachedEvents } from '../cache/eventRepository';
@@ -176,7 +177,8 @@ export function primeThreadLinks(
       if (attempted.has(id) || index.event(roomId, id)) continue;
       attempted.add(id);
       const owned = getThreadRootCandidate(room, id);
-      if (owned && owned.getType() !== EventType.RoomMessageEncrypted) index.record(owned);
+      if (owned && !matchesEnum(owned.getType(), EventType.RoomMessageEncrypted))
+        index.record(owned);
       else
         void mx
           .fetchRoomEvent(roomId, id, options)
