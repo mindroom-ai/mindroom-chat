@@ -256,10 +256,12 @@ export function QuestionCard({
     if (!list || recommendation === undefined || typeof ResizeObserver === 'undefined')
       return undefined;
     const measure = () => {
-      const rows = Array.from(list.children);
-      const stacked = rows.some(
-        (row) => row.getBoundingClientRect().top !== rows[0]?.getBoundingClientRect().top
-      );
+      // Always test the compact layout; measuring the stacked result would keep it stacked
+      // even after the pane grows. Both writes happen before the browser paints.
+      list.removeAttribute('data-question-stacked');
+      const stacked =
+        list.firstElementChild?.getBoundingClientRect().top !==
+        list.lastElementChild?.getBoundingClientRect().top;
       const wrapped = Array.from(list.querySelectorAll(`.${css.Label}`)).some(
         (label) =>
           label.getBoundingClientRect().height > parseFloat(getComputedStyle(label).lineHeight) + 1
@@ -329,7 +331,11 @@ export function QuestionCard({
                 {recommended && (
                   <>
                     {!pending && (
-                      <ShortcutHint id="answerRecommendedQuestion" className={css.Keycap} />
+                      <ShortcutHint
+                        id="answerRecommendedQuestion"
+                        className={css.Keycap}
+                        emphasis
+                      />
                     )}
                     <bdi className={css.RecommendedMarker}>
                       {t('mindroomUi.messages.questionCard.recommended')}

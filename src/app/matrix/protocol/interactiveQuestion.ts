@@ -2,8 +2,7 @@ import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { getReadableContent } from '../room';
 
-/** Agent question content (MindRoom's `interactive_prompt_content`). */
-export const INTERACTIVE_QUESTION_KEY = 'io.mindroom.interactive';
+import { INTERACTIVE_QUESTION_KEY } from './metadata';
 /** The line MindRoom writes under a question's options in the reply's text. */
 export const INTERACTIVE_INSTRUCTION_TEXT = 'React with an emoji or type the number to respond.';
 

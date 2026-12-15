@@ -129,6 +129,7 @@ export const Option = style({
     '&:focus-visible': { outline: 'none' },
     '&:disabled': { cursor: 'default' },
     [`${SuggestedOptions} &`]: { width: 'max-content', maxWidth: '100%', flex: '1 1 auto' },
+    [`${SuggestedOptions}[data-question-stacked] &`]: { flexBasis: '100%' },
   },
 });
 
@@ -184,6 +185,11 @@ export const OptionFace = style({
       color: color.Primary.OnMain,
     },
     [`${Recommended}:focus-visible &`]: { borderColor: color.Primary.OnMain },
+    [`${SuggestedOptions}[data-question-stacked] ${Recommended} &`]: {
+      borderColor: accentLine,
+      backgroundColor: color.Primary.Container,
+      color: color.Primary.OnContainer,
+    },
     [`${OptionChosen} &`]: {
       borderColor: accentLine,
       backgroundColor: color.Primary.Container,
@@ -202,7 +208,8 @@ const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
 export const Keycap = style({
   paddingInline: toRem(4),
   borderRadius: toRem(4),
-  backgroundColor: `color-mix(in srgb, ${color.Primary.OnMain} 17%, transparent)`,
+  fontWeight: config.fontWeight.W600,
+  backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
   '@media': { [touchOnly]: { display: 'none' } },
 });
 
@@ -265,10 +272,16 @@ const markerLine = {
 export const RecommendedMarker = style([
   VisuallyHidden,
   {
-    gridColumn: '2 / -1',
-    contain: 'inline-size',
+    gridColumn: '1 / -1',
     fontSize: toRem(11),
-    selectors: { [`${Options}[data-question-stacked] &`]: markerLine },
-    '@media': { [touchOnly]: markerLine },
+    selectors: {
+      [`${Options}[data-question-stacked] &`]: { ...markerLine, contain: 'inline-size' },
+    },
+    '@media': {
+      [touchOnly]: {
+        ...markerLine,
+        selectors: { [`${Options}[data-question-stacked] &`]: { contain: 'none' } },
+      },
+    },
   },
 ]);

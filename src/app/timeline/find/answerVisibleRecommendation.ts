@@ -1,6 +1,8 @@
 const CARD = '[data-question-answerable]';
 const IDLE_EDITOR = '[data-question-composer="idle"] [data-slate-editor="true"]';
-const CONTROL = 'button, a[href], input, textarea, select, [role="button"], [tabindex]';
+const READING_ROW = '[data-message-reading-row]';
+const CONTROL =
+  'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="link"], [tabindex]';
 const HIDDEN = '[inert], [hidden], [aria-hidden="true"]';
 
 /** Only the owned timeline can turn the chord into an ordinary option click. */
@@ -19,7 +21,11 @@ export function answerVisibleRecommendation(
   // On WebKit, clicking a control can leave focus on body rather than the clicked control.
   if (readingOrigin && !readingOrigin.closest(IDLE_EDITOR)) {
     const control = readingOrigin.closest(CONTROL);
-    if (!scroll.contains(readingOrigin) || (control && control !== scroll && control !== timeline))
+    if (
+      !scroll.contains(readingOrigin) ||
+      readingOrigin.closest(HIDDEN) ||
+      (control && control !== scroll && control !== timeline && !control.matches(READING_ROW))
+    )
       return false;
   }
   const { activeElement: focus, body } = document;
@@ -29,7 +35,8 @@ export function answerVisibleRecommendation(
     focus !== timeline &&
     focus !== scroll &&
     !focusedCard &&
-    !focus?.matches(IDLE_EDITOR)
+    !focus?.matches(IDLE_EDITOR) &&
+    !(focus?.matches(READING_ROW) && scroll.contains(focus) && !focus.closest(HIDDEN))
   )
     return false;
 

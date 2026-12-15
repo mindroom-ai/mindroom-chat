@@ -5,7 +5,8 @@ import { ariaShortcut, formatShortcut, type ShortcutId } from './shortcuts';
 const keysStyle = { fontFamily: 'inherit', whiteSpace: 'nowrap', unicodeBidi: 'isolate' } as const;
 const labelRowStyle = { display: 'inline-flex', alignItems: 'center', gap: '0.75em' } as const;
 // The keys themselves come from the global `kbd[data-keys]::after` rule in src/index.css.
-const hintStyle = { ...keysStyle, direction: 'ltr', fontSize: '0.75rem', opacity: 0.65 } as const;
+const hintStyle = { ...keysStyle, direction: 'ltr', fontSize: '0.75rem' } as const;
+const quietHintStyle = { ...hintStyle, opacity: 0.65 } as const;
 
 /** A shortcut's keys in quiet text, as tooltips show them after the label. */
 export function ShortcutKeys({ id }: { id: ShortcutId }) {
@@ -29,11 +30,19 @@ export function ShortcutKeys({ id }: { id: ShortcutId }) {
  * A menu row's shortcut, drawn by CSS from `data-keys`: the row's text and its accessible name
  * stay the action's name, and the control's aria-keyshortcuts gives the keys.
  */
-export function ShortcutHint({ id, className }: { id: ShortcutId; className?: string }) {
+export function ShortcutHint({
+  id,
+  className,
+  emphasis,
+}: {
+  id: ShortcutId;
+  className?: string;
+  emphasis?: boolean;
+}) {
   return (
     <kbd
       className={className}
-      style={hintStyle}
+      style={emphasis ? hintStyle : quietHintStyle}
       dir="ltr"
       aria-hidden="true"
       data-keys={formatShortcut(id)}

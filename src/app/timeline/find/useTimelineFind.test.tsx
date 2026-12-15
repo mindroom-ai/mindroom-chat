@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AutocompleteMenu } from '../../editor/autocomplete/AutocompleteMenu';
+import { MessageBase } from '../../messages/layout/layout';
 import { useRoomEscapeReadReceipts } from '../../room/useRoomEscapeReadReceipts';
 import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
 import { runFindTarget } from '../../shortcuts/findTarget';
@@ -556,6 +557,45 @@ it.each(['Linux', 'MacIntel'])(
     }
   }
 );
+
+it('answers while reading a message row, but not from its nested controls', () => {
+  const { hit, restore } = mockReadingLayout();
+  const choose = vi.fn();
+  const { container } = render(
+    <>
+      <ShortcutRoot />
+      <Harness
+        events={[]}
+        scrollToEvent={() => true}
+        timelineChildren={
+          <MessageBase data-message-reading-row="" tabIndex={0}>
+            <span>Which color?</span>
+            <button type="button">Message menu</button>
+            <Suggested name="Green" choose={choose} />
+          </MessageBase>
+        }
+      />
+    </>
+  );
+  const row = container.querySelector<HTMLElement>('[data-message-reading-row]')!;
+  const menu = screen.getByText('Message menu');
+  try {
+    hit.mockReturnValue(screen.getByText('Green'));
+    row.focus();
+    expect(enter()).toBe(false);
+    row.blur();
+    // In WebKit the click can leave focus on body even though the pointer was in the row.
+    fireEvent.pointerDown(screen.getByText('Which color?'));
+    expect(enter()).toBe(false);
+    fireEvent.pointerDown(menu);
+    expect(enter()).toBe(true);
+    menu.focus();
+    expect(enter()).toBe(true);
+    expect(choose).toHaveBeenCalledTimes(2);
+  } finally {
+    restore();
+  }
+});
 
 it('uses the reading pane only, never another pane or a covered, ambiguous or offscreen question', () => {
   const { hit, restore } = mockReadingLayout();
