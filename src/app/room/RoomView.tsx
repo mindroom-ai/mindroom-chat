@@ -181,8 +181,7 @@ export function RoomView(props: RoomViewProps) {
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
   type LiveLayerState =
     | null
-    | { kind: 'back-peek'; focus?: LiveRoomPeekFocus }
-    | { kind: 'forward-push' }
+    | { kind: 'back-peek' | 'forward-push'; focus?: LiveRoomPeekFocus }
     | { kind: 'forward-peek'; threadId: string };
   const [liveLayer, setLiveLayer] = useState<LiveLayerState>(null);
   const phoneRef = useRef(phone);
@@ -407,7 +406,7 @@ export function RoomView(props: RoomViewProps) {
       !allThreadsUnderLayer?.isAllThreadsSlideOwningThread() &&
       canPlayLiveSlide()
     ) {
-      setLiveLayer({ kind: 'forward-push' });
+      setLiveLayer({ kind: 'forward-push', focus: threadState.getFocusedRoomExit() });
     } else if (!sameRoom && liveLayer !== null) {
       setLiveLayer(null);
     } else if (!columnFills && liveLayer?.kind === 'forward-push') {
@@ -431,7 +430,7 @@ export function RoomView(props: RoomViewProps) {
   const renderColumn = !!pendingThread.selected || columnOpen || peekingForwardThreadId !== null;
   const columnFillsOrPeeks = pendingFills || columnFills || peekingForwardOnly;
   const peekingOnly = columnFills && (peekingBack || slidingForward);
-  const peekFocus = columnFills && peekingBack ? liveLayer.focus : undefined;
+  const peekFocus = peekingOnly ? liveLayer.focus : undefined;
   const peekFocusEventId = peekFocus?.eventId;
   const roomTimelineViewMode = focusedRoomViewMode(viewMode, peekFocus?.focusRoomTimeline);
 
@@ -689,8 +688,8 @@ export function RoomView(props: RoomViewProps) {
     findPaneRef: areaRef,
     roomOverviewReuse,
     uncommittedBackPeek: columnFills && peekingBack,
-    // The event the address names is the thread's, unless it asks for it in the room (or a
-    // live-peek swipe is previewing a direct-exit focus target).
+    // The event the address names is the thread's, unless it asks for it in the room or the
+    // live slide shows a focused event underneath.
     eventId: peekFocusEventId ?? (openThreadId && !focusEventInRoom ? undefined : eventId),
     focusEventInRoom: peekFocusEventId ? true : focusEventInRoom,
     entryKey: peekFocusEventId ? undefined : entryKey,

@@ -110,6 +110,7 @@ type UseRoomViewThreadStateOptions = {
 
 export type RoomViewThreadState = {
   effectiveThreadId?: string;
+  getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -708,6 +709,12 @@ export const useRoomViewThreadState = ({
 
   return {
     effectiveThreadId,
+    getFocusedRoomExit: () => {
+      const { exitTarget, originPath, originPeekFocus } = resolveThreadExit();
+      return exitTarget?.exitPath === originPath && originPeekFocus?.focusRoomTimeline
+        ? originPeekFocus
+        : undefined;
+    },
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,
