@@ -94,11 +94,10 @@ import {
   HeaderActionButton,
   HeaderActionEntry,
   drawnByHeader,
-  showsInRow,
   type RoomHeaderAction,
   type RoomHeaderEntry,
 } from './roomHeaderActions';
-import { selectPhoneHeaderActions, usePhoneHeaderSlots } from './phoneHeaderActions';
+import { selectPhoneHeaderActions, useRoomHeaderSlots } from './phoneHeaderActions';
 import { HeaderTopic } from './RoomViewHeader.css';
 import * as css from './RoomViewHeaderLayout.css';
 
@@ -237,9 +236,9 @@ const useViewSwitch = (room: Room, hasMindroomAgents: boolean | undefined) => {
 /**
  * The room header: avatar, name and topic (only the name on phones), then its actions (the Compact and
  * Threads switch, the filter bar button, scheduled tasks, canvases, the computer, the sub-agents,
- * calls, pinned messages, members, and the plugins' actions) and the room menu. Phones add row
- * shortcuts for a few menu actions when they fit, without removing them from the menu. The top
- * bar's menu button, not the header, leads back to the list there.
+ * calls, pinned messages, members, and the plugins' actions) and the room menu. Desktop puts
+ * actions that do not fit into the room menu. Phones keep menu entries even for promoted shortcuts;
+ * the top bar's menu button, not the header, leads back to the list there.
  */
 export function RoomViewHeader({
   hasMindroomAgents,
@@ -272,14 +271,11 @@ export function RoomViewHeader({
   const room = useRoom();
   const { t } = useTranslation();
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
-  const signature = JSON.stringify([
-    Boolean(calls),
-    ...pluginPanels.filter(({ placement }) => placement === 'row').map(({ id }) => id),
-  ]);
-  const { slots, headerRef, callGroupRef, mandatoryTailRef } = usePhoneHeaderSlots(
+  const fixedPluginSlots = pluginPanels.filter(({ placement }) => placement === 'row').length;
+  const { slots, headerRef, callGroupRef, tailRef } = useRoomHeaderSlots(
     mobile,
     passive,
-    signature
+    fixedPluginSlots
   );
   const mx = useMatrixClient();
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
@@ -469,10 +465,13 @@ export function RoomViewHeader({
     restoreFocusAfterDismiss();
   });
 
-  const fromMenu = (act: (menuButton: HTMLButtonElement | undefined) => void) => () => {
-    menu.close();
-    act(menu.opener);
-  };
+  const fromMenu =
+    (act: (menuButton: HTMLButtonElement | undefined) => void, overflowToggle = false) =>
+    () => {
+      menu.close();
+      act(menu.opener);
+      if (!mobile && overflowToggle) restoreFocusAfterDismiss(menu.opener);
+    };
   const canvasShownHere = canvasesHere.some((canvas) => canvas.canvasId === openCanvasId);
   const toggleCanvas = (canvasId: string) => {
     if (canvasId === openCanvasId) onCanvasClose?.();
@@ -613,7 +612,7 @@ export function RoomViewHeader({
               const [only] = canvasesHere;
               if (needsCanvasChooser) canvasMenu.open(menuButton);
               else if (only) toggleCanvas(only.canvasId);
-            })}
+            }, !needsCanvasChooser)}
           />
         ),
       },
@@ -656,7 +655,7 @@ export function RoomViewHeader({
       run: () => onPanelToggle?.('subagents'),
       marker: 'data-subagents-toggle',
     },
-    // Keep call controls in the same group across rotation. Only phones measure its width.
+    // Keep call controls in the same group across rotation and action overflow.
     {
       id: 'call',
       placement: 'row',
@@ -754,31 +753,41 @@ export function RoomViewHeader({
     });
   }
   useRoomCommands(commands, !passive);
-  const promoted = selectPhoneHeaderActions(
-    slots,
-    entries
-      .filter((entry) => entry.placement === 'auto' && entry.phoneEligible !== false)
-      .map((entry) => entry.id)
-  );
-  const inBaseRow = (entry: RoomHeaderEntry) => showsInRow(entry.placement, mobile);
-  const rowEntries = entries.filter((entry) => inBaseRow(entry) || promoted.has(entry.id));
-  // Plugins keep their original order on desktop and the same parent at either width. On phones
-  // only mandatory plugin controls reach this group, so promotions cannot affect its measurement.
-  const inMandatoryTail = ({ id }: RoomHeaderEntry) =>
-    id.startsWith('panel:') || id.startsWith('action:');
+  const optional = entries.filter(({ placement }) => placement === 'auto');
+  const promoted = mobile
+    ? selectPhoneHeaderActions(
+        slots,
+        optional.filter(({ phoneEligible }) => phoneEligible !== false).map(({ id }) => id)
+      )
+    : new Set(
+        optional
+          .map(({ id }) => id)
+          // Reserve the first available slot for schedules, without reordering the row.
+          .sort((a, b) => Number(b === 'schedules') - Number(a === 'schedules'))
+          .slice(0, slots)
+      );
+  const rowEntries = entries.filter(({ placement, id }) => placement === 'row' || promoted.has(id));
+  // Keep plugin controls in their original order and parent, even when some move into the menu.
+  const inTail = ({ id }: RoomHeaderEntry) => id.startsWith('panel:') || id.startsWith('action:');
   const drawRowEntry = (entry: RoomHeaderEntry) =>
     drawnByHeader(entry) ? (
       <HeaderActionButton key={entry.id} action={entry} />
     ) : (
       <Fragment key={entry.id}>{entry.row}</Fragment>
     );
-  const menuEntries = entries.filter((entry) => !inBaseRow(entry));
+  const menuEntries = entries.filter(
+    ({ placement, id }) => placement !== 'row' && (mobile || !promoted.has(id))
+  );
   // What only works in the open room, before the room's own actions in the menu.
   const roomEntries =
     menuEntries.length > 0 &&
     menuEntries.map((entry) =>
       drawnByHeader(entry) ? (
-        <HeaderActionEntry key={entry.id} action={entry} onSelect={fromMenu(entry.run)} />
+        <HeaderActionEntry
+          key={entry.id}
+          action={entry}
+          onSelect={fromMenu(entry.run, entry.placement === 'auto' && !entry.popup)}
+        />
       ) : (
         <Fragment key={entry.id}>{entry.menu}</Fragment>
       )
@@ -865,14 +874,9 @@ export function RoomViewHeader({
       </Box>
       {/* A small gap, so a tinted button never touches its neighbour. */}
       <Box shrink="No" alignItems="Center" gap="100">
-        {rowEntries.filter((entry) => !inMandatoryTail(entry)).map(drawRowEntry)}
-        <Box
-          alignItems="Center"
-          gap="100"
-          ref={mandatoryTailRef}
-          data-room-header-mandatory-tail=""
-        >
-          {rowEntries.filter(inMandatoryTail).map(drawRowEntry)}
+        {rowEntries.filter((entry) => !inTail(entry)).map(drawRowEntry)}
+        <Box alignItems="Center" gap="100" ref={tailRef} data-room-header-mandatory-tail="">
+          {rowEntries.filter(inTail).map(drawRowEntry)}
           {moreOptions}
         </Box>
       </Box>

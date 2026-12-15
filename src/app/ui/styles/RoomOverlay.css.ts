@@ -4,6 +4,7 @@ import { config } from 'folds';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
+import { TIMELINE_SELECTION_DRAG_ATTRIBUTE } from './threadHeaderInset';
 
 // Measured once per layout change, shared by scroll padding and floating controls.
 export const headerInset = 'var(--room-header-height, 0px)';
@@ -110,6 +111,13 @@ export const Scroll = style([
   ScrollViewport,
   {
     overflowAnchor: 'none',
+    selectors: {
+      // Chromium uses scroll padding for native selection autoscroll. Rows beside a dock pill
+      // are still readable; only start native scrolling at the composer while selecting.
+      [`&[${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]`]: {
+        scrollPaddingBottom: `var(--room-composer-height, ${footerInset})`,
+      },
+    },
   },
 ]);
 export const Scrollbar = style({ top: controlsTopInset, bottom: footerInset, zIndex: 3 });

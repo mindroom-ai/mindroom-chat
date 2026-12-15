@@ -7,8 +7,9 @@ import {
   type SetStateAction,
 } from 'react';
 import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { prependCachedRoomTimeline } from '../event-store/sdk/roomTimelineSdk';
-import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { takePageThreadEvents } from '../event-store/timeline/classicHistoryReplies';
 import {
   keepCachedHistoryReplies,
@@ -16,7 +17,7 @@ import {
 } from '../event-store/cache/cachedHistoryReplies';
 import {
   recalibrateTimelinePagination,
-  timelineToEventsCount,
+  sameTimelines,
   type RecalibrateFilterOpts,
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
@@ -27,7 +28,9 @@ import {
   loadRoomCachedPaginationSnapshot,
 } from '../event-store/cache/eventRepository';
 import { ROOM_TIMELINE_INTERACTIVE_BATCH_SIZE } from '../event-store/cache/preloadSettings';
+import { compareCachedPaginationAnchors } from '../event-store/cache/eventCacheTokenUtils';
 import type { PersistRoomEventCache } from '../event-store/engine/enginePersistFacade';
+import { recordPageStart } from './timelinePaginationController';
 
 type RoomTimelineState = Timeline;
 
@@ -65,34 +68,39 @@ export const useRoomPaginationCommandController = ({
   timeline: RoomTimelineState;
 }) => {
   const backPaginationPromiseRef = useRef<Promise<void>>(undefined);
+  const linkedTimelinesRef = useLatestRef(timeline.linkedTimelines);
   const runBackwardPagination = useCallback(async () => {
     const persistRoomEventCache = beginRoomCacheWrite();
     roomPaginatingBackRef.current = true;
     try {
-      const currentLinkedTimelines = timeline.linkedTimelines;
+      const currentLinkedTimelines = linkedTimelinesRef.current;
       const firstTimeline = currentLinkedTimelines[0];
       if (!firstTimeline) return;
-      const stillRegistered = () =>
-        room.getUnfilteredTimelineSet().getTimelines().includes(firstTimeline);
+      const timelineSet = room.getUnfilteredTimelineSet();
+      const stillRegistered = () => timelineSet.getTimelines().includes(firstTimeline);
+      const isCurrent = () => alive() && roomIdRef.current === room.roomId && !threadIdRef?.current;
+      const stillViewingChain = () =>
+        isCurrent() &&
+        sameTimelines(currentLinkedTimelines, linkedTimelinesRef.current) &&
+        stillRegistered();
 
-      const timelinesEventsCount = currentLinkedTimelines.map(timelineToEventsCount);
+      // A forward page can link history behind the displayed edge after a jump to live.
+      // Let the pager adopt the already-loaded rows without reading or updating the cache.
+      if (firstTimeline.getNeighbouringTimeline(Direction.Backward)) {
+        if (!firstTimeline.getPaginationToken(Direction.Backward) && stillViewingChain()) {
+          await handleTimelinePagination(true);
+        }
+        return;
+      }
+
+      // A successor linked before this request does not move the backward edge. Fence the
+      // snapshot against changes to the SDK chain, not against the window showing only part of it.
+      const sdkChain = getLinkedTimelines(firstTimeline);
+      const liveAtStart = timelineSet.getLiveTimeline();
+      const followsLive = sdkChain.includes(liveAtStart);
       const rFilterOpts = recalibrateFilterOptsRef.current;
-      const timelinesRenderableCounts = rFilterOpts
-        ? currentLinkedTimelines.map(
-            (tl) =>
-              getRenderableEvents(
-                [tl],
-                rFilterOpts.room,
-                rFilterOpts.threadId,
-                rFilterOpts.ignoredUsersSet,
-                rFilterOpts.showHiddenEvents,
-                rFilterOpts.hideMembershipEvents,
-                rFilterOpts.hideNickAvatarEvents,
-                rFilterOpts.showThreadRepliesInRoom
-              ).length
-          )
-        : undefined;
-      const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, currentLinkedTimelines);
+      const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, sdkChain);
+      const earliestAnchor = getRoomCursorAnchor(earliestLoadedEvent?.event);
       const mapper = mx.getEventMapper();
       const cachePageLimit = Math.min(
         prefetchDepthRef.current,
@@ -106,14 +114,18 @@ export const useRoomPaginationCommandController = ({
         mapEvent: createPreferLiveEventMapper(room, mapper),
       });
 
-      if (!alive() || roomIdRef.current !== room.roomId || threadIdRef?.current) return;
-      if (!stillRegistered()) return; // Live sync may have drained the speculative page target.
+      if (!stillViewingChain()) return;
+      if (followsLive && timelineSet.getLiveTimeline() !== liveAtStart) return;
+      if (!sameTimelines(sdkChain, getLinkedTimelines(firstTimeline))) return;
+      const currentEarliest = getEarliestLoadedRoomEvent(room, sdkChain);
+      const currentAnchor = getRoomCursorAnchor(currentEarliest?.event);
+      if (compareCachedPaginationAnchors(earliestAnchor, currentAnchor) !== 0) return;
 
       if (cachedPaginationSnapshot.status === 'start-known') {
         if (firstTimeline.getPaginationToken(Direction.Backward) !== null) {
           firstTimeline.setPaginationToken(null, Direction.Backward);
           setTimeline((currentTimeline) =>
-            currentTimeline.linkedTimelines === currentLinkedTimelines
+            sameTimelines(currentLinkedTimelines, currentTimeline.linkedTimelines)
               ? { ...currentTimeline }
               : currentTimeline
           );
@@ -133,11 +145,14 @@ export const useRoomPaginationCommandController = ({
         cachedEvents.some((mEvent) => {
           const id = mEvent.getId() ?? '';
           return (
-            !room.getUnfilteredTimelineSet().findEventById(id) &&
+            !timelineSet.findEventById(id) &&
             room.eventShouldLiveIn(mEvent, cachedEvents).shouldLiveInRoom
           );
         })
       ) {
+        // Count just before the prepend so a live tail append during the read does not shift
+        // the window as if it were older history.
+        const start = recordPageStart(currentLinkedTimelines, rFilterOpts);
         await prependCachedRoomTimeline({
           mx,
           room,
@@ -146,6 +161,7 @@ export const useRoomPaginationCommandController = ({
           beforeToken: cachedPaginationSnapshot.beforeToken,
           showThreadRepliesInRoom: rFilterOpts?.showThreadRepliesInRoom ?? false,
         });
+        // The prepend already happened: its replies belong to the SDK timeline, not the view.
         if (!stillRegistered()) return;
         // The Classic view also shows the page's thread replies, which the cache keeps apart.
         const oldestCached = getRoomCursorAnchor(cachedPaginationSnapshot.cachedPage?.events[0]);
@@ -156,18 +172,18 @@ export const useRoomPaginationCommandController = ({
             room,
             timeline: firstTimeline,
             from: oldestCached,
-            before: getRoomCursorAnchor(earliestLoadedEvent?.event),
+            before: earliestAnchor,
           });
         }
 
-        if (alive() && roomIdRef.current === room.roomId && !threadIdRef?.current) {
+        if (stillViewingChain()) {
           recalibrateTimelinePagination(
             setTimeline,
-            currentLinkedTimelines,
-            timelinesEventsCount,
+            start.chain,
+            start.eventCounts,
             true,
             recalibrateFilterOptsRef.current ?? undefined,
-            timelinesRenderableCounts
+            start.rowCounts
           );
           setRoomHasMoreCachedBack(cachedPaginationSnapshot.hasMoreCachedBack);
         }
@@ -175,12 +191,9 @@ export const useRoomPaginationCommandController = ({
       }
 
       setRoomHasMoreCachedBack(false);
-      // Capture the earliest loaded id BEFORE the network paginate
-      // so we can compare after and know which events are new.
-      const preFetchEarliestId = getEarliestLoadedRoomEvent(room, currentLinkedTimelines)?.getId();
+      const preFetchEarliestId = currentEarliest?.getId();
       await handleTimelinePagination(true);
-      if (!alive() || roomIdRef.current !== room.roomId || threadIdRef?.current) return;
-      if (!stillRegistered()) return;
+      if (!isCurrent() || !stillRegistered()) return;
 
       // ISSUE-207 P3.3 (explicit-persist-point, option b): backward
       // pagination delivers events with `toStartOfTimeline=true`,
@@ -188,9 +201,8 @@ export const useRoomPaginationCommandController = ({
       // Batch-persist the newly-fetched slice here per pagination
       // completion (not per event) so paginated history survives
       // the deletion of the P1.1 sweep.
-      const afterFirstTimeline = timeline.linkedTimelines[0] ?? firstTimeline;
       const backfilledTimeline =
-        afterFirstTimeline.getNeighbouringTimeline(Direction.Backward) ?? afterFirstTimeline;
+        firstTimeline.getNeighbouringTimeline(Direction.Backward) ?? firstTimeline;
       const backfilledEvents = backfilledTimeline.getEvents();
       // Newly fetched events are OLDER than the pre-fetch earliest: the
       // SDK either prepends them into the same timeline (walk from the
@@ -214,16 +226,15 @@ export const useRoomPaginationCommandController = ({
         persistRoomEventCache(eventsToPersist, backwardToken);
       }
       // The Classic view also shows the thread replies the cache holds just above this page.
-      const cachedAbove = getRoomCursorAnchor(earliestLoadedEvent?.event);
-      if (rFilterOpts?.showThreadRepliesInRoom && cachedAbove) {
+      if (rFilterOpts?.showThreadRepliesInRoom && earliestAnchor) {
         await keepCachedRepliesAboveServerPage({
           mx,
           sessionId,
           room,
           edge: firstTimeline,
-          before: cachedAbove,
+          before: earliestAnchor,
           setTimeline,
-          isCurrent: () => alive() && roomIdRef.current === room.roomId && !threadIdRef?.current,
+          isCurrent,
         });
       }
     } finally {
@@ -243,7 +254,7 @@ export const useRoomPaginationCommandController = ({
     setRoomHasMoreCachedBack,
     setTimeline,
     threadIdRef,
-    timeline.linkedTimelines,
+    linkedTimelinesRef,
   ]);
 
   return useCallback(

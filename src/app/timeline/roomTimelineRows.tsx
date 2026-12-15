@@ -36,6 +36,7 @@ import {
 } from '../event-store/timeline/roomTimelineEvents';
 import {
   buildClassicRoomRowEntries,
+  getClassicHistoryStart,
   placeClassicWindow,
   type ClassicWindow,
 } from './roomTimelineClassicRows';
@@ -111,9 +112,6 @@ export const useRoomRowEntries = (
       hideNickAvatarEvents: o.hideNickAvatarEvents,
     };
     const historyReplies = getShownHistoryReplies(room, timeline.linkedTimelines, filters);
-    const historyStart = timeline.linkedTimelines
-      .find((part) => part.getEvents().length > 0)
-      ?.getEvents()[0];
     return {
       roomEntryCount: entries.length,
       renderableEventEntries: buildClassicRoomRowEntries(
@@ -121,7 +119,7 @@ export const useRoomRowEntries = (
         entries,
         historyReplies,
         filters,
-        historyStart
+        getClassicHistoryStart(timeline.linkedTimelines)
       ),
     };
   }, [

@@ -11,6 +11,9 @@ import {
   buildCanvasPage,
   CANVAS_CSP,
   CANVAS_ERROR_MESSAGE,
+  CANVAS_LINK_MESSAGE,
+  readCanvasLinkRequest,
+  buildHtmlAttachmentDocument,
   CANVAS_INPUT_MAX_LENGTH,
   CANVAS_STATE_MAX_LENGTH,
   CANVAS_ESCAPE_MESSAGE,
@@ -856,6 +859,36 @@ describe('submission relay', () => {
     for (const isActive of [false, true]) {
       expect(runWrapper(isActive)).toEqual([{ ...pro, userGesture: isActive }]);
     }
+  });
+});
+
+describe('external link intents', () => {
+  it('adds the link relay to interactive canvases and not to passive previews or attachments', () => {
+    expect(buildCanvasDocument('', 'light')).not.toContain(CANVAS_LINK_MESSAGE);
+    expect(buildHtmlAttachmentDocument('', 'Preview')).not.toContain(CANVAS_LINK_MESSAGE);
+    expect(
+      buildCanvasDocument('', 'light', undefined, 'Canvas', false, {}, { externalLinks: true })
+    ).toContain(CANVAS_LINK_MESSAGE);
+  });
+
+  it('requires attestation and applies the external URL policy to absolute HTTP(S) links', () => {
+    const intent = { version: 1, userGesture: true };
+    expect(readCanvasLinkRequest({ ...intent, href: 'HTTPS://EXAMPLE.ORG#notes' })).toBe(
+      'https://example.org/#notes'
+    );
+    for (const href of [
+      '#notes',
+      '//example.org',
+      'mailto:guide@example.org',
+      'javascript:void(0)',
+      'https://user:pass@example.org',
+      'https://example.org/?access_token=example',
+    ]) {
+      expect(readCanvasLinkRequest({ ...intent, href })).toBeUndefined();
+    }
+    expect(
+      readCanvasLinkRequest({ ...intent, href: 'https://example.org', userGesture: false })
+    ).toBeUndefined();
   });
 });
 

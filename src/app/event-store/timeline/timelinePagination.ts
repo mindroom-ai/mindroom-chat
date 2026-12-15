@@ -168,7 +168,7 @@ export const getInitialTimeline = (
   };
 };
 
-const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean =>
+export const sameTimelines = (a: EventTimeline[], b: EventTimeline[]): boolean =>
   a === b || (a.length === b.length && a.every((timeline, index) => timeline === b[index]));
 
 /**
