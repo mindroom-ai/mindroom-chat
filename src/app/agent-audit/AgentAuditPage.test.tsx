@@ -348,6 +348,23 @@ it('keeps the selected server visible while filters are closed, including on an 
   expect(screen.queryByText(serverA, { exact: true })).toBeNull();
 });
 
+it('updates the relative day heading when the open timeline crosses midnight', async () => {
+  vi.useFakeTimers();
+  try {
+    const beforeMidnight = new Date(2026, 11, 1, 23, 59, 30);
+    vi.setSystemTime(beforeMidnight);
+    mocks.send.mockResolvedValue(page([{ ...action, timestamp: beforeMidnight.toISOString() }]));
+    renderAudit();
+    await act(() => vi.advanceTimersByTimeAsync(301)); // Settle the search debounce first.
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByRole('heading', { name: 'Yesterday' })).toBeTruthy();
+    expect(listRequests()).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('groups adjacent same-request commands across pages', async () => {
   const command = {
     ...action,
@@ -565,6 +582,56 @@ it('refreshes stale audit rows once when detail is newly masked by the server', 
   expect(screen.queryByText(title)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
   expect(listRequests()).toHaveLength(2);
+});
+
+it('supersedes open detail when a pending search masks the same action', async () => {
+  const searchResult = Promise.withResolvers<Response>();
+  mocks.send.mockImplementation(async (path) => {
+    if (path.startsWith('/api/audit/agent-actions/')) return Response.json(detail);
+    if (path.includes('q=')) return searchResult.promise;
+    return page([action]);
+  });
+  renderAudit();
+  const row = await screen.findByRole('button', { name: /Read the checklist/ });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search activity' }), {
+    target: { value: 'workshop' },
+  });
+  fireEvent.click(row);
+  const dialog = within(screen.getByRole('dialog', { name: 'Action detail' }));
+  const jump = () => dialog.queryByRole('button', { name: 'Jump to room / message' });
+  await dialog.findByText('Metadata');
+  expect(jump()).toBeTruthy();
+  await waitFor(() => expect(listRequests().at(-1)?.[0]).toContain('q=workshop'));
+  searchResult.resolve(page([{ ...action, ...mask }]));
+  await screen.findByRole('button', { name: /Action redacted/ });
+  expect(dialog.getByRole('heading', { name: 'Action redacted' })).toBeTruthy();
+  expect(dialog.queryByText('Metadata')).toBeNull();
+  expect(jump()).toBeNull();
+});
+
+it('repaints a loaded thread title when its root decrypts while the audit is open', async () => {
+  const root = new MatrixEvent({
+    event_id: '$encrypted-root',
+    type: 'm.room.encrypted',
+    room_id: roomId,
+    sender: userId,
+    content: {},
+  });
+  const title = 'Decrypted thread title';
+  mocks.send.mockResolvedValue(page([{ ...action, thread_id: '$encrypted-root' }]));
+  const { mx } = renderAudit();
+  mx.reEmitter.reEmit(root, [MatrixEventEvent.Decrypted]);
+  await mx.getRoom(roomId)?.addLiveEvents([root], { addToState: false });
+  await screen.findByRole('button', { name: /Read the checklist/ });
+  expect(screen.queryByText(title)).toBeNull();
+  await act(() =>
+    root.attemptDecryption({
+      decryptEvent: async () => ({
+        clearEvent: { type: 'm.room.message', content: { msgtype: 'm.text', body: title } },
+      }),
+    } as never)
+  );
+  expect(screen.getByText(title)).toBeTruthy();
 });
 
 it('withdraws a bundled edit from the title while the audit is open', async () => {

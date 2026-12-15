@@ -119,10 +119,12 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   };
   await filterApproval();
   await choose('Status', 'Denied');
-  const denied = audit.getByRole('button', { name: /Approval denied:/ }).first();
+  const rows = audit.getByRole('listitem');
+  const deniedStatus = page.getByText('Denied', { exact: true });
+  const denied = rows.filter({ has: deniedStatus }).first();
   const empty = audit.getByText('No agent activity matches these filters.', { exact: true });
   await expect(empty.or(denied)).toBeVisible({ timeout: 30_000 });
-  await expect(matching).toHaveCount(0);
+  await expect(rows.filter({ hasNot: deniedStatus })).toHaveCount(0);
   await choose('Status', 'Approved');
   await expect(matching.first()).toBeVisible();
 
