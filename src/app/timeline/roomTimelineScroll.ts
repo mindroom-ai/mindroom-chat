@@ -15,7 +15,11 @@ import type {
   ScrollToItem,
 } from './useVirtualPaginator';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
-import { useViewScopedFlag, useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
+import {
+  useViewScopedFlag,
+  useViewScopedState,
+  type ViewScopedFlag,
+} from './roomTimelineViewScope';
 import {
   isAtLatestEdge,
   isScrollNearBottom,

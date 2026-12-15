@@ -622,8 +622,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             }
           }
           if (!isCurrentThreadOpen() || runtime.readInitialPlace?.() !== initialPlace) return;
-          if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) finish();
-          else targets.queue({ threadId, eventId, highlight: false, restoreOffset: offset, onScroll: finish });
+          if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) return finish();
+          notifyEventsChanged();
+          targets.queue({
+            threadId,
+            eventId,
+            highlight: false,
+            restoreOffset: offset,
+            onScroll: finish,
+          });
         };
 
         // Storage can stall independently of the homeserver. Start server loading now;

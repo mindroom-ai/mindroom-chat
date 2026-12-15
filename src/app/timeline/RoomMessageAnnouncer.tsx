@@ -84,23 +84,6 @@ export const announcementBody = (
   return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY - 1).trimEnd()}…` : text;
 };
 
-type Scope = {
-  myUserId: string;
-  threadId: string | undefined;
-  since: number;
-};
-
-/**
- * Whether `event` is a new message from someone else in the open room, or in the open thread
- * when one is open. Thread titles, edits and redactions are not new messages.
- */
-const isAnnounceable = (event: MatrixEvent, { myUserId, threadId, since }: Scope) => {
-  if (!matchesEnum(event.getType(), EventType.RoomMessage) || event.isRedacted()) return false;
-  if (event.getSender() === myUserId || event.getTs() < since - STALE_MS) return false;
-  if (event.getContent<Content>()[THREAD_SUMMARY_METADATA_KEY] !== undefined) return false;
-  return !threadId || eventBelongsToThread(event, threadId);
-};
-
 type Announcement = { key: string; text: string };
 
 /**
@@ -126,7 +109,7 @@ export function RoomMessageAnnouncer({
 
   useEffect(() => {
     setAnnouncements([]);
-    const scope = { myUserId, threadId, since: Date.now() };
+    const earliest = Date.now() - STALE_MS;
     const isExcluded = (event: MatrixEvent) =>
       !!excluded.current && eventBelongsToThread(event, excluded.current);
     const announced = new Set<string>();
@@ -158,7 +141,10 @@ export function RoomMessageAnnouncer({
         if (!isExcluded(original)) announce(original, shownContent(event));
         return;
       }
-      if (isExcluded(event) || !isAnnounceable(event, scope)) return;
+      if (!matchesEnum(event.getType(), EventType.RoomMessage) || event.isRedacted()) return;
+      if (event.getSender() === myUserId || event.getTs() < earliest || isExcluded(event)) return;
+      if (threadId && !eventBelongsToThread(event, threadId)) return;
+      if (event.getContent<Content>()[THREAD_SUMMARY_METADATA_KEY] !== undefined) return;
       const id = event.getId();
       // A message that arrives waiting for an approval is read at once: it asks for the reader.
       if (id && isAiRunStreaming(event.getContent<Content>())) {

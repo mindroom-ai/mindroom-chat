@@ -414,7 +414,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
 
-
   const feature = useTimelineMessageFeature({
     room,
     forkTargetRoom: crossRoomForkTarget,

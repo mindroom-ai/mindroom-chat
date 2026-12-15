@@ -1274,7 +1274,9 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       if (mode === 'latest') initial = undefined;
       if (mode === 'explicit') {
-        act(() => view.session.targets.queue({ threadId: '$a', eventId: '$link', highlight: true }));
+        act(() =>
+          view.session.targets.queue({ threadId: '$a', eventId: '$link', highlight: true })
+        );
       }
       await act(async () => sdk.reject(new Error('network reset failed')));
 
@@ -1289,6 +1291,7 @@ describe('thread session opening', () => {
         expect(target?.eventId).toBe(mode === 'explicit' ? '$link' : undefined);
       }
       expect(finish).toHaveBeenCalledTimes(mode === 'latest' ? 0 : 1);
+      view.rerender({ ...route });
       expect(fixture.bootstrap).toHaveBeenCalledTimes(1);
     }
   );
