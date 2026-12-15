@@ -374,6 +374,54 @@ describe('connected conversations', () => {
 });
 
 describe('evidence owners and ambiguity', () => {
+  it('uses the newest valid replacement on successive detached copies of a reply', () => {
+    const { index, rooms, event, read, redact } = setup();
+    const id = '$unplacedReply';
+    const mention = `See https://matrix.to/#/${remote}/${notes.threadId}`;
+    const original = event({
+      event_id: id,
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.text',
+        body: mention,
+        'm.relates_to': { rel_type: 'm.thread', event_id: planning.threadId },
+      },
+    });
+    const edit = (editId: string, ts: number, body: string, target = id) =>
+      event({
+        event_id: editId,
+        type: 'm.room.message',
+        origin_server_ts: ts,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: target },
+          'm.new_content': { msgtype: 'm.text', body },
+        },
+      });
+    const withEdit = (replacement: MatrixEvent) =>
+      event({ ...original.event, unsigned: { 'm.relations': { 'm.replace': replacement.event } } });
+    index.record(original, false);
+    expect(read(notes)).toMatchObject([{ evidence: [{ kind: 'reference', there: id }] }]);
+
+    // The history refresh supplies the new bundle, but still has not placed the reply in the SDK.
+    const newest = withEdit(edit('$z', 2, 'Reference removed'));
+    expect(rooms[0]!.findEventById(id)).toBeUndefined();
+    index.record(newest, false);
+    expect(read(notes)).toEqual([]);
+
+    index.record(withEdit(edit('$a', 2, mention)), false);
+    index.record(original, false);
+    index.record(withEdit(edit('$wrongTarget', 3, mention, '$anotherReply')), false);
+    expect(read(notes)).toEqual([]);
+
+    index.record(edit('$live', 4, mention));
+    expect(read(notes)).toMatchObject([{ evidence: [{ kind: 'reference', there: id }] }]);
+    redact('$live');
+    expect(read(notes)).toEqual([]);
+    redact(id);
+    index.record(newest, false);
+    expect(index.event(local, id)).toBeUndefined();
+  });
+
   it('reuses SDK-owned copies and bounds detached messages during long sessions', () => {
     const { index, rooms, event, text } = setup();
     const room = rooms[0]!;
