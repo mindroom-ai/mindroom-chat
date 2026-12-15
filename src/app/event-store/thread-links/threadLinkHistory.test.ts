@@ -346,8 +346,8 @@ describe('previously observed links on a cold destination', () => {
       const cached = await readCachedEdits(next);
       expect(cached.status).toBe('cache-hit');
       expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
-      if (encoding === 'encrypted') await decrypt(cached.events[0]!, legacyEdit);
       cached.events.forEach((event) => index.record(event, false));
+      if (encoding === 'encrypted') await decrypt(cached.events[0]!, legacyEdit);
       index.flush();
       expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
 

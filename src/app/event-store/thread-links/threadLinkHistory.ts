@@ -223,8 +223,8 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.on(RoomEvent.Redaction, onEvent);
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(RoomEvent.Name, index.refresh);
-  mx.on(MatrixEventEvent.Decrypted, index.recordUpdate);
-  mx.on(MatrixEventEvent.Replaced, index.recordUpdate);
+  // Replaced only says the SDK model mutated, including when disk hydration applied an edit.
+  mx.on(MatrixEventEvent.Decrypted, index.recordDecryption);
   mx.getRooms().forEach(watch);
 
   return () => {
@@ -240,8 +240,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     mx.off(RoomEvent.Redaction, onEvent);
     mx.off(RoomEvent.MyMembership, membership);
     mx.off(RoomEvent.Name, index.refresh);
-    mx.off(MatrixEventEvent.Decrypted, index.recordUpdate);
-    mx.off(MatrixEventEvent.Replaced, index.recordUpdate);
+    mx.off(MatrixEventEvent.Decrypted, index.recordDecryption);
     index.reset();
   };
 }

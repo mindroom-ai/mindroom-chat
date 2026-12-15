@@ -190,6 +190,129 @@ describe('paginateRoomHistory', () => {
     });
   });
 
+  it('indexes a cached Classic reply when its room key arrives after pagination', async () => {
+    const body = `See https://matrix.to/#/${ROOM_ID}/$target`;
+    const clear = raw('$late', 3, { ...inThread, body });
+    const encrypted = { ...clear, type: 'm.room.encrypted', content: { ...inThread } };
+    const { mx, room, edge } = setup([]);
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    onTestFinished(recordThreadLinkHistory(mx));
+    for (const root of [raw('$root', 1), raw('$target', 2)]) {
+      mx.emit(ClientEvent.Event, new MatrixEvent(root));
+    }
+    const sessionId = 'classic-late-key';
+    onTestFinished(() => deleteCacheStoreDb(sessionId));
+    await saveThreadEventsToCache(sessionId, ROOM_ID, '$root', [encrypted]);
+    await keepCachedHistoryReplies({
+      mx,
+      sessionId,
+      room,
+      timeline: edge,
+      from: { eventId: '$root', ts: 1 },
+    });
+
+    const index = threadLinkIndex(mx);
+    const links = () => index.connections({ roomId: ROOM_ID, threadId: '$target' });
+    const [cached] = getHistoryReplies([edge]);
+    expect(cached?.getId()).toBe(clear.event_id);
+    expect(links()).toEqual([]);
+    await cached!.attemptDecryption({
+      decryptEvent: () => Promise.resolve({ clearEvent: clear }),
+    } as never);
+    index.flush();
+    expect(links()).toMatchObject([{ evidence: [{ kind: 'reference', there: clear.event_id }] }]);
+  });
+
+  it.each(['detached Classic', 'SDK-owned'] as const)(
+    'keeps a published %s citation when offline cache hydration carries a stale bundle',
+    async (source) => {
+      const reply = raw('$reply', 4, {
+        ...inThread,
+        body: `See https://matrix.to/#/${ROOM_ID}/$target`,
+      });
+      const staleEdit = raw('$staleEdit', 5, {
+        ...editOf(reply.event_id),
+        'm.new_content': { msgtype: 'm.text', body: `See https://matrix.to/#/${ROOM_ID}/$other` },
+      });
+      const { mx, room, edge } = setup([reply]);
+      mx.store.storeRoom(room);
+      room.updateMyMembership('join');
+      const engine = createSyncEngine({ mx });
+      const { sessionId } = engine;
+      onTestFinished(() => deleteCacheStoreDb(sessionId));
+      onTestFinished(recordThreadLinkHistory(mx, engine));
+      for (const root of [raw('$root', 1), raw('$target', 2), raw('$other', 3)]) {
+        mx.emit(ClientEvent.Event, new MatrixEvent(root));
+      }
+      const timelineSet = room.getUnfilteredTimelineSet();
+      if (source === 'SDK-owned') {
+        const sdkCopy = mx.getEventMapper()(reply);
+        const thread = room.createThread('$root', new MatrixEvent(raw('$root', 1)), [], false);
+        thread.timelineSet.addEventsToTimeline([sdkCopy], true, false, thread.liveTimeline);
+        mx.emit(ClientEvent.Event, sdkCopy);
+      } else await paginateRoomHistory(mx, room, edge, true, 50, true);
+      expect(!!room.findEventById(reply.event_id)).toBe(source === 'SDK-owned');
+      if (source === 'detached Classic') {
+        expect(getHistoryReplies([edge]).map((event) => event.getId())).toEqual([reply.event_id]);
+      }
+
+      const index = threadLinkIndex(mx);
+      const links = (threadId: string) => index.connections({ roomId: ROOM_ID, threadId });
+      const expected = [{ evidence: [{ kind: 'reference', there: reply.event_id }] }];
+      await vi.waitFor(async () => {
+        expect(links('$target')).toMatchObject(expected);
+        expect((await loadThreadLinkPointers(sessionId, ROOM_ID)).events).toContain(reply.event_id);
+      });
+      const pointRead = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Offline'));
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+      const controller = new AbortController();
+      onTestFinished(() => controller.abort());
+      primeThreadLinks(mx, room, '$target', controller.signal, sessionId);
+      await vi.waitFor(() =>
+        expect(pointRead).toHaveBeenCalledWith(ROOM_ID, reply.event_id, expect.anything())
+      );
+      expect(links('$target')).toMatchObject(expected);
+
+      // A jump hydrates another Classic chain, so the same reply can be read from disk again.
+      await saveThreadEventsToCache(sessionId, ROOM_ID, '$root', [
+        { ...reply, unsigned: { 'm.relations': { 'm.replace': staleEdit } } },
+      ]);
+      const cachedEdge = timelineSet.addTimeline();
+      await keepCachedHistoryReplies({
+        mx,
+        sessionId,
+        room,
+        timeline: cachedEdge,
+        from: { eventId: '$root', ts: 1 },
+      });
+      const [cached] = getHistoryReplies([cachedEdge]);
+      // Ordinary timeline hydration is unchanged. The stale edit must not become link evidence.
+      expect(cached?.replacingEvent()?.getId()).toBe(staleEdit.event_id);
+      if (source === 'SDK-owned') expect(cached).toBe(room.findEventById(reply.event_id));
+      index.flush();
+      expect(links('$target')).toMatchObject(expected);
+      expect(links('$other')).toEqual([]);
+
+      const live = { ...staleEdit, event_id: '$freshEdit', origin_server_ts: 6 };
+      mx.emit(ClientEvent.Event, new MatrixEvent(live));
+      index.flush();
+      expect(links('$target')).toEqual([]);
+      expect(links('$other')).toMatchObject(expected);
+      mx.emit(
+        ClientEvent.Event,
+        new MatrixEvent({
+          ...raw('$redaction', 7),
+          type: 'm.room.redaction',
+          redacts: live.event_id,
+        })
+      );
+      index.flush();
+      expect(links('$target')).toMatchObject(expected);
+      expect(links('$other')).toEqual([]);
+    }
+  );
+
   it('keeps the thread replies of a room page, which the SDK drops, with their edits', async () => {
     const { mx, room, edge, request } = setup([
       raw('$edit', 4, editOf('$reply')),

@@ -4,6 +4,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
@@ -27,13 +28,7 @@ const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
 // Replay rejects cache edits as soon as a check starts, regardless of what stays visible.
 type DetachedEvent = { copy?: MatrixEvent; replay?: 'preserve' | 'withhold' | 'checked' };
-const allowsBundledEdits = (entry?: DetachedEvent) => !entry?.replay || entry.replay === 'preserve';
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
-
-const bundledEdits = (original: MatrixEvent) => [
-  original.replacingEvent(),
-  getShallowSerializedReplacementEvent(original),
-];
 
 const latestReplacement = (
   original: MatrixEvent,
@@ -46,6 +41,8 @@ const latestReplacement = (
     if (
       edit &&
       isEventId(id) &&
+      id !== original.getId() &&
+      getEventTrustRoomId(edit) === original.getRoomId() &&
       !redacted?.has(id) &&
       !edit.isRedacted() &&
       edit.getSender() === original.getSender() &&
@@ -171,13 +168,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
   const currentReplacement = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
     const originalId = original.getId() ?? '';
-    const entry = detached.get(keyOf(roomId, originalId));
     return latestReplacement(
       original,
-      [
-        ...(allowsBundledEdits(entry) ? bundledEdits(original) : []),
-        ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
-      ],
+      [...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
       held?.redacted
     );
   };
@@ -235,7 +228,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     }
   };
   const record = (incoming: MatrixEvent, authoritative = true) => {
-    const roomId = incoming.getRoomId();
+    const roomId = getEventTrustRoomId(incoming);
     const id = incoming.getId();
     const room = roomId && mx.getRoom(roomId);
     if (
@@ -256,93 +249,75 @@ function createThreadLinkIndex(mx: MatrixClient) {
       redact(roomId, id);
       return;
     }
-    if (isUnreadableYet(incoming)) {
-      if (authoritative) roomEvents(roomId).observed.set(incoming, true);
-      return;
-    }
+    const unreadable = isUnreadableYet(incoming);
     const type = incoming.getType();
     const anchorThread = messageThread(incoming, room);
-    const incomingRelation = incoming.getRelation();
-    if (
-      !anchorThread &&
-      type !== MINDROOM_THREAD_LINK &&
-      !(
-        matchesEnum(type, EventType.RoomMessage) &&
-        incomingRelation?.rel_type === RelationType.Replace
-      )
-    )
-      return;
+    const relation = incoming.getRelation();
+    const editTarget =
+      matchesEnum(type, EventType.RoomMessage) &&
+      relation?.rel_type === RelationType.Replace &&
+      isEventId(relation.event_id)
+        ? relation.event_id
+        : undefined;
+    if (!unreadable && !anchorThread && !editTarget && type !== MINDROOM_THREAD_LINK) return;
+    const held = roomEvents(roomId);
+    const observed = held.observed.get(incoming);
+    held.observed.set(incoming, authoritative || observed === true);
     // A cached edit may have been removed on the server, even when validation fails offline.
     if (
-      !authoritative &&
-      incomingRelation?.rel_type === RelationType.Replace &&
-      isEventId(incomingRelation.event_id) &&
-      detached.get(keyOf(roomId, incomingRelation.event_id))?.replay
+      unreadable ||
+      (!authoritative && editTarget && detached.get(keyOf(roomId, editTarget))?.replay)
     )
       return;
-    const held = roomEvents(roomId);
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    held.observed.set(incoming, authoritative || held.observed.get(incoming) === true);
-    const bundled = authoritative && incoming.replacingEvent();
-    if (
-      bundled &&
-      isUnreadableYet(bundled) &&
-      bundled.getId() === getSerializedReplacementEventId(incoming)
-    )
-      held.observed.set(bundled, true);
     if (owned === incoming || (owned && !isUnreadableYet(owned) && !authoritative)) {
       if (!held.observed.has(owned)) held.observed.set(owned, false);
       if (!entry?.replay) detached.delete(key);
       else delete entry.copy;
-    } else if (type !== MINDROOM_THREAD_LINK) {
+    } else if (type !== MINDROOM_THREAD_LINK && (authoritative || !entry?.copy)) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
-      let preferIncoming = authoritative;
-      if (entry?.copy && allowsBundledEdits(entry)) {
-        // Partial observations of the same original use the same replacement ordering as
-        // projection. Which read supplied the copy only breaks ties, not revision order.
-        const previous = latestReplacement(entry.copy, bundledEdits(entry.copy), held.redacted);
-        const next = latestReplacement(incoming, bundledEdits(incoming), held.redacted);
-        if (next && (!previous || isEventOrderedAfter(next, previous))) preferIncoming = true;
-        else if (previous && (!next || isEventOrderedAfter(previous, next))) preferIncoming = false;
-      }
-      if (preferIncoming || !entry?.copy) {
-        const next = entry ?? {};
-        next.copy = incoming;
-        keepDetached(key, next);
-      }
+      const next = entry ?? {};
+      next.copy = incoming;
+      keepDetached(key, next);
     }
     const original = event(roomId, id) ?? incoming;
     if ((original === incoming ? anchorThread : messageThread(original, room)) === id)
       held.roots.add(id);
-    // Track bundled edit IDs too: the redaction may come in separately from the root.
-    const relation = original.getRelation();
-    const editTarget =
-      relation?.rel_type === RelationType.Replace && isEventId(relation.event_id)
-        ? relation.event_id
-        : undefined;
-    const editId = editTarget
-      ? id
-      : !allowsBundledEdits(entry)
-        ? undefined
-        : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
-    if (isEventId(editId) && !held.redacted.has(editId)) {
-      const target = editTarget ?? id;
-      const revisions = held.edits.get(target) ?? new Set<string>();
-      revisions.add(editId);
-      held.edits.set(target, revisions);
-      held.editedTargets.set(editId, target);
+    if (editTarget) {
+      const revisions = held.edits.get(editTarget) ?? new Set<string>();
+      revisions.add(id);
+      held.edits.set(editTarget, revisions);
+      held.editedTargets.set(id, editTarget);
+      update(roomId, editTarget);
+    } else {
+      // Treat a bundle as an edit observation, not as a second source of effective content.
+      const applied = incoming.replacingEvent();
+      // During replay, a repeat notification of the same model is not a new serialized bundle.
+      const serialized =
+        entry?.replay && observed !== undefined
+          ? undefined
+          : getShallowSerializedReplacementEvent(incoming);
+      const edit = latestReplacement(incoming, [applied, serialized], held.redacted);
+      if (edit && !held.observed.has(edit)) record(edit, authoritative);
+      if (
+        applied &&
+        isUnreadableYet(applied) &&
+        getEventTrustRoomId(applied) === roomId &&
+        applied.getId() === getSerializedReplacementEventId(incoming) &&
+        !held.observed.has(applied)
+      )
+        record(applied, authoritative);
+      update(roomId, id, original);
     }
-    if (editTarget) update(roomId, editTarget);
-    else update(roomId, id, original);
   };
   return {
     record,
-    recordUpdate(event: MatrixEvent) {
-      // The SDK mapper re-emits notifications from disk copies too; updates can't grant authority.
-      const observed = rooms.get(event.getRoomId() ?? '')?.observed.get(event);
+    recordDecryption(event: MatrixEvent) {
+      // The SDK mapper re-emits notifications from disk copies too; a key can't grant authority.
+      const observed = rooms.get(getEventTrustRoomId(event) ?? '')?.observed.get(event);
       if (observed !== undefined) record(event, observed);
     },
     checkReplay(roomId: string, id: string) {
@@ -368,16 +343,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
             )
           );
       const revision = original && published ? currentReplacement(roomId, original) : undefined;
-      // An edit found only inside a bundle inherits the observation of its original.
-      const observed =
-        original && (held.observed.get(revision ?? original) ?? held.observed.get(original));
+      const observed = original && held.observed.get(revision ?? original);
       const warm = published && (observed || previous?.replay === 'checked');
       const oldEdits = [...(held.edits.get(id) ?? [])];
       const pending: DetachedEvent = {
         ...previous,
         replay: warm ? (previous?.replay ?? 'preserve') : 'withhold',
       };
-      if (!warm) for (const old of oldEdits) forgetEdit(held, id, old);
+      for (const old of oldEdits) {
+        const edit = event(roomId, old);
+        if (!warm || !edit || !held.observed.get(edit)) forgetEdit(held, id, old);
+      }
       keepDetached(key, pending);
       if (!warm) update(roomId, id);
       return (copies: readonly MatrixEvent[]) => {
