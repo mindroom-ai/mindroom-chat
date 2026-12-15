@@ -1119,6 +1119,9 @@ describe('crossRoomThreadIndex', () => {
     });
 
     expect(next.version).toBe(2);
+    expect(next.change?.from.deref()).toBe(inserted.entries);
+    expect(next.change?.to).toBe(next.entries);
+    expect(next.change?.roomIds).toEqual(new Set([entryA.roomId, entryB.roomId, entryC.roomId]));
     expect(next.entries.get(entryA.key)?.summaryText).toBe('Updated A');
     expect(next.entries.get(entryA.key)?.generation).toBe(entryA.generation + 1);
     expect(next.entries.get(entryB.key)).toBe(inserted.entries.get(entryB.key));
