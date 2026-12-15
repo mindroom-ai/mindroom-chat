@@ -428,6 +428,7 @@ export class MindroomTransport {
   }
 
   beforeRevoke(fn: () => Promise<unknown>): () => void {
+    if (this.disposed) return () => undefined;
     this.lastRequests.add(fn);
     return () => {
       this.lastRequests.delete(fn);
@@ -459,6 +460,9 @@ export class MindroomTransport {
   }
 }
 
+// The room can still render after its client closes. Cache only inert routes, never live ones.
+const closedRoutes = new WeakMap<MatrixClient, Map<string, MindroomTransport>>();
+
 export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): MindroomTransport => {
   const origin = resolveComputerApiUrl(target.directOrigin);
   const directOrigin = isDirectOriginEligible(origin) ? origin : undefined;
@@ -470,8 +474,16 @@ export const mindroomTransport = (mx: MatrixClient, target: TransportTarget): Mi
       : matrixPeerKey(spec.roomId, agent)
     : (origin ?? 'unavailable');
   if (isClientClosed(mx)) {
+    let routes = closedRoutes.get(mx);
+    if (!routes) {
+      routes = new Map();
+      closedRoutes.set(mx, routes);
+    }
+    const existing = routes.get(key);
+    if (existing) return existing;
     const transport = new MindroomTransport(key, directOrigin);
     transport.dispose();
+    routes.set(key, transport);
     return transport;
   }
   const { routes, origins } = clientMindroomTransports(mx);
