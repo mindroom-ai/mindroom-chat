@@ -251,7 +251,9 @@ it('loads a saved root without showing a composer or registering the conversatio
   expect(store.get(shownConversationViewsAtom)).toEqual([]);
   rerender(<ThreadView {...props} />);
   expect(composer()).not.toBeNull();
-  expect(store.get(shownConversationViewsAtom)).toMatchObject([{ roomId: room.roomId, threadId: THREAD }]);
+  expect(store.get(shownConversationViewsAtom)).toMatchObject([
+    { roomId: room.roomId, threadId: THREAD },
+  ]);
 });
 
 it('forwards the poll opener observer only for the visible thread composer', () => {

@@ -200,7 +200,11 @@ export const useSecondThread = ({
   const open = (target: ThreadDragData, { moving = false } = {}) => {
     if (moving) {
       const room = allowedRoom(target);
-      if (!room || !sameThread(main, target) || secondThreadRootStatus(room, target.rootId) !== 'ready')
+      if (
+        !room ||
+        !sameThread(main, target) ||
+        secondThreadRootStatus(room, target.rootId) !== 'ready'
+      )
         return;
       persist(target);
       saveThreadReadingPlace(mx, target);

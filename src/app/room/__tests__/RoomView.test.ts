@@ -1587,13 +1587,19 @@ describe('RoomView', { timeout: 30_000 }, () => {
     const exitPath = '/!space:example.org/threads?needsYouOutside=1';
     historyStub.state = {
       usr: withRoomThreadExitTargetState(undefined, {
-        exitPath, roomId: room.roomId, threadId: '$thread', useHistoryBack: false, returnToOrigin: true,
+        exitPath,
+        roomId: room.roomId,
+        threadId: '$thread',
+        useHistoryBack: false,
+        returnToOrigin: true,
       }),
     };
     const { RoomView } = await import('../RoomView');
     const onKeepThread = vi.fn();
     await act(async () => {
-      create(React.createElement(RoomView, { room: room as never, threadId: '$thread', onKeepThread }));
+      create(
+        React.createElement(RoomView, { room: room as never, threadId: '$thread', onKeepThread })
+      );
     });
     expect(threadContextBannerState.props?.onKeepOnSide).toBeUndefined();
     expect(threadContextBannerState.props?.onExitThread).toBeTypeOf('function');

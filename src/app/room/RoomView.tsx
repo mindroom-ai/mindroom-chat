@@ -48,7 +48,10 @@ import { useInert } from '../lib/hooks/useInert';
 import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
-import { threadOverviewIdentity, type ThreadOverviewIdentity } from '../navigation/threadNavigation';
+import {
+  threadOverviewIdentity,
+  type ThreadOverviewIdentity,
+} from '../navigation/threadNavigation';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
