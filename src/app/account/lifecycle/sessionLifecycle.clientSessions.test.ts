@@ -7,6 +7,7 @@ import { putSession } from '../../matrix/session/sessions';
 import {
   clearAllCacheAndReload,
   logoutClient,
+  MeetingCaptureInProgress,
   removeCurrentClientSessionAndReload,
 } from './sessionLifecycle';
 
@@ -117,7 +118,17 @@ it.each(['logout', 'remove', 'clear cache'] as const)(
         steps.push('leave');
       }
     );
-    if (teardown === 'logout') await logoutClient(mx);
+    if (teardown !== 'remove') {
+      const release = vi.fn(async () => true).mockResolvedValueOnce(false);
+      vi.stubGlobal('mindroomDesktop', { releaseMeetingCapture: release });
+      await expect(
+        teardown === 'logout' ? logoutClient(mx, false) : clearAllCacheAndReload(mx)
+      ).rejects.toBeInstanceOf(MeetingCaptureInProgress);
+      expect(release).toHaveBeenCalledExactlyOnceWith('if-idle');
+      expect(steps).toEqual([]);
+      release.mockImplementationOnce(async () => steps.length === 0);
+    }
+    if (teardown === 'logout') await logoutClient(mx, false);
     else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
     else await clearAllCacheAndReload(mx);
     expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);

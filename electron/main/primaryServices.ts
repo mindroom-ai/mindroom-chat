@@ -41,6 +41,7 @@ type Options = {
   openDesktopAccessSettings: () => void;
   prepareForQuit: () => void;
   capturePending: () => Promise<boolean>;
+  releaseIdleMeeting: () => Promise<boolean>;
   closeSecondaries?: () => Promise<boolean>;
   hasRunningSecondaries: () => boolean;
   onUpdateStatusChange: () => void;
@@ -52,6 +53,7 @@ function createAccess({
   openDesktopAccessSettings,
   prepareForQuit,
   capturePending,
+  releaseIdleMeeting,
   mainOwners,
 }: Options) {
   const unpackaged = !app.isPackaged;
@@ -99,6 +101,7 @@ function createAccess({
     nativeIconPath: resolveControlHudIconPath(controlHudPaths),
     isQuitting,
     relaunchBlocked: capturePending,
+    releaseIdleMeeting,
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,
     resolution: desktopHelperResolution,

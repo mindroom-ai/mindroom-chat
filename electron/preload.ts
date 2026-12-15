@@ -244,7 +244,7 @@ const bridge = {
     : {}),
   ...(hasMeetingCapture
     ? {
-        releaseMeetingCapture: () => meetingInvoke<void>('release'),
+        releaseMeetingCapture: (...args) => meetingInvoke<boolean>('release', ...args),
         meetingCapture: {
           getStatus: () => meetingInvoke<MeetingCaptureStatus>('status'),
           setWatcherConfig: (config) => meetingInvoke<MeetingCaptureStatus>('configure', config),

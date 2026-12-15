@@ -60,10 +60,10 @@ export const watchMeetingOwner = (
   release: (contents: Electron.WebContents) => void,
   ready: (contents: Electron.WebContents) => void
 ): void => {
-  contents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) release(contents);
+  contents.on('did-navigate', () => {
+    release(contents);
+    ready(contents);
   });
-  contents.on('did-navigate', () => ready(contents));
   contents.on('render-process-gone', () => release(contents));
   contents.once('destroyed', () => release(contents));
 };
@@ -71,16 +71,20 @@ export const watchMeetingOwner = (
 export const registerMeetingCaptureHandlers = (
   owners: () => readonly Electron.WebContents[],
   capture: MeetingCaptureManager,
-  onRelease: (owner: Electron.WebContents) => void
+  onRelease: (owner: Electron.WebContents) => void,
+  releaseIdleMeeting: (owner: Electron.WebContents) => Promise<boolean>,
+  blocked: WeakSet<Electron.WebContents>
 ): void => {
-  const allowed = () =>
+  const mainOwners = () =>
     owners().filter((owner) => !owner.isDestroyed() && !isShellApprovalUrl(owner.mainFrame.url));
+  const allowed = () => mainOwners().filter((owner) => !blocked.has(owner));
   const register = <A, T>(
     method: string,
     parse: (args: unknown[]) => A | undefined,
-    run: (value: A, owner: Electron.WebContents) => T | Promise<T>
+    run: (value: A, owner: Electron.WebContents) => T | Promise<T>,
+    candidates = allowed
   ) =>
-    handle(`desktop:meeting:${method}`, allowed, parse, async (value, owner) => ({
+    handle(`desktop:meeting:${method}`, candidates, parse, async (value, owner) => ({
       ok: true,
       value: await run(value, owner),
     }));
@@ -133,5 +137,18 @@ export const registerMeetingCaptureHandlers = (
     },
     ([id, summary]) => capture.notifySaved(id, summary)
   );
-  register('release', noArgs, (_value, owner) => onRelease(owner));
+  register(
+    'release',
+    (args) => {
+      if (args.length === 0) return 'release';
+      return args.length === 1 && args[0] === 'if-idle' ? 'if-idle' : undefined;
+    },
+    async (mode, owner) => {
+      if (blocked.has(owner)) return true; // Retrying a teardown must not rearm the owner.
+      if (mode === 'if-idle') return releaseIdleMeeting(owner);
+      onRelease(owner);
+      return true;
+    },
+    mainOwners
+  );
 };

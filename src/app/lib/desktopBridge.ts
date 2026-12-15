@@ -469,7 +469,7 @@ export type DesktopBridge = {
   profiles?: DesktopProfilesBridge;
   meetingCapture?: MeetingCaptureHost;
   /** Internal account cleanup. Blocks reacquisition from the outgoing document. */
-  releaseMeetingCapture?: () => Promise<void>;
+  releaseMeetingCapture?: (mode?: 'if-idle') => Promise<boolean>;
 };
 
 declare global {

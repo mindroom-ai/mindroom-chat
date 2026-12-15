@@ -3,8 +3,10 @@ import { Button, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { clearAllCacheAndReload } from '../../account/lifecycle/sessionLifecycle';
-import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
+import {
+  clearAllCacheAndReload,
+  MeetingCaptureInProgress,
+} from '../../account/lifecycle/sessionLifecycle';
 import { PrefetchSettings } from './PrefetchSettings';
 import { StorageStatusCard } from './StorageStatusCard';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
@@ -41,10 +43,12 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
               fill="Soft"
               outlined
               onClick={() => {
-                if (meetingCapturePending())
-                  return setNotice(t('sharedUi.partUnavailable.finishMeeting'));
                 setNotice(undefined);
-                void clearAllCacheAndReload(client);
+                void clearAllCacheAndReload(client).catch((error: unknown) => {
+                  if (error instanceof MeetingCaptureInProgress)
+                    setNotice(t('sharedUi.partUnavailable.finishMeeting'));
+                  else throw error;
+                });
               }}
             >
               <Text size="B300">{t('featureUi.settings.about.clearCache')}</Text>

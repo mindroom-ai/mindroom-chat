@@ -246,6 +246,10 @@ it.each([false, true])(
       expect(active.activeSession?.paused).toBe(paused);
       expect(active.watcherEnabled).toBe(true);
       expect(active.activeSession?.sessionId).toBe('fake-session');
+      const release = spies.ipc.mock.calls.find(
+        ([channel]) => channel === 'desktop:meeting:release'
+      )![3] as (mode: 'if-idle', owner: unknown) => Promise<unknown>;
+      await expect(release('if-idle', contents)).resolves.toEqual({ ok: true, value: false });
 
       const ask = (response: number) =>
         showMessageBox.mockResolvedValueOnce({ response, checkboxChecked: false });
@@ -327,6 +331,7 @@ it.each([false, true])(
       page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, draining);
       write('session-ended', { sessionId: 'fake-session', reason: 'user-stop' });
       expect(capture.status().activeSession).toBeNull();
+      await expect(release('if-idle', contents)).resolves.toEqual({ ok: true, value: false });
       ask(0);
       expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
       await setImmediate();
@@ -598,6 +603,7 @@ it('checks meeting work before secondary shutdown and rechecks update readiness 
       openDesktopAccessSettings: vi.fn(),
       prepareForQuit: vi.fn(),
       capturePending,
+      releaseIdleMeeting: vi.fn(async () => true),
       closeSecondaries,
       hasRunningSecondaries: () => true,
       onUpdateStatusChange: vi.fn(),

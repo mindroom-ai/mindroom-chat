@@ -43,14 +43,16 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     openSettings: vi.fn(),
     focus: vi.fn(),
   });
-  let allowed = true;
+  const blocked = new WeakSet<Electron.WebContents>();
   registerMeetingCaptureHandlers(
-    () => (allowed ? [owner] : []),
+    () => [owner],
     capture,
     () => {
-      allowed = false;
+      blocked.add(owner);
       capture.release();
-    }
+    },
+    async () => false,
+    blocked
   );
   const handlers = new Map<string, Handler>(ipcMain.handle.mock.calls as [string, Handler][]);
   expect([...handlers.keys()]).toEqual(
@@ -80,7 +82,17 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     code: 'FORBIDDEN',
   });
   frame.url = `${APP_ORIGIN}/home`;
-  await handlers.get('desktop:meeting:release')?.({ sender: owner, senderFrame: frame });
+  const release = handlers.get('desktop:meeting:release');
+  await expect(release?.({ sender: owner, senderFrame: frame }, 'if-idle')).resolves.toEqual({
+    ok: true,
+    value: false,
+  });
+  expect(blocked.has(owner)).toBe(false);
+  await release?.({ sender: owner, senderFrame: frame });
+  await expect(release?.({ sender: owner, senderFrame: frame }, 'if-idle')).resolves.toEqual({
+    ok: true,
+    value: true,
+  });
   await expect(
     handlers.get('desktop:meeting:configure')?.(
       { sender: owner, senderFrame: frame },
@@ -119,9 +131,13 @@ it('keeps live work through routing and minimize, but releases on reload, crash 
   contents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
   expect(release).not.toHaveBeenCalled();
   contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
-  expect(release).toHaveBeenCalledExactlyOnceWith(owner);
+  contents.emit('did-stop-loading'); // The navigation guard canceled the replacement.
+  expect(release).not.toHaveBeenCalled();
+  expect(ready).not.toHaveBeenCalled();
   contents.emit('did-navigate');
+  expect(release).toHaveBeenCalledExactlyOnceWith(owner);
   expect(ready).toHaveBeenCalledExactlyOnceWith(owner);
+  expect(release).toHaveBeenCalledBefore(ready);
   contents.emit('render-process-gone');
   contents.emit('destroyed');
   expect(release).toHaveBeenCalledTimes(3);

@@ -10,7 +10,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 import { createSessionRequestClient, logoutStoredSession } from './lifecycle/initMatrix';
-import { logoutClient } from './lifecycle/sessionLifecycle';
+import { logoutClient, MeetingCaptureInProgress } from './lifecycle/sessionLifecycle';
 import type { StoredSession } from '../matrix/session/sessions';
 import { ContainerColor } from '../ui/styles/ContainerColor.css';
 import { describeKnownError } from '../lib/describeError';
@@ -78,7 +78,7 @@ export function LogoutDialog({
   const client = useMatrixClient();
   const alive = useAlive();
   const [risk, setRisk] = useState<EncryptionRisk>('none');
-  const [meetingPending] = useState(() => !session && meetingCapturePending());
+  const [meetingPending, setMeetingPending] = useState(() => !session && meetingCapturePending());
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState<{ logoutError: unknown }>();
 
@@ -104,11 +104,12 @@ export function LogoutDialog({
         await logoutStoredSession(session);
         if (alive()) handleClose();
       } else {
-        await logoutClient(client);
+        await logoutClient(client, meetingPending);
       }
     } catch (logoutError) {
       if (!alive()) return;
-      setError({ logoutError });
+      if (!session && logoutError instanceof MeetingCaptureInProgress) setMeetingPending(true);
+      else setError({ logoutError });
       setLoggingOut(false);
     }
   };

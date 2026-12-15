@@ -2,18 +2,23 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { clearAllCacheAndReload } from '../../account/lifecycle/sessionLifecycle';
-import { MEETING_CAPTURE_PENDING_EVENT } from '../../lib/meetingCaptureTypes';
+import {
+  clearAllCacheAndReload,
+  MeetingCaptureInProgress,
+} from '../../account/lifecycle/sessionLifecycle';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { StorageOffline } from './StorageOffline';
 
-vi.mock('../../account/lifecycle/sessionLifecycle', () => ({ clearAllCacheAndReload: vi.fn() }));
+vi.mock('../../account/lifecycle/sessionLifecycle', async (original) => ({
+  ...(await original<typeof import('../../account/lifecycle/sessionLifecycle')>()),
+  clearAllCacheAndReload: vi.fn(),
+}));
 vi.mock('./PrefetchSettings', () => ({ PrefetchSettings: () => null }));
 vi.mock('./StorageStatusCard', () => ({ StorageStatusCard: () => null }));
 
 afterEach(cleanup);
 
-it('blocks Clear Cache and Reload until meeting capture and its drain finish', () => {
+it('shows the existing notice when cache clear refuses pending meeting capture', async () => {
   const client = {} as MatrixClient;
   render(
     <MatrixClientProvider value={client}>
@@ -21,19 +26,12 @@ it('blocks Clear Cache and Reload until meeting capture and its drain finish', (
     </MatrixClientProvider>
   );
   const clear = screen.getByRole('button', { name: 'Clear Cache' });
-  const pending = new AbortController();
-  window.addEventListener(MEETING_CAPTURE_PENDING_EVENT, (event) => event.preventDefault(), {
-    signal: pending.signal,
-  });
-  try {
-    fireEvent.click(clear);
-    expect(clearAllCacheAndReload).not.toHaveBeenCalled();
-    expect(screen.getByRole('status').textContent).toBe(
-      'Finish meeting transcription before continuing.'
-    );
-  } finally {
-    pending.abort();
-  }
+  vi.mocked(clearAllCacheAndReload)
+    .mockRejectedValueOnce(new MeetingCaptureInProgress())
+    .mockResolvedValueOnce(undefined);
   fireEvent.click(clear);
-  expect(clearAllCacheAndReload).toHaveBeenCalledExactlyOnceWith(client);
+  await screen.findByText('Finish meeting transcription before continuing.');
+  fireEvent.click(clear);
+  expect(clearAllCacheAndReload).toHaveBeenNthCalledWith(2, client);
+  expect(screen.queryByText('Finish meeting transcription before continuing.')).toBeNull();
 });

@@ -23,6 +23,7 @@ import {
 } from '../../matrix/session/sessions';
 import { clearAppOwnedCacheLocalStorage } from '../../lib/appOwnedStorage';
 import { getAppBasePath } from '../../lib/basePath';
+import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
 import { desktopBridge } from '../../lib/nativeShell';
 import { removeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
 import {
@@ -83,6 +84,14 @@ const releaseMeetingCapture = (): void => {
   void desktopBridge()
     ?.releaseMeetingCapture?.()
     .catch(() => undefined);
+};
+
+export class MeetingCaptureInProgress extends Error {}
+
+const requireIdleMeetingCapture = async (): Promise<void> => {
+  const release = desktopBridge()?.releaseMeetingCapture;
+  if (meetingCapturePending() || (release && !(await release('if-idle').catch(() => false))))
+    throw new MeetingCaptureInProgress();
 };
 
 const stopClientRuntime = (mx: MatrixClient): void => {
@@ -292,6 +301,7 @@ export const removeStoredSession = async (session: StoredSession): Promise<void>
 };
 
 export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> => {
+  await requireIdleMeetingCapture();
   const liveSession = mx ? getMatrixClientSessionCleanupContext(mx) : undefined;
   const sessions = mergeSessionCleanupContexts([
     ...getStoredSessionCleanupContexts(),
@@ -360,8 +370,9 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
   window.location.replace(getCacheBustedAppReloadTarget(appBasePath));
 };
 
-export const logoutClient = async (mx: MatrixClient): Promise<void> => {
-  releaseMeetingCapture();
+export const logoutClient = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> => {
+  if (allowMeetingLoss) releaseMeetingCapture();
+  else await requireIdleMeetingCapture();
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());

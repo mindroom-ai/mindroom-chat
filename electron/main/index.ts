@@ -454,6 +454,30 @@ const initializeApp = (): void => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
   };
 
+  // Only the primary profile owns this system-wide input watcher. Creating the manager is passive.
+  const meetingBlocked = new WeakSet<Electron.WebContents>();
+  // Quit is still vetoable in before-quit. Preserve the live owner's IPC and audio until teardown.
+  const meetingOwners = () => mainOwners().filter((owner) => !meetingBlocked.has(owner));
+  const releaseMeeting = (owner: Electron.WebContents) => {
+    meetingBlocked.add(owner);
+    meetingHistory.delete(owner);
+    meetingCapture?.release();
+  };
+  const releaseIdleMeeting = async (owner = mainOwners()[0]): Promise<boolean> => {
+    if (!owner || !meetingCapture || meetingBlocked.has(owner)) return true;
+    const frame = owner.mainFrame;
+    if (await capturePending()) return false;
+    if (
+      owner !== mainOwners()[0] ||
+      frame !== owner.mainFrame ||
+      isQuitting() ||
+      meetingCapture.status().activeSession
+    ) {
+      return false;
+    }
+    releaseMeeting(owner);
+    return true;
+  };
   if (isPrimaryProfile) {
     primaryServices = createPrimaryServices({
       isTest,
@@ -464,6 +488,7 @@ const initializeApp = (): void => {
       openDesktopAccessSettings: () => openMainWindowSurface('open-desktop-access-settings'),
       prepareForQuit,
       capturePending,
+      releaseIdleMeeting,
       closeSecondaries: profiles?.closeSecondaries,
       hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
@@ -473,15 +498,6 @@ const initializeApp = (): void => {
     });
   }
   const activeDesktopAccess = primaryServices?.desktopAccess;
-  // Only the primary profile owns this system-wide input watcher. Creating the manager is passive.
-  const meetingBlocked = new WeakSet<Electron.WebContents>();
-  // Quit is still vetoable in before-quit. Preserve the live owner's IPC and audio until teardown.
-  const meetingOwners = () => mainOwners().filter((owner) => !meetingBlocked.has(owner));
-  const releaseMeeting = (owner: Electron.WebContents) => {
-    meetingBlocked.add(owner);
-    meetingHistory.delete(owner);
-    meetingCapture?.release();
-  };
   if (isPrimaryProfile && !isTest) {
     meetingCapture = createMeetingCapture(
       app.isPackaged ? process.resourcesPath : __dirname,
@@ -496,7 +512,13 @@ const initializeApp = (): void => {
         },
       }
     );
-    registerMeetingCaptureHandlers(meetingOwners, meetingCapture, releaseMeeting);
+    registerMeetingCaptureHandlers(
+      mainOwners,
+      meetingCapture,
+      releaseMeeting,
+      releaseIdleMeeting,
+      meetingBlocked
+    );
   }
   configureMainWindow({
     screenShare,
