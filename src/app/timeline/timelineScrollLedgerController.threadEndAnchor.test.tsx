@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { setTimeout as wait } from 'node:timers/promises';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,6 +13,7 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { THREAD_REVEAL_AFTER_MS, useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import {
   appendMeasuredRow,
@@ -99,7 +102,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub?: 'hidden' | 'visible'
+    coldStub?: 'hidden' | 'visible' | 'empty'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -127,9 +130,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const paginateBack = vi.fn(async () => undefined);
-    const initialKeys = coldStub
-      ? STUB_KEYS
-      : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
+    const paginatable = coldStub === 'hidden' || coldStub === 'visible';
+    const initialKeys =
+      coldStub === 'empty'
+        ? []
+        : paginatable
+          ? STUB_KEYS
+          : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
     function ThreadHarness({ keys, openPending }: { keys: string[]; openPending: boolean }) {
@@ -151,7 +158,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         roomId: '!room:example.org',
         threadId: '$thread-1',
         opensAtLatest,
-        anchorSkipLeading: coldStub ? 1 : 0,
+        anchorSkipLeading: paginatable ? 1 : 0,
         bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
@@ -211,10 +218,18 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         virtualizerRef: useRef(controller.virtualizer),
         threadId: '$thread-1',
         paginatingBack: false,
-        showLoadOlder: coldStub !== undefined,
+        showLoadOlder: paginatable,
         hasUserScrollIntent: readerScrolledRef.current.value,
         paginateBack,
       });
+      const hiddenByReveal = useThreadOpeningReveal({
+        viewKey: '!room:example.org|$thread-1',
+        opensAtLatest: coldStub === 'empty',
+        rows: keys.map((event_id) => new MatrixEvent({ event_id })),
+        scrollRef,
+        readerTookOver: backController.isOpenBottomPinSuppressed,
+      });
+      const hideRows = coldStub === 'hidden' || hiddenByReveal;
       useTimelineLiveEnd({
         bottomFollow,
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
@@ -227,7 +242,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
         onReaderGesture,
-        threadOpeningRowsHidden: opensAtLatest && coldStub === 'hidden',
+        threadOpeningRowsHidden: opensAtLatest && hideRows,
+        threadInitialHistoryLoading: coldStub === 'empty' && keys.length === 0,
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -241,7 +257,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
               fn();
             }
           }}
-          style={{ height: renderedListHeight }}
+          style={{ height: renderedListHeight, visibility: hideRows ? 'hidden' : undefined }}
         />
       );
     }
@@ -253,10 +269,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       flushSync(() => root.render(<ThreadHarness keys={keys} openPending={openPending} />));
     };
     render(initialKeys, true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await wait(0);
     render(initialKeys, true);
     render(initialKeys, false);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await wait(0);
     if (initialScrollTop !== undefined) {
       scrollElement.dispatchEvent(new Event('pointerdown'));
       scrollElement.scrollTop = initialScrollTop;
@@ -346,6 +362,23 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render(); // Commit the reader's first gesture before the next wheel checks for older rows.
     wheelUp();
     expect(paginateBack).toHaveBeenCalled();
+  });
+
+  it('keeps the opening pin after the reveal timer expires on an empty loading pane', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { scrollElement, render } = await mountThread(undefined, true, 'empty');
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
+    expect(inner.style.visibility).toBe('hidden');
+    flushSync(() => vi.advanceTimersByTime(1));
+    expect(inner.style.visibility).toBe('');
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(bottom);
   });
 
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {

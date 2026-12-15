@@ -400,6 +400,8 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   onReaderGesture?: () => void;
   /** Whether an untargeted thread opening at latest still hides its rows. */
   threadOpeningRowsHidden?: boolean;
+  /** Whether an untargeted thread opening at latest is still loading its initial history. */
+  threadInitialHistoryLoading?: boolean;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow: BottomFollowOwner;
@@ -784,11 +786,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
-        // A wheel over hidden rows with no scroll range must leave the opening pin in place.
+        const cur = latestRef.current;
+        // The reveal timer can expire before history arrives. An empty load still has no rows to scroll.
         if (
           event.type === 'wheel' &&
           openingRef.current &&
-          latestRef.current.threadOpeningRowsHidden &&
+          (cur.threadOpeningRowsHidden || (cur.threadInitialHistoryLoading && cur.itemCount === 0)) &&
           scrollElement.scrollHeight <= scrollElement.clientHeight
         ) {
           return;

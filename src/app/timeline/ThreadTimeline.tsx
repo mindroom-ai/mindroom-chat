@@ -1460,6 +1460,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
     threadOpeningRowsHidden: opensAtLatest && hideOpeningThreadRows,
+    threadInitialHistoryLoading: opensAtLatest && initialBackwardLoading,
     matchesReply: (id) =>
       id !== displayOnlyEvent?.getId() &&
       (ownThreadEventIndexMapRef.current.has(id) ||
