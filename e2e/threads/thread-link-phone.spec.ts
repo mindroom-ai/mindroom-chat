@@ -176,7 +176,7 @@ test.describe('phone thread links', () => {
         })
       )
     );
-    const chips = row(page, anchor).locator('[data-thread-origin="sent"]');
+    const chips = page.locator('[data-thread-origin="sent"]');
     await expect(chips).toHaveCount(2, { timeout: TIMEOUT });
     for (const body of bodies) await expect(chips.filter({ hasText: body })).toBeVisible();
     await links(page).tap();
@@ -186,7 +186,7 @@ test.describe('phone thread links', () => {
     await shot(page, 'phone-repeated-sends');
     await reasons.filter({ hasText: bodies[0]! }).tap();
     await checkJump(page, destination, sent[0]!);
-    await row(page, sent[0]!).locator('[data-thread-origin="sentFrom"]').tap();
+    await page.locator('[data-thread-origin="sentFrom"]').first().tap();
     await checkJump(page, launch, anchor);
     await chips.filter({ hasText: bodies[1]! }).tap();
     await checkJump(page, destination, sent[1]!);

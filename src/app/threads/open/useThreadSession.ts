@@ -670,7 +670,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
             // Focus a root permalink after bootstrap, even if no reply page is needed.
-            if (eventId === threadId) await targetSession.load();
+            if (
+              eventId === threadId &&
+              (shouldContinue || readRows().some((event) => event.getId() === threadId))
+            )
+              await targetSession.load();
             if (!shouldContinue) return;
             liveProgressed = true;
             const cachedPage =

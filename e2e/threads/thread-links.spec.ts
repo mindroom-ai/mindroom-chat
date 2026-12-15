@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import { createClient } from 'matrix-js-sdk';
 import { DISPOSABLE_HOMESERVER as HS, type DisposableUser } from '../helpers/disposableAccounts';
 import { matrixFetch, redactEvent, sendMessageEdit, threadRelation } from '../helpers/matrix';
-
 import {
   MAP,
   TIMEOUT,
