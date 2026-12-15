@@ -808,8 +808,10 @@ it('shows one queued marker for a message with queued media and caption events',
     });
     expect(renderer.root.findAllByProps({ 'data-mid-turn-status': 'queued' })).toHaveLength(1);
   } finally {
-    act(() => renderer.unmount());
-    store.clear();
+    act(() => {
+      renderer.unmount();
+      store.clear();
+    });
   }
 });
 

@@ -128,6 +128,8 @@ describe('MidTurnLiveChip from live frames', () => {
     await send('steering', '$b', 0, ['$caption']);
     expect(region()).toBe(idle);
     expect(labels()).toEqual([steering, queued]);
+    await send('queued', '$a', 2, [WAITING]);
+    expect(labels()).toEqual([steering, queued]);
     finish('$b');
     expect(labels()).toEqual([queued, queued]);
     finish('$a');
