@@ -17,6 +17,7 @@ import {
   setupThreadLinkTest,
   shot,
   threadId,
+  threadPath,
 } from './threadLinkTestHelpers';
 
 setupThreadLinkTest();
@@ -112,7 +113,7 @@ test.describe('phone thread links', () => {
       await back.tap();
       await expectRoomFocus();
 
-      await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
+      await page.goto(threadPath(trail, launch));
       await column.locator('[data-thread-origin="started"]').tap();
       await checkJump(page, branch, branch);
       const swipeBack = () =>

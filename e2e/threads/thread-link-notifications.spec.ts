@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { homeRoomBadgeCount, sendFromComposer } from '../helpers/agentStack';
-import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HS,
@@ -13,13 +12,13 @@ import {
   matrixFetch,
   sendRoomMessage,
   sendStateEvent,
-  threadRelation,
+  sendThreadInRoom,
 } from '../helpers/matrix';
+import { openLinkPicker, login, TIMEOUT, row, threadPath } from './threadLinkTestHelpers';
 
 const SUPPRESS = 'io.mindroom.suppress_push';
 const ENCRYPTED = 'm.room.encrypted';
 const PLAIN_MARKER = 'io.mindroom.thread.link';
-const TIMEOUT = 50_000;
 
 type WireEvent = { event_id: string; type: string; content: Record<string, unknown> };
 type JoinedRoom = {
@@ -28,8 +27,6 @@ type JoinedRoom = {
 };
 
 const relatesTo = (rootId: string) => ({ rel_type: 'm.reference', event_id: rootId });
-const threadPath = (roomId: string, rootId: string) =>
-  `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`;
 
 test('thread link markers leave unread counts alone @webkit', async ({
   page,
@@ -47,10 +44,10 @@ test('thread link markers leave unread counts alone @webkit', async ({
 
   const seed = async (name: string, encrypted: boolean) => {
     const room = await createRoom(HS, writer.accessToken, { name, invite: [reader.userId] });
-    const send = (body: string, relation = {}) =>
-      sendRoomMessage(HS, writer.accessToken, room, { msgtype: 'm.text', body, ...relation });
-    const root = await send(name);
-    const reply = await send('A seeded reply', threadRelation(root));
+    const { rootId: root, replyId: reply } = await sendThreadInRoom(HS, writer.accessToken, room, {
+      rootBody: name,
+      replyBody: 'A seeded reply',
+    });
     await joinRoom(HS, reader.accessToken, room);
     if (encrypted) {
       // The writer never opens this destination before linking and unlinking it.
@@ -105,7 +102,7 @@ test('thread link markers leave unread counts alone @webkit', async ({
   const readerContext = await browser.newContext({ baseURL });
   try {
     const readerPage = await readerContext.newPage();
-    await loginWithPassword(readerPage, { homeserver: HS, username: reader.username, password });
+    await login(readerPage, reader);
     await readerPage.goto('/home/');
     await expect
       .poll(() => homeRoomBadgeCount(readerPage, secure.room), { timeout: TIMEOUT })
@@ -113,17 +110,14 @@ test('thread link markers leave unread counts alone @webkit', async ({
     expect(unread(await sync())).toEqual([0, 0]);
     const baselineNotifications = await notificationIds();
 
-    await loginWithPassword(page, { homeserver: HS, username: writer.username, password });
+    await login(page, writer);
     await page.goto(threadPath(plain.room, plain.root));
-    const column = page.getByTestId('thread-column');
-    await expect(column.locator(`[data-message-id="${plain.reply}"]`)).toBeVisible({
+    await expect(row(page, plain.reply)).toBeVisible({
       timeout: TIMEOUT,
     });
     const writerUnread = () => homeRoomBadgeCount(page, secure.room);
     await expect.poll(writerUnread, { timeout: TIMEOUT }).toBe(1);
-    await column.getByRole('button', { name: 'Thread options', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
-    const picker = page.getByRole('dialog', { name: 'Link a thread…' });
+    const picker = await openLinkPicker(page);
     await picker.getByRole('searchbox').fill('Bridge survey');
     await picker
       .getByRole('menuitemradio', { name: /^Bridge survey Bridge survey$/ })
@@ -172,7 +166,7 @@ test('thread link markers leave unread counts alone @webkit', async ({
     await checkMarkers('unlink', 2);
 
     await page.goto(threadPath(secure.room, secure.root));
-    await expect(column.locator(`[data-message-id="${secure.reply}"]`)).toBeVisible({
+    await expect(row(page, secure.reply)).toBeVisible({
       timeout: TIMEOUT,
     });
     await sendFromComposer(page, 'The bridge inspection is complete.');

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -21,6 +21,23 @@ export const panel = (page: Page) =>
   page.getByRole('dialog', { name: 'Linked threads', exact: true });
 export const row = (page: Page, id: string) =>
   page.getByTestId('thread-column').locator(`[data-message-id="${id}"]`);
+export const threadPath = (roomId: string, rootId: string) =>
+  `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`;
+
+export async function openLinkPicker(page: Page) {
+  await page
+    .getByTestId('thread-column')
+    .getByRole('button', { name: 'Thread options', exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
+  return page.getByRole('dialog', { name: 'Link a thread…' });
+}
+
+export async function pasteThreadLink(picker: Locator, href: string) {
+  await picker.getByLabel('Or paste a thread link').fill(href);
+  await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+}
+
 export const threadId = (page: Page) => new URL(page.url()).searchParams.get('threadId');
 export async function shot(page: Page, name: string) {
   if (process.env.THREAD_LINKS_SHOTS === '1') {
@@ -69,14 +86,12 @@ export async function seedRooms(encryptMap = false) {
 }
 
 export const login = (page: Page, user: DisposableUser) =>
-  loginWithPassword(page, { homeserver: HS, username: user.username, password: PASSWORD });
+  loginWithPassword(page, { homeserver: HS, username: user.username, password: user.password });
 
 export async function seed(page: Page, encryptMap = false) {
   const data = await seedRooms(encryptMap);
   await login(page, data.user);
-  await page.goto(
-    `/home/${encodeURIComponent(data.trail)}/?threadId=${encodeURIComponent(data.launch)}`
-  );
+  await page.goto(threadPath(data.trail, data.launch));
   await expect(row(page, data.anchor)).toBeVisible({ timeout: TIMEOUT });
   return data;
 }

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { deferred } from '../helpers/threadHistory';
 import { createClient } from 'matrix-js-sdk';
 import { DISPOSABLE_HOMESERVER as HS, type DisposableUser } from '../helpers/disposableAccounts';
 import { matrixFetch, redactEvent, sendMessageEdit, threadRelation } from '../helpers/matrix';
@@ -17,6 +18,9 @@ import {
   setupThreadLinkTest,
   shot,
   threadId,
+  threadPath,
+  openLinkPicker,
+  pasteThreadLink,
 } from './threadLinkTestHelpers';
 
 const MARKER = 'io.mindroom.thread.link';
@@ -44,12 +48,7 @@ test(
   async ({ page }) => {
     const { trail, map, launch, printing, route, user, send } = await seed(page, true);
     await expect(links(page)).toHaveCount(0);
-    await page
-      .getByTestId('thread-column')
-      .getByRole('button', { name: 'Thread options', exact: true })
-      .click();
-    await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
-    const picker = page.getByRole('dialog', { name: 'Link a thread…' });
+    const picker = await openLinkPicker(page);
     await picker.getByRole('searchbox').fill('printed trail');
     await picker
       .getByRole('menuitemradio', { name: /Review the printed trail map/ })
@@ -123,13 +122,8 @@ test(
     await expect(links(page)).toHaveCount(0);
 
     // Pasting a reply link selects its real thread, not a new thread at that reply.
-    await page
-      .getByTestId('thread-column')
-      .getByRole('button', { name: 'Thread options', exact: true })
-      .click();
-    await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
-    await picker.getByLabel('Or paste a thread link').fill(permalink(map, route));
-    await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+    await openLinkPicker(page);
+    await pasteThreadLink(picker, permalink(map, route));
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)');
     await links(page).click();
     await panel(page).getByRole('button', { name: MAP }).click();
@@ -296,25 +290,16 @@ test('highlights an older pasted root after its delayed context loads', async ({
   // opener must load context before it can render the row.
   await Promise.all(Array.from({ length: 60 }, (_, i) => send(map, `Later survey note ${i}`)));
   await login(page, user);
-  await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
+  await page.goto(threadPath(trail, launch));
   await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
-  await page
-    .getByTestId('thread-column')
-    .getByRole('button', { name: 'Thread options', exact: true })
-    .click();
-  await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
-  const picker = page.getByRole('dialog', { name: 'Link a thread…' });
-  await picker.getByLabel('Or paste a thread link').fill(permalink(map, coldRoot));
-  await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+  const picker = await openLinkPicker(page);
+  await pasteThreadLink(picker, permalink(map, coldRoot));
   await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
   await links(page).click();
 
   const isContext = (url: URL) =>
     decodeURIComponent(url.pathname).endsWith(`/rooms/${map}/context/${coldRoot}`);
-  let release = () => undefined as void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: held, resolve: release } = deferred<void>();
   // The thread bootstrap can also fetch the root by ID while context is blocked.
   await page.route(
     (url) =>

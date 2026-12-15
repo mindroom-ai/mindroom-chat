@@ -12,6 +12,9 @@ import {
   row,
   seedRooms,
   setupThreadLinkTest,
+  threadPath,
+  openLinkPicker,
+  pasteThreadLink,
 } from './threadLinkTestHelpers';
 
 setupThreadLinkTest();
@@ -32,9 +35,7 @@ test('uses a copied poll permalink for a manual link and an exact reference jump
   });
   const { map, printing, route, trail, launch, anchor, send, user } = await seedRooms();
   await login(page, user);
-  const threadURL = (roomId: string, root: string) =>
-    `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(root)}`;
-  await page.goto(threadURL(map, printing));
+  await page.goto(threadPath(map, printing));
   await expect(row(page, route)).toBeVisible({ timeout: TIMEOUT });
   await page
     .getByTestId('thread-column')
@@ -53,16 +54,10 @@ test('uses a copied poll permalink for a manual link and an exact reference jump
   expect(copiedUrl.origin).toBe(new URL(page.url()).origin);
   expect(copiedUrl.pathname.split('/').slice(-2).map(decodeURIComponent)).toEqual([map, pollId]);
 
-  await page.goto(threadURL(trail, launch));
+  await page.goto(threadPath(trail, launch));
   await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
-  await page
-    .getByTestId('thread-column')
-    .getByRole('button', { name: 'Thread options', exact: true })
-    .click();
-  await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
-  const picker = page.getByRole('dialog', { name: 'Link a thread…' });
-  await picker.getByLabel('Or paste a thread link').fill(href);
-  await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+  const picker = await openLinkPicker(page);
+  await pasteThreadLink(picker, href);
   await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
   await send(trail, `Please vote: ${href}`, threadRelation(launch));
   await links(page).click();
