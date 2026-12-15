@@ -219,6 +219,7 @@ export const useTimelineScrollLedgerController = ({
     virtualizerRef,
     latestAtTop,
     resettingView,
+    threadViewport: !!threadId,
     widthReflowRef,
     bottomFollow,
     requestCommit,

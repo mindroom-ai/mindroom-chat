@@ -1,3 +1,4 @@
+import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
@@ -54,6 +55,7 @@ type Options = {
   getScrollElement: () => HTMLDivElement | null;
   latestAtTop: boolean;
   resettingView: boolean;
+  threadViewport?: boolean;
   widthReflowRef?: RefObject<WidthReflowControl>;
   requestCommit: () => void;
   bottomFollow?: BottomFollowOwner;
@@ -102,6 +104,7 @@ export const useWidthReflowAnchor = ({
   getScrollElement,
   latestAtTop,
   resettingView,
+  threadViewport,
   widthReflowRef,
   requestCommit,
   bottomFollow,
@@ -181,7 +184,12 @@ export const useWidthReflowAnchor = ({
         onClampedWrite?: OnClampedWrite;
       }
     ) => {
-      if (session.kind === 'live-end' && bottomFollow?.isContactHeld()) return;
+      if (
+        session.kind === 'live-end' &&
+        threadViewport &&
+        (bottomFollow?.isContactHeld() || isDisclosureRevealActive(scrollEl))
+      )
+        return;
       const measurements = readVirtualizerMeasurements(v);
       const held = readVirtualizerHoldOffset(v);
       const scrollTop = scrollEl.scrollTop;
@@ -249,7 +257,7 @@ export const useWidthReflowAnchor = ({
       }
       if (committed.current?.scroll === scrollEl) committed.current.scrollTop = scrollEl.scrollTop;
     },
-    [bottomFollow, latestAtTopRef, requestCommit, writeTop]
+    [bottomFollow, latestAtTopRef, requestCommit, threadViewport, writeTop]
   );
   const applyDirectAnchor = useCallback(
     (v: TimelineVirtualizer, onClampedWrite: OnClampedWrite) => {
@@ -536,7 +544,10 @@ export const useWidthReflowAnchor = ({
       control.ownsHeldOffset = () => {
         const v = virtualizerRef.current;
         // The core must publish and release a banked hold even after the width session settles.
-        return readVirtualizerHoldOffset(v) !== 0 || (!!sessionRef.current && !canWriteScroll(v));
+        return (
+          readVirtualizerHoldOffset(v) !== 0 ||
+          ((threadViewport || !!sessionRef.current) && !canWriteScroll(v))
+        );
       };
       control.reset = reset;
       control.onViewportResize = (rewrapped, topGrowth) => {
@@ -648,6 +659,7 @@ export const useWidthReflowAnchor = ({
     };
   }, [
     applySessionAnchor,
+    threadViewport,
     clearBlock,
     clearClick,
     control,

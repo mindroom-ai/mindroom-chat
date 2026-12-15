@@ -527,12 +527,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
 
     document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
-    await Promise.resolve();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
   });
 
-  it.each(['selection', 'native scroll', 'target'] as const)(
+  it.each(['selection', 'native scroll', 'target', 'text disclosure'] as const)(
     'does not catch up after %s supersedes opening during a press',
     async (takeover) => {
       const { scrollElement, getVirtualizer, render, target } = await mountThread();
@@ -549,7 +549,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (takeover === 'target') target('$m-49');
       const readerTop = scrollElement.scrollTop;
       document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      // Real pointerup may drain microtasks before click. A fading-text disclosure consumes click.
       await Promise.resolve();
+      if (takeover === 'text disclosure') {
+        expect(scrollElement.scrollTop).toBe(readerTop);
+        message.addEventListener('click', (event) => event.preventDefault());
+        message.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       render();
       expect(scrollElement.scrollTop).toBe(readerTop);
       document.getSelection()?.removeAllRanges();

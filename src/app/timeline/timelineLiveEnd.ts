@@ -639,6 +639,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
 
   useLayoutEffect(() => {
     if (!scrollElement) return undefined;
+    const doc = scrollElement.ownerDocument;
+    const isThread = surface === 'thread';
+    const isOpening = () => {
+      const visit = latestRef.current.threadOpening?.visit;
+      return visit !== undefined && bottomFollow.isOpeningThread(visit);
+    };
     const listEnd = () =>
       Math.max(
         0,
@@ -779,12 +785,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (probe) observer.observe(probe);
     }
 
-    const doc = scrollElement.ownerDocument;
-    const isThread = surface === 'thread';
-    const isOpening = () => {
-      const visit = latestRef.current.threadOpening?.visit;
-      return visit !== undefined && bottomFollow.isOpeningThread(visit);
-    };
     const hasSelection = () => {
       const selection = doc?.getSelection();
       return (
@@ -805,6 +805,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           waitsForTouchEnd?: boolean;
           revision: number;
           ending?: boolean;
+          click?: MouseEvent;
         }
       | undefined;
     const listeners = new AbortController();
@@ -819,14 +820,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       } else if ((event as TouchEvent).touches?.length) return;
       active.ending = true;
       if (event.type === 'touchcancel' || event.type === 'blur') release();
-      // Let native selection, click, and the virtualizer's touchend handler finish first.
+      // Start native settling after the virtualizer's touchend handler. For a mouse, wait
+      // past click: a trusted pointerup can run microtasks before its click is dispatched.
       queueMicrotask(() => {
         if (listeners.signal.aborted) return;
         const reconcile = () => {
           if (contact === active) contact = undefined;
           if (listeners.signal.aborted || !bottomFollow.endContact(active.token)) return;
           if (bottomFollow.readRevision() !== active.revision || !isOpening()) return;
-          if (hasSelection()) release();
+          if (hasSelection() || active.click?.defaultPrevented) release();
           else placeThreadOpening(scrollElement);
         };
         if (active.touch || !canWriteScroll(latestRef.current.virtualizer)) {
@@ -838,7 +840,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
               return !isOpening() || (canWriteScroll(v) && readVirtualizerHoldOffset(v) === 0);
             },
           }).then(reconcile);
-        } else reconcile();
+        } else requestAnimationFrame(reconcile);
       });
     };
     const rowDisclosure = (target: Element | null) =>
@@ -901,13 +903,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       doc?.addEventListener(
         'click',
         (event) => {
-          if (
-            isOpening() &&
-            event.target instanceof Element &&
-            scrollElement.contains(event.target) &&
-            rowDisclosure(event.target)
-          )
-            release();
+          const target = event.target;
+          if (!isOpening() || !(target instanceof Element) || !scrollElement.contains(target))
+            return;
+          if (rowDisclosure(target)) release();
+          // Some disclosures are activated by clicking to unfold their faded text, not a button.
+          else if (contact?.ending && target.closest('[data-message-id]')) contact.click = event;
         },
         capture
       );
