@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
@@ -166,6 +168,21 @@ const header = (id: string) => {
   const button = row?.querySelector('button');
   if (!button) throw new Error(`no ${id} header`);
   return button;
+};
+
+const measureColumnTiles = () => {
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      const tile = this.closest<HTMLElement>(`.${CardTile}`);
+      const body = tile?.closest<HTMLElement>('[data-compact-column-body]');
+      return tile && body
+        ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
+        : new DOMRect(0, 0, 1000, 700);
+    });
+  onTestFinished(() => {
+    bounds.mockRestore();
+  });
 };
 
 let restoreColumns: () => void;
@@ -1368,7 +1385,61 @@ describe('the Compact room in sections', () => {
     }
   );
 
+  it('advances to the unmounted Quiet card when the resolve shortcut moves its source to Done', () => {
+    measureColumnTiles();
+    const quiet: CompactThreadSection = {
+      id: 'quiet',
+      rootIds: Array.from({ length: 60 }, (_, i) => `$quiet-${i}`),
+    };
+    const ids = ['$read', '$resolve', ...quiet.rootIds, '$done'];
+    state.canResolve = true;
+    state.sections = [
+      { id: 'needsYou', rootIds: ['$read', '$resolve'] },
+      quiet,
+      { id: 'done', rootIds: ['$done'] },
+    ];
+    const board = () => (
+      <>
+        <ShortcutRoot />
+        {view(ids, true, room, undefined, true)}
+      </>
+    );
+    const { container, rerender } = render(board());
+    const card = (id: string) =>
+      container.querySelector<HTMLButtonElement>(`[data-thread-root-id="${id}"]`)!;
+    fireEvent.click(container.querySelector('[data-compact-column-rail="quiet"]')!);
+    fireEvent.click(container.querySelector('[data-compact-column-rail="done"]')!);
+    const body = container.querySelector<HTMLElement>('[data-compact-column-body="quiet"]')!;
+    expect(card('$quiet-0')).not.toBeNull();
+    body.scrollTop = body.scrollHeight - body.clientHeight;
+    fireEvent.scroll(body);
+    expect(card('$quiet-0')).toBeNull();
+
+    state.setResolved.mockImplementation(() => {
+      state.resolvedId = '$resolve';
+      state.sections = [
+        { id: 'needsYou', rootIds: ['$read'] },
+        quiet,
+        { id: 'done', rootIds: ['$resolve', '$done'] },
+      ];
+      rerender(board());
+    });
+    const source = card('$resolve');
+    act(() => {
+      focusCompactCard(source);
+    });
+    const apple = usesCommandKey();
+    fireEvent.keyDown(source, { key: 'Enter', shiftKey: true, metaKey: apple, ctrlKey: !apple });
+    expect(card('$resolve').closest('[data-compact-column="done"]')).not.toBeNull();
+    expect(card('$quiet-0')).toBeNull();
+
+    // The shortcut's scroll event arrives after the optimistic move has committed.
+    fireEvent.scroll(body);
+    expect(document.activeElement?.getAttribute('data-thread-root-id')).toBe('$quiet-0');
+  });
+
   it('keeps the focused Columns action after a live move, or focuses the card if the action disappears', () => {
+    measureColumnTiles();
     const needsYou = Array.from({ length: 100 }, (_, i) => `$read-${i}`);
     const ids = [...needsYou, '$job', '$done'];
     state.canResolve = true;
@@ -1396,6 +1467,12 @@ describe('the Compact room in sections', () => {
       { id: 'done', rootIds: ['$done'] },
     ];
     rerender(renderBoard());
+    expect(job(more)).toBeNull();
+    const destination = container.querySelector<HTMLElement>(
+      '[data-compact-column-body="needsYou"]'
+    )!;
+    expect(destination.scrollTop).toBeGreaterThan(0);
+    fireEvent.scroll(destination);
     expect(job(more)).not.toBe(workingMore);
     expect(job(more).closest('[data-compact-column="needsYou"]')).not.toBeNull();
     expect(document.activeElement).toBe(job(more));
@@ -1445,21 +1522,12 @@ describe('the Compact room in sections', () => {
       { id: 'needsYou', rootIds: ['$need-0'] },
       { id: 'working', rootIds: manyIds },
     ];
-    const bounds = vi
-      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
-      .mockImplementation(function (this: HTMLElement) {
-        const tile = this.closest<HTMLElement>(`.${CardTile}`);
-        const body = tile?.closest<HTMLElement>('[data-compact-column-body]');
-        return tile && body
-          ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
-          : new DOMRect(0, 0, 1000, 700);
-      });
+    measureColumnTiles();
     const prototype = Element.prototype;
     const scrollDescriptor = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView');
     const scrollIntoView = vi.fn();
     prototype.scrollIntoView = scrollIntoView;
     onTestFinished(() => {
-      bounds.mockRestore();
       if (scrollDescriptor) Object.defineProperty(prototype, 'scrollIntoView', scrollDescriptor);
       else Reflect.deleteProperty(prototype, 'scrollIntoView');
     });
