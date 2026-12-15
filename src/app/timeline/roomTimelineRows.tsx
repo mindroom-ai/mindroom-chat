@@ -223,9 +223,10 @@ const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASUR
 
 type SharedRowSizingOptions = Omit<
   MessageRowEstimateOptions,
-  'compact' | 'expandAll' | 'timelineSet'
+  'compact' | 'expandAll' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
 > & {
   compactLayout: boolean;
+  manualExpansionState?: ReadonlyMap<string, boolean>;
   inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
@@ -263,13 +264,11 @@ export type TimelineRowSizing = {
   getItemKey: (index: number) => string | number;
 };
 
-const inlinePastePx = (
-  byCaption: SharedRowSizingOptions['inlinePastesByCaption'],
-  id: string
-): number => (byCaption?.get(id)?.size ?? 0) * 155;
+const INLINE_PASTE_ESTIMATE_PX = 155;
 
 const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   wrapChars: o.wrapChars,
+  foldedBodyPx: o.foldedBodyPx,
   readingLayout: o.readingLayout,
   coarsePointer: o.coarsePointer,
   showToolCalls: o.showToolCalls,
@@ -313,18 +312,24 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     }
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-    if (o.compactLayout)
-      return ROOM_ROW_ESTIMATE_PX.compact + breakPx + inlinePastePx(o.inlinePastesByCaption, id);
+    const inlinePastes = o.inlinePastesByCaption?.get(id);
+    const pastePx = (inlinePastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX;
+    if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + breakPx + pastePx;
     if (!event || position === undefined) {
       return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
     }
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
     return (
-      estimateRoomRowHeight(event, rows[position - 1], { ...estimateOpts, threadBadge }) +
+      estimateRoomRowHeight(event, rows[position - 1], {
+        ...estimateOpts,
+        threadBadge,
+        manualExpanded: o.manualExpansionState?.get(id),
+        hasInlinePastes: !!inlinePastes,
+      }) +
       ROOM_ROW_UNMEASURED_PX +
       breakPx +
-      inlinePastePx(o.inlinePastesByCaption, id)
+      pastePx
     );
   };
   const getItemKey = (index: number): string | number => {
@@ -370,13 +375,16 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       }
     );
     if (silentFold) return estimateSilentBreak(event, above);
+    const inlinePastes = o.inlinePastesByCaption?.get(id);
     const row = estimateThreadRowHeight(event, above, {
       ...estimateOpts,
       timelineSet: o.getRowTimelineSet?.(event),
+      manualExpanded: o.manualExpansionState?.get(id),
+      hasInlinePastes: !!inlinePastes,
     });
     return (
       row +
-      inlinePastePx(o.inlinePastesByCaption, id) +
+      (inlinePastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX +
       (open ? TURN_BREAK_ESTIMATE_PX : 0) +
       boundaryPx
     );

@@ -61,6 +61,7 @@ import {
 import { RoomPanelEdgeSwipeContext } from '../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
+import { focusedRoomViewMode, isRoomTimelineFocus } from '../navigation/roomViewMode';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
@@ -231,14 +232,16 @@ type PanelEntry = RoomPanel & {
  * whether the router pushed that entry, and whether the app's Back put it in a thread's place.
  */
 const useRoomRoute = () => {
-  const { eventId } = useRoomRouteParams();
+  const { eventId, roomIdOrAlias } = useRoomRouteParams();
   const [search] = useSearchParams();
   const location = useLocation();
   return {
     eventId,
+    roomIdOrAlias,
     hasThreadId: search.has('threadId'),
     routedThreadId: search.get('threadId') ?? undefined,
     focusEventInRoom: search.get('focusEvent') === '1',
+    search,
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
@@ -266,9 +269,11 @@ function RoomContent() {
   const room = useRoom();
   const {
     eventId,
+    roomIdOrAlias,
     hasThreadId,
     routedThreadId,
     focusEventInRoom,
+    search,
     entryKey,
     entryPushed,
     entryReturned,
@@ -330,7 +335,13 @@ function RoomContent() {
     (!!routedThreadId || !!crossRoomFork) &&
     chosenViewMode === 'classic' &&
     !!availableViewModes?.includes('threaded');
-  const viewMode = threadLinkInFullView ? 'threaded' : chosenViewMode;
+  const roomTimelineFocus =
+    availableViewModes?.includes('compact') &&
+    !!eventId &&
+    isRoomTimelineFocus(client, roomId, roomIdOrAlias, search);
+  const viewMode = threadLinkInFullView
+    ? 'threaded'
+    : focusedRoomViewMode(chosenViewMode, roomTimelineFocus);
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
@@ -1378,6 +1389,15 @@ function RoomContent() {
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
+    viewOverride: roomTimelineFocus
+      ? {
+          viewMode,
+          setViewMode: (mode) => {
+            if (mode !== chosenViewMode) setViewMode(mode);
+            navigateRoom(roomId, undefined, { replace: true });
+          },
+        }
+      : undefined,
     computerAvailable: !!computerTarget.apiUrl,
     computerOpen,
     computerShown,

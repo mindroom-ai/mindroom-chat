@@ -38,6 +38,14 @@ export type AgentAction = {
   source_kind: string;
 };
 
+export const isRedactedAction = (action: AgentAction) => action.summary === '[redacted]';
+
+export const visibleActionRoomId = (action: AgentAction) =>
+  isRedactedAction(action) ? undefined : action.room_id;
+
+export const isPendingApprovalAction = (action: AgentAction) =>
+  action.category === 'approval' && action.status === 'running';
+
 export type AgentActionDetail = AgentAction & {
   redacted_result_preview: string | null;
   redacted_error_preview: string | null;

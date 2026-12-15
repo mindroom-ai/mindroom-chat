@@ -190,10 +190,20 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
     [client, navigate]
   );
 
-  /** Opens the room focused on `eventId`, without opening its thread. */
+  /** Focuses `eventId` without opening its thread, optionally showing message rows for this visit. */
   const navigateRoomFocusEvent = useCallback(
-    (roomId: string, eventId: string, opts?: NavigateOptions) => {
-      void navigate(withSearchParam(roomPath(roomId, eventId), { focusEvent: '1' }), opts);
+    (
+      roomId: string,
+      eventId: string,
+      { focusRoomTimeline, ...opts }: NavigateOptions & { focusRoomTimeline?: boolean } = {}
+    ) => {
+      void navigate(
+        withSearchParam(roomPath(roomId, eventId), {
+          focusEvent: '1',
+          focusRoomTimeline: focusRoomTimeline ? '1' : undefined,
+        }),
+        opts
+      );
     },
     [navigate, roomPath]
   );

@@ -2038,8 +2038,8 @@
         },
         "verification": {
           "enable": "有効にする",
-          "findDevice": "このデバイスは <section>デバイス/セッション</section> セクションで見つけます。",
-          "initiateVerification": "検証を開始します。",
+          "findDevice": "MindRoom Chat では、<section>プライバシーとセキュリティ → その他</section>を開き、このセッションを探します。別の Matrix クライアントでは、デバイスまたはセッションの設定を確認します。",
+          "initiateVerification": "そのセッションの「検証」を選びます。",
           "openSettings": "<settings>設定</settings>を開きます。",
           "openVerifiedDevice": "他の認証済みデバイスを開きます。",
           "reset": "リセット",

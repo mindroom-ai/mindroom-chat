@@ -12,6 +12,7 @@ export const Reply = style([
     display: 'flex',
     alignItems: 'center',
     gap: config.space.S100,
+    minBlockSize: config.lineHeight.T300,
     minWidth: 0,
     maxWidth: '100%',
     marginBlockEnd: config.space.S100,
