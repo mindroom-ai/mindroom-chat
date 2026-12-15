@@ -1,5 +1,5 @@
-import { EventType, MatrixEvent, RoomMember, type Room, type RoomState } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EventType, MatrixEvent, RoomMember, RoomState, type Room } from 'matrix-js-sdk';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createParagraphElement } from '../editor/utils';
 import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
@@ -34,22 +34,36 @@ const member = (id: string, membership = 'join') =>
   Object.assign(new RoomMember('!room:s', id), { membership });
 const agentA = member(a);
 const agentB = member(b);
-const roomWith = (
-  members: RoomMember[],
-  events: MatrixEvent[] = [],
-  permissions?: { maySendEvent?: RoomState['maySendEvent']; encrypted?: boolean }
-) =>
+const roomWith = (members: RoomMember[], events: MatrixEvent[] = []) =>
   ({
     roomId: '!room:s',
     myUserId: viewer,
     currentState: {
       getStateEvents: (type: string) => events.filter((event) => event.getType() === type),
-      maySendEvent: permissions?.maySendEvent,
     },
-    hasEncryptionStateEvent: () => permissions?.encrypted ?? false,
     getMembers: () => members,
     getMember: (id: string) => members.find(({ userId }) => userId === id),
   }) as unknown as Room;
+
+const roomWithSDKState = (members: RoomMember[], events: MatrixEvent[], encrypted: boolean) => {
+  const room = roomWith(members);
+  const currentState = new RoomState(room.roomId);
+  currentState.setStateEvents([
+    ...members.map(
+      ({ userId, membership }) =>
+        new MatrixEvent({
+          room_id: room.roomId,
+          type: EventType.RoomMember,
+          state_key: userId,
+          sender: userId,
+          content: { membership },
+        })
+    ),
+    ...events.map(({ event }) => new MatrixEvent({ ...event, room_id: room.roomId })),
+  ]);
+  return Object.assign(room, { currentState, hasEncryptionStateEvent: () => encrypted });
+};
+
 const scheduleEvent = (owner?: string, sender = router, stateKey = task.taskId) =>
   new MatrixEvent({
     type: MINDROOM_SCHEDULED_TASK_EVENT,
@@ -103,14 +117,16 @@ describe('resolveScheduleEditRecipient', () => {
     ).toBeUndefined();
   });
 
-  it.each(['SDK', 'power levels'] as const)('excludes muted responders using %s', (source) => {
-    const encrypted = source === 'SDK';
+  it.each([false, true])('excludes muted responders (encrypted room: %s)', (encrypted) => {
     const agentC = member('@mindroom_c:s');
-    const expectedType: string = encrypted ? EventType.RoomMessageEncrypted : EventType.RoomMessage;
+    const expectedType = encrypted ? EventType.RoomMessageEncrypted : EventType.RoomMessage;
+    const create = new MatrixEvent({
+      type: EventType.RoomCreate,
+      state_key: '',
+      sender: viewer,
+      content: { room_version: '11' },
+    });
     const roomFor = (owner: string, eligible: string[]) => {
-      const maySendEvent = vi.fn(
-        (type: string, id: string) => type === expectedType && eligible.includes(id)
-      );
       const levels = new MatrixEvent({
         type: EventType.RoomPowerLevels,
         state_key: '',
@@ -119,10 +135,11 @@ describe('resolveScheduleEditRecipient', () => {
           users: Object.fromEntries(eligible.map((id) => [id, 50])),
         },
       });
-      return roomWith([agentA, agentB, agentC], [scheduleEvent(owner), levels], {
-        encrypted,
-        maySendEvent: source === 'SDK' ? maySendEvent : undefined,
-      });
+      return roomWithSDKState(
+        [agentA, agentB, agentC],
+        [scheduleEvent(owner), create, levels],
+        encrypted
+      );
     };
     const legacy = roomFor(router, [b, agentC.userId]);
     expect(resolveScheduleEditRecipient(legacy, viewer, task)).toBe(agentB);
@@ -134,7 +151,7 @@ describe('resolveScheduleEditRecipient', () => {
     expect(resolveScheduleEditRecipient(roomFor(router, []), viewer, task)).toBeUndefined();
   });
 
-  it('uses encrypted event levels and keeps privileged creators eligible in the fallback', () => {
+  it('keeps privileged v12 creators eligible in an encrypted room', () => {
     const levels = new MatrixEvent({
       type: EventType.RoomPowerLevels,
       state_key: '',
@@ -146,9 +163,7 @@ describe('resolveScheduleEditRecipient', () => {
       sender: b,
       content: { room_version: '12' },
     });
-    const room = roomWith([agentA, agentB], [scheduleEvent(router), levels, create], {
-      encrypted: true,
-    });
+    const room = roomWithSDKState([agentA, agentB], [scheduleEvent(router), create, levels], true);
     expect(resolveScheduleEditRecipient(room, viewer, task)).toBe(agentB);
   });
 

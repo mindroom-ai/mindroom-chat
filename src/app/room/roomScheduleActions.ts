@@ -21,9 +21,7 @@ import {
   isTrustedMindroomResponder,
 } from '../matrix/protocol/agentTrustStore';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
-import { parsePowerLevels, readPowerLevel } from '../matrix/protocol/powerLevels';
 import { isRoomOwnerUserId, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
-import { readRoomCreators } from '../matrix/protocol/roomCreators';
 import {
   isPendingScheduledTaskStatus,
   parseScheduledTaskStateEvent,
@@ -31,31 +29,24 @@ import {
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
-import { StateEvent } from '../matrix/types/room';
 import {
   buildScheduleEditPrefix,
   isCommandSafeTaskId,
   isEditableTaskId,
 } from '../schedules/roomSchedules';
 
-function maySendRoomMessage(room: Room, userId: string): boolean {
-  const eventType = room.hasEncryptionStateEvent?.()
-    ? EventType.RoomMessageEncrypted
-    : EventType.RoomMessage;
-  const state = room.currentState;
-  if (state?.maySendEvent) return state.maySendEvent(eventType, userId);
+const NAMESPACE_TOKEN = '[a-z0-9]{4,32}';
+const ROUTER_NAMESPACE_RE = new RegExp(
+  `^${AGENT_USERNAME_PREFIX}router(?:_(${NAMESPACE_TOKEN}))?$`,
+  'i'
+);
+const AGENT_NAMESPACE_SUFFIX_RE = new RegExp(`^.+_(${NAMESPACE_TOKEN})$`);
 
-  const stateEvent = (type: StateEvent) =>
-    state?.getStateEvents?.(type)?.find((event) => event.getStateKey() === '');
-  const power = stateEvent(StateEvent.RoomPowerLevels);
-  if (!power) return true;
-  const create = stateEvent(StateEvent.RoomCreate);
-  if (create && readRoomCreators(create.getWireContent(), create.getSender()).has(userId)) {
-    return true;
-  }
-  const levels = parsePowerLevels(power.getWireContent());
-  return readPowerLevel.user(levels, userId) >= readPowerLevel.event(levels, eventType);
-}
+const maySendRoomMessage = (room: Room, userId: string): boolean =>
+  room.currentState?.maySendEvent?.(
+    room.hasEncryptionStateEvent?.() ? EventType.RoomMessageEncrypted : EventType.RoomMessage,
+    userId
+  ) ?? true;
 
 function scheduleAgentNamespace(
   room: Room,
@@ -69,7 +60,7 @@ function scheduleAgentNamespace(
     ...members.filter(({ membership }) => membership === 'join').map(({ userId }) => userId),
   ];
   for (const ownerId of ownerIds) {
-    const router = getMxIdLocalPart(ownerId)?.match(/^mindroom_router(?:_([a-z0-9]{4,32}))?$/i);
+    const router = getMxIdLocalPart(ownerId)?.match(ROUTER_NAMESPACE_RE);
     // A bare router rules out a namespace, even if agent names share a suffix.
     if (
       router &&
@@ -82,7 +73,7 @@ function scheduleAgentNamespace(
   const suffixes = responders.flatMap(({ userId }) => {
     const localpart = getMxIdLocalPart(userId)?.toLowerCase();
     return localpart?.startsWith(AGENT_USERNAME_PREFIX)
-      ? [localpart.slice(AGENT_USERNAME_PREFIX.length).match(/^.+_([a-z0-9]{4,32})$/)?.[1]]
+      ? [localpart.slice(AGENT_USERNAME_PREFIX.length).match(AGENT_NAMESPACE_SUFFIX_RE)?.[1]]
       : [];
   });
   const [namespace] = suffixes;
