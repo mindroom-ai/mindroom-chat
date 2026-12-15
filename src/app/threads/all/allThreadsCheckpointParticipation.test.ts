@@ -9,7 +9,7 @@ import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { keepUnthreadedReceiptEvents, rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -190,14 +190,15 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
 
 const ownRoot = () => new MatrixEvent({ ...root().event, sender: ME });
 const text = () => reply('$text', 200, 'Water the lavender');
-const captureApproval = async (earlier: boolean, event = ownRoot()) => {
-  const warm = setup();
-  const approval = new MatrixEvent({
+const approval = () =>
+  new MatrixEvent({
     ...reply('$approval', 300, '').event,
     type: MINDROOM_TOOL_APPROVAL_EVENT,
     content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
   });
-  await warm.addLiveEvents([event, ...(earlier ? [text()] : []), approval], {
+const captureApproval = async (earlier: boolean, event = ownRoot()) => {
+  const warm = setup();
+  await warm.addLiveEvents([event, ...(earlier ? [text()] : []), approval()], {
     addToState: false,
     fromCache: true,
   });
@@ -262,8 +263,11 @@ it.each([
     expect(!!cold.getThread('$root')).toBe(partial);
     expect(thread?.findEventById('$text')).toBeUndefined();
     expect(cold.findEventById('$text')).toBeUndefined();
-    if (scope === 'threaded') rememberReceiptTargetTs(cold, '$approval', 300, '$root');
     read('$approval', 600);
+    if (scope === 'threaded') {
+      expect(project().entry?.isUnread).toBe(true);
+      cold.addKnownEvent(approval());
+    }
     expect(project().entry?.isUnread).toBe(false);
   } finally {
     stop();

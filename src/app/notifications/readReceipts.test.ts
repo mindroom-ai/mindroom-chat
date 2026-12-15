@@ -153,11 +153,13 @@ describe('markThreadFinishAsRead', () => {
     const reply = makeThreadReplyEvent('$reply', 2);
     const later = makeThreadReplyEvent('$later', 4);
     const thread = {
+      room: makeRoom([]),
       roomId: ROOM_ID,
       id: THREAD_ID,
       events: [reply, later],
-      getEventReadUpTo: vi.fn(() => reply.getId()),
-      getReadReceiptForUserId: vi.fn(() => null),
+      getReadReceiptForUserId: vi.fn<() => { eventId: string; data: { thread_id: string } }>(
+        () => ({ eventId: '$reply', data: { thread_id: THREAD_ID } })
+      ),
     };
     const mx = makeClient(makeRoom([]));
     await markThreadFinishAsRead(mx as never, thread as never, finish, true);
@@ -170,7 +172,10 @@ describe('markThreadFinishAsRead', () => {
     expect(sent.getId()).toBe('$finish');
     expect(sent.threadRootId).toBe(THREAD_ID);
 
-    thread.getEventReadUpTo.mockReturnValue(later.getId());
+    thread.getReadReceiptForUserId.mockReturnValue({
+      eventId: '$later',
+      data: { thread_id: THREAD_ID },
+    });
     await markThreadFinishAsRead(mx as never, thread as never, finish, true);
     expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
   });

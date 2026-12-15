@@ -8,26 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  keepUnthreadedReceiptEvents,
-  receiptEventsVersion,
-  rememberReceiptTargetTs,
-} from '../../matrix/receiptReadTs';
-import {
-  SAVED_RECEIPT_EVENT_TS_KEY,
-  trustSavedReceiptEvents,
-} from '../../matrix/client/savedSyncReceipts';
-import { listenThreadOverview } from '../../threads/overview/threadOverviewRefreshCounter';
-import { buildCompactThreadSections } from '../../threads/overview/compactThreadSections';
-import type { ThreadSignals } from '../../threads/cross-room/threadSignals';
-import { QUIET_AFTER_MS } from './threadWorkflow';
-import { buildThreadRecordMap, createThreadRecordChanges } from './threadRecord';
-import {
-  getThreadReadState,
-  getThreadUnread,
-  isReplyUnread,
-  isThreadFinishRead,
-} from './roomThreadList';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { getThreadReadState, getThreadUnread } from './roomThreadList';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
 
 const ROOM_ID = '!read-up-to:example.org';
@@ -165,11 +147,24 @@ describe('getThreadEventReadUpTo', () => {
         [RelationType.Replace]: {
           event_id: '$finish',
           sender: reply.getSender(),
-          origin_server_ts: 2500,
+          origin_server_ts: reply.getTs(),
+          type: 'm.room.message',
+          content: {
+            msgtype: 'm.text',
+            body: 'Finished',
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+            'm.new_content': {
+              msgtype: 'm.text',
+              body: 'Finished',
+              'io.mindroom.stream_status': 'completed',
+            },
+          },
         },
       },
     });
-    room.addReceipt(receipt(USER_ID, '$finish', 3000, '$root'));
+    room.addReceipt(receipt(USER_ID, '$reply', 3000, '$root'));
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+    room.addReceipt(receipt(USER_ID, '$finish', 3100, '$root'));
 
     expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
@@ -209,135 +204,6 @@ describe('getThreadEventReadUpTo', () => {
 
     expect(getThreadEventReadUpTo(thread, USER_ID)).toBeNull();
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
-  });
-
-  it.each([undefined, 1900, 2200])(
-    'classifies an unopened thread using only exact receipt evidence (%s)',
-    async (targetTs) => {
-      const later = message('$next', 2000, '$root');
-      const { room, thread } = await setupThread([later]);
-      thread.rootEvent!.setUnsigned({
-        'm.relations': {
-          'm.thread': {
-            count: 2,
-            latest_event: later.event,
-            'io.mindroom.latest_reply': later.event,
-          },
-        },
-      });
-      room.addReceipt(receipt(USER_ID, '$root', 1800, 'main'));
-      // The prior reply's terminal replacement is newer than the latest original reply, but
-      // neither the original nor the edit was synced or included in the root's thread summary.
-      const lateReceipt = {
-        type: 'm.receipt',
-        content: {
-          $terminal: {
-            'm.read.private': {
-              [USER_ID]: {
-                thread_id: '$root',
-                ts: 9000,
-                [SAVED_RECEIPT_EVENT_TS_KEY]: targetTs ?? 9999, // A forged network key is ignored.
-              },
-            },
-          },
-        },
-      };
-      if (targetTs !== undefined) trustSavedReceiptEvents([lateReceipt]);
-      room.addReceipt(new MatrixEvent(lateReceipt));
-      vi.spyOn(thread, 'getReadReceiptForUserId').mockReturnValue(null);
-      expect(thread.initialEventsFetched).toBe(false);
-      expect(room.findEventById('$terminal')).toBeUndefined();
-      expect(getThreadEventReadUpTo(thread, USER_ID)).toBeNull();
-      const state = getThreadReadState(thread, USER_ID);
-      expect(state?.readUpToTs).toBe(targetTs);
-      const unread = targetTs !== 2200;
-      expect(isReplyUnread(thread, USER_ID, later, state)).toBe(unread);
-      const threadRootIds = ['$root'];
-      const recordMap = buildThreadRecordMap({ room, threadRootIds, currentUserId: USER_ID });
-      expect(recordMap.get('$root')?.status.isUnread).toBe(unread);
-      expect(
-        buildCompactThreadSections({
-          threadRootIds,
-          recordMap,
-          entryOf: () => undefined,
-          pinnedRootIds: [],
-          signalsOf: (_, record) => ({ newCount: Number(record.status.isUnread) }) as ThreadSignals,
-          now: QUIET_AFTER_MS + 10000,
-        }).sections
-      ).toEqual([{ id: unread ? 'needsYou' : 'quiet', rootIds: ['$root'] }]);
-    }
-  );
-
-  it('rejects exact timestamp evidence that contradicts a locally held thread', async () => {
-    const { room, thread } = await setupThread();
-    const otherRoot = message('$other-root', 3000);
-    room.getUnfilteredTimelineSet().addLiveEvent(otherRoot, { addToState: false });
-    room.createThread(
-      '$other-root',
-      otherRoot,
-      [message('$foreign-target', 8500, '$other-root')],
-      false
-    );
-    await vi.waitFor(() =>
-      expect(room.findEventById('$foreign-target')?.threadRootId).toBe('$other-root')
-    );
-    rememberReceiptTargetTs(room, '$foreign-target', 8500, '$other-root');
-    room.addReceipt(receipt(USER_ID, '$foreign-target', 9000, '$root'));
-    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBeUndefined();
-    expect(getThreadUnread(thread, USER_ID)).toBe(true);
-  });
-
-  it('does not use a detached timestamp proven to belong to another thread', async () => {
-    const { room, thread } = await setupThread();
-    rememberReceiptTargetTs(room, '$foreign-detached', 8500, '$other-root');
-    room.addReceipt(receipt(USER_ID, '$foreign-detached', 9000, '$root'));
-    expect(getThreadReadState(thread, USER_ID)?.missingTargets.size).toBe(0);
-    expect(getThreadUnread(thread, USER_ID)).toBe(true);
-  });
-
-  it('marks only the affected card when a detached receipt target arrives', async () => {
-    const { room, thread } = await setupThread();
-    const changes = createThreadRecordChanges();
-    const refresh = vi.fn();
-    const stop = listenThreadOverview(room, changes, refresh, false);
-    room.addReceipt(receipt(USER_ID, '$detached', 5000, '$root'));
-    expect(getThreadUnread(thread, USER_ID)).toBe(true);
-    const roomMark = changes.room;
-    const version = receiptEventsVersion(room);
-    refresh.mockClear();
-    rememberReceiptTargetTs(room, '$detached', 2500, '$root');
-    rememberReceiptTargetTs(room, '$detached', 2500, '$root');
-    expect(getThreadUnread(thread, USER_ID)).toBe(false);
-    expect(receiptEventsVersion(room)).toBe(version + 1);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(changes.room).toBe(roomMark);
-    expect(changes.threads.get(thread.id)).toBe(changes.count);
-    stop();
-  });
-
-  it('does not mistake a same-ms receipt on a streamed original for a receipt on its finish', async () => {
-    const { room, thread } = await setupThread();
-    const original = thread.events.at(-1)!;
-    const finish = new MatrixEvent({
-      ...original.event,
-      event_id: '$same-ms',
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: original.getId() },
-        'm.new_content': {
-          msgtype: 'm.text',
-          body: 'Done',
-          'io.mindroom.stream_status': 'completed',
-        },
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
-    original.makeReplaced(finish);
-    room.addReceipt(receipt(USER_ID, '$reply', 4000, '$root'));
-    expect(isThreadFinishRead(thread, USER_ID, finish)).toBe(false);
-    expect(isReplyUnread(thread, USER_ID, original)).toBe(true);
-    room.addReceipt(receipt(USER_ID, '$same-ms', 5000, '$root'));
-    expect(isThreadFinishRead(thread, USER_ID, finish)).toBe(true);
-    expect(isReplyUnread(thread, USER_ID, original)).toBe(false);
   });
 
   it('keeps the newer of a public and a private unthreaded receipt', async () => {

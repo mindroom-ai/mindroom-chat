@@ -13,18 +13,14 @@ import {
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
-import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
-import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
-import { keepEveryReceiptInSavedSync, trustSavedReceiptEvents } from './savedSyncReceipts';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
-import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
-import { createSyncEngine } from '../../event-store/engine/syncEngine';
-import { deferred } from '../../threads/open/test-utils/deferred';
+import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
+import { trustSavedReceiptEvents } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 import {
@@ -193,23 +189,16 @@ const stopCounts: (() => void)[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (keep: boolean, saved?: ISavedSync) => {
+const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
   let batch = 0;
-  const store = new MemoryStore();
-  if (saved) {
-    for (const room of Object.values(saved.roomsData.join ?? {}))
-      trustSavedReceiptEvents(room.ephemeral.events);
-    vi.spyOn(store, 'getSavedSync').mockResolvedValue(saved);
-    vi.spyOn(store, 'getSavedSyncToken').mockResolvedValue(saved.nextBatch);
-  }
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
     accessToken: 'token',
-    store,
+    store: new MemoryStore(),
     fetchFn: async (input) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       if (path.endsWith('/versions')) return json({ versions: ['v1.4'], unstable_features: {} });
@@ -235,6 +224,11 @@ const fixture = async (keep: boolean, saved?: ISavedSync) => {
       return json({});
     },
   });
+  if (saved) {
+    for (const room of Object.values(saved.roomsData.join ?? {}))
+      trustSavedReceiptEvents(room.ephemeral.events);
+    vi.spyOn(mx.store, 'getSavedSync').mockResolvedValue(saved);
+  }
   clients.push(mx);
   // The SDK's model of each event the server sent, as the client announced it.
   const seen = new Map<string, MatrixEvent>();
@@ -245,7 +239,6 @@ const fixture = async (keep: boolean, saved?: ISavedSync) => {
   (mx as MatrixClient & { serverVersionsPromise?: Promise<unknown> }).serverVersionsPromise =
     Promise.resolve({ versions: ['v1.4'], unstable_features: {} });
   if (keep) {
-    keepBundledEditsInTheirRoom(mx);
     keepSyncedEdits(mx);
     keepUnthreadedReceiptEvents(mx);
     stopCounts.push(keepEncryptedRoomCounts(mx));
@@ -346,59 +339,6 @@ describe('unread counts of an encrypted room', () => {
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
-  });
-
-  it.each(['running', 'late start', 'replaced'])('clears a cold badge (%s)', async (mode) => {
-    const f = await fixture(true);
-    let engine = createSyncEngine({ mx: f.mx });
-    const finish = '$cold-finish';
-    f.serverHolds([encrypted(finish, AGENT, 300, editsReply)]);
-    const response = deferred<void>();
-    const fetchEvent = f.mx.fetchRoomEvent.bind(f.mx);
-    const fetch = vi.spyOn(f.mx, 'fetchRoomEvent').mockImplementation(async (roomId, id, opts) => {
-      if (id === finish) await response.promise;
-      opts?.abortSignal?.throwIfAborted();
-      return fetchEvent(roomId, id, opts);
-    });
-    const targetCalls = () => fetch.mock.calls.filter(([, id]) => id === finish);
-    if (mode !== 'late start') engine.start();
-    try {
-      await f.deliver(
-        [encrypted(ROOT, ME, 100), encrypted(REPLY, AGENT, 200, inThread)],
-        [
-          {
-            type: 'm.receipt',
-            content: { [finish]: { 'm.read': { [ME]: { ts: 500, thread_id: ROOT } } } },
-          },
-        ],
-        { counts: { room: 0, threads: { [ROOT]: 0 } } }
-      );
-      expect(exactThreadReceiptState(f.room(), ME, ROOT).missingTargets.has(finish)).toBe(true);
-      expect(f.threadCount()).toBe(1);
-      if (mode === 'late start') {
-        expect(targetCalls()).toHaveLength(0);
-        engine.start();
-      }
-      await vi.waitFor(() => expect(targetCalls()).toHaveLength(1));
-      expect(
-        engine.scheduler.pendingJobs().find((job) => job.kind === 'receipt-target')?.priority
-      ).toBe(3);
-      if (mode === 'replaced') {
-        const firstSignal = targetCalls()[0]?.[2]?.abortSignal;
-        engine.stop();
-        expect(firstSignal?.aborted).toBe(true);
-        engine = createSyncEngine({ mx: f.mx });
-        engine.start();
-        await vi.waitFor(() => expect(targetCalls()).toHaveLength(2));
-      }
-      response.resolve();
-      await vi.waitFor(() => expect(f.threadCount()).toBe(0));
-      expect(exactThreadReceiptState(f.room(), ME, ROOT).readUpToTs).toBe(300);
-      expect(f.room().findEventById(finish)).toBeUndefined();
-    } finally {
-      response.resolve();
-      engine.stop();
-    }
   });
 
   it('does not count silent runs or triggers before or after decryption', async () => {
@@ -640,7 +580,7 @@ describe('unread counts of an encrypted room', () => {
     expect(f.threadCount()).toBe(0);
   });
 
-  it('counts only the encrypted event after the exact receipt on a terminal edit', async () => {
+  it('counts only activity after the edit named by a threaded receipt, without decryption keys', async () => {
     const f = await fixture(true);
     await f.deliver(
       [
@@ -1237,12 +1177,12 @@ describe('unread counts of an encrypted room', () => {
         [false, 60],
         [true, 20],
       ] as const) {
-        const saved = loadSaved(trim);
-        const timeline = saved.roomsData.join[ROOM]!.timeline.events;
-        expect(timeline).toHaveLength(expectedEvents);
+        const replay = loadSaved(trim);
+        const saved = replay.roomsData.join[ROOM]!;
+        expect(saved.timeline.events).toHaveLength(expectedEvents);
 
-        const f = await fixture(true, saved);
-        for (const event of timeline) {
+        const f = await fixture(true, replay);
+        for (const event of saved.timeline.events) {
           const content =
             event.event_id === '$msg-55'
               ? { msgtype: 'm.text', body: 'ping @me', 'm.mentions': { user_ids: [ME] } }
@@ -1300,55 +1240,5 @@ describe('unread counts of an encrypted room', () => {
     await f.decrypt(f.find('$done'), finishedContent(REPLY));
     await f.decrypt(f.find('$title'), titleNotice);
     expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
-  });
-
-  it('keeps earlier encrypted replies read when the receipt target is redacted, even after reload', async () => {
-    keepEveryReceiptInSavedSync();
-    const accumulator = new SyncAccumulator();
-    const f = await fixture(true);
-    vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
-      accumulator.accumulate(data);
-      return Promise.resolve();
-    });
-    const root = encrypted(ROOT, ME, 100);
-    const first = encrypted(REPLY, AGENT, 200, inThread);
-    const last = encrypted('$last-reply', AGENT, 300, inThread);
-    const receipt = {
-      type: 'm.receipt',
-      content: { [last.event_id]: { 'm.read': { [ME]: { ts: 500, thread_id: ROOT } } } },
-    };
-    await f.deliver([root, first, last]);
-    expect([f.threadCount(), f.totalCount()]).toEqual([2, 2]);
-    await f.deliver([], [receipt]);
-    expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
-
-    await f.deliver([
-      {
-        type: EventType.RoomRedaction,
-        event_id: '$redaction',
-        room_id: ROOM,
-        sender: AGENT,
-        origin_server_ts: 600,
-        redacts: last.event_id,
-        content: {},
-        unsigned: {},
-      },
-    ]);
-    const target = f.find(last.event_id);
-    expect(target.isRedacted()).toBe(true);
-    expect(target.getRelation()).toBeNull();
-    expect(f.room().getLiveTimeline().getEvents()).toContain(target);
-    expect(exactThreadReceiptState(f.room(), ME, ROOT).readUpToTs).toBe(300);
-    expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
-
-    // The next limited sync saves only the tombstone and a repeat of the original receipt.
-    const tombstone = { ...last, content: {}, unsigned: target.getUnsigned() };
-    await f.deliver([root, first, tombstone], [receipt], { limited: true });
-    const saved = structuredClone(accumulator.getJSON(true));
-    clients.splice(0).forEach((mx) => mx.stopClient());
-    const reloaded = await fixture(true, saved);
-    expect(reloaded.find(last.event_id).getRelation()).toBeNull();
-    expect(exactThreadReceiptState(reloaded.room(), ME, ROOT).readUpToTs).toBe(300);
-    expect([reloaded.threadCount(), reloaded.totalCount()]).toEqual([0, 0]);
   });
 });

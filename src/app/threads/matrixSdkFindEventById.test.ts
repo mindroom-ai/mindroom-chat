@@ -13,7 +13,11 @@ import { compareEventOrdering } from 'matrix-js-sdk/lib/models/compare-event-ord
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
-import { receiptEventsVersion, receiptReadTs } from '../matrix/receiptReadTs';
+import {
+  keepUnthreadedReceiptEvents,
+  receiptEventsVersion,
+  receiptReadTs,
+} from '../matrix/receiptReadTs';
 
 const makeClient = (): MatrixClient =>
   ({
@@ -190,9 +194,19 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
   });
 
   it('keeps known roots in the fallback thread list and emits changes only for lookup transitions', async () => {
-    const room = makeRoom();
+    const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    const room = new Room('!room:example.org', mx, mx.getSafeUserId());
     const changed = vi.fn();
     room.on(RoomEvent.KnownEventsChanged, changed);
+    keepUnthreadedReceiptEvents(room.client);
+    room.client.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $root: { 'm.read': { [room.myUserId]: { ts: 10 } } } },
+      }),
+      room
+    );
     expect(receiptReadTs(room, room, '$root', 10)).toBe(10);
     const root = room.addKnownEvent(rootEvent());
     room.addKnownEvent(root);

@@ -23,7 +23,11 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
-import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import {
+  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
+  trustSavedReceiptEvents,
+} from '../../matrix/client/savedSyncReceipts';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
@@ -126,9 +130,7 @@ vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
 vi.mock('../../event-store/engine/engineContext', async () => {
   const { createEnginePersistFacade } =
     await import('../../event-store/engine/enginePersistFacade');
-  const { createBackfillScheduler } = await import('../../event-store/engine/backfillScheduler');
   const engine = {
-    scheduler: createBackfillScheduler(),
     sessionId: SESSION,
     isStarted: () => true,
     persist: createEnginePersistFacade({ sessionId: SESSION }),
@@ -1349,20 +1351,15 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
-it.each([
-  ['$reply', 200, 200, false],
-  ['$reply', 200, 220, false],
-  ['$trimmed-target', 250, 200, false],
-  ['$trimmed-target', 250, 200, true],
-] as const)(
-  'applies exact receipt %s at %s to unread activity at %s (parked: %s)',
-  async (target, targetTs, unreadTs, parked) => {
+it.each([false, true])(
+  'applies a thread receipt without a live thread (parked: %s)',
+  async (parked) => {
     await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
         ...fact('$root', 'Orchard bench'),
         indexed: true,
         replyCount: 1,
-        unreadReply: { eventId: '$reply', ts: unreadTs },
+        unreadReply: { eventId: '$reply', ts: 200 },
         replyTs: 200,
         replyId: '$reply',
       },
@@ -1371,10 +1368,6 @@ it.each([
     const { mx, roomById, page, entry } = setup();
     const capture = vi.spyOn(checkpointModel, 'createCheckpointRoomReader');
     const stop = keepUnthreadedReceiptEvents(mx);
-    const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
-      ...reply(target, targetTs, 'Late reply').event,
-      room_id: ORCHARD,
-    });
     try {
       const view = render(page(false));
       await screen.findByText('Orchard bench,Garden gate');
@@ -1382,93 +1375,27 @@ it.each([
       const garden = entry(GARDEN);
       capture.mockClear();
       if (parked) view.rerender(page(true));
-      const receipt = new MatrixEvent({
+      const receipt = {
         type: 'm.receipt',
-        content: { [target]: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
-      });
+        content: {
+          $reply: {
+            'm.read': {
+              [ME]: { thread_id: '$root', ts: 300, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 200 },
+            },
+          },
+        },
+      };
+      trustSavedReceiptEvents([receipt]);
       act(() => {
-        mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
+        mx.emit(RoomEvent.Receipt, new MatrixEvent(receipt), roomById.get(ORCHARD)!);
       });
       if (parked) view.rerender(page(false));
-      expect(entry(ORCHARD)?.isUnread).toBe(true);
-      capture.mockClear();
-      await waitFor(() => {
-        expect(exactThreadReceiptState(roomById.get(ORCHARD)!, ME, '$root').readUpToTs).toBe(
-          targetTs
-        );
-        expect(entry(ORCHARD)?.isUnread).toBe(unreadTs > targetTs);
-      });
-      expect(fetchEvent).toHaveBeenCalledOnce();
+      expect(entry(ORCHARD)?.isUnread).toBe(false);
       // A parked view also refreshes its whole catalogue on reveal.
       if (!parked) {
         expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);
         expect(entry(GARDEN)).toBe(garden);
       }
-    } finally {
-      stop();
-    }
-  }
-);
-
-it.each([
-  ['finished', '$reply', 200, true],
-  ['finished', '$finish', 300, false],
-  ['unfinished', '$reply', 200, false],
-] as const)(
-  'uses the target event time for a %s reply restored from the writer (%s)',
-  async (mode, target, targetTs, unread) => {
-    const warm = setup();
-    const warmRoom = warm.roomById.get(ORCHARD)!;
-    const ownRoot = new MatrixEvent({ ...root().event, sender: ME });
-    const answer = reply('$reply', 200, 'Growing', { 'io.mindroom.stream_status': 'streaming' });
-    const finish = reply('$finish', 300, '* Ready', {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'Ready',
-        'io.mindroom.stream_status': 'completed',
-      },
-    });
-    if (mode === 'finished') answer.setUnsigned({ 'm.relations': { 'm.replace': finish.event } });
-    const live = listRoot(warmRoom, ownRoot, answer);
-    const writer = render(warm.page(false, [live]));
-    const replyTs = mode === 'finished' ? 300 : 200;
-    await waitFor(async () => {
-      expect(await savedRow()).toMatchObject({
-        replyId: '$reply',
-        replyTs,
-        unreadReply: { eventId: '$reply', ts: replyTs },
-      });
-    });
-    writer.unmount();
-
-    const cold = setup();
-    const room = cold.roomById.get(ORCHARD)!;
-    const stop = keepUnthreadedReceiptEvents(cold.mx);
-    const fetchEvent = vi
-      .spyOn(cold.mx, 'fetchRoomEvent')
-      .mockImplementation(async (_, id) => (id === '$finish' ? finish.event : answer.event));
-    try {
-      render(cold.page(false));
-      await waitFor(() => expect(cold.entry(ORCHARD)?.isUnread).toBe(true));
-      expect(room.getThread('$root')).toBeNull();
-      act(() => {
-        cold.mx.emit(
-          RoomEvent.Receipt,
-          new MatrixEvent({
-            type: 'm.receipt',
-            content: { [target]: { 'm.read': { [ME]: { thread_id: '$root', ts: 500 } } } },
-          }),
-          room
-        );
-      });
-      await waitFor(() => {
-        expect(exactThreadReceiptState(room, ME, '$root').readUpToTs).toBe(targetTs);
-        expect(cold.entry(ORCHARD)?.isUnread).toBe(unread);
-      });
-      expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(
-        target === '$finish' ? ['$finish', '$reply'] : ['$reply']
-      );
     } finally {
       stop();
     }
@@ -4036,126 +3963,6 @@ it('does not turn a complete Space omission into a shared deletion', async () =>
     Thread.hasServerSideListSupport = previous;
   }
 });
-
-it('recovers receipt targets on a live unread Space card', async () => {
-  const { multi, room, store } = coldVisit();
-  const { client: mx } = room;
-  const stop = keepUnthreadedReceiptEvents(mx);
-  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
-  const live = { ...liveBench(room, '$root'), isUnread: true };
-  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
-    ...reply('$off-timeline', 300, 'Reply').event,
-    room_id: ORCHARD,
-  });
-  store.set(crossRoomThreadIndexAtom, {
-    ...store.get(crossRoomThreadIndexAtom),
-    entries: new Map([[key, live]]),
-  });
-  mx.emit(
-    RoomEvent.Receipt,
-    new MatrixEvent({
-      type: 'm.receipt',
-      content: {
-        '$off-timeline': { 'm.read': { [ME]: { thread_id: '$root', ts: 500 } } },
-      },
-    }),
-    room
-  );
-  const view = multi('space');
-  try {
-    await waitFor(() => expect(view.result.current.checkpoint.entries).toContain(live));
-    await waitFor(() => expect(exactThreadReceiptState(room, ME, '$root').readUpToTs).toBe(300));
-    expect(fetch.mock.calls.map(([, id]) => id)).toEqual(['$off-timeline']);
-  } finally {
-    view.unmount();
-    stop();
-  }
-});
-
-it.each(['live Space', 'projected Space', 'projected All Threads'])(
-  'recovers receipt targets when only signals show unread replies on a %s card',
-  async (kind) => {
-    const { multi, room, store } = coldVisit();
-    const mx = room.client;
-    mx.threadSupportPending = new Promise(() => {});
-    const rootEvent = new MatrixEvent({ ...root().event, sender: ME });
-    const answer = reply('$answer', 200, 'Try lavender');
-    const title = reply('$title', 300, 'Garden plans', {
-      msgtype: 'm.notice',
-      'io.mindroom.thread_summary': { version: 1, summary: 'Garden plans' },
-    });
-    rootEvent.setUnsigned({
-      'm.relations': {
-        'm.thread': {
-          count: 2,
-          latest_event: title.event,
-          'io.mindroom.latest_reply': answer.event,
-        },
-      },
-    });
-    room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
-    const thread = room.createThread('$root', rootEvent, [], false, true);
-    await waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
-    expect(thread.initialEventsFetched).toBe(false);
-    if (kind === 'live Space') {
-      const live = liveEntry(room, rootEvent);
-      store.set(crossRoomThreadIndexAtom, {
-        ...store.get(crossRoomThreadIndexAtom),
-        entries: new Map([[live.key, live]]),
-      });
-    } else {
-      await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-        { ...fact('$root', 'Garden plans'), indexed: true, replyCount: 2 },
-      ]);
-    }
-
-    const target = deferred<MatrixEvent['event']>();
-    const fetchEvent = vi
-      .spyOn(mx, 'fetchRoomEvent')
-      .mockImplementation(async (_, id) => (id === '$reaction' ? target.promise : answer.event));
-    const stop = keepUnthreadedReceiptEvents(mx);
-    try {
-      mx.emit(
-        RoomEvent.Receipt,
-        new MatrixEvent({
-          type: 'm.receipt',
-          content: { $reaction: { 'm.read': { [ME]: { thread_id: '$root', ts: 500 } } } },
-        }),
-        room
-      );
-      let newCount: number | undefined;
-      const view = multi(kind === 'projected All Threads' ? 'all' : 'space', undefined, (view) => {
-        const { entries, roots } = view.checkpoint;
-        const entry = entries[0];
-        if (entry)
-          newCount = getThreadSignalsReader(mx).read(
-            room,
-            entry,
-            ME,
-            Date.now(),
-            roots?.get(entry.key)
-          ).newCount;
-      });
-      await waitFor(() => expect(view.result.current.checkpoint.entries[0]?.isUnread).toBe(false));
-      expect(newCount).toBe(1);
-      await waitFor(() => expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$reaction']));
-      await act(async () =>
-        target.resolve({
-          ...answer.event,
-          type: 'm.reaction',
-          event_id: '$reaction',
-          origin_server_ts: 400,
-          content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$answer', key: '+' } },
-        })
-      );
-      await waitFor(() => expect(newCount).toBe(0));
-      expect(exactThreadReceiptState(room, ME, '$root').readUpToTs).toBe(400);
-      view.unmount();
-    } finally {
-      stop();
-    }
-  }
-);
 
 it('keeps Space hydration local and drops its signals when the live stub arrives', async () => {
   const event = root();

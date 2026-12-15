@@ -33,13 +33,13 @@ export const getFinishingEdit = (
   return lifecycle && hasOwnTerminalStreamMetadata(lifecycle.getContent()) ? lifecycle : undefined;
 };
 
-/** Both revisions can be named by a receipt, even when absent from the SDK timeline. */
-export const collectThreadReceiptEdits = (
-  replies: Iterable<{ edit?: MatrixEvent; finish?: MatrixEvent }>
+/** Include the parent so detached edits can prove their thread ownership. */
+export const collectThreadReceiptEvents = (
+  replies: Iterable<{ event: MatrixEvent; edit?: MatrixEvent; finish?: MatrixEvent }>
 ): Map<string, MatrixEvent> => {
   const edits = new Map<string, MatrixEvent>();
-  for (const { edit, finish } of replies) {
-    for (const target of [edit, finish]) {
+  for (const { event, edit, finish } of replies) {
+    for (const target of [event, edit, finish]) {
       const id = target?.getId();
       if (target && id) edits.set(id, target);
     }

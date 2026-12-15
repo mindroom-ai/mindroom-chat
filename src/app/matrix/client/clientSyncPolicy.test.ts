@@ -80,11 +80,7 @@ describe('startClient', () => {
     };
     const mx = createClient({ baseUrl: 'https://matrix.example', userId: '@me:example.org' });
     vi.spyOn(mx, 'startClient').mockResolvedValue();
-    let finishSave!: () => void;
-    const write = new Promise<void>((resolve) => {
-      finishSave = resolve;
-    });
-    const save = vi.spyOn(mx.store, 'save').mockResolvedValue().mockReturnValueOnce(write);
+    const save = vi.spyOn(mx.store, 'save').mockResolvedValue();
     /** One processed sync batch that changed a room's state. */
     const batch = (eventId: string) => {
       mx.emit(ClientEvent.Event, stateEvent(eventId));
@@ -95,14 +91,13 @@ describe('startClient', () => {
 
     batch('$first');
     expect(save).toHaveBeenCalledTimes(1);
-    finishSave();
-    // Let the save's catch/finally chain settle before batching another change.
-    await write;
+    await vi.waitFor(() => {
+      // A change after the first save has ended waits out a gap, which a hidden page cuts short.
+      batch('$waiting');
+      hide();
+      expect(save).toHaveBeenCalledTimes(2);
+    });
     await Promise.resolve();
-    batch('$waiting');
-    expect(save).toHaveBeenCalledTimes(1);
-    hide();
-    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     page.visibilityState = 'visible';
     batch('$still-waiting');
 

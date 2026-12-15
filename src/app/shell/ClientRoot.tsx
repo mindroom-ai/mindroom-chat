@@ -37,7 +37,6 @@ import {
   usePrefetchConfigSubscription,
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
-import { flushSavedSyncBeforeClose } from '../matrix/client/savedSyncRedactions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { closeClient } from '../matrix/client/closeClient';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
@@ -435,16 +434,7 @@ const clientsLeavingAfterLogout = new WeakSet<MatrixClient>();
 const closingSessions = new Map<string, Promise<void>>();
 
 const closeSessionClient = (sessionId: string, client: MatrixClient) => {
-  const flush = clientsLeavingAfterLogout.has(client)
-    ? flushMindroomBeforeRevoke(client)
-    : Promise.allSettled([
-        flushMindroomBeforeRevoke(client),
-        flushSavedSyncBeforeClose(client),
-      ]).then((results) => {
-        const failed = results.find((result) => result.status === 'rejected');
-        if (failed) throw failed.reason;
-      });
-  const closing = flush.finally(() => {
+  const closing = flushMindroomBeforeRevoke(client).finally(() => {
     closingSessions.delete(sessionId);
     closeClient(client);
   });

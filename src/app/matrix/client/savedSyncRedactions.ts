@@ -211,32 +211,10 @@ const trimSavedSync = (mx: MatrixClient, redactedState: Map<string, RedactedStat
   dropSettledScheduledTasks(sync);
 };
 
-const closeFlushes = new WeakMap<MatrixClient, () => Promise<void>>();
-
-/** Flush only pending work before closing a client whose store will be kept. */
-export const flushSavedSyncBeforeClose = async (
-  mx: MatrixClient,
-  timeoutMs = 2000
-): Promise<void> => {
-  const flush = closeFlushes.get(mx);
-  if (!flush) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await Promise.race([
-      flush(),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
 /**
  * Saves the client's sync store after sync batches that brought a redaction, a state event,
- * account data or the account's own read receipt, unless the SDK saves such a batch itself. Also
- * saves when a late target adds evidence to an existing receipt. Call before the client starts.
+ * account data or the account's own read receipt, unless the SDK saves such a batch itself; call
+ * it before the client starts.
  * Returns a function that stops it.
  */
 export const keepRedactionsInSavedSync = (
@@ -246,7 +224,7 @@ export const keepRedactionsInSavedSync = (
 ): (() => void) => {
   let redactionSinceSave = false;
   let changeSinceSave = false;
-  let inFlightSave: Promise<void> | undefined;
+  let saving = false;
   // The gap of a save requested while another one was still writing.
   let gapAfterThisOne: number | undefined;
   let redactionAfterThisOne = false;
@@ -264,9 +242,9 @@ export const keepRedactionsInSavedSync = (
     waitingForRedaction = false;
   };
 
-  const requestSave = (gap: number, redaction = false, force = false) => {
+  const requestSave = (gap: number, redaction = false) => {
     if (stopped) return;
-    if (inFlightSave) {
+    if (saving) {
       // The store changed while this save read it; save once more afterwards.
       gapAfterThisOne = Math.min(gapAfterThisOne ?? gap, gap);
       redactionAfterThisOne ||= redaction;
@@ -279,8 +257,7 @@ export const keepRedactionsInSavedSync = (
     const isActive = isRedaction
       ? isNavigationMotionActive
       : (isInteractionActive ?? isNavigationMotionActive);
-    const motionWait =
-      !force && !hidden && isActive?.() ? now + NAVIGATION_SAVE_RETRY_MS : -Infinity;
+    const motionWait = !hidden && isActive?.() ? now + NAVIGATION_SAVE_RETRY_MS : -Infinity;
     const due = Math.max(lastSaveEndedAt + gap, motionWait);
     const wait = due - now;
     if (wait > 0) {
@@ -297,22 +274,23 @@ export const keepRedactionsInSavedSync = (
       return;
     }
     dropWaitingSave();
+    saving = true;
     trimSavedSync(mx, redactedState);
-    inFlightSave = mx.store
+    mx.store
       .save(true)
       .catch((error: unknown) => {
         // eslint-disable-next-line no-console
         console.warn('[savedSyncRedactions] could not save the sync store', error);
       })
       .finally(() => {
-        inFlightSave = undefined;
+        saving = false;
         lastSaveEndedAt = Date.now();
         if (gapAfterThisOne === undefined) return;
         const gap = gapAfterThisOne;
         const redaction = redactionAfterThisOne;
         gapAfterThisOne = undefined;
         redactionAfterThisOne = false;
-        requestSave(gap, redaction, gap === 0);
+        requestSave(gap, redaction);
       });
   };
 
@@ -369,7 +347,7 @@ export const keepRedactionsInSavedSync = (
       dropWaitingSave();
       // The SDK skips its save while one of these still writes, and then waits five minutes more,
       // so that batch is saved once this save is done.
-      if (inFlightSave) requestSave(REDACTION_SAVE_GAP_MS, true);
+      if (saving) requestSave(REDACTION_SAVE_GAP_MS, true);
       return;
     }
     if (redactionSinceSave) requestSave(REDACTION_SAVE_GAP_MS, true);
@@ -379,27 +357,11 @@ export const keepRedactionsInSavedSync = (
   };
 
   // A hidden page may be closed or frozen before its gap ends.
-  const flushQueuedSave = () => {
-    if (inFlightSave && gapAfterThisOne !== undefined) gapAfterThisOne = 0;
-    else if (waiting !== undefined) requestSave(0, false, true);
-  };
   const onVisibilityChange = () => {
-    if (document.visibilityState === 'hidden') flushQueuedSave();
+    if (document.visibilityState === 'hidden' && waiting !== undefined) requestSave(0);
   };
 
-  closeFlushes.set(mx, async () => {
-    if (stopped) return;
-    const followUp = inFlightSave !== undefined && gapAfterThisOne !== undefined;
-    if (followUp) gapAfterThisOne = 0;
-    if (!inFlightSave && waiting !== undefined) requestSave(0, false, true);
-    await inFlightSave;
-    // Only drain a follow-up that was already requested at close time.
-    if (followUp && !stopped) await inFlightSave;
-  });
-  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, (fromSyncBatch) => {
-    if (fromSyncBatch) changeSinceSave = true;
-    else requestSave(CHANGE_SAVE_GAP_MS);
-  });
+  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => requestSave(CHANGE_SAVE_GAP_MS));
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);
@@ -408,11 +370,8 @@ export const keepRedactionsInSavedSync = (
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', flushQueuedSave);
   return () => {
     stopped = true;
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushQueuedSave);
-    closeFlushes.delete(mx);
     stopReceiptStamps();
     dropWaitingSave();
     redactedState.clear();

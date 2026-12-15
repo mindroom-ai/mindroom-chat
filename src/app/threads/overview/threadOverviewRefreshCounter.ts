@@ -32,7 +32,6 @@ import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { isRecord } from '../../lib/isRecord';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
-import { onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import { getThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 
@@ -202,10 +201,6 @@ export const listenThreadOverview = (
     if (roomId === room.roomId) mark(eventId);
   });
 
-  const stopReceiptTargets = onReceiptTargetTsChange((changedRoom, threadId) => {
-    if (changedRoom === room) mark(threadId);
-  });
-
   // The events of a batch decrypt one by one: they are marked at once and counted once.
   let decryptedBump: ReturnType<typeof setTimeout> | undefined;
   const handleDecrypted = (mEvent: MatrixEvent) => {
@@ -246,7 +241,6 @@ export const listenThreadOverview = (
     overviewChanges.listened = false;
     stopForgotten();
     stopSeenRoots();
-    stopReceiptTargets();
     stopThreadListChanges();
   };
 };

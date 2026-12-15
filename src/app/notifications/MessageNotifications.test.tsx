@@ -526,12 +526,7 @@ describe('MessageNotificationsFeature', () => {
       vi
         .spyOn(room, 'getThread')
         .mockImplementation(((threadId: string) =>
-          threadId === '$root'
-            ? {
-                id: threadId,
-                getReadReceiptForUserId: () => ({ eventId, data: { thread_id: threadId } }),
-              }
-            : null) as never);
+          threadId === '$root' ? { getReadReceiptForUserId: () => ({ eventId }) } : null) as never);
 
     it('stays quiet when the receipt on the finishing edit comes within the hold', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });

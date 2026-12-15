@@ -1,4 +1,3 @@
-import { onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import {
   getRoomThreadSchedules,
@@ -648,11 +647,6 @@ export const useCrossRoomThreadIndex = () => {
           if (!nextSummaryMap.has(threadRootId)) enqueueThread(room.roomId, threadRootId);
         });
       };
-      const stopReceiptTargets = onReceiptTargetTsChange((changedRoom, threadId) => {
-        if (changedRoom !== room) return;
-        if (threadId) enqueueThread(room.roomId, threadId);
-        else enqueueRoomThreads(room);
-      });
       const unsubscribeSummaryState = sessionId
         ? subscribeToThreadSummaryState(sessionId, room.roomId, handleSummaryStateChange)
         : undefined;
@@ -672,7 +666,6 @@ export const useCrossRoomThreadIndex = () => {
         room.removeListener(ThreadEvent.NewReply, handleThread);
         room.removeListener(ThreadEvent.Delete, handleThreadDelete);
         unsubscribeSummaryState?.();
-        stopReceiptTargets();
       });
     };
 

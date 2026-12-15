@@ -30,7 +30,7 @@ export const trimSavedSyncTimelines = (
 ): void => {
   if (maxLimit <= 0 || targetLimit <= 0) return;
 
-  Object.entries(sync.joinRooms ?? {}).forEach(([roomId, room]) => {
+  Object.values(sync.joinRooms ?? {}).forEach((room) => {
     if (!isRecord(room) || !Array.isArray(room._timeline)) return;
     const timeline = room._timeline as unknown[];
     if (timeline.length <= maxLimit || !hasToken(timeline[0])) return;
@@ -40,7 +40,7 @@ export const trimSavedSyncTimelines = (
     // flatten intermediate tokens to index 0 and fall through to the `nextBatch` anchor below.
     for (let i = startIndex; i < timeline.length; i += 1) {
       if (hasToken(timeline[i])) {
-        preserveReceiptEventTimestamps(room._receipts, roomId, timeline);
+        preserveReceiptEventTimestamps(room._receipts, timeline);
         room._timeline = timeline.slice(i);
         return;
       }
@@ -51,7 +51,7 @@ export const trimSavedSyncTimelines = (
     const kept = timeline.slice(startIndex);
     const first = kept[0];
     if (!isRecord(first)) return;
-    preserveReceiptEventTimestamps(room._receipts, roomId, timeline);
+    preserveReceiptEventTimestamps(room._receipts, timeline);
     kept[0] = { ...first, token: nextBatch };
     room._timeline = kept;
   });

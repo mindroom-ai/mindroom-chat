@@ -190,12 +190,10 @@ describe('a reply above newer rows', () => {
       () => { eventId: string; data: { thread_id: string } } | undefined
     >(() => ({ eventId: '$finish', data: { thread_id: '$root' } }));
     const later = event('$later', 130);
-    const getEventReadUpTo = vi.fn(() => '$later');
     const thread = {
-      id: options.threadId,
+      roomId: ROOM_ID,
+      id: '$root',
       getReadReceiptForUserId,
-      getEventReadUpTo,
-      findEventById: (id: string) => [mid, later].find((event) => event.getId() === id),
       events: [mid, later],
     } as unknown as Thread;
     const onVisibleFinish = vi.fn();
@@ -215,10 +213,10 @@ describe('a reply above newer rows', () => {
       { initialProps: { viewKey: '$read' } }
     );
     expect(result.current.shown).toBeUndefined();
-    getReadReceiptForUserId.mockReturnValue(undefined);
+    getReadReceiptForUserId.mockReturnValue({ eventId: '$later', data: { thread_id: '$root' } });
     rerender({ viewKey: '$later-read' });
     expect(result.current.shown).toBeUndefined();
-    getEventReadUpTo.mockReturnValue('$mid');
+    getReadReceiptForUserId.mockReturnValue({ eventId: '$mid', data: { thread_id: '$root' } });
     rerender({ viewKey: '$unread' });
     expect(result.current.shown).toMatchObject({ kind: 'failed' });
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
@@ -255,13 +253,11 @@ describe('a reply above newer rows', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'completed');
     const later = event('$later', 130);
-    const getEventReadUpTo = vi.fn(() => '$mid');
+    let eventId = '$mid';
     const thread = {
-      id: options.threadId,
-      room,
-      getEventReadUpTo,
-      getReadReceiptForUserId: () => undefined,
-      findEventById: (id: string) => [mid, later].find((event) => event.getId() === id),
+      room: Object.assign(room, { roomId: ROOM_ID }),
+      id: '$root',
+      getReadReceiptForUserId: () => ({ eventId, data: { thread_id: '$root' } }),
       events: [mid, later],
     } as unknown as Thread;
     const { scroller, list } = offscreenViewport();
@@ -280,7 +276,7 @@ describe('a reply above newer rows', () => {
       })
     );
     expect(result.current.shown).toMatchObject({ finishId: '$finish' });
-    getEventReadUpTo.mockReturnValue('$later');
+    eventId = '$later';
     const receive = (userId: string) =>
       act(() => {
         room.emit(RoomEvent.Receipt, synthesizeReceipt(userId, later, ReceiptType.Read), room);
@@ -467,9 +463,9 @@ describe('a reply above newer rows', () => {
       if (hasFinish) edit(other, '$other-finish', 115, 'completed');
       const thread = {
         id: '$root',
+        roomId: ROOM_ID,
         events: [reply, other],
-        getEventReadUpTo: () => '$other',
-        getReadReceiptForUserId: () => undefined,
+        getReadReceiptForUserId: () => ({ eventId: '$other', data: { thread_id: '$root' } }),
       } as unknown as Thread;
       const { onVisibleFinish, unmount } = renderViewport(viewport, [reply, other], { thread });
       try {

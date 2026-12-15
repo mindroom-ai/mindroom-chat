@@ -22,7 +22,7 @@ import {
   onSyncedEditForgotten,
   type EditTargetOwner,
 } from '../../matrix/client/syncedEdits';
-import { onReceiptTargetTsChange, receiptEventsVersion } from '../../matrix/receiptReadTs';
+import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
@@ -261,11 +261,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       if (roomId) mark(roomId);
       else for (const id of listeners.keys()) mark(id);
     }, mx);
-    const stopReceiptTargets = onReceiptTargetTsChange((room, threadId) => {
-      if (room.client === mx) mark(room.roomId, threadId, true);
-    });
     onClientClose(mx, () => {
-      stopReceiptTargets();
       stopForgotten();
       stopTrust();
     });

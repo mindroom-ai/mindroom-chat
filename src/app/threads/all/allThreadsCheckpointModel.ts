@@ -7,7 +7,11 @@ import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
-import { exactThreadReceiptState, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import {
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+  type RoomReceiptLookup,
+} from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -60,10 +64,10 @@ import {
   isVisibleThreadReplyEvent,
 } from '../../event-store/threads/threadUtils';
 import {
+  isReplyUnread,
   getUnreadThreadReply,
   getThreadListRoot,
   hasCompleteServerThreadList,
-  isReplyUnread,
 } from '../../event-store/threads/roomThreadList';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -137,7 +141,6 @@ type CheckpointProjection = {
   removed?: true;
   next?: AllThreadsRow;
   waitsUntil?: number | undefined;
-  missingTargets?: Set<string> | undefined;
 };
 
 const threadBundleForCheckpoint = (
@@ -510,11 +513,10 @@ export const createCheckpointRoomReader = (
         (rootTs ?? Infinity) > mainReadTs &&
         !isSeenThreadRoot(userId, room.roomId, id);
 
-    const missingTargets = new Set<string>();
     // An approval can be newer than the text preview. Select its source once for display and save.
     const latest =
       (live?.isUnread || detached) && thread && exactCount !== 0
-        ? getUnreadThreadReply(thread, userId, receipts, detached, missingTargets)
+        ? getUnreadThreadReply(thread, userId, receipts, detached)
         : undefined;
     const eventId = latest?.getId();
     let unreadReply =
@@ -543,13 +545,12 @@ export const createCheckpointRoomReader = (
         lookup: receipts,
         knownEvents: [detached, finish || undefined],
       });
-      state.missingTargets.forEach((target) => missingTargets.add(target));
       const readTs = state.readUpToTs ?? -Infinity;
       if (keepPrevious) unreadReply = previousUnread.ts > readTs ? previousUnread : undefined;
       if (
         checkFinish &&
         finish.getTs() > (unreadReply?.ts ?? -Infinity) &&
-        (thread ? isReplyUnread(thread, userId, detached, state) : finish.getTs() > readTs)
+        isAfterThreadReceipt(state, detached, finish)
       )
         unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
     }
@@ -633,7 +634,7 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return { entry, local, missingTargets };
+      return { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
@@ -753,7 +754,6 @@ export const createCheckpointRoomReader = (
       entry,
       local,
       waitsUntil: signals?.waitsUntil,
-      missingTargets,
       next: {
         fact: fact && arePlainValuesEqual(fact, valid) ? fact : valid,
         // Never reintroduce a displaced preview through a still-held waiting event.

@@ -37,6 +37,13 @@ const makeEvent = ({
   ts?: number;
 }): MatrixEvent =>
   ({
+    event: {
+      event_id: eventId,
+      origin_server_ts: ts,
+      content: threadRootId
+        ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadRootId } }
+        : {},
+    },
     getId: () => eventId,
     threadRootId,
     getSender: () => sender,
@@ -881,16 +888,12 @@ describe('buildThreadRecord', () => {
       body: 'Root body',
       ts: 1000,
     });
-    const latestReply = new MatrixEvent({
-      event_id: '$reply',
-      type: 'm.room.message',
+    const latestReply = makeEvent({
+      eventId: '$reply',
+      threadRootId: '$root',
       sender: '@agent:server',
-      origin_server_ts: 3000,
-      content: {
-        msgtype: 'm.text',
-        body: 'Reply body',
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      },
+      body: 'Reply body',
+      ts: 3000,
     });
     const room = makeRoom({
       rootEvent,
@@ -903,7 +906,10 @@ describe('buildThreadRecord', () => {
         lastReply: () => latestReply,
         getEventReadUpTo: vi.fn(() => latestReply.getId()),
         getLastUnthreadedReceiptFor: vi.fn(() => undefined),
-        getReadReceiptForUserId: vi.fn(() => null),
+        getReadReceiptForUserId: () => ({
+          eventId: '$reply',
+          data: { ts: 5000, thread_id: '$root' },
+        }),
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => ({
             getEvents: () => [rootEvent, latestReply],

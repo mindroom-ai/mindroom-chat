@@ -22,11 +22,9 @@ import {
   type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
-import { useResolveThreadReceiptTargets } from '../../event-store/threads/useResolveThreadReceiptTargets';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
-import { exactThreadReceiptState, onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -34,7 +32,6 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
-import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { createThreadDiscoveryReader, promoteDiscovery } from './allThreadsCheckpointModel';
@@ -59,10 +56,7 @@ import {
 import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRoomSnapshot';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
-import {
-  getThreadReadState,
-  roomThreadListHasFirstPage,
-} from '../../event-store/threads/roomThreadList';
+import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
@@ -277,10 +271,8 @@ export function useAllThreadsCheckpoint({
     if (!ready || !sessionId)
       return { entries: ready || paused || showLiveWhileRestoring ? live : [] };
     const now = Date.now();
-    const reader = getThreadSignalsReader(mx);
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
-    const receiptJobs: Array<readonly [Room, string, ReadonlySet<string>]> = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
     const byRoom = new Map<string, Map<string, Input>>();
     for (const entry of live) {
@@ -308,20 +300,6 @@ export function useAllThreadsCheckpoint({
       if (!inputs.size) return;
       const project = visit.projections.forRoom(snapshot, userId, now);
       workflowDeadline = Math.min(workflowDeadline, project.deadline);
-      const collectReceipts = (
-        entry: CrossRoomThreadIndexEntry,
-        local?: LocalThreadSignalEvents,
-        missing?: ReadonlySet<string>
-      ) => {
-        if (paused) return;
-        if (!entry.isUnread && reader.read(room, entry, userId, now, local).newCount <= 0) return;
-        const id = entry.threadRootId;
-        const targets = missing?.size
-          ? missing
-          : (getThreadReadState(room.getThread(id), userId)?.missingTargets ??
-            exactThreadReceiptState(room, userId, id).missingTargets);
-        if (targets.size) receiptJobs.push([room, id, targets]);
-      };
       let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
       inputs.forEach((input, id) => {
         const listed = input === 'listed';
@@ -346,26 +324,22 @@ export function useAllThreadsCheckpoint({
           }
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
-        if (live && !global) return collectReceipts(live);
-        const projected = project.read(id, fact, live, row);
-        const { entry, local: hydrated, removed, next } = projected;
-        if (entry) {
-          collectReceipts(entry, hydrated, projected.missingTargets);
-          entries.set(key, entry);
-        } else entries.delete(key);
+        if (live && !global) return;
+        const { entry, local: hydrated, removed, next } = project.read(id, fact, live, row);
+        if (entry) entries.set(key, entry);
+        else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
         if (global && !listed && (removed || next))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
-    return { entries: [...entries.values()], roots, catalogue, workflowDeadline, receiptJobs };
+    return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [
     global,
     invalidation,
     live,
     memberVersion,
     metadata,
-    mx,
     paused,
     pinnedByRoom,
     ready,
@@ -378,18 +352,12 @@ export function useAllThreadsCheckpoint({
     windowVersion,
   ]);
 
-  useResolveThreadReceiptTargets(paused ? undefined : visit.engine, merged.receiptJobs);
-
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 
   useEffect(() => {
     if (!sessionId) return undefined;
-    const refreshIfHeld = (id: string) => {
+    const stopSeen = onSeenThreadRootsChange((id) => {
       if (visit.rooms.has(id)) refreshWindow();
-    };
-    const stopSeen = onSeenThreadRootsChange(refreshIfHeld);
-    const stopReceiptTargets = onReceiptTargetTsChange((room) => {
-      if (visit.rooms.get(room.roomId)?.room === room) refreshWindow();
     });
     const stopEdits = onSyncedEdit(
       (client, edit, targetId) => {
@@ -413,7 +381,6 @@ export function useAllThreadsCheckpoint({
     }
     return () => {
       stopSeen();
-      stopReceiptTargets();
       stopEdits();
     };
   }, [global, mx, sessionId, visit]);

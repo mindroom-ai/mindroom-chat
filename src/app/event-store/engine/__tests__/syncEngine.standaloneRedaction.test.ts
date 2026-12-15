@@ -32,7 +32,11 @@ import {
 import { getRoomStandaloneRoots, loadRoomStandaloneRoots } from '../../threads/roomStandaloneRoots';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { getQuotedContent } from '../../../matrix/quotedContent';
-import { receiptEventsVersion, receiptReadTs } from '../../../matrix/receiptReadTs';
+import {
+  keepUnthreadedReceiptEvents,
+  receiptEventsVersion,
+  receiptReadTs,
+} from '../../../matrix/receiptReadTs';
 import { createSyncEngine } from '../syncEngine';
 
 const roomId = '!room:example.org';
@@ -422,6 +426,15 @@ it('prunes guarded agent content and bundled edits before a server tombstone rea
 it('invalidates an asked-for receipt target when a catalog gains or loses it with no mounted reader', async () => {
   const { room } = makeRoom();
   const sessionId = 'known-root-receipt';
+  keepUnthreadedReceiptEvents(room.client);
+  room.client.emit(
+    RoomEvent.Receipt,
+    new MatrixEvent({
+      type: 'm.receipt',
+      content: { $past: { 'm.read': { [room.myUserId]: { ts: 200 } } } },
+    }),
+    room
+  );
   const read = () => receiptReadTs(room, room, '$past', 200);
   try {
     expect(read()).toBe(200);

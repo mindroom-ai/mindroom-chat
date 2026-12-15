@@ -1,10 +1,9 @@
-import { onReceiptTargetTsChange } from '../matrix/receiptReadTs';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RoomEvent, type EventTimelineSet, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { useAtomValue } from 'jotai';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import {
-  collectThreadReceiptEdits,
+  collectThreadReceiptEvents,
   getFinishingEdit,
   getThreadReplyActivityTs,
 } from '../event-store/threads/streamFinish';
@@ -173,7 +172,7 @@ export const useThreadReplyAbove = ({
         : [],
     [enabled, events, threadId, thread, timelineSet, indexOffset, isHidden, folds]
   );
-  const { receiptEdits, finishByReply } = useMemo(() => {
+  const { receiptEvents, finishByReply } = useMemo(() => {
     const byReply = new Map<string, MatrixEvent>();
     for (const candidate of candidates) {
       if (candidate.kind !== 'streaming') byReply.set(candidate.replyId, candidate.finish);
@@ -188,11 +187,12 @@ export const useThreadReplyAbove = ({
                 isVisibleThreadReplyEvent(event, eventRoom)
             )
             .map((event) => ({
+              event,
               edit: getEditedEvent(event.getId()!, event, thread.timelineSet),
               finish: byReply.get(event.getId()!) ?? getFinishingEdit(event, thread),
             }))
         : [];
-    return { receiptEdits: collectThreadReceiptEdits(known), finishByReply: byReply };
+    return { receiptEvents: collectThreadReceiptEvents(known), finishByReply: byReply };
   }, [candidates, displayOnlyEvent, eventRoom, events, thread, threadId]);
   const foldedAnchors = useMemo(() => {
     const anchors = new Map<string, string>();
@@ -218,8 +218,8 @@ export const useThreadReplyAbove = ({
       const isVisible = (row: DOMRect | undefined) =>
         !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
       const state =
-        thread && receiptEdits.size
-          ? getThreadReadState(thread, viewerId, undefined, receiptEdits)
+        thread && receiptEvents.size
+          ? getThreadReadState(thread, viewerId, undefined, receiptEvents)
           : undefined;
       const hasUnseenReplyBelow = (candidate: Extract<Candidate, { finish: MatrixEvent }>) => {
         // A receipt on a finish also reads any intervening replies that precede that edit.
@@ -308,12 +308,8 @@ export const useThreadReplyAbove = ({
       if (!ids || ids.includes(threadId)) refreshRef.current();
     };
     room.on(RoomEvent.Receipt, onReceipt);
-    const stop = onReceiptTargetTsChange((changedRoom, id) => {
-      if (changedRoom === room && (!id || id === threadId)) refreshRef.current();
-    });
     return () => {
       room.removeListener(RoomEvent.Receipt, onReceipt);
-      stop();
     };
   }, [room, threadId, viewerId, refreshRef]);
   useLayoutEffect(refresh);

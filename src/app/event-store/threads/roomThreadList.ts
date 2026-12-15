@@ -7,20 +7,14 @@ import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import {
   exactThreadReceiptState,
-  unthreadedReceiptReadTs,
+  isAfterThreadReceipt,
   type RoomReceiptLookup,
 } from '../../matrix/receiptReadTs';
-import { receiptTargetThreadId } from '../../matrix/client/savedSyncReceipts';
 import { getEditedEvent } from '../../matrix/room';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
-import { getThreadEventReadUpTo } from './threadEventReadUpTo';
-import {
-  getFinishingEdit,
-  getThreadReplyActivityTs,
-  threadReceiptNamesEvent,
-} from './streamFinish';
+import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -55,24 +49,16 @@ const extraReplies = (thread: Thread) => [
   thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
 ];
 
-const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: string | null) => {
-  const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
-  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+const findThreadReceiptEvent = (thread: Thread, eventId: string) => {
+  for (const reply of [thread.rootEvent, ...extraReplies(thread), ...(thread.events ?? [])]) {
+    if (reply?.getId?.() === eventId) return reply;
     if (!(reply instanceof MatrixEvent)) continue;
-    const owner = receiptTargetThreadId(
-      reply.event,
-      (parentId) =>
-        thread.findEventById?.(parentId)?.event ?? thread.room?.findEventById?.(parentId)?.event
-    );
-    if (owner !== thread.id) continue;
-    if (matches(reply)) return reply;
     if (!isVisibleThreadReplyEvent(reply, thread.room)) continue;
     const edit = getEditedEvent(reply.getId()!, reply, thread.timelineSet);
-    if (matches(edit)) return edit;
+    if (edit?.getId() === eventId) return edit;
     const finish = getFinishingEdit(reply, thread);
-    if (matches(finish)) return finish;
+    if (finish?.getId() === eventId) return finish;
   }
-  if (eventId === readUpToId && matches(thread.rootEvent)) return thread.rootEvent;
   return undefined;
 };
 
@@ -83,23 +69,19 @@ export const getThreadReadState = (
   knownTargets?: ReadonlyMap<string, MatrixEvent>,
   detached?: MatrixEvent
 ) => {
-  if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
-  const unthreadedTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
-  const loadedReadId = getThreadEventReadUpTo(thread, userId, unthreadedTs);
+  if (!thread || !userId) return undefined;
   return exactThreadReceiptState(thread.room, userId, thread.id, {
     thread,
     lookup,
-    unthreadedTs,
-    loadedReadId,
     knownEvents: [detached],
-    knownTarget: (id) => knownTargets?.get(id) ?? findThreadReceiptEvent(thread, id, loadedReadId),
+    knownTarget: (id) => knownTargets?.get(id) ?? findThreadReceiptEvent(thread, id),
   });
 };
 
 export const getThreadLastActivityTs = (thread: Thread): number =>
   getLatestVisibleReply(thread)?.getTs() ?? thread.rootEvent?.getTs() ?? 0;
 
-type ThreadReadBoundary = { readEventIds: Set<string>; readUpToTs: number | undefined };
+type ThreadReadBoundary = ReturnType<typeof exactThreadReceiptState>;
 
 /** A finish is read by a receipt on the edit itself or beyond it, not on the original reply. */
 export const isThreadFinishRead = (
@@ -109,8 +91,7 @@ export const isThreadFinishRead = (
   state: ThreadReadBoundary | undefined = getThreadReadState(thread, userId)
 ): boolean => {
   const id = finish.getId();
-  if (id && (state?.readEventIds.has(id) || threadReceiptNamesEvent(thread, userId, id)))
-    return true;
+  if (id && state?.readEventIds.has(id)) return true;
   return state?.readUpToTs !== undefined && finish.getTs() < state.readUpToTs;
 };
 
@@ -131,14 +112,7 @@ export const isReplyUnread = (
   const finish = getFinishingEdit(reply, thread);
   const resolvedReadState =
     readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);
-  if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
-  const readUpToTs = resolvedReadState?.readUpToTs;
-  // The finishing edit comes after its reply, though both may carry the same timestamp.
-  const readUpToReply =
-    !!finish &&
-    readUpToTs === reply.getTs() &&
-    !!resolvedReadState?.readEventIds.has(reply.getId() ?? '');
-  return readUpToTs === undefined || (finish ?? reply).getTs() > readUpToTs || readUpToReply;
+  return isAfterThreadReceipt(resolvedReadState, reply, finish);
 };
 
 /** The reply that makes the thread unread, excluding title notices. */
@@ -146,8 +120,7 @@ export const getUnreadThreadReply = (
   thread: Thread,
   userId: string,
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent,
-  missingTargets?: Set<string>
+  detached?: MatrixEvent
 ): MatrixEvent | undefined => {
   let latest = getLatestReply(thread, isUnreadWorthyReply);
   let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
@@ -158,10 +131,8 @@ export const getUnreadThreadReply = (
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
-  if (!latest || latest.getSender() === userId) return undefined;
-  const state = getThreadReadState(thread, userId, lookup, undefined, detached);
-  state?.missingTargets.forEach((id) => missingTargets?.add(id));
-  return isReplyUnread(thread, userId, latest, state, lookup, detached) ? latest : undefined;
+  if (!latest) return undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (

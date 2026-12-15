@@ -118,7 +118,6 @@ export const buildCompactThreadSections = ({
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
   needsYouActivityTs: ReadonlyMap<string, number>;
-  unreadNeedsYouIds: Set<string>;
   nextQuietWakeTs?: number;
 } => {
   const grouped: Record<CompactThreadSectionId, ThreadRecord[]> = {
@@ -130,7 +129,6 @@ export const buildCompactThreadSections = ({
   };
   const pinRanks = new Map(pinnedRootIds.map((rootId, index) => [rootId, index] as const));
   const finishedTs = new Map<ThreadRecord, number>();
-  const unreadNeedsYouIds = new Set<string>();
   let nextQuietWakeTs: number | undefined;
 
   threadRootIds.forEach((rootId) => {
@@ -156,7 +154,6 @@ export const buildCompactThreadSections = ({
       grouped.quiet.push(item);
     } else {
       grouped.needsYou.push(item);
-      if (item.status.isUnread || (signals?.newCount ?? 0) > 0) unreadNeedsYouIds.add(rootId);
       const wakeTs = nextThreadQuietTs(quietInput, quietNow);
       if (wakeTs !== undefined && (nextQuietWakeTs === undefined || wakeTs < nextQuietWakeTs)) {
         nextQuietWakeTs = wakeTs;
@@ -218,7 +215,6 @@ export const buildCompactThreadSections = ({
   return {
     sections,
     needsYouActivityTs,
-    unreadNeedsYouIds,
     ...(nextQuietWakeTs !== undefined && { nextQuietWakeTs }),
   };
 };

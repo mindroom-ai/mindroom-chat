@@ -11,8 +11,6 @@ import { SpecVersions } from './SpecVersions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { useClientConfig } from '../config/useClientConfig';
 import { StoredSession } from '../matrix/session/sessions';
-import * as transportLifecycle from '../computer/mindroomTransportLifecycle';
-import { deferred } from '../threads/open/test-utils/deferred';
 import { mindroomTransport } from '../computer/mindroomTransport';
 import { CallTranscriber } from '../calls/transcription/callTranscriber';
 import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
@@ -21,7 +19,6 @@ import {
   clearAllCacheAndReload,
   removeCurrentClientSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
-import { flushSavedSyncBeforeClose } from '../matrix/client/savedSyncRedactions';
 import { startClient } from '../matrix/client/clientSyncPolicy';
 import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
@@ -74,11 +71,6 @@ vi.mock('focus-trap-react', () => ({
 vi.mock('../lib/startupTimeline', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/startupTimeline')>()),
   claimClientStartup: vi.fn(),
-}));
-
-vi.mock('../matrix/client/savedSyncRedactions', async (load) => ({
-  ...(await load<typeof import('../matrix/client/savedSyncRedactions')>()),
-  flushSavedSyncBeforeClose: vi.fn(async () => undefined),
 }));
 
 vi.mock('../account/lifecycle/initMatrix', () => ({
@@ -380,12 +372,6 @@ describe('ClientRoot', () => {
           finishLeave = resolve;
         })
       );
-      let finishSave!: () => void;
-      vi.mocked(flushSavedSyncBeforeClose).mockReturnValueOnce(
-        new Promise<void>((resolve) => {
-          finishSave = resolve;
-        })
-      );
       const onStatus = vi.fn();
       function JoinedCall() {
         React.useEffect(() => {
@@ -447,59 +433,10 @@ describe('ClientRoot', () => {
       await act(async () => {
         finishLeave();
       });
-      expect(flushSavedSyncBeforeClose).toHaveBeenCalledWith(clientA);
-      expect(clientA.stopClient).not.toHaveBeenCalled();
-      expect(initClient).toHaveBeenCalledTimes(2);
-      await act(async () => finishSave());
       expect(matrixCall.dispose).toHaveBeenCalledTimes(1);
       expect(clientA.stopClient).toHaveBeenCalledTimes(1);
       expect(initClient).toHaveBeenCalledTimes(3);
       expect(initClient).toHaveBeenLastCalledWith(alice, undefined);
-    }
-  );
-
-  it.each(['calls', 'saved sync'])(
-    'logs a rejected %s flush after both flushes settle',
-    async (failed) => {
-      const client = createMockClient({ cachedRooms: 1 });
-      currentSession = {
-        sessionId: 'session-a',
-        baseUrl: 'https://example.com',
-        userId: '@alice:example.com',
-        deviceId: 'DEVICE_A',
-        accessToken: 'token-a',
-        lastUsedAt: 1,
-      };
-      vi.mocked(useActiveSession).mockImplementation(() => currentSession);
-      vi.mocked(initClient).mockResolvedValue(client as never);
-      vi.mocked(startClient).mockResolvedValue(undefined);
-      const calls = deferred<void>();
-      const saved = deferred<void>();
-      const flushCalls = vi
-        .spyOn(transportLifecycle, 'flushMindroomBeforeRevoke')
-        .mockReturnValueOnce(calls.promise);
-      vi.mocked(flushSavedSyncBeforeClose).mockReturnValueOnce(saved.promise);
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const failure = new Error('flush failed');
-      try {
-        await act(async () => {
-          renderer = create(renderClientRoot());
-          await flushEffects();
-        });
-        await act(async () => renderer?.unmount());
-        renderer = undefined;
-        expect(flushCalls).toHaveBeenCalledWith(client);
-        expect(flushSavedSyncBeforeClose).toHaveBeenCalledWith(client);
-        const [rejected, pending] = failed === 'calls' ? [calls, saved] : [saved, calls];
-        await act(async () => rejected.reject(failure));
-        expect(client.stopClient).not.toHaveBeenCalled();
-        await act(async () => pending.resolve());
-        expect(client.stopClient).toHaveBeenCalledOnce();
-        expect(warn).toHaveBeenCalledWith('[client] could not close the account session', failure);
-      } finally {
-        warn.mockRestore();
-        flushCalls.mockRestore();
-      }
     }
   );
 
@@ -922,10 +859,6 @@ describe('ClientRoot', () => {
       client,
       currentSession
     );
-    await act(async () => renderer?.unmount());
-    renderer = undefined;
-    expect(client.stopClient).toHaveBeenCalledOnce();
-    expect(flushSavedSyncBeforeClose).not.toHaveBeenCalled();
   });
 
   it('redirects to login if the active session disappears after startup', async () => {

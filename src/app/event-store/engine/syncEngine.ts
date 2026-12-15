@@ -16,12 +16,6 @@ import type {
   RoomEventHandlerMap,
   RoomState,
 } from 'matrix-js-sdk';
-import { recountEncryptedRooms } from '../../matrix/client/encryptedRoomCounts';
-import { onMissingReceiptTargets } from '../../matrix/receiptReadTs';
-import {
-  resolveThreadReceiptTargets,
-  retryPendingThreadReceiptTargets,
-} from '../threads/resolveThreadReceiptTargets';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
@@ -199,8 +193,6 @@ export const createSyncEngine = ({
 
   let started = false;
   let liveMode = false;
-  let syncedFromNetwork = false;
-  let wasOffline = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
   const bindableWindow = getBindableWindow();
@@ -223,16 +215,9 @@ export const createSyncEngine = ({
     }
   };
 
-  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, _prevState, data) => {
-    const live = isLiveSyncState(current);
-    const enteredLiveMode = !liveMode && live;
+  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
+    const enteredLiveMode = !liveMode && isLiveSyncState(current);
     if (enteredLiveMode) liveMode = true;
-    if (current === SyncState.Error || current === SyncState.Reconnecting) wasOffline = true;
-    if (live && !data?.fromCache && (!syncedFromNetwork || wasOffline)) {
-      syncedFromNetwork = true;
-      wasOffline = false;
-      retryPendingThreadReceiptTargets({ scheduler: effectiveScheduler, sessionId });
-    }
     const prepared = current === SyncState.Prepared;
     if (enteredLiveMode || prepared) offline.recheck();
     if (prepared) {
@@ -392,7 +377,6 @@ export const createSyncEngine = ({
     trackedRooms.delete(roomId);
   };
   let unsubscribeRevocations: (() => void) | undefined;
-  let stopMissingReceiptTargets: (() => void) | undefined;
 
   const start = () => {
     if (started) return;
@@ -400,17 +384,6 @@ export const createSyncEngine = ({
     if (previousStop && previousStop !== stop) previousStop();
     activeEngineStops.set(mx, stop);
     started = true;
-    stopMissingReceiptTargets = onMissingReceiptTargets((room, threadId, eventIds) => {
-      if (room.client === mx)
-        resolveThreadReceiptTargets(
-          { scheduler: effectiveScheduler, sessionId },
-          room,
-          threadId,
-          eventIds,
-          { priority: 3 }
-        );
-    });
-    recountEncryptedRooms(mx);
     mx.getRooms?.().forEach(trackRoom);
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);
@@ -460,8 +433,6 @@ export const createSyncEngine = ({
   const stop = () => {
     if (!started) return;
     started = false;
-    stopMissingReceiptTargets?.();
-    stopMissingReceiptTargets = undefined;
     if (activeEngineStops.get(mx) === stop) activeEngineStops.delete(mx);
 
     try {
@@ -504,8 +475,6 @@ export const createSyncEngine = ({
       // A subsequent start (for example after an account switch) must wait
       // for a fresh Prepared/Syncing signal.
       liveMode = false;
-      syncedFromNetwork = false;
-      wasOffline = false;
     }
   };
 
