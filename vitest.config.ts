@@ -101,7 +101,7 @@ export default defineConfig({
     ],
     // Setting process.env.TZ moves the time zone only in a process of its own: a worker thread
     // keeps the zone it started in, so src/app/lib/time.formatterCache.test.ts and
-    // src/app/threads/tags/dateTimePresets.test.ts need forks (Vitest 4 has no pool per file).
+    // src/app/lib/dateTimePresets.test.ts need forks (Vitest 4 has no pool per file).
     pool: 'forks',
     // Tests lint text that is not on disk. With CI set, typescript-eslint 8 builds each program once
     // from disk (single-run mode), so a file's type-aware lint would see its saved contents instead.
