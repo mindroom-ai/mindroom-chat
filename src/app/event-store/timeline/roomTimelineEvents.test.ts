@@ -66,6 +66,19 @@ it.each(['m.poll.start', 'org.matrix.msc3381.poll.start'])(
   }
 );
 
+it('rejects a native pin timestamp outside the Date range even with Show hidden', () => {
+  const pin = new MatrixEvent({
+    event_id: '$pin',
+    type: 'm.room.pinned_events',
+    state_key: '',
+    origin_server_ts: 8.64e15 + 1,
+    content: { pinned: ['$target'] },
+  });
+  const admits = (showHidden: boolean) =>
+    isRenderableEvent(pin, {} as Room, undefined, new Set(), showHidden, false, false);
+  expect([admits(false), admits(true)]).toEqual([false, false]);
+});
+
 it.each([
   'm.poll.response',
   'org.matrix.msc3381.poll.response',
