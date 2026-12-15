@@ -287,17 +287,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
     };
-    const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
-      const epoch = ++editResetEpoch;
-      pending = undefined;
-      publish((current) => ({
-        ...resetOpenState(current, current.generation),
-        openInFlight,
-        editResetEpoch: epoch,
-        latestPending,
-        firstPaintHeld,
-      }));
-    };
     const notifyEventsChanged = () => {
       publish((current) => ({ ...current, timelineRevision: current.timelineRevision + 1 }));
     };
@@ -419,9 +408,20 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const shouldScrollToLatestOnOpen = !eventId;
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         viewport.resetForOpen();
+        const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
+          const epoch = ++editResetEpoch;
+          pending = undefined;
+          publish((current) => ({
+            ...resetOpenState(current, current.generation),
+            openInFlight,
+            editResetEpoch: epoch,
+            latestPending,
+            firstPaintHeld,
+          }));
+          render.reset(threadId);
+        };
         if (isLocalEchoEventId(threadId)) {
           reset();
-          render.reset(threadId);
           const localRoot = room.findEventById(threadId);
           if (localRoot) render.append(threadId, [localRoot]);
           logTimelineDebug(debugTraceId, 'thread-open-complete', { skipNetworkBootstrap: true });
@@ -489,10 +489,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
           },
         });
-        const resetForOpen = () => {
-          reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
-          render.reset(threadId);
-        };
+        const resetForOpen = () => reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
         // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
         // state is not part of the click and can render without blocking the slide.
         if (firstPaint.held) resetForOpen();

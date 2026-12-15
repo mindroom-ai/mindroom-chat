@@ -47,7 +47,7 @@ type UseThreadRenderStateOpts = {
   room: Room;
   roomTimelineSet: EventTimelineSet;
   threadTimelineSet?: EventTimelineSet;
-  threadId?: string;
+  threadId: string;
   thread: Thread | null;
   threadInitialCacheHydrated: boolean;
   threadInitialSdkLoaded?: boolean;
@@ -383,8 +383,6 @@ export const useThreadRenderState = ({
   }, []);
 
   useEffect(() => {
-    if (!threadId) return undefined;
-
     const handleLocalEcho: RoomEventHandlerMap[RoomEvent.LocalEchoUpdated] = (
       mEvent,
       eventRoom
@@ -406,12 +404,10 @@ export const useThreadRenderState = ({
     };
   }, [room, setSupplementalThreadEvents, threadId]);
 
-  const fallbackEvents = useMemo(() => {
-    if (!threadId || fallbackThreadEventsState.threadId !== threadId) {
-      return EMPTY_THREAD_EVENTS;
-    }
-    return fallbackThreadEventsState.events;
-  }, [fallbackThreadEventsState.events, fallbackThreadEventsState.threadId, threadId]);
+  const fallbackEvents =
+    fallbackThreadEventsState.threadId === threadId
+      ? fallbackThreadEventsState.events
+      : EMPTY_THREAD_EVENTS;
 
   const sdkEvents = useMemo(() => {
     void threadEventRefreshTick;
@@ -419,7 +415,7 @@ export const useThreadRenderState = ({
     return thread ? getThreadTimelineEvents(thread) : EMPTY_THREAD_EVENTS;
   }, [thread, threadEventRefreshTick, timelineRevision]);
   const loadedReplyCount = useMemo(
-    () => (threadId ? countLoadedThreadReplies(threadId, fallbackEvents, sdkEvents) : 0),
+    () => countLoadedThreadReplies(threadId, fallbackEvents, sdkEvents),
     [fallbackEvents, sdkEvents, threadId]
   );
   const sdkEventsRef = useLatestRef(sdkEvents);
@@ -458,7 +454,7 @@ export const useThreadRenderState = ({
     initialRenderMode: threadInitialRenderMode,
   } = useMemo(() => {
     void trustVersion;
-    if (!threadId || threadFirstPaintHeld) {
+    if (threadFirstPaintHeld) {
       return {
         events: EMPTY_THREAD_EVENTS,
         ownEvents: EMPTY_THREAD_EVENTS,
@@ -466,7 +462,7 @@ export const useThreadRenderState = ({
         forkPointIndex: undefined,
         prefixLength: 0,
         ownIndexMap: new Map<string, number>(),
-        initialRenderMode: threadFirstPaintHeld ? ('loading' as const) : ('live' as const),
+        initialRenderMode: 'loading' as const,
       };
     }
 
@@ -500,7 +496,7 @@ export const useThreadRenderState = ({
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const audits = useMemo(
     () =>
-      threadId && events.length > 0 && runs.length > 0
+      events.length > 0 && runs.length > 0
         ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
         : undefined,
     [events, forkEnd, ignoredUsersSet, room, runs, threadId]
@@ -522,7 +518,7 @@ export const useThreadRenderState = ({
   const handleThreadNewReply = useCallback(
     (mEvent: MatrixEvent, inTimelineReplay?: boolean) => {
       // History replay already reached the render port in one synchronous Timeline batch.
-      if (!threadId || inTimelineReplay) return;
+      if (inTimelineReplay) return;
       setSupplementalThreadEvents(threadId, [mEvent]);
     },
     [setSupplementalThreadEvents, threadId]
