@@ -90,13 +90,32 @@ it.each([
   ['outlook_calendar_read', 1, 'Checked the calendar'],
   ['read_file', 2, 'Read files (2 calls)'],
   ['grep', 2, 'Searched files (2 calls)'],
+  ['run_shell_command', 1, 'Ran a command'],
   ['run_shell_command', 6, 'Ran 6 commands'],
+  ['run_unsandboxed_shell_command', 1, 'Ran a command outside the sandbox'],
   ['read_url', 1, 'Read web content'],
   ['read', 1, 'Ran a tool: read'],
-  ['write_file', 1, 'Ran a tool: write file'],
-  ['matrix_message', 1, 'Ran a tool: matrix message'],
-  ['thread_tags', 1, 'Ran a tool: thread tags'],
-  ['publish_report', 1, 'Ran a tool: publish report'],
+  ['write_file', 1, 'Ran a tool: write_file'],
+  ['matrix_message', 1, 'Ran a tool: matrix_message'],
+  ['thread_tags', 1, 'Ran a tool: thread_tags'],
+  ['publish_report', 1, 'Ran a tool: publish_report'],
+  ['github_write_issues', 1, 'Ran a tool: github_write_issues'],
+  ['read_\u202E_report', 1, 'Ran a tool: read_<U+202E>_report'],
 ])('describes %s without interpreting arguments or results', (tool_name, count, headline) => {
   expect(actionHeadline({ ...command, tool_name }, count, i18n.getFixedT('en'))).toBe(headline);
+});
+
+it.each([
+  ['running', 'Tool approval requested', 'Asked for approval'],
+  ['approved', 'Tool approval decided', 'Approval granted'],
+  ['denied', 'Tool approval decided', 'Approval denied'],
+  ['expired', 'Tool approval expired', 'Approval expired'],
+  ['failed', 'Tool call failed', 'Tool failed'],
+] as const)('keeps exact tool IDs in %s fallback headlines', (status, summary, prefix) => {
+  const t = i18n.getFixedT('en');
+  for (const tool_name of ['github_write_issues', 'run_unsandboxed_shell_command']) {
+    expect(actionHeadline({ ...command, tool_name, status, summary }, 1, t)).toBe(
+      `${prefix}: ${tool_name}`
+    );
+  }
 });
