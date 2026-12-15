@@ -291,8 +291,10 @@ const mount = ({
     layout,
     reportWidth: () => reportWidth(pinFooter ? 1 : 0),
     reportFooter: () => reportWidth(0),
-    reportTopSpacer: () =>
-      spacerObserver!([{ target: topSpacer! } as ResizeObserverEntry], {} as ResizeObserver),
+    reportTopSpacer: () => {
+      const entry = { target: topSpacer } as unknown as ResizeObserverEntry;
+      spacerObserver!([entry], {} as ResizeObserver);
+    },
     scroll,
     widthReflow: widthReflowRef.current,
     unmount: () => flushSync(() => root.unmount()),
