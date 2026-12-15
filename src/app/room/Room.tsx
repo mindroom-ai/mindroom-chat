@@ -119,10 +119,7 @@ import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomThreadRouteGuards } from '../threads/useRoomThreadRouteGuards';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { isReturnToRoom } from '../routes/historyStack';
-import {
-  getRoomThreadExitTargetFromHistoryState,
-  wantsRoomTimelineFocus,
-} from '../routes/roomNavigateState';
+import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
 import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
 import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
@@ -245,7 +242,7 @@ const useRoomRoute = () => {
     hasThreadId: search.has('threadId'),
     routedThreadId: search.get('threadId') ?? undefined,
     focusEventInRoom: search.get('focusEvent') === '1',
-    focusRoomTimeline: wantsRoomTimelineFocus(location.state),
+    focusRoomTimeline: search.get('focusRoomTimeline') === '1',
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
@@ -343,14 +340,15 @@ function RoomContent() {
     (!!routedThreadId || !!crossRoomFork) &&
     chosenViewMode === 'classic' &&
     !!availableViewModes?.includes('threaded');
-  const approvalFocus =
+  const roomTimelineFocus =
     availableViewModes?.includes('compact') &&
     !!eventId &&
+    !hasThreadId &&
     focusEventInRoom &&
     focusRoomTimeline &&
     resolveKnownRoomId(client, roomIdOrAlias) === roomId;
   const viewMode =
-    threadLinkInFullView || (approvalFocus && chosenViewMode === 'compact')
+    threadLinkInFullView || (roomTimelineFocus && chosenViewMode === 'compact')
       ? 'threaded'
       : chosenViewMode;
   useEffect(() => {
@@ -1400,7 +1398,7 @@ function RoomContent() {
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
-    viewOverride: approvalFocus
+    viewOverride: roomTimelineFocus
       ? {
           viewMode,
           setViewMode: (mode) => {

@@ -5,7 +5,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { createClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { focusRoomTimelineOptions } from '../routes/roomNavigateState';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
 import type { AgentAction } from './agentAuditTypes';
 import { action, detail, roomId, userId } from './agentAudit.test.shared';
@@ -207,11 +206,9 @@ describe('audit detail', () => {
     const { dialog } = open(record, Promise.resolve(Response.json(record)), 'join');
     await dialog.findByText('Metadata');
     fireEvent.click(dialog.getByRole('button', { name: 'Jump to room / message' }));
-    expect(navigation.navigateRoomFocusEvent).toHaveBeenCalledExactlyOnceWith(
-      roomId,
-      '$approval',
-      focusRoomTimelineOptions
-    );
+    expect(navigation.navigateRoomFocusEvent).toHaveBeenCalledExactlyOnceWith(roomId, '$approval', {
+      focusRoomTimeline: true,
+    });
   });
 
   it.each([

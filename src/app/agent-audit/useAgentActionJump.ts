@@ -5,7 +5,6 @@ import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
-import { focusRoomTimelineOptions } from '../routes/roomNavigateState';
 import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
 
 export const hasRedactedActionTarget = (
@@ -58,7 +57,7 @@ export const useAgentActionJump = (isTargetRedacted: typeof hasRedactedActionTar
     beforeJump?.();
     if (threadId) navigateRoomThreadDirect(roomId, threadId, eventId || undefined);
     else if (eventId && action.category === 'approval')
-      navigateRoomFocusEvent(roomId, eventId, focusRoomTimelineOptions);
+      navigateRoomFocusEvent(roomId, eventId, { focusRoomTimeline: true });
     else if (eventId) navigateRoomFocusEvent(roomId, eventId);
     else navigateRoom(roomId);
   };
