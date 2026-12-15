@@ -62,6 +62,7 @@ import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
+import { useSectionHighlightVersion } from './useSectionHighlightVersion';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
@@ -273,10 +274,16 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [allEntries, allowedRoomIds, filterState.time]
   );
   const timeNow = useThreadTimeNow(filterState.time, activity, paused);
-  // Outside the Waiting filter, only follow rooms whose Later bucket can change on an answer.
-  const waitingRoomIds = useMemo(() => {
+  const sectionHighlights = useSectionHighlightVersion(
+    sectionsEnabled && !paused,
+    allEntries,
+    roomById,
+    allowedRoomIds
+  );
+  // Without Sections or a Waiting filter, only resting Later threads can move on an answer.
+  const signalRoomIds = useMemo(() => {
     if (outsideView) return [];
-    if (waitingFilter) return activeRoomIds;
+    if (sectionsEnabled || waitingFilter) return activeRoomIds;
     const ids = new Set<string>();
     for (const { roomId, threadRecord } of allEntries) {
       if (allowedRoomIds.has(roomId) && isRestingLater(threadRecord.status, snoozeNow)) {
@@ -284,8 +291,16 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
       }
     }
     return [...ids];
-  }, [activeRoomIds, allEntries, allowedRoomIds, outsideView, snoozeNow, waitingFilter]);
-  const { version: waitingNotification } = useRoomSignalsVersion(mx, waitingRoomIds, {
+  }, [
+    activeRoomIds,
+    allEntries,
+    allowedRoomIds,
+    outsideView,
+    sectionsEnabled,
+    snoozeNow,
+    waitingFilter,
+  ]);
+  const { version: signalNotification } = useRoomSignalsVersion(mx, signalRoomIds, {
     enabled: !paused && !outsideView,
   });
 
@@ -294,15 +309,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   // evidence reconciled by the checkpoint, not the later notification about it.
   const { signalVersions } = checkpoint;
   const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
-  const waitingSignalsVersion = signalVersions
-    ? waitingRoomIds.map((id) => signalVersions.get(id) ?? signalVersion?.(id)).join(',')
-    : waitingNotification;
-  const lastWaitingNotification = useRef(waitingNotification);
+  const filterSignalsVersion = signalVersions
+    ? signalRoomIds.map((id) => signalVersions.get(id) ?? signalVersion?.(id)).join(',')
+    : signalNotification;
+  const lastSignalNotification = useRef(signalNotification);
   useEffect(() => {
-    if (paused || lastWaitingNotification.current === waitingNotification) return;
-    lastWaitingNotification.current = waitingNotification;
+    if (paused || lastSignalNotification.current === signalNotification) return;
+    lastSignalNotification.current = signalNotification;
     if (
-      waitingRoomIds.some(
+      signalRoomIds.some(
         (id) => signalVersions?.has(id) && signalVersions.get(id) !== signalVersion?.(id)
       )
     ) {
@@ -311,10 +326,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   }, [
     invalidateCheckpoint,
     paused,
+    signalNotification,
+    signalRoomIds,
     signalVersion,
     signalVersions,
-    waitingNotification,
-    waitingRoomIds,
   ]);
 
   const [waitingDeadline, wakeWaiting] = useReducer((n: number) => n + 1, 0);
@@ -326,7 +341,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const result = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
-    void [waitingDeadline, waitingSignalsVersion];
+    void [filterSignalsVersion, sectionHighlights, waitingDeadline];
     const filterNow = Math.max(timeNow, Date.now());
     return measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
@@ -363,6 +378,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     allEntries,
     checkpoint.roots,
     allowedRoomIds,
+    filterSignalsVersion,
     filterState,
     hasMindroomAgents,
     ignoredThreads,
@@ -373,11 +389,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     compactSections.order,
     roomsById,
     sectionsEnabled,
+    sectionHighlights,
     searchMemberVersion,
     searchMetaVersion,
     snoozeNow,
     waitingDeadline,
-    waitingSignalsVersion,
     timeNow,
   ]);
 
