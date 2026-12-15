@@ -18,6 +18,7 @@ import {
 
 const QUESTION = 'Which format should I export?';
 const ANSWER = '📊';
+const ANSWER_LABEL = 'Spreadsheet with a summary tab for the complete set of monthly totals';
 const CHORD = 'ControlOrMeta+Enter';
 
 test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
@@ -41,7 +42,7 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
       creator_agent: 'format_helper',
       question_text: QUESTION,
       options: { '📄': 'pdf', [ANSWER]: 'spreadsheet' },
-      option_labels: { '📄': 'PDF', [ANSWER]: 'Spreadsheet' },
+      option_labels: { '📄': 'PDF', [ANSWER]: ANSWER_LABEL },
       recommended_key: ANSWER,
     },
   });
@@ -57,6 +58,26 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
     timeout: 60_000,
   });
   await expect(page.locator('[data-room-view-switch]')).toHaveAttribute('aria-pressed', 'false');
+
+  await expect
+    .poll(
+      async () => {
+        const [label, marker, keycap] = await Promise.all([
+          recommended.getByText(ANSWER_LABEL, { exact: true }).boundingBox(),
+          recommended.getByText('Recommended', { exact: true }).boundingBox(),
+          recommended.locator('kbd').boundingBox(),
+        ]);
+        if (!label || !marker || !keycap) return false;
+        const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
+        return (
+          marker.x >= label.x + label.width - 1 &&
+          Math.abs(center(marker) - center(keycap)) < 1 &&
+          Math.abs(center(marker) - center(label)) < 1
+        );
+      },
+      { message: 'The recommendation and keycap sit together beside the wrapped answer' }
+    )
+    .toBe(true);
 
   // Real Find goes to the thread-list toolbar here, not the message timeline.
   await page.locator('[data-editable-name="RoomInput"]').click({ timeout: 10_000 });

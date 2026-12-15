@@ -111,6 +111,7 @@ export const SuggestedOptions = style({
   flexWrap: 'wrap',
   columnGap: toRem(6),
 });
+const stacked = `${SuggestedOptions}[data-question-stacked]`;
 
 /** The whole slot is clickable, including half of the spacing on either side of the pill. */
 export const Option = style({
@@ -129,7 +130,7 @@ export const Option = style({
     '&:focus-visible': { outline: 'none' },
     '&:disabled': { cursor: 'default' },
     [`${SuggestedOptions} &`]: { width: 'max-content', maxWidth: '100%', flex: '1 1 auto' },
-    [`${SuggestedOptions}[data-question-stacked] &`]: { flexBasis: '100%' },
+    [`${stacked} &`]: { flexBasis: '100%' },
   },
 });
 
@@ -185,10 +186,12 @@ export const OptionFace = style({
       color: color.Primary.OnMain,
     },
     [`${Recommended}:focus-visible &`]: { borderColor: color.Primary.OnMain },
-    [`${SuggestedOptions}[data-question-stacked] ${Recommended} &`]: {
+    [`${stacked} &`]: { alignItems: 'start' },
+    [`${stacked} ${Recommended} &`]: {
+      gridTemplateColumns: 'auto minmax(0, 1fr)',
       borderColor: accentLine,
-      backgroundColor: color.Primary.Container,
-      color: color.Primary.OnContainer,
+      backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 45%, ${color.Surface.Container})`,
+      color: color.Surface.OnContainer,
     },
     [`${OptionChosen} &`]: {
       borderColor: accentLine,
@@ -210,6 +213,13 @@ export const Keycap = style({
   borderRadius: toRem(4),
   fontWeight: config.fontWeight.W600,
   backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
+  selectors: {
+    [`${stacked} &`]: {
+      flexShrink: 0,
+      backgroundColor: 'color-mix(in srgb, currentColor 6%, transparent)',
+      boxShadow: 'inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent)',
+    },
+  },
   '@media': { [touchOnly]: { display: 'none' } },
 });
 
@@ -222,9 +232,38 @@ export const OptionPeek = style({
   '@media': { [reducedMotion]: { animation: 'none' } },
 });
 
-export const Emoji = style({ flexShrink: 0, width: toRem(20), textAlign: 'center' });
+export const Emoji = style({
+  flexShrink: 0,
+  width: toRem(20),
+  textAlign: 'center',
+  selectors: { [`${stacked} &`]: { lineHeight: config.lineHeight.T400 } },
+});
 
-export const Label = style({ flexGrow: 1, minWidth: 0 });
+export const OptionContent = style({
+  display: 'contents',
+  selectors: {
+    [`${stacked} ${Recommended} &`]: {
+      display: 'flex',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: `${toRem(3)} ${toRem(8)}`,
+    },
+  },
+});
+
+export const Label = style({
+  flexGrow: 1,
+  minWidth: 0,
+  // Leave room for the answer to wrap normally before moving the hint below it.
+  selectors: { [`${stacked} ${Recommended} &`]: { flexBasis: 'min(100%, 20ch)' } },
+});
+
+export const Recommendation = style({
+  display: 'contents',
+  selectors: {
+    [`${stacked} &`]: { display: 'inline-flex', alignItems: 'center', gap: toRem(5), minWidth: 0 },
+  },
+});
 
 export const Chosen = style({
   display: 'inline-flex',
@@ -260,8 +299,7 @@ export const VisuallyHidden = style({
   border: 0,
 });
 
-// Keep the localized marker in the name on compact rows. Once the choices wrap (or on touch),
-// give it its own line without widening the option and changing where the choices wrap.
+// Keep the localized marker in the accessible name even when hidden on compact rows.
 const markerLine = {
   position: 'static',
   width: 'auto',
@@ -275,13 +313,12 @@ export const RecommendedMarker = style([
     gridColumn: '1 / -1',
     fontSize: toRem(11),
     selectors: {
-      [`${Options}[data-question-stacked] &`]: { ...markerLine, contain: 'inline-size' },
-    },
-    '@media': {
-      [touchOnly]: {
+      [`${stacked} &`]: {
         ...markerLine,
-        selectors: { [`${Options}[data-question-stacked] &`]: { contain: 'none' } },
+        color: color.Primary.OnContainer,
+        fontWeight: config.fontWeight.W600,
       },
     },
+    '@media': { [touchOnly]: markerLine },
   },
 ]);

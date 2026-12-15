@@ -330,23 +330,25 @@ export function QuestionCard({
                 <span className={css.Emoji} aria-hidden>
                   {option.key}
                 </span>
-                <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
-                  {option.label}
-                </Text>
-                {recommended && (
-                  <>
-                    {!pending && (
-                      <ShortcutHint
-                        id="answerRecommendedQuestion"
-                        className={css.Keycap}
-                        emphasis
-                      />
-                    )}
-                    <bdi className={css.RecommendedMarker}>
-                      {t('mindroomUi.messages.questionCard.recommended')}
-                    </bdi>
-                  </>
-                )}
+                <span className={css.OptionContent}>
+                  <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
+                    {option.label}
+                  </Text>
+                  {recommended && (
+                    <span className={css.Recommendation}>
+                      <bdi className={css.RecommendedMarker}>
+                        {t('mindroomUi.messages.questionCard.recommended')}
+                      </bdi>
+                      {!pending && (
+                        <ShortcutHint
+                          id="answerRecommendedQuestion"
+                          className={css.Keycap}
+                          emphasis
+                        />
+                      )}
+                    </span>
+                  )}
+                </span>
                 {chosen && (
                   <span className={css.Chosen}>
                     <Icon size="50" src={Icons.Check} />
