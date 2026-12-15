@@ -4,6 +4,7 @@ import {
   Direction,
   MatrixClient,
   MatrixEvent,
+  MemoryStore,
   Room,
   type IRoomEvent,
 } from 'matrix-js-sdk';
@@ -25,7 +26,11 @@ const ROOM_ID = '!room:example.org';
 
 class ThreadEnabledClient extends MatrixClient {
   constructor() {
-    super({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+    super({
+      baseUrl: 'https://example.org',
+      userId: '@alice:example.org',
+      store: new MemoryStore(),
+    });
     // startClient normally stores this option after server discovery and starts sync.
     this.clientOpts = { threadSupport: true };
   }
@@ -113,9 +118,13 @@ describe('paginateRoomHistory', () => {
           .map((event) => event.getId())
           .sort()
       ).toEqual(['$citation', '$reply']);
-      expect(room.getThread('$root')).toBeUndefined();
+      expect(room.getThread('$root')).toBeNull();
+      const index = threadLinkIndex(mx);
+      for (const id of ['$root', '$target', '$citation', '$reply']) {
+        expect(index.event(ROOM_ID, id)?.getId(), id).toBe(id);
+      }
       await vi.waitFor(() => {
-        const links = threadLinkIndex(mx).connections({ roomId: ROOM_ID, threadId: '$target' });
+        const links = index.connections({ roomId: ROOM_ID, threadId: '$target' });
         expect(links).toMatchObject([{ other: { threadId: '$root' } }]);
         expect(links[0]?.evidence.map(({ there }) => there).sort()).toEqual([
           '$citation',
