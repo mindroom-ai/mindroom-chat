@@ -184,7 +184,7 @@ test('thread link markers leave unread counts alone @webkit', async ({
         'm.relates_to': { rel_type: 'm.thread', event_id: secure.root },
       },
     });
-    expect(encryptedMessage?.content).not.toHaveProperty(SUPPRESS);
+    expect(encryptedMessage?.content).not.toHaveProperty([SUPPRESS]);
     expect(
       (await notifications()).filter(({ event }) => !baselineNotifications.includes(event.event_id))
     ).toMatchObject([{ event: { event_id: encryptedMessage?.event_id }, read: false }]);

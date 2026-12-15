@@ -87,8 +87,8 @@ test.describe('phone thread links', () => {
         thread_id: launch,
         event_id: anchor,
       });
-      expect(root.content).not.toHaveProperty('m.relates_to');
-      expect(root.content).not.toHaveProperty('io.mindroom.fork');
+      expect(root.content).not.toHaveProperty(['m.relates_to']);
+      expect(root.content).not.toHaveProperty(['io.mindroom.fork']);
 
       await links(page).click();
       await expect(
