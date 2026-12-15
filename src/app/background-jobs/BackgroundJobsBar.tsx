@@ -24,11 +24,7 @@ import { useSettingValue } from '../preferences/useSettingValue';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
-import {
-  type BackgroundJobsBarItem,
-  jobRowHeadline,
-  presentBackgroundJobs,
-} from './backgroundJobsPresentation';
+import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
 import { BackgroundJobRow } from './BackgroundJobRow';
 import { BackgroundJobGroupHeading, BackgroundJobsTitle } from './BackgroundJobsHeading';
 import { VisuallyHidden } from './InlineTyping.css';
@@ -215,7 +211,8 @@ function BackgroundJobsBarActive({
     total,
     lookups,
     details,
-    threadId === null ? roomPassiveTotal : undefined
+    threadId === null ? roomPassiveTotal : undefined,
+    room
   );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
@@ -294,7 +291,7 @@ function BackgroundJobsBarActive({
     // A task runs on apart from the reply, whose own Stop stops only the reply. It names the job as
     // its row does.
     const label = t('mindroomUi.backgroundJobs.stopTaskFor', {
-      tool: jobRowHeadline(room, item),
+      tool: item.headline,
     });
     return (
       <button

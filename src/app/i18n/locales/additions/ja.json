@@ -2206,6 +2206,7 @@
     },
     "backgroundJobs": {
       "resumed": "再開",
+      "jobAge": "ジョブ作成からの経過時間：{{duration}}",
       "turnElapsed": "このターンの経過時間：{{duration}}。開始：{{time}}",
       "previousModel": "前回のモデル：{{model}}",
       "requestedModel": "最初にリクエストしたモデル：{{model}}",

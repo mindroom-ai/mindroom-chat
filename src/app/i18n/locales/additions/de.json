@@ -2264,6 +2264,7 @@
     },
     "backgroundJobs": {
       "resumed": "Fortgesetzt",
+      "jobAge": "Zeit seit Auftragserstellung: {{duration}}",
       "turnElapsed": "Dieser Durchlauf: {{duration}}. Beginn: {{time}}",
       "previousModel": "Vorheriges Modell: {{model}}",
       "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",

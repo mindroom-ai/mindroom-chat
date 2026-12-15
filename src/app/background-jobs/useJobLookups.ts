@@ -81,21 +81,26 @@ export const indexJobToolCalls = (
   return index;
 };
 
-type Scope = readonly [publisher: string, threadId: string | null, session: string];
-const scopeOf = (job: BackgroundJob): Scope => [job.agentId, job.threadId, job.subagent!];
+type SubagentJob = BackgroundJob & { subagent: string };
+const receiptKey = (agentId: string, threadId: string | null, session: string) =>
+  callKey({ agentId, threadId, toolCallId: session });
+const sessionKey = (job: SubagentJob) => receiptKey(job.agentId, job.threadId, job.subagent);
 
 const indexSubagentReceipts = (
   room: Room,
-  scopes: Scope[],
+  jobs: readonly SubagentJob[],
   mx: MatrixClient,
   loadedThread?: LoadedThreadRows
 ) => {
   const index = new Map<string, SubagentJobHint | null>();
-  const keys = new Set(scopes.map((scope) => JSON.stringify(scope)));
-  for (const threadId of new Set(scopes.map((scope) => scope[1]))) {
-    const publishers = new Set(
-      scopes.filter((scope) => scope[1] === threadId).map((scope) => scope[0])
-    );
+  const keys = new Set(jobs.map(sessionKey));
+  const publishersByThread = new Map<string | null, Set<string>>();
+  for (const { agentId, threadId } of jobs) {
+    const publishers = publishersByThread.get(threadId) ?? new Set<string>();
+    publishers.add(agentId);
+    publishersByThread.set(threadId, publishers);
+  }
+  for (const [threadId, publishers] of publishersByThread) {
     const replies =
       loadedThread?.room === room && loadedThread.threadId === threadId && loadedThread.rows.length
         ? loadedThread.rows
@@ -107,24 +112,40 @@ const indexSubagentReceipts = (
         !publishers.has(sender) ||
         reply.getRoomId() !== room.roomId ||
         reply.getType() !== 'm.room.message' ||
+        // An edit can carry a thread ID. Only inspect it via its original reply's resolution.
+        reply.getRelation()?.rel_type === 'm.replace' ||
         ((reply.threadRootId ?? null) !== threadId && reply.getId() !== threadId)
       )
         continue;
       for (const event of getLoadedReplyToolCalls(room, reply, mx)) {
         const receipt = readSubagentReceipt(event);
         if (!receipt) continue;
-        const key = JSON.stringify([sender, threadId, receipt.session]);
+        const key = receiptKey(sender, threadId, receipt.session);
         if (!keys.has(key)) continue;
         const held = index.get(key);
         const same =
-          held &&
-          held.title === receipt.hint.title &&
-          held.requestedModel === receipt.hint.requestedModel;
+          held?.title === receipt.hint.title &&
+          held?.requestedModel === receipt.hint.requestedModel;
         index.set(key, held === undefined || same ? receipt.hint : null);
       }
     }
   }
   return index;
+};
+
+const previousHint = (job: SubagentJob, turns: readonly SubagentRun[]): SubagentJobHint => {
+  const latest = turns[0]?.meta;
+  // A restart may keep the original job's creation time. Borrow the session title,
+  // but don't guess at a model without a uniquely ordered predecessor.
+  return {
+    title: turns.find((turn) => turn.meta.title)?.meta.title,
+    previousModel:
+      latest &&
+      latest.startedAt < Date.parse(job.startedAt) / 1000 &&
+      turns[1]?.meta.startedAt !== latest.startedAt
+        ? latest.model
+        : undefined,
+  };
 };
 
 /**
@@ -191,7 +212,7 @@ const useReplyLookups = (
   room: Room,
   jobs: readonly BackgroundJob[],
   listed: boolean,
-  receiptScopes: string
+  unframed: readonly SubagentJob[]
 ) => {
   const mx = useMatrixClient();
   const store = getLiveReplyStore(mx);
@@ -203,7 +224,7 @@ const useReplyLookups = (
     [jobs, listed]
   );
   const followsTools = toolJobs.length > 0;
-  const followsReceipts = receiptScopes !== '[]';
+  const followsReceipts = unframed.length > 0;
   const watching = followsTools || followsReceipts;
   const dockRows = useContext(LoadedThreadRowsContext);
   const loadedThread = useAtomValue((followsReceipts && dockRows) || emptyLoadedThreadRows);
@@ -233,8 +254,8 @@ const useReplyLookups = (
   // Historical receipts can follow message and cache changes, not every live activity frame.
   const receipts = useMemo(() => {
     void changed;
-    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], mx, loadedThread);
-  }, [changed, loadedThread, mx, receiptScopes, room]);
+    return indexSubagentReceipts(room, unframed, mx, loadedThread);
+  }, [changed, loadedThread, mx, room, unframed]);
   return {
     receipts,
     toolCallFor: useCallback(
@@ -262,7 +283,7 @@ export const useJobLookups = (
     void trust;
     return showRows
       ? jobs.filter(
-          (job) =>
+          (job): job is SubagentJob =>
             job.kind === 'subagent' &&
             !!job.subagent &&
             !ignored.includes(job.agentId) &&
@@ -270,45 +291,37 @@ export const useJobLookups = (
         )
       : [];
   }, [ignored, jobs, mx, room, showRows, trust]);
+  const pickUnframed = useCallback(() => {
+    const runs = subStore.runs(room.roomId);
+    return candidates.filter((job) => !runOfJob(runs, job));
+  }, [candidates, room.roomId, subStore]);
+  // Receipt scans follow unframed scopes, not each tool or usage update on a framed row.
+  const unframed = useRoomSelection(
+    subStore,
+    room.roomId,
+    pickUnframed,
+    (picked) => picked.map(sessionKey),
+    showRows
+  );
   const pickRuns = useCallback(() => {
     const all = subStore.runs(room.roomId);
-    const current = jobs.map((job) => runOfJob(all, job));
-    const candidateSet = new Set(candidates);
-    const pending = new Map<string, { job: BackgroundJob; prior?: SubagentRun; tied?: boolean }>();
-    jobs.forEach((job, i) => {
-      if (!current[i] && candidateSet.has(job)) pending.set(JSON.stringify(scopeOf(job)), { job });
-    });
-    if (pending.size)
+    const turns = new Map(unframed.map((job) => [sessionKey(job), [] as SubagentRun[]]));
+    if (turns.size)
       for (const run of all) {
-        const { threadId, subagent, startedAt } = run.meta;
-        const entry = pending.get(JSON.stringify([run.sender, threadId, subagent]));
-        if (!entry) continue;
-        const held = entry.prior?.meta.startedAt ?? -Infinity;
-        if (startedAt > held) {
-          entry.prior = run;
-          entry.tied = false;
-        } else if (startedAt === held) entry.tied = true;
+        turns.get(receiptKey(run.sender, run.meta.threadId, run.meta.subagent))?.push(run);
       }
-    const hints = new Map<string, SubagentJobHint>();
-    const scopes: Scope[] = [];
-    for (const [key, { job, prior, tied }] of pending) {
-      // A session title can survive a restart even when the job's original creation time
-      // cannot establish the previous turn's model.
-      const meta = tied ? undefined : prior?.meta;
-      const title = meta?.title;
-      const model =
-        meta && meta.startedAt < Date.parse(job.startedAt) / 1000 ? meta.model : undefined;
-      if (title || model) hints.set(key, { title, previousModel: model });
-      // The original receipt can still name a session whose previous turn didn't.
-      if (!title || (listed && !model)) scopes.push(scopeOf(job));
-    }
-    // A key, not the current frame objects: activity on other rows must not reindex the timeline.
+    for (const session of turns.values())
+      session.sort((a, b) => b.meta.startedAt - a.meta.startedAt);
     return {
-      runs: [...new Set(current.flatMap((run) => run ?? []))],
-      hints,
-      receiptScopes: JSON.stringify(scopes),
+      runs: [...new Set(jobs.flatMap((job) => runOfJob(all, job) ?? []))],
+      hints: new Map(
+        unframed.map((job) => [
+          sessionKey(job),
+          previousHint(job, turns.get(sessionKey(job)) ?? []),
+        ])
+      ),
     };
-  }, [candidates, jobs, listed, room.roomId, subStore]);
+  }, [jobs, room.roomId, subStore, unframed]);
   const pickWf = useCallback(
     () =>
       new Map(
@@ -320,11 +333,11 @@ export const useJobLookups = (
       ),
     [jobs, room.roomId, wfStore]
   );
-  const { runs, hints, receiptScopes } = useRoomSelection(
+  const { runs, hints } = useRoomSelection(
     subStore,
     room.roomId,
     pickRuns,
-    (p) => [p.runs.map((r) => shownOfRun(r, listed)), [...p.hints], p.receiptScopes],
+    (p) => [p.runs.map((r) => shownOfRun(r, listed)), [...p.hints]],
     listed
   );
   const workflowRuns = useRoomSelection(
@@ -334,7 +347,7 @@ export const useJobLookups = (
     (p) => [...p.values()].map((e) => shownOfWorkflowRun(e, listed)),
     listed
   );
-  const { receipts, toolCallFor } = useReplyLookups(room, jobs, listed, receiptScopes);
+  const { receipts, toolCallFor } = useReplyLookups(room, jobs, listed, unframed);
   return useMemo(
     () => ({
       runs,
@@ -342,7 +355,7 @@ export const useJobLookups = (
       workflowRuns,
       subagentHintFor: (job: BackgroundJob) => {
         if (!job.subagent) return undefined;
-        const key = JSON.stringify(scopeOf(job));
+        const key = receiptKey(job.agentId, job.threadId, job.subagent);
         const prior = hints.get(key);
         const receipt = receipts.get(key);
         if (!receipt) return prior;

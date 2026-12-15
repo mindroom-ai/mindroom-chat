@@ -2264,6 +2264,7 @@
     },
     "backgroundJobs": {
       "resumed": "Hervat",
+      "jobAge": "Tijd sinds aanmaken van de taak: {{duration}}",
       "turnElapsed": "Deze beurt: {{duration}}. Begonnen: {{time}}",
       "previousModel": "Vorig model: {{model}}",
       "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",

@@ -2264,6 +2264,7 @@
     },
     "backgroundJobs": {
       "resumed": "फिर शुरू हुआ",
+      "jobAge": "कार्य बनाए जाने के बाद का समय: {{duration}}",
       "turnElapsed": "यह चरण: {{duration}}। शुरू: {{time}}",
       "previousModel": "पिछला मॉडल: {{model}}",
       "requestedModel": "शुरू में अनुरोधित मॉडल: {{model}}",

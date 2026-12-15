@@ -2206,6 +2206,7 @@
     },
     "backgroundJobs": {
       "resumed": "已繼續",
+      "jobAge": "工作建立至今：{{duration}}",
       "turnElapsed": "本輪耗時：{{duration}}。開始於 {{time}}",
       "previousModel": "上一輪使用的模型：{{model}}",
       "requestedModel": "最初請求的模型：{{model}}",

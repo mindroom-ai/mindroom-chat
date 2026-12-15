@@ -21,25 +21,31 @@ export const readSubagentReceipt = (event: ToolTraceEvent) => {
     return undefined;
   }
   if (!isRecord(parsed) || typeof parsed.subagent_id !== 'string') return undefined;
-  // `task` is required. Its sole visible boundary only anchors the prefix if the preview
-  // is intact. Before it, only bounded scalar arguments can be followed by other fields:
-  // a title followed by key-like text could instead be one unescaped title.
-  if (event.truncated || /…|\*\*\*redacted\*\*\*|redaction failed/i.test(args)) return undefined;
-  const [head, task, ambiguous] = args.split(', task=', 3);
-  if (!head || task === undefined || ambiguous !== undefined) return undefined;
+  // The preview is unescaped. Only scalars at the start have trustworthy boundaries.
+  // Title is display-only: keep its literal prefix, then stop before any apparent fields.
   const hint: SubagentJobHint = {};
-  const fields = head.split(/, (?=[A-Za-z_][\w.-]*=)/);
-  for (const [index, field] of fields.entries()) {
-    if (/^(?:agent_name=\w+|minimal=(?:true|false))$/.test(field)) continue;
-    const model = /^model=([\w./:@+-]+)$/.exec(field)?.[1];
-    if (model && !hint.requestedModel) {
-      if (model !== 'null') hint.requestedModel = model;
-    } else if (index === fields.length - 1 && field.startsWith('title=')) {
+  for (let start = 0; start < args.length;) {
+    const end = args.indexOf(', ', start);
+    if (end < 0 && event.truncated) break;
+    const field = args.slice(start, end < 0 ? undefined : end);
+    if (/…|\*\*\*redacted\*\*\*|redaction failed|[\r\n]/i.test(field)) break;
+    if (field.startsWith('title=')) {
       const title = field.slice('title='.length).trim();
-      if (title && title !== 'null' && !/[\r\n]/.test(title)) hint.title = title;
-    } else {
-      return undefined;
+      if (title && title !== 'null') hint.title = title;
+      break;
     }
+    const model = /^model=([\w./:@+-]+)$/.exec(field)?.[1];
+    if (model) {
+      if (model !== 'null') hint.requestedModel = model;
+    } else if (
+      !/^(?:agent_name=[\w.-]+|minimal=(?:true|false)|background_after=(?:null|-?\d+(?:\.\d+)?))$/.test(
+        field
+      )
+    ) {
+      break;
+    }
+    if (end < 0) break;
+    start = end + 2;
   }
-  return { session: parsed.subagent_id, hint };
+  return hint.title || hint.requestedModel ? { session: parsed.subagent_id, hint } : undefined;
 };

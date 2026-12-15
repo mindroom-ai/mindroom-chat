@@ -332,7 +332,7 @@ const truncate = {
   minWidth: 0,
 } as const;
 
-export const Resumed = style({ flex: '0 1 auto', minInlineSize: 0 });
+export const Resumed = style({ flex: 'none' });
 
 // The task (or the tool's name) is the row's one bold text; it gives way after nothing else.
 export const Task = style({

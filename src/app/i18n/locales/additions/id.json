@@ -2206,6 +2206,7 @@
     },
     "backgroundJobs": {
       "resumed": "Dilanjutkan",
+      "jobAge": "Waktu sejak tugas dibuat: {{duration}}",
       "turnElapsed": "Giliran ini: {{duration}}. Dimulai {{time}}",
       "previousModel": "Model sebelumnya: {{model}}",
       "requestedModel": "Model yang awalnya diminta: {{model}}",

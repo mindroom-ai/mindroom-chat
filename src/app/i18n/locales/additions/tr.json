@@ -2264,6 +2264,7 @@
     },
     "backgroundJobs": {
       "resumed": "Sürdürüldü",
+      "jobAge": "Görev oluşturulalı geçen süre: {{duration}}",
       "turnElapsed": "Bu tur: {{duration}}. Başlangıç: {{time}}",
       "previousModel": "Önceki model: {{model}}",
       "requestedModel": "Başta istenen model: {{model}}",

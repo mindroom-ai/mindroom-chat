@@ -530,12 +530,20 @@ it('resolves args_preview from hydrated sidecars, replaces stale borrowed traces
   });
 });
 
-it('uses only the loaded delegation receipt under a live overlay without loading its sidecar', async () => {
+it('uses the projected original reply, not live frames or a thread-stamped standalone edit', async () => {
   const reply = message(
     '$a',
     AGENT,
     longText('mxc://server/subagent-receipt', { 'io.mindroom.stream_status': 'streaming' })
   );
+  const edit = message(
+    '$a',
+    AGENT,
+    longText('mxc://server/stale-edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+    })
+  );
+  edit.setThreadId('$a');
   const room = roomOf({});
   const loadedRows = atom<LoadedThreadRows | undefined>(undefined);
   const job: BackgroundJob = {
@@ -597,8 +605,17 @@ it('uses only the loaded delegation receipt under a live overlay without loading
   expect(signals.listeners.size).toBe(0);
   render(true);
   expect(container.textContent).toBe('');
-  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [reply] }));
+  await act(async () =>
+    hydrateSidecar(edit, {
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [{ ...receipt, args_preview: 'title=Stale title, task=Text' }],
+      },
+    })
+  );
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [edit] }));
   expect(container.textContent).toBe('');
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [reply, edit] }));
   await act(async () =>
     hydrateSidecar(reply, { 'io.mindroom.tool_trace': { version: 3, events: [receipt] } })
   );

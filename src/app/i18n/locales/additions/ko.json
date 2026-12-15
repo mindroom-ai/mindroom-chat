@@ -2206,6 +2206,7 @@
     },
     "backgroundJobs": {
       "resumed": "재개됨",
+      "jobAge": "작업 생성 후 경과 시간: {{duration}}",
       "turnElapsed": "이번 차례: {{duration}}. 시작: {{time}}",
       "previousModel": "이전 모델: {{model}}",
       "requestedModel": "처음 요청한 모델: {{model}}",

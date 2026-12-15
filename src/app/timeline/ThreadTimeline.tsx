@@ -236,8 +236,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const dockRows = useContext(LoadedThreadRowsContext);
   const store = useStore();
   useEffect(() => {
-    if (dockRows && !forkAt) store.set(dockRows, { room, threadId, rows: ownThreadRows });
-  }, [dockRows, forkAt, ownThreadRows, room, store, threadId]);
+    if (dockRows && !forkAt) store.set(dockRows, { room, threadId, rows: ownThreadEvents });
+  }, [dockRows, forkAt, ownThreadEvents, room, store, threadId]);
   const displayOnlyEvent =
     ownThreadRows === ownThreadEvents ? undefined : session.snapshot.open.detachedTarget;
   const ownThreadEventsRef = useLatestRef(ownThreadEvents);

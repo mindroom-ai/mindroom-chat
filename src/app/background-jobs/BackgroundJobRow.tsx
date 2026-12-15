@@ -5,8 +5,6 @@ import {
   type ReactElement,
   type ReactNode,
   type Ref,
-  useEffect,
-  useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -14,7 +12,8 @@ import classNames from 'classnames';
 import { Icon, Icons, Text } from 'folds';
 import { IconAlertCircle, IconArrowUpRight, IconMessage } from '@tabler/icons-react';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { subscribeRelativeTimeClock, useRelativeTime } from '../i18n/useRelativeTime';
+import { useRelativeTime } from '../i18n/useRelativeTime';
+import { useLiveClock } from '../lib/hooks/useLiveClock';
 import { dateTimeFormat, formatWorkDuration } from '../lib/time';
 import { getAiRunCompactModelLabel, getAiRunModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -27,7 +26,7 @@ import { workflowRunCountsLine } from '../messages/workflow-run/workflowRunLabel
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import * as css from './BackgroundJobsBar.css';
 import { VisuallyHidden } from './InlineTyping.css';
-import { jobRowHeadline, type BackgroundJobsBarItem } from './backgroundJobsPresentation';
+import type { BackgroundJobsBarItem } from './backgroundJobsPresentation';
 
 /**
  * A job's logo: its run's model, else a sub-agent's agent or a tool's terminal, on a tile with a
@@ -64,33 +63,31 @@ export function JobLogo({
 function JobElapsed({
   startedAt,
   endedAt,
-  resumed,
+  kind,
 }: {
   startedAt: number;
   endedAt?: number;
-  resumed?: boolean;
+  kind: BackgroundJobsBarItem['elapsedKind'];
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const live = endedAt === undefined;
-  const [ticked, setNow] = useState(Date.now);
-  useEffect(
-    () => (live ? subscribeRelativeTimeClock(1_000, () => setNow(Date.now())) : undefined),
-    [live]
-  );
+  const ticked = useLiveClock(endedAt === undefined);
   const now = endedAt ?? ticked;
-  const started = useRelativeTime(resumed ? undefined : startedAt);
+  const started = useRelativeTime(kind ? undefined : startedAt);
   const duration = formatWorkDuration(now - startedAt, language);
-  const elapsed = resumed
-    ? t('mindroomUi.backgroundJobs.turnElapsed', {
-        duration,
-        time: dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(
-          startedAt
-        ),
-      })
-    : t('mindroomUi.backgroundJobs.started', { time: started });
+  const elapsed =
+    kind === 'turnElapsed'
+      ? t('mindroomUi.backgroundJobs.turnElapsed', {
+          duration,
+          time: dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(
+            startedAt
+          ),
+        })
+      : kind === 'jobAge'
+        ? t('mindroomUi.backgroundJobs.jobAge', { duration })
+        : t('mindroomUi.backgroundJobs.started', { time: started });
   return (
-    <span className={css.Elapsed} title={resumed ? elapsed : undefined}>
+    <span className={css.Elapsed} title={kind ? elapsed : undefined}>
       <span aria-hidden data-job-elapsed>
         {duration}
       </span>
@@ -215,7 +212,7 @@ export function BackgroundJobRow({
   const [calls, tokens, cost] = useUsageCells(workflowMeta?.usage ?? meta?.usage);
   const described = meta?.title || task;
   const isWorkflow = item.workflow !== undefined;
-  const headline = jobRowHeadline(room, item);
+  const { headline } = item;
   const nested = item.depth > 0;
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
@@ -312,7 +309,7 @@ export function BackgroundJobRow({
         <span className={css.Headline}>
           {title}
           {item.resumed && (
-            <Text as="span" className={css.Resumed} size="T200" priority="300" truncate>
+            <Text as="span" className={css.Resumed} size="T200" priority="300">
               {t('mindroomUi.backgroundJobs.resumed')}
             </Text>
           )}
@@ -399,7 +396,7 @@ export function BackgroundJobRow({
           </span>
         ))}
       {Number.isFinite(item.startedAt) ? (
-        <JobElapsed startedAt={item.startedAt} endedAt={endedAt} resumed={item.resumed} />
+        <JobElapsed startedAt={item.startedAt} endedAt={endedAt} kind={item.elapsedKind} />
       ) : (
         <span className={css.Elapsed} />
       )}

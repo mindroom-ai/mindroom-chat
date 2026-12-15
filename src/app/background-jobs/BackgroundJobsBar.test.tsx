@@ -14,6 +14,7 @@ import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { getWorkflowRunStore } from '../messages/live/workflowRunStore';
 import { PaneCollapsedContext } from '../lib/hooks/usePaneCollapsed';
 import { BackgroundJobsBar } from './BackgroundJobsBar';
+import { readSubagentReceipt } from './subagentJobHints';
 import { BackgroundJobRow } from './BackgroundJobRow';
 import type { BackgroundJobsBarItem } from './backgroundJobsPresentation';
 import { keepCancelsOf } from '../matrix/state/sentCancels';
@@ -957,7 +958,7 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
   expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
     'mindroomUi.backgroundJobs.resumed'
   );
-  expect(container.querySelector('[data-job-elapsed]')).toBeNull();
+  expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
   expect(toggle()?.textContent).toMatch(/^Draft plan/);
   expect(toggle()?.title).not.toContain('earlier task');
   expect(jobModelText()).toBe(
@@ -988,7 +989,8 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
 it('times the new run of a restarted job, not the reused job creation time', async () => {
   const now = Date.parse(turnStart) + 12_000;
   const originalStart = now - 60_000;
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(originalStart + 30_000);
+  vi.useFakeTimers();
+  vi.setSystemTime(originalStart + 30_000);
   try {
     const original = {
       ...continuation,
@@ -1010,14 +1012,17 @@ it('times the new run of a restarted job, not the reused job creation time', asy
     render();
     expect(elapsed()).toBe('30s');
 
-    clock.mockReturnValue(now);
+    vi.setSystemTime(now);
     const restarted = { ...original, run: 'run-restarted' };
     state.jobs = [restarted];
     act(() => showUsageDetails(true));
     render();
     expect(toggle()?.textContent).toMatch(/^Original turn · dev #original/);
     expect(jobModelText()).toBeUndefined();
-    expect(elapsed()).toBeUndefined();
+    expect(elapsed()).toBe('1m 0s');
+    expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
+    await act(() => vi.advanceTimersByTime(1_000));
+    expect(elapsed()).toBe('1m 1s');
     expect(container.querySelector('[data-job-open]')).toBeNull();
 
     ingestRun('restarted', {
@@ -1025,13 +1030,13 @@ it('times the new run of a restarted job, not the reused job creation time', asy
       title: 'Restarted turn',
       startedAt: Date.parse(turnStart) / 1000,
     });
-    expect(elapsed()).toBe('12s');
+    expect(elapsed()).toBe('13s');
     expect(container.querySelector('.Elapsed .VisuallyHidden')?.textContent).toMatch(
-      /turnElapsed.*12s.*2026/
+      /turnElapsed.*13s.*2026/
     );
     state.jobs = [];
     render();
-    expect(elapsed()).toBe('12s');
+    expect(elapsed()).toBe('13s');
 
     state.jobs = [restarted];
     render();
@@ -1043,7 +1048,7 @@ it('times the new run of a restarted job, not the reused job creation time', asy
       'txn'
     );
   } finally {
-    clock.mockRestore();
+    vi.useRealTimers();
   }
 });
 
@@ -1053,6 +1058,7 @@ it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }
     showUsageDetails(true);
     ingestRun(session, {
       status: 'completed',
+      title: 'Original heading',
       model: { modelConfig: 'older-model', modelDisplayName: 'Older Model' },
     });
     ingestRun('failed', {
@@ -1063,6 +1069,7 @@ it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }
     });
     state.jobs = [continuation];
     render();
+    expect(toggle()?.textContent).toMatch(/^Original heading/);
     expect(jobModelText()).toBe(
       model
         ? tr('mindroomUi.backgroundJobs.previousModel', { model: model.modelDisplayName })
@@ -1123,7 +1130,19 @@ const roomWithTrace = (
     event_id: '$parent',
     sender,
     room_id: roomId,
-    unsigned: redacted ? { redacted_because: { type: 'm.room.redaction' } } : {},
+    unsigned: redacted
+      ? {
+          redacted_because: {
+            type: 'm.room.redaction',
+            event_id: '$redaction',
+            sender,
+            room_id: roomId,
+            origin_server_ts: 1,
+            content: { redacts: '$parent' },
+            unsigned: {},
+          },
+        }
+      : {},
     content: {
       msgtype: 'm.text',
       body: 'Visible reply',
@@ -1186,6 +1205,38 @@ it('shows the original title with the second turn model until the third turn is 
 
 it.each([
   [
+    'background_after=0.5, model=asked-model, title=Draft plan, task=Clipped…',
+    'Draft plan',
+    'asked-model',
+    true,
+  ],
+  [
+    'agent_name=dev, title=Draft plan, model=not-metadata, background_after=0, task=Text',
+    'Draft plan',
+    undefined,
+    false,
+  ],
+  [
+    'model=asked-model, task=Compare, model=not-metadata, title=Not a title',
+    undefined,
+    'asked-model',
+    false,
+  ],
+  ['task=Compare, model=not-metadata, title=Not a title', undefined, undefined, false],
+  ['title=An incomplete ti', undefined, undefined, true],
+] as const)(
+  'uses only the intact receipt prefix: %s',
+  (args_preview, title, requestedModel, truncated) => {
+    expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(
+      title || requestedModel
+        ? { ...(title && { title }), ...(requestedModel && { requestedModel }) }
+        : undefined
+    );
+  }
+);
+
+it.each([
+  [
     'partial JSON',
     () => roomWithTrace([receipt({ result_preview: `{"subagent_id":"${session}"…` })]),
   ],
@@ -1205,26 +1256,6 @@ it.each([
     () => roomWithTrace([receipt()], continuation.agentId, '$thread', room.roomId, true),
   ],
   ['failed call', () => roomWithTrace([receipt({ is_error: true })])],
-  [
-    'task prose',
-    () => roomWithTrace([receipt({ args_preview: 'task=Text, title=Draft plan, model=fake' })]),
-  ],
-  [
-    'key-like text inside an unescaped title',
-    () =>
-      roomWithTrace([receipt({ args_preview: 'title=Compare baselines, model=small, task=Text' })]),
-  ],
-  [
-    'a task-like boundary in a clipped preview',
-    () =>
-      roomWithTrace([
-        receipt({ args_preview: 'title=Draft plan, task=Not the real task…', truncated: true }),
-      ]),
-  ],
-  [
-    'an ambiguous task boundary',
-    () => roomWithTrace([receipt({ args_preview: 'title=Draft plan, task=Example, task=Actual' })]),
-  ],
   [
     'conflict',
     () => roomWithTrace([receipt(), receipt({ args_preview: 'title=Conflict, task=Text' })]),
@@ -1503,6 +1534,7 @@ it('heads a tool job with its tool in plain words, without its call, until the u
   const item = (extra: Partial<BackgroundJobsBarItem> = {}): BackgroundJobsBarItem => ({
     jobId: 'a',
     name: 'read_file',
+    headline: 'read_file',
     stopping: false,
     finished: false,
     subagent: false,
@@ -1525,7 +1557,7 @@ it('heads a tool job with its tool in plain words, without its call, until the u
   const activity = () => container.querySelector('[data-job-activity]')?.textContent ?? null;
   const read = { tool: 'read_file', preview: 'path=notes/2026-11-16.md' };
   // Its name in words, with the raw tool name in the tooltip.
-  row(item({ activity: read, plainName: 'mindroomUi.backgroundJobs.toolNames.readFile' }));
+  row(item({ activity: read, headline: 'mindroomUi.backgroundJobs.toolNames.readFile' }));
   expect(headline()).toBe('mindroomUi.backgroundJobs.toolNames.readFile');
   expect(tooltip()).toBe('read_file');
   expect(activity()).toBeNull();

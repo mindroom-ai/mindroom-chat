@@ -2264,6 +2264,7 @@
     },
     "backgroundJobs": {
       "resumed": "Resumed",
+      "jobAge": "Job age: {{duration}}",
       "turnElapsed": "This turn: {{duration}}. Started {{time}}",
       "previousModel": "Previous model: {{model}}",
       "requestedModel": "Originally requested model: {{model}}",
