@@ -1,4 +1,5 @@
 import React from 'react';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -250,6 +251,21 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         act(() => rendered.unmount());
       }
     }
+  });
+
+  it('excludes an all-ignored pin update before folding without import history', async () => {
+    const { hiddenRoomHistoryIds } = await import('../usePinHistoryRows');
+    const roomId = '!room:example.org';
+    const pin = new MatrixEvent({
+      event_id: '$pin-state',
+      room_id: roomId,
+      type: 'm.room.pinned_events',
+      state_key: '',
+      content: { pinned: ['$lavender'] },
+    });
+    expect(
+      hiddenRoomHistoryIds(roomId, [pin], undefined, false, true, (id) => id === '$lavender')
+    ).toEqual(new Set(['$pin-state']));
   });
 
   it('hides import notices by an ignored pinner but keeps anonymous notices', async () => {

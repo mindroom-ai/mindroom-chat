@@ -22,7 +22,6 @@ import { DashedTimelineDisclosure } from './MembershipBreak';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
 type History = ReturnType<typeof useImportHistory>;
-const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 export const useImportHistory = (room: Room, enabled: boolean, ignored: ReadonlySet<string>) => {
   const stateKey = enabled ? '' : null;
@@ -50,7 +49,6 @@ export const hiddenRoomHistoryIds = (
   enabled: boolean,
   isPinThreadHidden: (id: string) => boolean
 ): ReadonlySet<string> => {
-  if (enabled && !history && !showHidden) return EMPTY_IDS;
   const hidden = new Set<string>();
   for (const event of rows) {
     const id = event.getId();
