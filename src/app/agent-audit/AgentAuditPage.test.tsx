@@ -27,6 +27,12 @@ import { action, detail, page, roomId, userId } from './agentAudit.test.shared';
 const serverA = 'https://audit.example.test';
 const serverB = 'https://second-audit.example.test';
 const serverC = 'https://third-audit.example.test';
+const mask = {
+  summary: '[redacted]',
+  redacted_args_preview: null,
+  redacted_result_preview: null,
+  redacted_error_preview: null,
+};
 const mocks = vi.hoisted(() => ({
   send: vi.fn<(path: string, origin: string) => Promise<Response>>(),
   urls: [] as string[],
@@ -48,6 +54,9 @@ vi.unmock('../ui/glass/GlassPrimitives');
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
+
+const listRequests = () =>
+  mocks.send.mock.calls.filter(([path]) => path.startsWith('/api/audit/agent-actions?'));
 
 function CurrentPath() {
   return <output aria-label="Current path">{useLocation().pathname}</output>;
@@ -82,12 +91,12 @@ const renderAudit = (rooms?: Room[], screenSize = ScreenSize.Desktop) => {
     (id) => mx.getRooms().find((room) => room.roomId === id) ?? null
   );
   const client = new QueryClient();
-  const auditPage = () => (
+  const auditPage = (open = true) => (
     <MemoryRouter initialEntries={['/audit/']}>
       <ScreenSizeProvider value={screenSize}>
         <MatrixClientProvider value={mx}>
           <QueryClientProvider client={client}>
-            <AgentAuditPage />
+            {open && <AgentAuditPage />}
             <CurrentPath />
           </QueryClientProvider>
         </MatrixClientProvider>
@@ -95,7 +104,14 @@ const renderAudit = (rooms?: Room[], screenSize = ScreenSize.Desktop) => {
     </MemoryRouter>
   );
   const { rerender } = render(auditPage());
-  return { mx, rerender: () => rerender(auditPage()) };
+  return {
+    mx,
+    rerender: () => rerender(auditPage()),
+    remount: () => {
+      rerender(auditPage(false));
+      rerender(auditPage());
+    },
+  };
 };
 
 beforeEach(() => {
@@ -457,12 +473,13 @@ it.each(['$cached-root', '$unloaded-target'])(
     vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(
       new Map([[threadId, { summaryText: title }]])
     );
+    let serverMasked = false;
     mocks.send.mockImplementation(async (path) =>
       path.startsWith('/api/audit/agent-actions/')
-        ? Response.json({ ...detail, ...record })
-        : page([record])
+        ? Response.json({ ...detail, ...record, ...(serverMasked ? mask : {}) })
+        : page([serverMasked ? { ...record, ...mask } : record])
     );
-    const { mx } = renderAudit();
+    const { mx, remount } = renderAudit();
     const room = mx.getRoom(roomId);
     if (!room) throw new Error('Expected a joined room');
     const openDetail = () =>
@@ -477,6 +494,7 @@ it.each(['$cached-root', '$unloaded-target'])(
 
     expect(room.findEventById(targetId)).toBeUndefined();
     // Use the engine's cache notification directly: no SDK copy of the target was loaded.
+    serverMasked = true;
     act(() => forgetRedactedThreadSummaries(sessionId, roomId, new Set([targetId])));
     expect.soft(detailJump()).toBeNull();
     fireEvent.click(dialog().getByRole('button', { name: 'Close action detail' }));
@@ -485,8 +503,69 @@ it.each(['$cached-root', '$unloaded-target'])(
     openDetail();
     await dialog().findByText('Metadata');
     expect(detailJump()).toBeNull();
+
+    const beforeRemount = listRequests().length;
+    remount();
+    await waitFor(() => expect(listRequests()).toHaveLength(beforeRemount + 1));
+    await screen.findByRole('button', { name: /Action redacted/ });
+    expect(screen.queryByText(title)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
   }
 );
+
+it('refreshes stale audit rows once when detail is newly masked by the server', async () => {
+  const threadId = '$old-thread';
+  const title = 'Cached title of the old thread';
+  const first = { ...action, thread_id: threadId, event_id: '$first' };
+  const related = {
+    ...first,
+    action_id: 'tool:fixture:related',
+    event_id: '$related',
+    summary: 'Read the supplies list',
+  };
+  vi.spyOn(sessionStore, 'useActiveSession').mockReturnValue({
+    sessionId: 'audit-newly-masked',
+    baseUrl: 'https://matrix.example.test',
+    userId,
+    deviceId: 'TEST',
+    accessToken: '',
+    lastUsedAt: 0,
+  });
+  vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(
+    new Map([[threadId, { summaryText: title }]])
+  );
+  let serverMasked = false;
+  mocks.send.mockImplementation(async (path) => {
+    if (!path.startsWith('/api/audit/agent-actions/'))
+      return page([first, related].map((row) => (serverMasked ? { ...row, ...mask } : row)));
+    const record = path.endsWith(encodeURIComponent(related.action_id)) ? related : first;
+    return Response.json({ ...detail, ...record, ...(serverMasked ? mask : {}) });
+  });
+
+  renderAudit();
+  const dialog = () => within(screen.getByRole('dialog', { name: 'Action detail' }));
+  const close = () =>
+    fireEvent.click(dialog().getByRole('button', { name: 'Close action detail' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Read the supplies list/ }));
+  await dialog().findByText('Metadata');
+  close();
+  expect(await screen.findAllByText(title)).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: 'Thread' })).toHaveLength(2);
+  expect(listRequests()).toHaveLength(1);
+
+  // The journal now masks the root that both actions cite, without a local SDK signal.
+  serverMasked = true;
+  fireEvent.click(screen.getByRole('button', { name: /Read the checklist/ }));
+  await dialog().findByRole('heading', { name: 'Action redacted' });
+  expect(dialog().queryByRole('button', { name: 'Open thread' })).toBeNull();
+  close();
+
+  const maskedRows = await screen.findAllByRole('button', { name: /Action redacted/ });
+  expect(maskedRows).toHaveLength(2);
+  expect(screen.queryByText(title)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
+  expect(listRequests()).toHaveLength(2);
+});
 
 it('withdraws a bundled edit from the title while the audit is open', async () => {
   const rootId = '$root';
