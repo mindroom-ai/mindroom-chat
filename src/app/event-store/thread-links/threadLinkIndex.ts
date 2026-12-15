@@ -3,6 +3,7 @@ import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
@@ -157,34 +158,31 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     queued = true;
     queueMicrotask(flush);
   };
-  const currentContent = (roomId: string, original: MatrixEvent) => {
+  const currentReplacement = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
     const originalId = original.getId() ?? '';
     const checked = detached.get(keyOf(roomId, originalId))?.checked;
-    const newest = latestReplacement(
+    return latestReplacement(
       original,
       [
-        ...(checked === true ? [] : bundledEdits(original)),
+        ...(checked === undefined ? bundledEdits(original) : []),
         ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
       ],
       held?.redacted
     );
-    return newest
-      ? (newest.getOriginalContent()['m.new_content'] as Record<string, unknown>)
+  };
+  const currentContent = (roomId: string, original: MatrixEvent) => {
+    const newest = currentReplacement(roomId, original);
+    if (newest) return newest.getOriginalContent()['m.new_content'] as Record<string, unknown>;
+    // An unchecked original may be stale even when there is no replacement on hand.
+    return detached.get(keyOf(roomId, original.getId() ?? ''))?.checked === false
+      ? {}
       : original.getOriginalContent();
   };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {
     const room = mx.getRoom(roomId) ?? undefined;
     if (original && messageThread(original, room) === id) queueCatalogue();
-    // Don't let a cached citation become visible when replay fills in another endpoint
-    // while its point/edit check is still outstanding. Immutable origins and forks are safe.
-    const next =
-      original &&
-      readLinkEvidence(
-        original,
-        detached.get(keyOf(roomId, id))?.checked === false ? {} : currentContent(roomId, original),
-        room
-      );
+    const next = original && readLinkEvidence(original, currentContent(roomId, original), room);
     const records = evidence.get(roomId);
     if (next) {
       const target = records ?? new Map<string, EvidenceRecord>();
@@ -207,6 +205,12 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (oldRoom && oldId && !event(oldRoom, oldId)) rooms.get(oldRoom)?.roots.delete(oldId);
     if (dependencies.has(oldKey)) refresh();
   };
+  const forgetEdit = (held: RoomEvents, target: string, id: string) => {
+    held.editedTargets.delete(id);
+    const revisions = held.edits.get(target);
+    revisions?.delete(id);
+    if (!revisions?.size) held.edits.delete(target);
+  };
   const redact = (roomId: string, id: string) => {
     const held = roomEvents(roomId);
     if (held.redacted.has(id)) return;
@@ -216,10 +220,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     update(roomId, id);
     const target = held.editedTargets.get(id);
     if (target) {
-      held.editedTargets.delete(id);
-      const revisions = held.edits.get(target);
-      revisions?.delete(id);
-      if (!revisions?.size) held.edits.delete(target);
+      forgetEdit(held, target, id);
       update(roomId, target);
     }
   };
@@ -324,27 +325,32 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       if (held.redacted.has(id)) return undefined;
       const key = keyOf(roomId, id);
       const previous = detached.get(key);
+      const original = event(roomId, id);
       // Reuse already-held anchors that aren't offering citation evidence. The flat hints
       // can't tell us which of the missing points were sources, so still check those.
-      if (
-        event(roomId, id) &&
-        previous?.checked !== false &&
-        !evidence.get(roomId)?.get(id)?.refs?.length
-      )
+      if (original && previous?.checked !== false && !evidence.get(roomId)?.get(id)?.refs?.length)
         return undefined;
+
+      // Withdraw unchecked cached edits now, not only on successful replay. An already-current
+      // edit from sync can stay visible, and any later authoritative edit can still take over.
+      const synced = getSyncedEdit(id, mx);
+      const syncedId = synced?.getId();
+      const keepSynced =
+        original &&
+        synced?.getRoomId() === roomId &&
+        syncedId &&
+        currentReplacement(roomId, original)?.getId() === syncedId;
+      for (const old of held.edits.get(id) ?? []) {
+        if (!keepSynced || old !== syncedId) forgetEdit(held, id, old);
+      }
       const pending = { copy: previous?.copy, checked: false };
       keepDetached(key, pending);
+      if (keepSynced) record(synced);
       update(roomId, id);
-      const older = [...(held.edits.get(id) ?? [])];
       return (copies: readonly MatrixEvent[]) => {
         if (detached.get(key) !== pending) return;
-        // A complete replacement page supersedes old in-memory and bundled revisions,
-        // but not separately observed edits that arrived while the check ran.
-        for (const edit of older) {
-          held.edits.get(id)?.delete(edit);
-          held.editedTargets.delete(edit);
-        }
-        if (!held.edits.get(id)?.size) held.edits.delete(id);
+        // A complete page replaces the old revision, but not edits synced during the check.
+        if (keepSynced) forgetEdit(held, id, syncedId);
         pending.checked = true;
         for (const copy of copies) {
           const rel = copy.getRelation();
