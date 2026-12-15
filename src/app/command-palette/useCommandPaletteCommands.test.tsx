@@ -228,14 +228,19 @@ describe('useCommandPaletteCommands pages', () => {
 
   it('adds a custom choice live, previews without saving, and removes the row when unavailable', () => {
     const { store, result } = render();
-    const custom = resolveDeploymentThemes({ customTheme: { fonts: { body: 'Georgia' } } });
+    const custom = resolveDeploymentThemes({
+      customTheme: { base: 'nord', label: 'Polar Night', fonts: { body: 'Georgia' } },
+    });
     const rows = () => result.current.pages.theme.items;
     const id = 'theme:custom-theme';
     expect(rows().some((item) => item.id === id)).toBe(false);
     const before = store.get(settingsAtom);
     act(() => store.set(deploymentThemesAtom, custom));
     const row = find(rows(), id);
-    expect(row.title).toBe('Custom');
+    expect(row.title).toBe('Polar Night');
+    for (const text of ['Polar Night', 'custom']) {
+      expect(find(search(result.current.commands, text), id).title).toBe('Polar Night');
+    }
     let end: (() => void) | undefined;
     act(() => {
       end = row.preview?.();
@@ -248,6 +253,15 @@ describe('useCommandPaletteCommands pages', () => {
       themeId: 'custom-theme',
       useSystemTheme: false,
     });
+    act(() =>
+      store.set(
+        deploymentThemesAtom,
+        resolveDeploymentThemes({
+          customTheme: { base: 'nord', label: ' ', fonts: { body: 'Georgia' } },
+        })
+      )
+    );
+    expect(find(rows(), id).title).toBe('Custom');
     act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes(undefined)));
     expect(rows().some((item) => item.id === id)).toBe(false);
   });

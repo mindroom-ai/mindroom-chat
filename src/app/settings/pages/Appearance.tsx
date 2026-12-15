@@ -132,7 +132,7 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       value={picked ?? pick.fallback}
       choices={offered.map((theme) => ({
         value: theme.id,
-        label: t(`options.themeName.${theme.name}`),
+        label: theme.label ?? t(`options.themeName.${theme.name}`),
       }))}
       onChoose={setPicked}
     />

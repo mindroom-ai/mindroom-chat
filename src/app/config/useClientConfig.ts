@@ -145,13 +145,16 @@ export type NativePushClientConfig = {
   lang?: string;
 };
 
-/** Overrides for any of Folds' palette tokens. Omitted tokens use the light or dark base. */
+/** Overrides for any of Folds' palette tokens. Omitted tokens use the selected base theme. */
 type CustomThemePaletteConfig = {
   [Group in keyof typeof color]?: { [Token in keyof (typeof color)[Group]]?: string };
 };
 
 type CustomThemeConfig = {
+  /** Name of a built-in theme to extend, taking precedence over `dark`. */
+  base?: string;
   dark?: boolean;
+  label?: string;
   palette?: CustomThemePaletteConfig;
   fonts?: { body?: string; mono?: string };
 };

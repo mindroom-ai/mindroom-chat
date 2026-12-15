@@ -1,7 +1,7 @@
 import { color } from 'folds';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
-import { basePalettes, themeClasses, themePalettes } from './colors.css';
+import { palettesByName, themeClasses, themePalettes } from './colors.css';
 import { roundedRadii } from './config.css';
 import { resolveCustomTheme } from './customTheme';
 
@@ -15,7 +15,7 @@ describe('resolveCustomTheme', () => {
   it.each(['light', 'dark'] as const)(
     'matches every Folds token in the %s base palette',
     (kind) => {
-      const base = basePalettes[kind];
+      const base = palettesByName[kind];
       const groups = Object.keys(color) as (keyof typeof color)[];
       expect(Object.keys(base).sort()).toEqual([...groups].sort());
       for (const group of groups) {
@@ -63,14 +63,62 @@ describe('resolveCustomTheme', () => {
     });
     expect(Object.isFrozen(theme?.themePalette)).toBe(true);
     expect(theme?.paletteOverrides).toHaveLength(2);
-    expect(basePalettes.dark.Primary.Main).toBe(themePalettes.dark.primary);
+    expect(palettesByName.dark.Primary.Main).toBe(themePalettes.dark.primary);
     expect(invalidFields(warn)).toEqual(['customTheme.palette.Primary.OnMain']);
   });
+
+  it('uses a built-in base, including its chrome and all unmodified colors', () => {
+    const warn = vi.fn<(message: string) => void>();
+    expect(
+      resolve({ base: 'nord', label: '  Polar Night  ', fonts: { mono: 'Menlo' } }, warn)
+    ).toMatchObject({
+      kind: 'dark',
+      label: 'Polar Night',
+      pageColor: palettesByName.nord.Background.Container,
+      classNames: ['custom-theme', themeClasses.nord, 'prism-dark', roundedRadii],
+      themePalette: themePalettes.nord,
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, 'dark'])('keeps a valid base kind and warns when dark is %j', (dark) => {
+    const warn = vi.fn<(message: string) => void>();
+    expect(resolve({ base: 'nord', dark, fonts: { mono: 'Menlo' } }, warn)).toMatchObject({
+      kind: 'dark',
+      themePalette: themePalettes.nord,
+    });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/customTheme\.dark .*base "nord"/)
+    );
+  });
+
+  it.each(['toString', 'custom', 'unknown', 12])(
+    'falls back to the dark flag for invalid base %j',
+    (base) => {
+      const warn = vi.fn<(message: string) => void>();
+      expect(resolve({ base, dark: true, fonts: { mono: 'Menlo' } }, warn)).toMatchObject({
+        kind: 'dark',
+        themePalette: themePalettes.dark,
+      });
+      expect(invalidFields(warn)).toEqual(['customTheme.base']);
+    }
+  );
+
+  it.each([' ', '\nTitle', 'Two\u2028Lines', 12])(
+    'ignores invalid labels without discarding overrides: %j',
+    (label) => {
+      const warn = vi.fn<(message: string) => void>();
+      const theme = resolve({ label, fonts: { mono: 'Menlo' } }, warn);
+      expect(theme?.fonts?.mono).toBe('Menlo');
+      expect(theme?.label).toBeUndefined();
+      expect(invalidFields(warn)).toEqual(['customTheme.label']);
+    }
+  );
 
   it('rejects unknown and prototype keys at every level without losing valid siblings', () => {
     const warn = vi.fn<(message: string) => void>();
     const input: unknown = JSON.parse(`{
-      "__proto__": {}, "base": "ocean", "dark": "true",
+      "__proto__": {}, "base": "constructor", "dark": "true",
       "palette": { "__proto__": {}, "constructor": {}, "toString": {}, "Surface": [],
         "Primary": { "constructor": "#000", "__proto__": "#000", "Bogus": 5, "Main": "#345" } },
       "fonts": { "toString": "serif", "mono": 5 }
@@ -112,10 +160,11 @@ describe('resolveCustomTheme', () => {
       Object.create({ fonts: { body: 'serif' } }),
       {},
       { dark: true },
+      { base: 'nord', label: 'Only a name' },
     ]) {
       expect(resolve(input, warn)).toBeUndefined();
     }
-    expect(warn).toHaveBeenCalledTimes(6);
+    expect(warn).toHaveBeenCalledTimes(7);
   });
 
   it.each([

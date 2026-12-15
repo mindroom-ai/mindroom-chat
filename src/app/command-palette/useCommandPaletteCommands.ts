@@ -148,7 +148,8 @@ export const useCommandPaletteCommands = ({
   const themePage = useMemo<CommandPalettePage>(() => {
     const choices = availableThemes.map((theme): Choice => ({
       value: theme.id,
-      title: t(`options.themeName.${theme.name}`),
+      title: theme.label ?? t(`options.themeName.${theme.name}`),
+      ...(theme.label ? { keywords: [t('options.themeName.custom')] } : {}),
       current: theme.id === themeId,
       // As the fixed pick in Settings: the chosen theme, and the system theme off.
       choose: () =>

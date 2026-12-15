@@ -115,7 +115,9 @@ config:
 
 People keep their own valid picks. The deployment default fills an unpicked fixed theme or the unpicked system theme of its own kind. Turning System Theme on keeps it as that kind's pick. With no valid default or personal picks, System Theme uses Light and Dark. Turning it off without a fixed pick uses Light. The first screens use the configuration cached from the last start; on a browser's first start, the theme changes after `config.json` loads.
 
-A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Its `dark` flag defaults to `false`; it selects the light or dark base palette and the matching UI chrome. Set only the palette tokens you want to change:
+A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Set `label` to non-empty text without control characters or line breaks to give it a different display name. The configuration and saved theme ID do not change.
+
+Set `base` to any built-in theme above to inherit its palette and light or dark UI chrome. A valid `base` takes precedence over `dark`. Without a valid `base`, `dark: true` uses Dark, and `dark: false` or an omitted flag uses Light. Set only the palette tokens you want to change:
 
 | `palette` groups                                         | Tokens                                                                                  |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -133,7 +135,8 @@ Invalid fields are ignored individually, with a console warning per issue per lo
 {
   "defaultTheme": "custom",
   "customTheme": {
-    "dark": true,
+    "base": "nord",
+    "label": "Polar Night",
     "palette": {
       "Primary": { "Main": "#8ED8C4", "OnMain": "#142B24" },
       "Other": { "FocusRing": "rgb(142 216 196 / 60%)" }

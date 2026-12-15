@@ -1,7 +1,12 @@
 import { color } from 'folds';
 import type { ClientConfig } from '../config/useClientConfig';
-import { CUSTOM_THEME_ID, CUSTOM_THEME_NAME } from '../preferences/themeNames';
-import { basePalettes, themeClasses } from './colors.css';
+import {
+  CUSTOM_THEME_ID,
+  CUSTOM_THEME_NAME,
+  DARK_THEME_NAMES,
+  type ThemeName,
+} from '../preferences/themeNames';
+import { palettesByName, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
 import { type Palette, toThemePalette } from './themePalette';
 import type { Theme } from './useTheme';
@@ -145,15 +150,36 @@ export const resolveCustomTheme = (
     return undefined;
   }
   for (const key of Object.keys(input)) {
-    if (!Object.hasOwn({ dark: true, palette: true, fonts: true }, key)) {
+    if (!Object.hasOwn({ base: true, dark: true, label: true, palette: true, fonts: true }, key)) {
       warn(`Unknown customTheme.${key}; ignoring it.`);
     }
   }
+  const base = own(input, 'base');
   const dark = own(input, 'dark');
-  if (dark !== undefined && typeof dark !== 'boolean')
-    warn('customTheme.dark must be a boolean; using the light base.');
-  const kind = dark === true ? 'dark' : 'light';
-  const merged = structuredClone(basePalettes[kind]);
+  let baseName: ThemeName = dark === true ? 'dark' : 'light';
+  if (typeof base === 'string' && Object.hasOwn(palettesByName, base)) {
+    baseName = base as ThemeName;
+  } else if (base !== undefined) {
+    warn(`customTheme.base must name a built-in theme; using "${baseName}" instead.`);
+  }
+  const kind = DARK_THEME_NAMES.some((name) => name === baseName) ? 'dark' : 'light';
+  if (dark !== undefined) {
+    if (typeof dark !== 'boolean') {
+      warn(`customTheme.dark must be a boolean; using the ${kind} kind of base "${baseName}".`);
+    } else if (dark !== (kind === 'dark')) {
+      warn(`customTheme.dark conflicts with base "${baseName}"; using its ${kind} kind.`);
+    }
+  }
+
+  const rawLabel = own(input, 'label');
+  const label =
+    typeof rawLabel === 'string' && !/[\p{Cc}\u2028\u2029]/u.test(rawLabel)
+      ? rawLabel.trim() || undefined
+      : undefined;
+  if (rawLabel !== undefined && label === undefined) {
+    warn('customTheme.label must be non-empty text without control characters; ignoring it.');
+  }
+  const merged = structuredClone(palettesByName[baseName]);
   const paletteOverrides: Array<readonly [string, string]> = [];
   const hasColor = mergePalette(merged, own(input, 'palette'), paletteOverrides, warn);
   const fonts = resolveFonts(own(input, 'fonts'), warn);
@@ -163,10 +189,11 @@ export const resolveCustomTheme = (
   }
   return {
     name: CUSTOM_THEME_NAME,
+    label,
     id: CUSTOM_THEME_ID,
     kind,
     pageColor: merged.Background.Container,
-    classNames: [CUSTOM_THEME_ID, themeClasses[kind], `prism-${kind}`, roundedRadii],
+    classNames: [CUSTOM_THEME_ID, themeClasses[baseName], `prism-${kind}`, roundedRadii],
     paletteOverrides,
     themePalette: toThemePalette(merged),
     fonts,

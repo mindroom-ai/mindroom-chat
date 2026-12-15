@@ -69,7 +69,7 @@ const clearResizeTimer = (timer: RefObject<ResizeTimer | undefined>): void => {
 /**
  * `text` cut at a word so it fits the element's line. The element renders the whole text first,
  * so its width is the room the line has, then the cut; it is cut again when its row changes
- * width or the app changes its body font. Not `enabled` (the whole title on a phone), it is
+ * width or the app changes or finishes loading its body font. Not `enabled` (the whole title on a phone), it is
  * `text`, whatever an earlier line cut.
  */
 const useWordFitText = (
@@ -124,17 +124,27 @@ const useWordFitText = (
   }, [enabled, ref]);
 
   useLayoutEffect(() => {
-    const style = ref.current?.ownerDocument?.documentElement.style;
+    const ownerDocument = ref.current?.ownerDocument;
+    const style = ownerDocument?.documentElement.style;
     if (!enabled || !style) return undefined;
     const readBodyFont = () => style.getPropertyValue('--font-body');
     let bodyFont = readBodyFont();
-    return subscribeAppliedTheme(() => {
+    const refit = () => {
+      clearResizeTimer(resizeTimerRef);
+      invalidateFit();
+    };
+    const unsubscribe = subscribeAppliedTheme(() => {
       const nextBodyFont = readBodyFont();
       if (nextBodyFont === bodyFont) return;
       bodyFont = nextBodyFont;
-      clearResizeTimer(resizeTimerRef);
-      invalidateFit();
+      refit();
     });
+    const fonts = ownerDocument?.fonts;
+    fonts?.addEventListener?.('loadingdone', refit);
+    return () => {
+      unsubscribe();
+      fonts?.removeEventListener?.('loadingdone', refit);
+    };
   }, [enabled, ref]);
 
   return fitted ? fit.shown : text;

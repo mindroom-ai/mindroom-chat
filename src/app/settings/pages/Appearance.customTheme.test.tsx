@@ -25,15 +25,15 @@ afterEach(() => {
 
 it('offers Custom only for its kind, and falls back visibly after the deployment flips its kind', () => {
   const store = createStore();
-  const setCustom = (dark: boolean) =>
+  const setCustom = (base: string, label: string) =>
     store.set(
       deploymentThemesAtom,
       resolveDeploymentThemes({
-        customTheme: { dark, fonts: { body: 'Georgia' } },
+        customTheme: { base, label, fonts: { body: 'Georgia' } },
       })
     );
   store.set(settingsAtom, { ...store.get(settingsAtom), useSystemTheme: true });
-  setCustom(true);
+  setCustom('nord', 'Polar Night');
   render(
     <Provider store={store}>
       <Appearance requestClose={() => undefined} />
@@ -41,14 +41,14 @@ it('offers Custom only for its kind, and falls back visibly after the deployment
   );
 
   fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-  expect(screen.queryByRole('menuitemradio', { name: 'Custom' })).toBeNull();
+  expect(screen.queryByRole('menuitemradio', { name: 'Polar Night' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Light' }));
   fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom' }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Polar Night' }));
   expect(store.get(settingsAtom).darkThemeId).toBe('custom-theme');
-  expect(screen.getByRole('button', { name: 'Custom' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Polar Night' })).toBeTruthy();
 
-  act(() => setCustom(false));
+  act(() => setCustom('light', ' '));
   expect(screen.getByRole('button', { name: 'Dark' })).toBeTruthy();
   expect(store.get(settingsAtom).darkThemeId).toBe('custom-theme');
   fireEvent.click(screen.getByRole('button', { name: 'Light' }));

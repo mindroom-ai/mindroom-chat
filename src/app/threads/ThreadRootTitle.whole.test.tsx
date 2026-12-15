@@ -142,6 +142,37 @@ it('refits a desktop title when its body font changes at the same row width', ()
   }
 });
 
+it('refits after the bundled font loads without another theme or width change', () => {
+  const title = 'Notes from the upload review of the second floor';
+  const custom = resolveDeploymentThemes({
+    customTheme: { fonts: { body: 'Georgia, serif' } },
+  }).customTheme;
+  if (!custom) throw new Error('Expected a valid custom theme');
+  const fonts = new EventTarget();
+  const original = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+  applyAppTheme(custom);
+  let glyphWidth = 4;
+  const { renderer } = mountResizable(title, 200, (candidate) => candidate.length * glyphWidth);
+  try {
+    expect(shown(renderer)).toBe(title);
+    glyphWidth = 10;
+    act(() => applyAppTheme(LightTheme));
+    expect(shown(renderer)).toBe('Notes from the…');
+
+    glyphWidth = 8;
+    act(() => {
+      fonts.dispatchEvent(new Event('loadingdone'));
+    });
+    expect(shown(renderer)).toBe('Notes from the upload…');
+  } finally {
+    act(() => renderer.unmount());
+    applyAppTheme(LightTheme);
+    if (original) Object.defineProperty(document, 'fonts', original);
+    else Reflect.deleteProperty(document, 'fonts');
+  }
+});
+
 it('coalesces rapid row resizes into one re-fit after settling', () => {
   const host = mountResizable('Notes from the upload review of the second floor', 240);
   expect(shown(host.renderer)).toBe('Notes from the upload…');

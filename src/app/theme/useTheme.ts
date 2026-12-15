@@ -24,6 +24,7 @@ export type ThemeKind = (typeof ThemeKind)[keyof typeof ThemeKind];
 
 export interface Theme {
   name: AppThemeName;
+  label?: string;
   id: string;
   kind: ThemeKind;
   /** The colour the document shows behind the app: the palette's Background.Container. */
