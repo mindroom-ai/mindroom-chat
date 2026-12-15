@@ -40,6 +40,7 @@ type Geometry = {
   heights: Map<string, number>;
   fresh: Set<string>;
   visible: string[];
+  viewportHeight?: number;
   gap: number;
   metrics?: string;
   styleCache?: StyleCache;
@@ -271,7 +272,7 @@ function useCompactBlockMeasurement(
   const savedAnchorId = saved?.anchors[0]?.key;
   const { projectedIds, records, indexPending, index, order, spacers } = inputs;
   const { firstUnknownId, backSlotKnown, follows, back, placeReady } = inputs;
-  const { awaitingPeekWrite, reader, needsProbe } = inputs;
+  const { awaitingPeekWrite, reader, needsProbe, windowChanged } = inputs;
   const mounted = useRef<string[]>([]);
   const liveIds =
     projectedIds.length === mounted.current.length &&
@@ -398,7 +399,11 @@ function useCompactBlockMeasurement(
         }
         let discovered = false;
         if (reason === 'scroll' && valid) measuredTop = view.scrollTop;
-        else discovered = scanLayout(inputs, styleKey, width, fontKey);
+        else {
+          discovered = scanLayout(inputs, styleKey, width, fontKey);
+          geometry.viewportHeight = clientHeight;
+          discovered ||= windowChanged?.(clientHeight) === true;
+        }
         const changed = layout(clientHeight, discovered);
         pending ||= changed;
         return changed;

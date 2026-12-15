@@ -1,5 +1,6 @@
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import type { CompactBlockGroup } from './compactBlockGroups';
+import { compactFlickBuffer } from './compactFlickBuffer';
 
 const BLOCK_CARDS = 12;
 const BUFFER_BLOCKS = 1;
@@ -21,6 +22,7 @@ type ProjectionState = {
     heights: ReadonlyMap<string, number>;
     fresh: ReadonlySet<string>;
     visible: readonly string[];
+    viewportHeight?: number;
     gap: number;
   };
   saved?: ScrollAnchorSnapshot;
@@ -48,6 +50,7 @@ export type CompactBlockMeasurementInputs = {
   spacers: ReadonlyMap<string, string[]>;
   reader: readonly number[];
   needsProbe: boolean;
+  windowChanged?: (height: number) => boolean;
 };
 
 export type BlockOrder = {
@@ -101,6 +104,57 @@ export const slotsForIds = (index: BlockOrder['index'], ids: readonly string[]) 
 // Offsets through a block are real once it and its buffer are measured.
 const slotIsKnown = (slot: number | undefined, extentComplete: boolean, missing: number) =>
   slot !== undefined && (extentComplete || slot + BUFFER_BLOCKS < missing);
+
+// Measurement keeps `changed` until the next commit. Do not capture the projection's groups
+// or rows in its lexical environment.
+function makeFlickWindow(
+  blocks: BlockOrder['blocks'],
+  wanted: readonly number[],
+  geometry: ProjectionState['geometry'],
+  blank: ProjectionState['blank'],
+  records: CompactBlockProjectionOptions['records']
+) {
+  const { heights, fresh } = geometry;
+  const core = new Set(wanted);
+  const read = (height: number) => {
+    const band = new Set([...core].flatMap((slot) => blocks[slot]!));
+    // Buffer each run independently. Keep the adjacent discovery block, but never use extra
+    // overscan to discover unknown heights or remeasure a dirty offscreen prefix.
+    for (const edge of core) {
+      for (const step of [-1, 1]) {
+        let remaining = compactFlickBuffer(height);
+        for (let slot = edge + step; blocks[slot] && !core.has(slot); slot += step) {
+          const block = blocks[slot]!;
+          if (slot === edge + step) for (const id of block) band.add(id);
+          if (remaining <= 0) break;
+          for (
+            let row = step < 0 ? block.length - 1 : 0;
+            remaining > 0 && block[row];
+            row += step
+          ) {
+            const id = block[row]!;
+            const size = heights.get(id);
+            if (size === undefined ? blank.get(id) !== !!records?.has(id) : !fresh.has(id)) {
+              remaining = 0;
+              break;
+            }
+            // Blank and zero-height cards have no spacer and contribute no scroll extent.
+            if (!size) continue;
+            band.add(id);
+            remaining -= size + geometry.gap;
+          }
+        }
+      }
+    }
+    return band;
+  };
+  const ids = read(geometry.viewportHeight ?? 0);
+  const changed = (height: number) => {
+    const next = read(height);
+    return next.size !== ids.size || [...next].some((id) => !ids.has(id));
+  };
+  return { ids, changed };
+}
 
 // Compute readiness before the hook reads layout, then project rows from that snapshot.
 export function prepareCompactBlocks(
@@ -183,7 +237,9 @@ export function prepareCompactBlocks(
       wanted.push(slot);
       for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
     }
-    const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
+    const flickWindow = small
+      ? undefined
+      : makeFlickWindow(blocks, wanted, geometry, state.blank, records);
     // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
     // Refresh occupied heights at the top, or measure the shells as they enter the window.
     let probe = -1;
@@ -200,11 +256,11 @@ export function prepareCompactBlocks(
       const { start, end } = spans[i]!;
       const rows: CompactBlockRow[] = [];
       for (let slot = start; slot < end; slot += 1) {
-        // A band's cards mount with or without a height: only cards outside wait for the probe.
-        const inBand = small || near(slot) || (state.allowProbe && slot === probe);
+        // Unknown cards outside the active window wait for their discovery probe.
+        const inProbe = state.allowProbe && slot === probe;
         for (const id of blocks[slot]!) {
           const height = heights.get(id);
-          if (inBand || retained.has(id)) {
+          if (small || inProbe || flickWindow?.ids.has(id) || retained.has(id)) {
             projectedIds.push(id);
             rows.push(id);
           } else if (height) {
@@ -239,6 +295,7 @@ export function prepareCompactBlocks(
       spacers,
       reader,
       needsProbe: !small && probe >= 0,
+      windowChanged: flickWindow?.changed,
     };
     return { groups: projectedGroups, measurement };
   };

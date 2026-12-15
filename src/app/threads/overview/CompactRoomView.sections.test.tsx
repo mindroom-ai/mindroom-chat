@@ -1624,7 +1624,9 @@ describe('the Compact room in sections', () => {
     rerender(renderView(false));
     expect(document.querySelector('[data-compact-columns-board]')).toBeNull();
     rerender(renderView(true));
-    expect(mounted()).toBeLessThan(24);
+    const rowsPerScreen = Math.ceil(workingColumn().clientHeight / (86 + 4));
+    // Three screens at the 90px tile stride, one extra partial row and the Needs you singleton.
+    expect(mounted()).toBeLessThanOrEqual(3 * rowsPerScreen + 2);
     expect(document.querySelector('button[data-thread-root-id="$col-49"]')).not.toBeNull();
     expect(
       document.querySelector<HTMLDivElement>('[data-compact-column-body="working"]')?.scrollTop

@@ -289,6 +289,36 @@ it('measures in blocks, slides without detaching staying cards, and remounts evi
   expect(anchor(view, '$row60')).toBeNull();
 });
 
+it.each([-1, 1])(
+  'covers two viewports before scroll delivery across a sparse group (%s)',
+  (dir) => {
+    fontSize = dir < 0 ? 16 : 9;
+    const fullBlocks = ids.slice(0, 36);
+    const sparse = ids.slice(36, 38);
+    const shown = [
+      { key: 'working', rootIds: dir < 0 ? [...fullBlocks, ...sparse] : fullBlocks },
+      { key: 'collapsed', rootIds: [] },
+      ...(dir < 0 ? [] : [{ key: 'later', rootIds: sparse }]),
+      { key: 'done', rootIds: ids.slice(38) },
+    ];
+    const blank = (id: string) => id === '$row37';
+    const { view } = mount({ shown, blank });
+    tick(12);
+    expect(view.dataset.complete).toBe('true');
+    const boundary = shown[0]!.rootIds.reduce(
+      (top, id) => top + (blank(id) ? 0 : height(id) + gap),
+      0
+    );
+    const top = boundary + (dir < 0 ? 12 : -clientHeight - 1);
+    layout.scroll(view, top);
+    expect(visibleSpacerKeys(view)).toEqual([]);
+    expect(view.querySelectorAll('[data-scroll-anchor]').length).toBeLessThanOrEqual(60);
+
+    view.scrollTop = top + dir * 2 * clientHeight;
+    expect(visibleSpacerKeys(view)).toEqual([]);
+  }
+);
+
 it('only admits the next offscreen probe on a frame, even when the parent rerenders', () => {
   const { view, rerender } = mount();
   for (const id of ['$row24', '$row36']) {
