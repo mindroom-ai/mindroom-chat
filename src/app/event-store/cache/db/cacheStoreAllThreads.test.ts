@@ -669,6 +669,28 @@ it.each([0, 8])(
   }
 );
 
+it('keeps one small refill when newer short pages nearly fill the global limit', async () => {
+  const quiet = Array.from({ length: 9 }, (_, i) => `!quiet${i}:example.org`);
+  const rooms = [ORCHARD, ...quiet];
+  const limit = 100;
+  const firstSize = limit / rooms.length;
+  const hot = Array.from({ length: limit }, (_, i) => ({
+    ...pointerFact(`$hot${i}`, false),
+    activity: (i < firstSize ? 300 : 100) - i,
+  }));
+  const newer = hot.slice(0, firstSize - 1).map((row, i) => ({ ...row, activity: 200 - i }));
+  await Promise.all([save(ORCHARD, ...hot), ...quiet.map((roomId) => save(roomId, ...newer))]);
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+  expect([...page.facts]).toEqual([
+    [ORCHARD, hot.slice(0, limit - quiet.length * newer.length)],
+    ...quiet.map((roomId) => [roomId, newer]),
+  ]);
+  // Main fetches 91 initial rows and one 10-row refill for the 9 unbuffered rows.
+  expect(getAll).toHaveBeenCalledTimes(quiet.length + 2);
+  expect(getAll.mock.lastCall?.[1]).toBeLessThanOrEqual(firstSize);
+});
+
 it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {
   const before = fact();
   const winner = { ...before, activity: 80, rootEdit: { eventId: '$winner', ts: 80 } };

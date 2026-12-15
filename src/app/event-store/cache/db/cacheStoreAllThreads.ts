@@ -434,9 +434,12 @@ export const loadAllThreadsCheckpoint = async (
       )
     );
     const refillSize = Math.ceil(limit / Math.max(1, streams.length));
-    // Only full first pages can compete for global refills. Do not grow after a short refill.
+    // Share only the slots not already buffered, and only among full first pages.
     const skewSize = query.global
-      ? Math.ceil(limit / Math.max(1, streams.filter(({ more }) => more).length))
+      ? Math.ceil(
+          (limit - streams.reduce((total, { rows }) => total + rows.length, 0)) /
+            Math.max(1, streams.filter(({ more }) => more).length)
+        )
       : refillSize;
     // Anchors may also be recent. Allow a second window for duplicates and stale rows,
     // but never scan an arbitrarily large room full of tombstones on reopen.
