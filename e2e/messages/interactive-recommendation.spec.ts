@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -21,6 +21,27 @@ const ANSWER = '📊';
 const ANSWER_LABEL = 'Spreadsheet with a summary tab for the complete set of monthly totals';
 const CHORD = 'ControlOrMeta+Enter';
 
+const expectHintBeside = (recommended: Locator, answer: string) =>
+  expect
+    .poll(
+      async () => {
+        const [label, marker, keycap] = await Promise.all([
+          recommended.getByText(answer, { exact: true }).boundingBox(),
+          recommended.getByText('Recommended', { exact: true }).boundingBox(),
+          recommended.locator('kbd').boundingBox(),
+        ]);
+        if (!label || !marker || !keycap) return false;
+        const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
+        return (
+          marker.x >= label.x + label.width - 1 &&
+          Math.abs(center(marker) - center(keycap)) < 1 &&
+          Math.abs(center(marker) - center(label)) < 1
+        );
+      },
+      { message: 'The recommendation and keycap sit together beside the answer' }
+    )
+    .toBe(true);
+
 test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
   page,
 }) => {
@@ -35,17 +56,19 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
     invite: [agent.userId],
   });
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  const questionId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: QUESTION,
-    'io.mindroom.interactive': {
-      creator_agent: 'format_helper',
-      question_text: QUESTION,
-      options: { '📄': 'pdf', [ANSWER]: 'spreadsheet' },
-      option_labels: { '📄': 'PDF', [ANSWER]: ANSWER_LABEL },
-      recommended_key: ANSWER,
-    },
-  });
+  const ask = (key: string) =>
+    sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: QUESTION,
+      'io.mindroom.interactive': {
+        creator_agent: 'format_helper',
+        question_text: QUESTION,
+        options: { '📄': 'pdf', [ANSWER]: 'spreadsheet' },
+        option_labels: { '📄': 'PDF', [ANSWER]: ANSWER_LABEL },
+        recommended_key: key,
+      },
+    });
+  const questionId = await ask(ANSWER);
 
   await seedSettings(page, { enterForNewline: false, hideThreadFilterBar: true });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
@@ -59,25 +82,7 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
   });
   await expect(page.locator('[data-room-view-switch]')).toHaveAttribute('aria-pressed', 'false');
 
-  await expect
-    .poll(
-      async () => {
-        const [label, marker, keycap] = await Promise.all([
-          recommended.getByText(ANSWER_LABEL, { exact: true }).boundingBox(),
-          recommended.getByText('Recommended', { exact: true }).boundingBox(),
-          recommended.locator('kbd').boundingBox(),
-        ]);
-        if (!label || !marker || !keycap) return false;
-        const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
-        return (
-          marker.x >= label.x + label.width - 1 &&
-          Math.abs(center(marker) - center(keycap)) < 1 &&
-          Math.abs(center(marker) - center(label)) < 1
-        );
-      },
-      { message: 'The recommendation and keycap sit together beside the wrapped answer' }
-    )
-    .toBe(true);
+  await expectHintBeside(recommended, ANSWER_LABEL);
 
   // Real Find goes to the thread-list toolbar here, not the message timeline.
   await page.locator('[data-editable-name="RoomInput"]').click({ timeout: 10_000 });
@@ -105,4 +110,11 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
         .map((event) => event.content['m.relates_to'].key);
     })
     .toEqual([ANSWER]);
+
+  // Even beside a long alternative, the short answer has room for its hint on one line.
+  await page.setViewportSize({ width: 360, height: 780 });
+  const shortQuestionId = await ask('📄');
+  const shortCard = page.locator(`[data-message-id="${shortQuestionId}"] [data-question-card]`);
+  await expect(shortCard.locator('[data-question-stacked]')).toBeVisible();
+  await expectHintBeside(shortCard.getByRole('button', { name: /PDF/ }), 'PDF');
 });

@@ -246,6 +246,7 @@ export const OptionContent = style({
       display: 'flex',
       flexWrap: 'wrap',
       alignItems: 'center',
+      justifyContent: 'space-between',
       gap: `${toRem(3)} ${toRem(8)}`,
     },
   },
@@ -254,8 +255,10 @@ export const OptionContent = style({
 export const Label = style({
   flexGrow: 1,
   minWidth: 0,
-  // Leave room for the answer to wrap normally before moving the hint below it.
-  selectors: { [`${stacked} ${Recommended} &`]: { flexBasis: 'min(100%, 20ch)' } },
+  // Reserve room for long answers without pushing the hint off the line for short ones.
+  selectors: {
+    [`${stacked} ${Recommended} &`]: { flexBasis: 'min(100%, 20ch)', maxWidth: 'max-content' },
+  },
 });
 
 export const Recommendation = style({
