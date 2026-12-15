@@ -46,6 +46,7 @@ const TOPICS = [
 ];
 // Leave room to long-press away from both the text and its reaction chip.
 const TARGET = 'Move the pallets.';
+const ROOM_NAME = 'Operations';
 
 /** Each menu entry that opens a dialog, and something only that dialog shows. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
@@ -76,7 +77,7 @@ const seed = async (engine: string) => {
     )
   );
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
-    name: 'Operations',
+    name: ROOM_NAME,
     invite: [colleague.userId],
   });
   await joinRoom(HOMESERVER, colleague.accessToken, roomId);
@@ -126,12 +127,20 @@ const checkSourceFilter = async (page: Page) => {
   await expect(source).toBeVisible();
 };
 
+const fillReason = async (dialog: Locator, name: string) => {
+  const reason = dialog.getByRole('textbox', { name, exact: true });
+  await expect(reason).toHaveValue('');
+  await reason.fill('Duplicate inventory note');
+  await expect(reason).toHaveValue('Duplicate inventory note');
+};
+
 const check = async (page: Page, world: World, label: string, phone: boolean) => {
   await page.evaluate(
     (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic')),
     world.roomId
   );
-  await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
+  // Stay in the signed-in document so switching rooms does not abort in-flight Matrix requests.
+  await page.getByRole('link', { name: ROOM_NAME, exact: true }).click();
   const row = page.locator(`[data-message-id="${world.target}"]`).first();
   const text = row.getByText(TARGET);
   await expect(text).toBeVisible({ timeout: 60_000 });
@@ -198,6 +207,10 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
         // eslint-disable-next-line no-await-in-loop
         await checkSourceFilter(page);
       }
+      if (entry === 'Delete' || entry === 'Report Message') {
+        // eslint-disable-next-line no-await-in-loop
+        await fillReason(dialog, entry === 'Delete' ? 'Reason (optional)' : 'Reason');
+      }
       // eslint-disable-next-line no-await-in-loop
       await page.keyboard.press('Escape');
       // eslint-disable-next-line no-await-in-loop
@@ -208,7 +221,7 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
       expect(await menuBoxes(page), `${step}: the menu does not come back`).toEqual([]);
     }
   }
-  // Nothing was deleted: Escape left the confirmation.
+  // Escape dismissed both dialogs without submitting the reasons.
   await expect(text).toBeVisible();
 };
 
