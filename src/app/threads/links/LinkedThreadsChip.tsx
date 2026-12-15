@@ -132,8 +132,8 @@ function ConnectionRow({
         </Text>
       )}
       <div className={css.Reasons}>
-        {jumps.map(({ key, item, ordinal }) => {
-          const label = reason(item);
+        {jumps.map(({ key, item, ordinal, directions }) => {
+          const label = directions.map((outgoing) => t(reason({ ...item, outgoing }))).join(' · ');
           const showDetail = item.kind === 'reference' || ordinal !== undefined;
           const message = index.event(room.roomId, item.there);
           const description =
@@ -149,8 +149,8 @@ function ConnectionRow({
               title={description || time}
               onClick={() => onJump(other, item.there)}
             >
-              <span>
-                {t(label)}
+              <span className={css.JumpLabel}>
+                {label}
                 {ordinal !== undefined && (
                   <>
                     {' '}

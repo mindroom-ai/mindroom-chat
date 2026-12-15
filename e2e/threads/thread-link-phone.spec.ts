@@ -191,4 +191,18 @@ test.describe('phone thread links', () => {
     await chips.filter({ hasText: bodies[1]! }).tap();
     await checkJump(page, destination, sent[1]!);
   });
+
+  test('shows both reference directions on a single phone jump @webkit', async ({ page }) => {
+    const { trail, map, launch, send } = await seed(page);
+    const note = await send(map, `See the launch plan: ${permalink(trail, launch)}`);
+    await send(trail, `See the survey note: ${permalink(map, note)}`, threadRelation(launch));
+    await links(page).tap();
+    await expect(panel(page).getByRole('button', { name: /^Reference\b/ })).toHaveCount(1);
+    const mutual = panel(page).getByRole('button', { name: /^Reference · Referenced by\b/ });
+    await expect(mutual).toBeVisible({ timeout: TIMEOUT });
+    await expectNoHorizontalScroll(page);
+    await shot(page, 'phone-mutual-reference');
+    await mutual.tap();
+    await checkJump(page, note, note);
+  });
 });

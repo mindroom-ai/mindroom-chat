@@ -26,9 +26,10 @@ export const Reasons = style({ display: 'flex', flexWrap: 'wrap', gap: config.sp
 export const JumpWithPreview = style({
   inlineSize: '100%',
   minInlineSize: 0,
-  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  gridTemplateColumns: 'minmax(0, max-content) minmax(0, 1fr)',
   selectors: { '&&': { display: 'grid', textAlign: 'start' } },
 });
+export const JumpLabel = style({ whiteSpace: 'normal', overflowWrap: 'anywhere' });
 export const Disclosure = style([
   SectionLabel,
   {

@@ -281,6 +281,31 @@ describe('connected conversations', () => {
     }
   );
 
+  it.each(['org.matrix.msc3381.poll.start', 'm.poll.start', 'm.sticker'])(
+    'resolves a visible %s reply as an anchor without treating it as link evidence',
+    (type) => {
+      const { index, put, read, text } = setup();
+      put({
+        type,
+        room_id: remote,
+        event_id: '$anchor',
+        content: {
+          body: `Not a message link to https://matrix.to/#/${local}/${planning.threadId}`,
+          'm.relates_to': { rel_type: 'm.thread', event_id: notes.threadId },
+        },
+      });
+      expect(read(notes)).toEqual([]);
+      text('$ref', {
+        body: `See https://matrix.to/#/${remote}/$anchor`,
+        'm.relates_to': { rel_type: 'm.thread', event_id: planning.threadId },
+      });
+      expect(read()).toMatchObject([
+        { other: notes, evidence: [{ there: '$anchor', outgoing: true }] },
+      ]);
+      expect(index.locate(remote, '$anchor')).toEqual({ ...notes, eventId: '$anchor' });
+    }
+  );
+
   it('updates both backlinks and the picker catalogue when blocking or unblocking a sender', async () => {
     const { mx, index, put, read } = setup();
     const sender = '@visitor:example.org';

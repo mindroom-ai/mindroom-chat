@@ -220,6 +220,17 @@ const useConfirmedSdkThreadReplyCount = (
   return snapshot?.count;
 };
 
+// All accepted supplemental pages, including cache-only pagination, feed the same index.
+const appendThreadHistory = (
+  { mx, render }: ThreadOpenRuntime,
+  threadId: string,
+  events: MatrixEvent[]
+) => {
+  render.append(threadId, events);
+  const links = threadLinkIndex(mx);
+  events.forEach((event) => links.record(event, false));
+};
+
 export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const [published, setPublished] = useState<ThreadSessionState>(initialState);
   const routeRef = useRef(route);
@@ -309,7 +320,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         threadId
       );
       if (!result || shouldAbortRefresh()) return false;
-      if (result.events.length > 0) runtime.render.append(threadId, result.events);
+      if (result.events.length > 0) appendThreadHistory(runtime, threadId, result.events);
       const backwardStart = readBackwardStart(runtime.room.getThread(threadId));
       publish((current) => ({
         ...current,
@@ -347,7 +358,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       commitPage: (lease, page) => {
         if (!commands.isCurrent(lease)) return false;
         const runtime = runtimeRef.current!;
-        if (page.kind === 'back-cache') runtime.render.append(lease.threadId, page.events);
+        if (page.kind === 'back-cache') appendThreadHistory(runtime, lease.threadId, page.events);
         const thread = runtime.room.getThread(lease.threadId);
         const live = thread?.getUnfilteredTimelineSet().getLiveTimeline();
         const backwardStart = live ? getFirstLinkedTimeline(live, Direction.Backward) : null;
@@ -452,10 +463,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const scheduleWarmContent = () => {
           if (firstPaint.isOpen() && isCurrentThreadOpen()) warmup.schedule();
         };
-        const links = threadLinkIndex(mx);
         const appendOpenRows: typeof render.append = (id, events) => {
-          render.append(id, events);
-          events.forEach((event) => links.record(event, false));
+          appendThreadHistory(runtime, id, events);
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
@@ -715,10 +724,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               if (!hasForwardGap) pinThreadToBottomOnOpen();
               await refreshLatest(threadId, {
                 ...runtime,
-                render: { ...render, append: appendOpenRows },
                 beginCacheWrite: () => persistThreadEventCache,
               });
               if (!isCurrentThreadOpen()) return;
+              scheduleWarmContent();
             } else {
               logTimelineDebug(debugTraceId, 'thread-open-forward-gap-check', {
                 hasForwardGap,

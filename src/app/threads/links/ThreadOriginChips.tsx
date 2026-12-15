@@ -98,8 +98,8 @@ function JoinedOriginChip({
 export function ThreadOriginChips({ jumps }: { jumps: readonly ThreadLinkJump[] }) {
   return (
     <div className={css.Markers}>
-      {distinctThreadLinkJumps(jumps).map(({ key, ...jump }) => (
-        <OriginChip key={key} {...jump} />
+      {distinctThreadLinkJumps(jumps).map(({ key, other, item, ordinal }) => (
+        <OriginChip key={key} other={other} item={item} ordinal={ordinal} />
       ))}
     </div>
   );

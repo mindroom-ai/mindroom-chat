@@ -84,14 +84,16 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   };
   const root = ({ roomId, threadId }: ThreadEndpoint) => {
     const found = visibleEvent(roomId, threadId);
-    return found && messageThread(found) === threadId ? found : undefined;
+    return found && messageThread(found, mx.getRoom(roomId) ?? undefined) === threadId
+      ? found
+      : undefined;
   };
   const locate = (room: string, eventId: string, expected?: string) => {
     const roomId = resolveKnownRoomId(mx, room);
     if (!roomId) return undefined;
     dependencies.add(keyOf(roomId, eventId));
     const found = visibleEvent(roomId, eventId);
-    const threadId = found && messageThread(found);
+    const threadId = found && messageThread(found, mx.getRoom(roomId) ?? undefined);
     if (!threadId || (expected && threadId !== expected)) return undefined;
     dependencies.add(keyOf(roomId, threadId));
     return root({ roomId, threadId }) ? { roomId, threadId, eventId } : undefined;
@@ -156,14 +158,16 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       : original.getOriginalContent();
   };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {
-    if (original && messageThread(original) === id) queueCatalogue();
+    const room = mx.getRoom(roomId) ?? undefined;
+    if (original && messageThread(original, room) === id) queueCatalogue();
     // Don't let a cached citation become visible when replay fills in another endpoint
     // while its point/edit check is still outstanding. Immutable origins and forks are safe.
     const next =
       original &&
       readLinkEvidence(
         original,
-        detached.get(keyOf(roomId, id))?.checked === false ? {} : currentContent(roomId, original)
+        detached.get(keyOf(roomId, id))?.checked === false ? {} : currentContent(roomId, original),
+        room
       );
     const records = evidence.get(roomId);
     if (next) {
@@ -227,7 +231,16 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     }
     if (isUnreadableYet(incoming)) return;
     const type = incoming.getType();
-    if (!matchesEnum(type, EventType.RoomMessage) && type !== MINDROOM_THREAD_LINK) return;
+    const anchorThread = messageThread(incoming, room);
+    if (
+      !anchorThread &&
+      type !== MINDROOM_THREAD_LINK &&
+      !(
+        matchesEnum(type, EventType.RoomMessage) &&
+        incoming.getRelation()?.rel_type === RelationType.Replace
+      )
+    )
+      return;
     const held = roomEvents(roomId);
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
@@ -246,7 +259,8 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       }
     }
     const original = event(roomId, id) ?? incoming;
-    if (messageThread(original) === id) held.roots.add(id);
+    if ((original === incoming ? anchorThread : messageThread(original, room)) === id)
+      held.roots.add(id);
     // Track bundled edit IDs too: the redaction may come in separately from the root.
     const relation = original.getRelation();
     const editTarget =

@@ -16,11 +16,15 @@ import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
-import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
+import {
+  loadThreadCachedPaginationSnapshot,
+  loadThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -33,6 +37,7 @@ const rendererCleanup = createRendererCleanup();
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadThreadCachedSnapshot: vi.fn(() => new Promise(() => {})),
+  loadThreadCachedPaginationSnapshot: vi.fn(),
 }));
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -261,6 +266,48 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
+
+it('indexes a permalink when its detached reply first renders from a backward cache page', async () => {
+  const { mx, room } = makeReaderRoom();
+  room.updateMyMembership('join');
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  const paginate = vi.spyOn(mx, 'paginateEventTimeline');
+  const root = placeholderRoot(room, 0);
+  const thread = room.createThread('$root', root, [], false);
+  thread.initialEventsFetched = true;
+  thread.replayEvents = null;
+  thread.liveTimeline.setPaginationToken(null, Direction.Backward);
+  vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
+  const index = threadLinkIndex(mx);
+  index.record(root);
+  index.record(threadMessage(room.roomId, '$other', 50));
+  const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
+  const older = threadMessage(room.roomId, '$older', 40, { body: permalink, threadId: '$root' });
+  vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
+    status: 'cache-hit',
+    events: [older],
+    cachedPage: { events: [], hasMoreBefore: false },
+  });
+  const endpoint = { roomId: room.roomId, threadId: '$other' };
+  const view = await mountThreadSession({ mx, room });
+  try {
+    expect(view.bodies()).not.toContain(permalink);
+    expect(index.connections(endpoint)).toEqual([]);
+    await act(async () => view.paginateBack());
+    expect(paginate).not.toHaveBeenCalled();
+    expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledTimes(1);
+    expect(view.bodies()).toContain(permalink);
+    expect(room.findEventById('$older')).toBeUndefined();
+    expect(index.connections(endpoint)).toMatchObject([
+      {
+        other: { threadId: '$root' },
+        evidence: [{ kind: 'reference', outgoing: false, there: '$older' }],
+      },
+    ]);
+  } finally {
+    view.unmount();
+  }
+});
 
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();

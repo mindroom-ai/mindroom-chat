@@ -6,6 +6,7 @@ import {
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { parseMatrixConversationPermalink } from '../../matrix/matrix-to';
 import {
   linkRecordContent,
@@ -35,6 +36,21 @@ export const canStartLinkedThread = (mx: MatrixClient, room: Room): boolean => {
   return !!user && isJoinedRoom(room) && canSendMessageInRoom(room, user);
 };
 
+/** These link forms retain the user's input on failure and own the retry. */
+async function sendFromLinkForm<T>(
+  mx: MatrixClient,
+  room: Room,
+  send: (txnId: string) => Promise<T>
+): Promise<T> {
+  const txnId = mx.makeTxnId();
+  try {
+    return await send(txnId);
+  } catch (error) {
+    discardFailedLocalEcho(mx, room.getEventForTxnId(txnId));
+    throw error;
+  }
+}
+
 async function write(
   mx: MatrixClient,
   endpoint: ThreadEndpoint,
@@ -46,10 +62,8 @@ async function write(
     throw new Error('Unavailable endpoint');
   const stillJoined = index.roomLease(endpoint.roomId);
   const content = linkRecordContent({ ...payload, threadId: endpoint.threadId });
-  const { event_id: id } = await mx.sendEvent(
-    room.roomId,
-    MINDROOM_THREAD_LINK as never,
-    content as never
+  const { event_id: id } = await sendFromLinkForm(mx, room, (txnId) =>
+    mx.sendEvent(room.roomId, MINDROOM_THREAD_LINK as never, content as never, txnId)
   );
   // Publish confirmed halves without waiting for sync; the server's event ID deduplicates its
   // eventual echo. Do not route this through the cache or manufacture a pending event ID.
@@ -138,7 +152,7 @@ export async function resolvePastedThread(
   const { loadExact } = createThreadLinkHistoryReader(mx, room, signal);
   await loadExact(ref.eventId);
   const targetEvent = index.event(room.roomId, ref.eventId);
-  const rootId = ref.threadId ?? (targetEvent && messageThread(targetEvent));
+  const rootId = ref.threadId ?? (targetEvent && messageThread(targetEvent, room));
   if (rootId && rootId !== ref.eventId) await loadExact(rootId);
   const target = index.locate(room.roomId, ref.eventId, ref.threadId);
   return signal.aborted || !target
@@ -169,5 +183,5 @@ export async function startLinkedThread(
       event_id: anchor?.eventId ?? source.threadId,
     },
   };
-  return mx.sendMessage(source.roomId, content);
+  return sendFromLinkForm(mx, room, (txnId) => mx.sendMessage(room.roomId, content, txnId));
 }

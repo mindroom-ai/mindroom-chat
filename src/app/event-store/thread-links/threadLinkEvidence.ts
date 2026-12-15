@@ -1,4 +1,4 @@
-import { EventType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isEventId, isUserId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
@@ -9,9 +9,14 @@ import {
   readLinkRecord,
   readThreadOrigin,
 } from '../../matrix/protocol/threadLinks';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isHiddenReferenceEvent, trimReplyFromBody } from '../../matrix/room';
 import { extractVisibleBodyUrls } from '../../rich-text/visibleBodyUrls';
 import { parseThreadForkRef } from '../threads/threadFork';
+import {
+  isVisibleThreadReplyEvent,
+  isVisibleThreadTextMessageEventType,
+} from '../threads/threadUtils';
 
 export type ThreadEndpoint = { roomId: string; threadId: string };
 export type LinkKind = 'started' | 'sent' | 'fork' | 'manual' | 'reference';
@@ -26,9 +31,9 @@ export type ThreadConnection = { other: ThreadEndpoint; evidence: LinkEvidence[]
 export const endpointKey = ({ roomId, threadId }: ThreadEndpoint) =>
   JSON.stringify([roomId, threadId]);
 
-export const messageThread = (event: MatrixEvent): string | undefined => {
+/** Resolve a displayable root or exact thread anchor, not just an event that can carry evidence. */
+export const messageThread = (event: MatrixEvent, room?: Room): string | undefined => {
   if (
-    !matchesEnum(event.getType(), EventType.RoomMessage) ||
     isUnreadableYet(event) ||
     event.isState() ||
     event.isRedacted() ||
@@ -37,8 +42,15 @@ export const messageThread = (event: MatrixEvent): string | undefined => {
     return undefined;
   const relation = event.getRelation();
   if (relation?.rel_type === RelationType.Replace) return undefined;
-  const id = relation?.rel_type === RelationType.Thread ? relation.event_id : event.getId();
-  return isEventId(id) ? id : undefined;
+  const id = event.getId();
+  const threadId = event.threadRootId;
+  if (threadId && threadId !== id)
+    return isEventId(threadId) && isVisibleThreadReplyEvent(event, room) ? threadId : undefined;
+  return isEventId(id) &&
+    isVisibleThreadTextMessageEventType(event.getType()) &&
+    !isSilentScheduledEvent(event, room)
+    ? id
+    : undefined;
 };
 
 const URL_HINT = /https?:\/\/|matrix:/i;
@@ -52,13 +64,18 @@ const references = ({ body, format, formatted_body: html }: Record<string, unkno
   );
 };
 
-export function readLinkEvidence(event: MatrixEvent, content: Record<string, unknown>) {
+export function readLinkEvidence(
+  event: MatrixEvent,
+  content: Record<string, unknown>,
+  room?: Room
+) {
   const sender = event.getSender();
   if (event.isState() || event.isRedacted() || !sender || !isUserId(sender)) return undefined;
   const original = event.getOriginalContent();
   const record = event.getType() === MINDROOM_THREAD_LINK ? readLinkRecord(original) : undefined;
   if (record) return { sender, record };
-  const threadId = messageThread(event);
+  if (!matchesEnum(event.getType(), EventType.RoomMessage)) return undefined;
+  const threadId = messageThread(event, room);
   if (!threadId) return undefined;
   const origin = readThreadOrigin(original[MINDROOM_THREAD_ORIGIN]);
   const fork = threadId === event.getId() ? parseThreadForkRef(original) : undefined;
