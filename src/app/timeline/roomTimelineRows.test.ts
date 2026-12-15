@@ -119,7 +119,8 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
     url: 'mxc://example.org/photo',
     info: { w: 250, h: 200 },
   });
-  const caption = message('old', '$caption', part(2, 'caption'));
+  const originalBody = 'original line\n'.repeat(11) + 'last line';
+  const caption = message(originalBody, '$caption', part(2, 'caption'));
   const ordinary = message(body, '$caption');
   const room = new Room(
     anchor.getRoomId()!,
@@ -130,14 +131,18 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
   const children = [photo, caption];
   const thread = { events: children, timelineSet: threadSet } as ReturnType<Room['getThread']>;
   vi.spyOn(room, 'getThread').mockImplementation((id) => (id === '$first' ? thread : null));
-  threadSet.relations.aggregateChildEvent(
-    message('* edited', '$edit', {
-      'm.new_content': ordinary.getContent(),
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
-    }),
-    threadSet
+  caption.makeReplaced(
+    new MatrixEvent({
+      ...caption.event,
+      event_id: '$unreadable-edit',
+      type: 'm.room.encrypted',
+      content: {
+        ciphertext: 'sample',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+      },
+    })
   );
-  expect(caption.getContent().body).toBe('old');
+  expect(caption.getContent()).toEqual({});
 
   const rows = list === 'room' ? [anchor] : [anchor, ...children];
   const sends = attachmentSendRows({ room, rows, includeNativeChildren: list === 'room' });
@@ -164,6 +169,15 @@ it.each(['room', 'thread'])('prices a separate edited caption in %s', async (lis
         });
   };
   const row = size(rows, grouped);
+  expect(row.estimateSize(0)).toBe(size([message(originalBody, '$caption')]).estimateSize(0) + 56);
+
+  threadSet.relations.aggregateChildEvent(
+    message('* edited', '$edit', {
+      'm.new_content': ordinary.getContent(),
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$caption' },
+    }),
+    threadSet
+  );
   expect(row.estimateSize(0)).toBe(size([ordinary]).estimateSize(0) + 56);
   expect(row.getItemKey(0)).toBe('$first');
   if (list === 'thread') expect([row.estimateSize(1), row.estimateSize(2)]).toEqual([0, 0]);

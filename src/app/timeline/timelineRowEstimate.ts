@@ -620,9 +620,9 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     !!repl || msgRelCount > 0 || typeRelCount > 0 || !!syncedEdit || bundledEdit !== undefined;
   const resolvedEdit = hasEdit ? getEditedEvent(id ?? '', event, timelineSet) : undefined;
   const isPoll = isPollStartEventType(type);
-  // An unreadable applied edit can mask the original poll in the SDK's getContent().
+  // An unreadable applied edit can mask the original content in the SDK's getContent().
   const base: ContentRecord =
-    resolvedEdit || (isPoll && repl) ? getLatestMessageContent(event, resolvedEdit) : raw;
+    resolvedEdit || repl ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
   const content: ContentRecord = hydratedContent
