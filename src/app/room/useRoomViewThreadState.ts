@@ -88,6 +88,7 @@ import {
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
+import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
 
 export type LiveRoomPeekFocus = {
@@ -700,10 +701,10 @@ export const useRoomViewThreadState = ({
         typeof historyState === 'object' && historyState !== null && 'usr' in historyState
           ? historyState.usr
           : undefined;
-      replacementState = withRoomThreadExitTargetState(locationState ?? historyUserState, {
-        ...historyExitTarget,
-        threadId: effectiveThreadId,
-      });
+      replacementState = withRoomThreadExitTargetState(
+        locationState ?? historyUserState,
+        rekeyRoomThreadExitTarget(historyExitTarget, effectiveThreadId)
+      );
     }
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
