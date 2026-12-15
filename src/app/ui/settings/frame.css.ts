@@ -1,49 +1,90 @@
-import { globalStyle, keyframes, style } from '@vanilla-extract/css';
+import {
+  createContainer,
+  createVar,
+  fallbackVar,
+  globalStyle,
+  keyframes,
+  style,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { COMPACT_SETTINGS, ScopeLine } from './scopeLabel.css';
+import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
+import { Main as TileBody } from '../SettingTile.css';
+import { ClearButton, Field, textFieldInset } from '../kit/Fields.css';
+import { surfaceContainer } from '../styles/Glass.css';
+import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
+import { SequenceCardStyle } from './styles.css';
 
-// The settings dialogs take the look of a compact desktop preferences window: a wide dialog, a
-// menu of 32 px rows under a search field, a thin title bar with the page's place in the dialog,
-// and a centered column of sections whose settings are rows of one card, apart by their padding.
-// Right-to-left languages mirror all of it.
-//
-// The Settings dialog keeps one inset, 12 px (S300). The search field, the menu's rows, the search
-// results and Logout stay that far from the menu column's edges; so do the page's close button and,
-// on a phone, the menu's title and its close button. The icons and the group headings start 8 px
-// (S200) further in, 20 px from the column's edge, as the close button's icon
-// does from the end edge; the page's breadcrumb starts where its sections' text does
-// (SettingsPageFrame). Between the field and the first group, between the groups and above Logout
-// the menu keeps the inset as well.
-
-/** The dialog's inset. */
+// Room and Space Settings still use paired title bars over the compact menu and content.
 const INSET = config.space.S300;
-
-/** The search field's height (folds size 300), which the close button beside it shares. */
-const CONTROL_HEIGHT = toRem(32);
-
-/**
- * The height of the desktop dialogs' two title bars, the search field's (or a room's name) on top
- * of the menu and the page's beside it, so they, the page's title and the close button share one
- * line. Only the dialogs on wider screens set it; phones keep their 48 and 54 px bars.
- */
 const BAR_HEIGHT = '--mr-settings-bar-height';
+const BAR = `calc(${toRem(32)} + 2 * ${INSET})`;
+const DESKTOP = `not all and ${COMPACT_SETTINGS}`;
+const OPAQUE = '(prefers-reduced-transparency: reduce), (prefers-contrast: more)';
+const NAV_INSET = config.space.S400;
+const DIALOG_MARGIN = config.space.S500;
+const CONTENT_INSET = `clamp(${config.space.S400}, 5%, ${toRem(42)})`;
+const HAIRLINE = `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`;
 
-/** The search field with the inset above and below it: 56 px. */
-const BAR = `calc(${CONTROL_HEIGHT} + 2 * ${INSET})`;
-
-/**
- * About 1000 by 740 px, tall enough for the whole menu with Local MindRoom (14 rows in 5 groups),
- * and a margin smaller than that where the window is. Its title bars keep the 32 px search field
- * and close button the inset from the dialog's top edge.
- */
 export const SettingsDialog = style({
-  vars: { [BAR_HEIGHT]: BAR },
   selectors: {
     '&&': {
-      maxWidth: `min(${toRem(1000)}, calc(100% - 2 * ${config.space.S400}))`,
-      maxHeight: `min(${toRem(740)}, calc(100% - 2 * ${config.space.S400}))`,
+      maxInlineSize: `min(${toRem(1136)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
+      maxBlockSize: `min(${toRem(844)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
+      borderRadius: toRem(24),
+      vars: {
+        [surfaceContainer]: `color-mix(in srgb, ${color.Background.Container} 55%, ${color.SurfaceVariant.Container})`,
+      },
     },
   },
+});
+
+const paneHeaderFill = createVar();
+
+// At rest the chrome should not saturate the tint under it a second time. Once
+// scrolled, give it a solid fill from its own pane so rows cannot read through.
+const SettingsNavHeader = style({});
+const GLOBAL_HEADER = '[data-settings-modal] header[data-settings-header]';
+const NAV_HEADER = `${SettingsNavHeader}${SettingsNavHeader}${SettingsNavHeader}`;
+globalStyle(`${NAV_HEADER}, ${GLOBAL_HEADER}`, {
+  backgroundColor: 'transparent',
+  backdropFilter: 'none',
+  WebkitBackdropFilter: 'none',
+});
+globalStyle(`${NAV_HEADER}[data-scrolled-beneath], ${GLOBAL_HEADER}[data-scrolled-beneath]`, {
+  backgroundColor: fallbackVar(paneHeaderFill, surfaceContainer),
+});
+
+const navContainer = createContainer();
+const NAV_ROW = 36;
+// Leave partial pinning to PageNav while Logout and one usable list row fit.
+// Size queries need literal equivalents of SheetFooter's S300 insets and B300 border.
+const SHORT_NAV = `${navContainer} (block-size < calc(${toRem(2 * 12)} + 1px + max(44px, ${toRem(NAV_ROW)}) + max(44px, ${toRem(44)})))`;
+
+export const SettingsNav = style({
+  containerName: navContainer,
+  containerType: 'size',
+  overflowY: 'auto',
+  vars: { [paneHeaderFill]: color.SurfaceVariant.Container },
+  backgroundImage: `linear-gradient(${color.SurfaceVariant.Container}, transparent)`,
+  '@media': {
+    [DESKTOP]: {
+      selectors: { '&&': { inlineSize: `min(${toRem(264)}, 34%)`, borderInlineEnd: HAIRLINE } },
+    },
+    [OPAQUE]: {
+      vars: { [paneHeaderFill]: color.Background.Container },
+      backgroundImage: 'none',
+      backgroundColor: color.Background.Container,
+    },
+  },
+});
+
+// If the pinned chrome cannot leave a usable list, scroll the whole sidebar, including Logout.
+const navList = `${SettingsNav} [data-page-nav-scroll]`;
+globalStyle(`${navList}, ${navList} > [data-y-scrollbar-width]`, {
+  '@container': { [SHORT_NAV]: { display: 'contents' } },
+});
+globalStyle(`${navList} [data-page-scroll-header]`, {
+  '@container': { [SHORT_NAV]: { position: 'static' } },
 });
 
 /** A room's (or space's) settings dialog keeps its size and takes the same title bars. */
@@ -59,8 +100,8 @@ export const RoomSettingsMenuTitle = style({
 });
 
 /**
- * The menu column's rows keep the inset from both of the column's edges: 8 px from the scrolling
- * list's own padding and these 4 px, so the open page's fill sits evenly in the column.
+ * Align menu rows with the surrounding chrome: 12 px from each edge, or 16 px on desktop
+ * global Settings.
  */
 export const SettingsMenu = style({
   flexGrow: 1,
@@ -73,11 +114,7 @@ globalStyle(
   { opacity: config.opacity.P400 }
 );
 
-/**
- * A row of a settings menu (and of the search results and Logout): 32 px tall and 4 px from the
- * next, 8 px from its edge to the icon, as in the search field, and 8 px from the icon to the name.
- * The keyboard's focus ring is drawn inside the row, so it never covers the rows beside it.
- */
+/** Shared icon/text insets and inset focus ring; each menu sets its own row height. */
 export const SettingsMenuRow = style({
   selectors: {
     '&&': {
@@ -93,72 +130,120 @@ export const SettingsMenuRow = style({
   },
 });
 
-/**
- * A group heading of the menu (You, App, ...), quiet, starting where the rows' icons do: its
- * row's own 4 px and these 4 px make the rows' 8 px.
- */
+export const SettingsNavRow = style([
+  SettingsMenuRow,
+  {
+    selectors: {
+      '&&': { position: 'relative', minBlockSize: toRem(NAV_ROW), blockSize: 'auto' },
+      '&& + &&': { marginBlockStart: 0 },
+      '&&&[aria-pressed="true"]': {
+        backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 62%, ${color.Surface.Container})`,
+        boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.Primary.ContainerLine}`,
+      },
+      '&&&[aria-pressed="true"]::before': {
+        content: '""',
+        position: 'absolute',
+        insetInlineStart: 0,
+        insetBlock: '30%',
+        borderInlineStart: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
+        borderRadius: config.radii.R300,
+      },
+    },
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.25rem)' } } },
+    },
+  },
+]);
+
+globalStyle(`${SettingsNavRow} > span`, {
+  minInlineSize: 0,
+  overflowWrap: 'anywhere',
+  whiteSpace: 'normal',
+});
+globalStyle(`${SettingsNavRow}[aria-pressed="true"] > span`, {
+  fontWeight: config.fontWeight.W600,
+});
+
 export const SettingsMenuGroupLabel = style({
   paddingInline: config.space.S100,
+  textTransform: 'uppercase',
+  fontWeight: config.fontWeight.W600,
+  overflowWrap: 'anywhere',
+  selectors: { '&:dir(ltr)': { letterSpacing: '0.06em' } },
 });
 
-/**
- * A group of the menu: its heading sits right on its rows, and the inset parts it from the group
- * above (the first group has the search field's bar above it).
- */
 export const SettingsMenuGroup = style({
-  selectors: {
-    '& + &': { paddingBlockStart: INSET },
-  },
+  selectors: { '& + &': { paddingBlockStart: INSET } },
 });
 
-/** The menu's list starts right under the search field's bar and ends the inset above Logout. */
 export const SettingsMenuList = style({
-  selectors: {
-    '&&': { paddingBlock: `0 ${INSET}` },
-  },
+  selectors: { '&&': { paddingBlock: `0 ${INSET}` } },
 });
 
-/** A phone's menu title bar: its close button keeps the inset from the end edge. */
-export const SettingsMenuTitle = style({
-  selectors: {
-    '&&': { paddingInlineEnd: INSET },
-  },
-});
-
-/**
- * The search field on top of the menu, aligned with its rows (the inset from either side) and with
- * the inset above and below it, so on wider screens it is as tall as the page's title bar beside it.
- */
-export const SettingsSearchHeader = style({
-  selectors: {
-    '&&': {
-      height: BAR,
-      paddingInline: INSET,
+export const SettingsMenuTitle = style([
+  SheetTitleBar,
+  SettingsNavHeader,
+  {
+    selectors: {
+      '&&': { height: 'auto', paddingInline: INSET },
+    },
+    '@media': {
+      [DESKTOP]: { selectors: { '&&': { paddingInline: NAV_INSET } } },
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 3.5rem)' } } },
     },
   },
-});
+]);
 
-// Outrank Folds' own focus shadow regardless of stylesheet order.
-const SEARCH_FOCUS = '&&:has(> input:focus-visible)';
-
-/** An inset keyboard ring that contrasts with the field without changing its footprint. */
-export const SettingsSearchField = style({
+export const SettingsMenuHeading = style({
   flexGrow: 1,
-  selectors: {
-    [SEARCH_FOCUS]: {
-      boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
-    },
-  },
-  '@media': {
-    '(forced-colors: active)': {
-      selectors: {
-        [SEARCH_FOCUS]: {
-          outline: `${config.borderWidth.B600} solid Highlight`,
-          outlineOffset: `calc(-1 * ${config.borderWidth.B600})`,
+  minInlineSize: 0,
+  fontSize: toRem(24),
+  lineHeight: 1.2,
+  fontWeight: config.fontWeight.W700,
+  overflowWrap: 'anywhere',
+});
+
+export const SettingsSearchHeader = style([
+  SettingsNavHeader,
+  {
+    selectors: { '&&': { height: BAR, paddingInline: INSET } },
+    '@media': {
+      [DESKTOP]: {
+        selectors: {
+          '&&': {
+            height: 'auto',
+            paddingBlock: `${config.space.S100} ${INSET}`,
+            paddingInline: NAV_INSET,
+          },
         },
+      },
+      '(pointer: coarse)': {
+        selectors: { '&&': { height: 'auto', paddingBlock: `${config.space.S100} ${INSET}` } },
       },
     },
   },
+]);
+
+globalStyle(`${SettingsSearchHeader} > ${Field}`, { flexGrow: 1 });
+
+/** Align the magnifier with menu icons and keep the field's keyboard ring on an opaque fill. */
+export const SettingsSearchField = style({
+  vars: { [textFieldInset]: config.space.S200 },
+  selectors: {
+    '&&&&': { backgroundColor: color.Background.Container },
+    '&&&:has(> input:focus-visible)': {
+      boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
+    },
+  },
+  '@media': { [DESKTOP]: { minBlockSize: toRem(36) } },
+});
+
+globalStyle(`${SettingsSearchField}${SettingsSearchField} > input::placeholder`, {
+  color: color.Background.OnContainer,
+  opacity: 1,
+});
+globalStyle(`${SettingsSearchField} > ${ClearButton}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: '44px', blockSize: '44px' } },
 });
 
 /** The `/` key cap at the end of the empty search field. */
@@ -188,18 +273,77 @@ globalStyle(`${SettingsSearchResults} > [aria-selected="true"]`, {
   backgroundColor: color.Background.ContainerActive,
 });
 
-/** The page (and group) a search result lives on, under its label. */
-export const SettingsSearchLocation = style({
-  display: 'block',
+/** The result grows to fit both its label and location, including at large Page Zoom. */
+export const SettingsSearchRow = style([
+  SettingsMenuRow,
+  {
+    selectors: { '&&': { blockSize: 'auto', minBlockSize: toRem(32), whiteSpace: 'normal' } },
+    textAlign: 'start',
+    overflowWrap: 'anywhere',
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: '44px' } } },
+    },
+  },
+]);
+
+export const SettingsMenuFooter = style([
+  SheetFooter,
+  {
+    selectors: { '&&': { paddingInline: INSET } },
+    '@media': { [DESKTOP]: { selectors: { '&&': { paddingInline: NAV_INSET } } } },
+  },
+]);
+globalStyle(`${SettingsMenuFooter} > button`, { color: color.Critical.Main });
+
+globalStyle(`${SettingsNav} ${SettingsMenu}, ${SettingsNav} ${SettingsSearchResults}`, {
+  '@media': { [DESKTOP]: { paddingInline: config.space.S200 } },
 });
 
-/** Sign out, under the menu and in line with its rows, the inset from the bottom edge, in red. */
-export const SettingsMenuFooter = style({
-  flexShrink: 0,
-  paddingBlockEnd: INSET,
-  paddingInline: INSET,
+export const SettingsClose = style({
+  minInlineSize: toRem(32),
+  minBlockSize: toRem(32),
 });
-globalStyle(`${SettingsMenuFooter} > button`, { color: color.Critical.Main });
+
+globalStyle(`[data-settings-modal] [data-settings-header="desktop"]`, {
+  // Leave one control row clear of the sticky header even in a short, zoomed window.
+  minBlockSize: `min(${toRem(80)}, calc(100dvh - 2 * ${DIALOG_MARGIN} - 2 * ${config.borderWidth.B300} - ${toRem(44)}))`,
+  height: 'auto',
+  paddingInline: CONTENT_INSET,
+});
+globalStyle(`[data-settings-header="phone"], [data-settings-header="phone"] > button`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+});
+globalStyle(`[data-settings-header="phone"] > button`, {
+  '@media': { '(pointer: coarse)': { minInlineSize: '44px' } },
+});
+
+const GLOBAL_PAGE = '[data-settings-page="global"]';
+const PAGE_INTRO = '[data-settings-intro]';
+globalStyle(`[data-settings-modal] ${GLOBAL_PAGE}`, {
+  paddingBlockStart: config.space.S300,
+  paddingInline: config.space.S400,
+  '@media': { [DESKTOP]: { paddingBlockStart: config.space.S100, paddingInline: CONTENT_INSET } },
+});
+globalStyle(`${GLOBAL_PAGE} > div`, {
+  '@media': { [COMPACT_SETTINGS]: { rowGap: config.space.S500 } },
+});
+globalStyle(`${PAGE_INTRO} > h1`, {
+  fontSize: toRem(38),
+  lineHeight: 1.15,
+  fontWeight: config.fontWeight.W700,
+  overflowWrap: 'anywhere',
+});
+globalStyle(PAGE_INTRO, {
+  '@media': { [COMPACT_SETTINGS]: { paddingInline: config.space.S400 } },
+});
+globalStyle(`${PAGE_INTRO} ${ScopeLabel}`, {
+  fontSize: toRem(14),
+  lineHeight: toRem(22),
+  alignItems: 'center',
+  gap: config.space.S200,
+  opacity: config.opacity.P400,
+});
+globalStyle(`${PAGE_INTRO} ${ScopeLabel} > svg`, { marginBlockStart: 0 });
 
 /** Set on the content of every settings page by SettingsPageFrame. */
 const SETTINGS_PAGE = '[data-settings-page]';
@@ -222,8 +366,7 @@ globalStyle(`${SETTINGS_PAGE} ${ScopeLine} > :first-child:not(:last-child)`, {
   '@media': { [COMPACT_SETTINGS]: { marginInlineEnd: 0 } },
 });
 
-// A section's settings are the rows of one card: the rows hold the padding, so space alone
-// (24 px between two rows) sets them apart, with no line between them.
+// Keep padding on the individual rows. Global Settings adds inset separators below.
 globalStyle(SETTINGS_CARD, {
   padding: 0,
   gap: 0,
@@ -242,6 +385,52 @@ globalStyle(`${SETTINGS_PAGE} [data-settings-heading]`, {
   fontWeight: config.fontWeight.W600,
   paddingInline: config.space.S400,
   marginBlockEnd: config.space.S200,
+});
+
+const GLOBAL_HEADING = `${GLOBAL_PAGE} [data-settings-heading]`;
+const GLOBAL_TILE = `${GLOBAL_PAGE} [data-sequence-card] > [data-setting-id]`;
+
+globalStyle(GLOBAL_HEADING, {
+  fontSize: toRem(18),
+  lineHeight: toRem(24),
+  overflowWrap: 'anywhere',
+  '@media': { [DESKTOP]: { paddingInline: 0 } },
+});
+
+globalStyle(`${GLOBAL_PAGE} ${SequenceCardStyle}`, {
+  borderRadius: toRem(14),
+  backgroundColor: `color-mix(in srgb, ${color.Surface.Container} 60%, ${color.SurfaceVariant.Container})`,
+  boxShadow: `0 ${toRem(2)} ${toRem(8)} color-mix(in srgb, ${color.Other.Shadow} 28%, transparent)`,
+});
+
+globalStyle(GLOBAL_TILE, {
+  position: 'relative',
+  paddingBlock: config.space.S400,
+  '@media': { [COMPACT_SETTINGS]: { paddingBlock: config.space.S300 } },
+});
+globalStyle(`${GLOBAL_TILE} + [data-setting-id]::before`, {
+  content: '""',
+  position: 'absolute',
+  insetBlockStart: 0,
+  insetInline: config.space.S400,
+  height: 0,
+  borderBlockStart: HAIRLINE,
+  pointerEvents: 'none',
+});
+globalStyle(`${GLOBAL_PAGE} ${TileBody} > [id$="-title"]`, {
+  fontSize: toRem(16),
+  lineHeight: toRem(22),
+  fontWeight: config.fontWeight.W600,
+});
+globalStyle(`${GLOBAL_TILE} ${ScopeLine}`, { fontSize: toRem(14), lineHeight: toRem(20) });
+
+export const AdvancedTrigger = style({ paddingInlineStart: config.space.S200 });
+globalStyle(`${GLOBAL_PAGE} ${AdvancedTrigger} > button > p`, {
+  fontSize: toRem(18),
+  fontWeight: config.fontWeight.W600,
+});
+globalStyle(`${GLOBAL_PAGE} ${AdvancedTrigger}, ${GLOBAL_PAGE} ${AdvancedTrigger} > button`, {
+  '@media': { [DESKTOP]: { paddingInlineStart: 0 } },
 });
 
 // settings.png draws every button in a card with its outline ("Save computer service",
