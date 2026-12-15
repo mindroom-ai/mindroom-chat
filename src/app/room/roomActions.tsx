@@ -374,7 +374,7 @@ function DesktopMeetingEntry({ room, close }: RoomActionProps) {
     !controller ||
     !state?.status?.supported ||
     room.isSpaceRoom() ||
-    room.getMyMembership() !== KnownMembership.Join ||
+    room.getMyMembership() !== 'join' ||
     encrypted ||
     room.hasEncryptionStateEvent()
   )
