@@ -112,6 +112,44 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     act(() => classic.unmount());
   });
 
+  it('keeps the author and genuine reply quote after a visible imported pin', async () => {
+    const creator = '@alice:example.org';
+    stateEventsByTypeMock.set('m.room.create', [
+      makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: creator }),
+    ]);
+    stateEventsByTypeMock.set('io.mindroom.import_history', [
+      makeEvent('$history', {
+        type: 'io.mindroom.import_history',
+        stateKey: '',
+        sender: creator,
+        content: {
+          version: 1,
+          pins: [{ id: 'pin', after: '$anchor', target: '$elsewhere', at: 3, actor: creator }],
+          pin_batches: [],
+          setup: [],
+        },
+      }),
+    ]);
+    const room = makeRoom({
+      liveEvents: [
+        makeEvent('$elsewhere', { ts: 1 }),
+        makeEvent('$anchor', { ts: 2 }),
+        makeEvent('$reply', { ts: 4, replyTo: '$anchor' }),
+      ],
+    });
+    const renderer = await renderThreadedView(false, undefined, { room });
+    try {
+      expect(renderer.root.findByProps({ 'data-pin-target': '$elsewhere' })).toBeDefined();
+      const reply = renderer.root.findAllByProps({ 'data-message-id': '$reply' })[0]!;
+      expect([reply.props.collapse, reply.props.reply?.props.replyEventId]).toEqual([
+        false,
+        '$anchor',
+      ]);
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
   it('keeps an ignored thread’s imported pin hidden in Natural after its root is deleted', async () => {
     const pinner = '@alice:example.org';
     const ignoredAuthor = '@beau:example.org';
