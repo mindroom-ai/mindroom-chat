@@ -12,12 +12,14 @@ test.describe('live shell i18n', () => {
   }) => {
     test.slow();
 
-    test.skip(
-      !process.env.E2E_USERNAME && process.env.E2E_HOMESERVER === undefined,
-      'No live Matrix homeserver configured'
-    );
     const homeserver = getHomeserver();
-    expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
+    if (process.env.E2E_HOMESERVER !== undefined || process.env.E2E_USERNAME) {
+      expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(
+        DISPOSABLE_HOMESERVER
+      );
+    }
+    // Global setup publishes the username only after provisioning the local accounts.
+    test.skip(!process.env.E2E_USERNAME, 'No live Matrix homeserver available');
     const { accessToken, userId, username, password } = await registerDisposableUser(
       `i18n_shell_${Date.now().toString(36)}`,
       'i18n-shell-spec-password'
