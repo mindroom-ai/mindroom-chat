@@ -82,6 +82,7 @@ export type RoomThreadOverviewProps = {
   onSearchSubmit?: (draft: string) => void;
   onSearchEscape?: (draft: string) => void;
   onSearchToggleCollapse?: () => void;
+  temporarilyRevealed?: boolean;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   savedViewsControls?: SavedViewsControls | undefined;
@@ -187,6 +188,7 @@ export function RoomThreadOverview({
   onSearchSubmit,
   onSearchEscape,
   onSearchToggleCollapse,
+  temporarilyRevealed,
   roomsFacet,
   peopleFacet,
   savedViewsControls,
@@ -485,6 +487,7 @@ export function RoomThreadOverview({
           ref={searchRef}
           onSubmit={onSearchSubmit}
           onToggleCollapse={onSearchToggleCollapse}
+          temporarilyRevealed={temporarilyRevealed}
           onEscape={(draft) => {
             setSearchDraft(undefined);
             onSearchEscape?.(draft);

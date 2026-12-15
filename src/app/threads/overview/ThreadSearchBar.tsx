@@ -32,6 +32,7 @@ export function ThreadSearchBar({
   hasMindroomAgents,
   searchQuery,
   filtering,
+  temporarilyRevealed = false,
   onSearchQueryChange,
   onSubmit,
   onEscape,
@@ -44,15 +45,18 @@ export function ThreadSearchBar({
   crossRoomDsl: boolean;
   hasMindroomAgents?: boolean;
   searchQuery: string;
-  /** The query filters by something no other control shows, so the button lights up. */
+  /** The query filters by something no other control shows. */
   filtering: boolean;
+  temporarilyRevealed?: boolean;
   onSearchQueryChange: (query: string) => void;
 }) {
   const { t } = useTranslation();
   const composing = useComposingCheck();
   const { bind } = useFilterIconGesture();
-  // Collapsed until asked for, even while a query filters; the button then shows that it does.
   const [expanded, setExpanded] = useState(false);
+  // A temporary Find still closes the whole toolbar, even if its query is active.
+  const shownByFilter = filtering && !temporarilyRevealed;
+  const visible = expanded || shownByFilter;
   const inputRef = useRef<HTMLInputElement>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -122,7 +126,7 @@ export function ThreadSearchBar({
       ref={containerRef}
       className={css.SearchContainer}
       data-search-bar="true"
-      data-expanded={expanded}
+      data-expanded={visible}
     >
       <TooltipProvider
         position="Bottom"
@@ -136,13 +140,17 @@ export function ThreadSearchBar({
         {(triggerRef) => (
           <button
             {...bind(() => {
+              if (shownByFilter) {
+                inputRef.current?.focus();
+                return;
+              }
               setExpanded(!expanded);
               if (expanded) onToggleCollapse?.();
             }, triggerRef)}
             type="button"
             className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
             aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
-            aria-expanded={expanded}
+            aria-expanded={visible}
             data-search-toggle="true"
           >
             <span className={css.ButtonFace}>
@@ -157,7 +165,7 @@ export function ThreadSearchBar({
           </button>
         )}
       </TooltipProvider>
-      {expanded && (
+      {visible && (
         <TextField
           ref={inputRef}
           type="text"
@@ -168,6 +176,8 @@ export function ThreadSearchBar({
               ? { label: t('commandPalette.clearSearch'), onClear: () => onSearchQueryChange('') }
               : undefined
           }
+          // Once focused, keep the field open while the query is edited through empty.
+          onFocus={() => setExpanded(true)}
           onChange={(e) => onSearchQueryChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={

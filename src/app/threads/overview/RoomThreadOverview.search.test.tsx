@@ -16,7 +16,13 @@ afterEach(() => {
 });
 
 describe('the thread filter bar search', () => {
-  it.each(['launch', 'is:scheduled', '-is:idle'])('highlights collapsed Search for %s', (query) => {
+  it.each([
+    ['launch', true],
+    ['is:scheduled', true],
+    ['-is:idle', true],
+    ['tag:todo', false],
+    ['-is:resolved -is:snoozed', false],
+  ] as const)('shows Search for %j only if it has search-only filters', (query, filtering) => {
     act(() => {
       renderer = create(
         <RoomThreadOverview
@@ -41,14 +47,12 @@ describe('the thread filter bar search', () => {
       if (!node) throw new Error(`no ${name}`);
       return node;
     };
-    expect(find('data-search-input')).toHaveLength(0);
-    expect(one('data-search-toggle').props['aria-expanded']).toBe(false);
-    expect(one('data-search-toggle').props.className).toContain(SearchButtonFiltering);
-
-    act(() => {
-      one('data-search-toggle').props.onClick();
-    });
-
-    expect(one('data-search-input').props.value).toContain(query);
+    const toggle = one('data-search-toggle');
+    expect(toggle.props['aria-expanded']).toBe(filtering);
+    if (filtering) expect(toggle.props.className).toContain(SearchButtonFiltering);
+    else expect(toggle.props.className).not.toContain(SearchButtonFiltering);
+    expect(find('data-search-input').map((node) => node.props.value)).toEqual(
+      filtering ? [query] : []
+    );
   });
 });
