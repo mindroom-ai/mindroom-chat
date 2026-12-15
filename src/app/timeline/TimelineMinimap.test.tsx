@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TimelineMinimap, useTimelineMinimapInView } from './TimelineMinimap';
 import * as css from './TimelineMinimap.css';
@@ -11,8 +11,13 @@ import {
   resolveTimelineMinimapTopPercent,
 } from './timelineMinimapViewModel';
 
+beforeEach(() => {
+  document.elementFromPoint = vi.fn<Document['elementFromPoint']>(() => null);
+});
+
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(document, 'elementFromPoint');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -147,6 +152,7 @@ describe('TimelineMinimap', () => {
     fireEvent.pointerMove(rail, { ...p, clientX: 8, clientY: 150 });
     expect(onSelect.mock.calls).toEqual([[ITEMS[0]], [ITEMS[1]]]);
 
+    vi.mocked(document.elementFromPoint).mockReturnValue(rail);
     fireEvent.pointerUp(rail, { ...p, clientX: 8, clientY: 150 });
     expect(selectionBlocked()).toBe(false);
     expect(screen.getByText('Second turn')).toBeTruthy();

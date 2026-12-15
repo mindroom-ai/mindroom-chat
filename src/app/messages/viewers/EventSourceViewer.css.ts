@@ -192,31 +192,20 @@ export const ToolbarButton = style({
 });
 
 export const FilterGroup = style({
-  ...INLINE_FLEX,
+  display: 'grid',
+  gridAutoFlow: 'column',
+  gridAutoColumns: 'minmax(7.5rem, 1fr) auto',
+  alignItems: 'center',
   gap: config.space.S200,
   flex: '1 1 9rem',
-  minInlineSize: '7.5rem',
 });
-export const FilterInput = style({
-  ...SURFACE_VARIANT_BOX,
-  flex: '1 1 auto',
-  minInlineSize: '6rem',
-  blockSize: toRem(28),
-  paddingBlock: 0,
-  paddingInline: config.space.S200,
-  font: 'inherit',
-  fontSize: toRem(12),
-  selectors: {
-    '&:focus-visible': { ...FOCUS_RING, borderColor: color.Primary.Main },
-    '&:disabled': { opacity: 0.45 },
-  },
+export const FilterField = style({
+  '@media': { '(pointer: fine)': { selectors: { '&&': { minBlockSize: toRem(28) } } } },
 });
 export const FilterCount = style({
   fontSize: toRem(11.5),
   color: color.Surface.OnContainer,
-  marginInlineStart: config.space.S100,
   whiteSpace: 'nowrap',
-  flexShrink: 0,
 });
 
 export const ViewerContent = style({
