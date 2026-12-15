@@ -141,6 +141,7 @@ export const useRoomTimelineWindowController = (o: {
   ]);
 
   const roomIgnored = useRoomIgnoredThreads(o.room.roomId);
+  const { eventId } = o;
   const hideIgnoredThreads =
     !skipRows &&
     !o.filteredRoomOverviewOrderActive &&
@@ -153,7 +154,6 @@ export const useRoomTimelineWindowController = (o: {
     for (const [id, { status }] of o.normalThreadRecordMap) {
       if (status.isIgnored) ids.add(id);
     }
-    const { eventId } = o;
     const revealedRoot =
       eventId && (ids.size || Object.keys(roomIgnored).length)
         ? getRoomEventThreadOpenTarget({
@@ -177,7 +177,7 @@ export const useRoomTimelineWindowController = (o: {
   }, [
     hideIgnoredThreads,
     o.currentUserId,
-    o.eventId,
+    eventId,
     o.normalThreadRecordMap,
     o.room,
     o.roomThreadListThreads,
