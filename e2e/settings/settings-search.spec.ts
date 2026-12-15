@@ -193,8 +193,22 @@ test('at 150% Page Zoom search results fit and can be cleared by clicking', asyn
   await expect(menuButton(dialog, 'Account')).toBeVisible();
   await expect(clear).toHaveCount(0);
 
-  // The sticky breadcrumb must leave space to reach Page Zoom and undo the zoom.
   await page.setViewportSize({ width: 800, height: 180 });
+  if (SHOTS) await page.screenshot({ path: test.info().outputPath('short-settings.png') });
+  // Wheel over the sidebar before Playwright auto-scrolls any controls into view.
+  const nav = (await dialog.getByRole('navigation', { name: 'Settings' }).boundingBox())!;
+  await page.mouse.move(nav.x + nav.width / 2, nav.y + nav.height / 2);
+  await page.mouse.wheel(0, nav.height / 2);
+  await expect(field).toBeInViewport({ ratio: 1 });
+  if (SHOTS) await page.screenshot({ path: test.info().outputPath('short-settings-scrolled.png') });
+  await menuButton(dialog, 'Chats').click();
+  await expect(dialog.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
+  await field.click();
+  await field.fill('message spacing');
+  await dialog.getByRole('option').filter({ hasText: 'Message Spacing' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible();
+
+  // The sticky breadcrumb must leave space to reach Page Zoom and undo the zoom.
   await zoom.evaluate((button) => button.scrollIntoView({ block: 'start' }));
   await zoom.click({ timeout: 5_000 });
   await page.getByRole('menuitemradio', { name: '100%', exact: true }).click();

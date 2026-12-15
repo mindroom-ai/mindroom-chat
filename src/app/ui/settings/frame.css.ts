@@ -1,4 +1,11 @@
-import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
+import {
+  createContainer,
+  createVar,
+  fallbackVar,
+  globalStyle,
+  keyframes,
+  style,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
@@ -47,7 +54,15 @@ globalStyle(`${NAV_HEADER}[data-scrolled-beneath], ${GLOBAL_HEADER}[data-scrolle
   backgroundColor: fallbackVar(paneHeaderFill, surfaceContainer),
 });
 
+const navContainer = createContainer();
+const NAV_ROW = 36;
+// Title (56), inset search (52), and Logout (61), plus room for one menu row.
+const SHORT_NAV = `${navContainer} (block-size < ${toRem(56 + 52 + 61 + NAV_ROW)})`;
+
 export const SettingsNav = style({
+  containerName: navContainer,
+  containerType: 'size',
+  overflowY: 'auto',
   vars: { [paneHeaderFill]: color.SurfaceVariant.Container },
   backgroundImage: `linear-gradient(${color.SurfaceVariant.Container}, transparent)`,
   '@media': {
@@ -60,6 +75,15 @@ export const SettingsNav = style({
       backgroundColor: color.Background.Container,
     },
   },
+});
+
+// If the pinned chrome cannot leave a usable list, scroll the whole sidebar, including Logout.
+const navList = `${SettingsNav} [data-page-nav-scroll]`;
+globalStyle(`${navList}, ${navList} > [data-y-scrollbar-width]`, {
+  '@container': { [SHORT_NAV]: { display: 'contents' } },
+});
+globalStyle(`${navList} [data-page-scroll-header]`, {
+  '@container': { [SHORT_NAV]: { position: 'static' } },
 });
 
 /** A room's (or space's) settings dialog keeps its size and takes the same title bars. */
@@ -109,7 +133,7 @@ export const SettingsNavRow = style([
   SettingsMenuRow,
   {
     selectors: {
-      '&&': { position: 'relative', minBlockSize: toRem(36), blockSize: 'auto' },
+      '&&': { position: 'relative', minBlockSize: toRem(NAV_ROW), blockSize: 'auto' },
       '&& + &&': { marginBlockStart: 0 },
       '&&&[aria-pressed="true"]': {
         backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 62%, ${color.Surface.Container})`,
