@@ -109,7 +109,7 @@ function MacTitlebarControls({ children }: PropsWithChildren) {
             shortcut="roomList"
             onClick={() => setCollapsed(!collapsed)}
           >
-            <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" data-directional="" />
+            <IconLayoutSidebar size={19} stroke={1.75} aria-hidden="true" data-directional="" />
           </TitlebarButton>
         )}
         <div className={css.Center}>
@@ -119,14 +119,14 @@ function MacTitlebarControls({ children }: PropsWithChildren) {
               disabled={!canGoBack}
               onClick={() => window.history.back()}
             >
-              <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+              <IconArrowLeft size={19} stroke={1.85} aria-hidden="true" data-directional="" />
             </TitlebarButton>
             <TitlebarButton
               label={t('mindroomUi.titlebar.forward')}
               disabled={!canGoForward}
               onClick={() => window.history.forward()}
             >
-              <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+              <IconArrowRight size={19} stroke={1.85} aria-hidden="true" data-directional="" />
             </TitlebarButton>
             <TitlebarRecentlyOpened inRoomEventRoute={inRoomEventRoute} />
           </div>
