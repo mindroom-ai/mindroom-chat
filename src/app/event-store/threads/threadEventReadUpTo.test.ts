@@ -270,8 +270,17 @@ describe('getThreadEventReadUpTo', () => {
 
   it('rejects exact timestamp evidence that contradicts a locally held thread', async () => {
     const { room, thread } = await setupThread();
-    const foreign = message('$foreign-target', 8500, '$other-root');
-    room.getUnfilteredTimelineSet().addLiveEvent(foreign, { addToState: false });
+    const otherRoot = message('$other-root', 3000);
+    room.getUnfilteredTimelineSet().addLiveEvent(otherRoot, { addToState: false });
+    room.createThread(
+      '$other-root',
+      otherRoot,
+      [message('$foreign-target', 8500, '$other-root')],
+      false
+    );
+    await vi.waitFor(() =>
+      expect(room.findEventById('$foreign-target')?.threadRootId).toBe('$other-root')
+    );
     rememberReceiptTargetTs(room, '$foreign-target', 8500);
     room.addReceipt(receipt(USER_ID, '$foreign-target', 9000, '$root'));
     expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBeUndefined();
