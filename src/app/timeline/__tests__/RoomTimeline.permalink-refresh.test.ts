@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readVirtualizerHoldOffset } from '../virtualizerPort';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import {
   compactPlaceholderType,
   create,
@@ -511,10 +512,16 @@ describe('RoomTimeline', () => {
             findEventById: (id) => known.find((event) => event.getId() === id),
           });
           const sdkBootstrap = new Promise<never>(() => undefined);
-          const makeThread = () =>
-            Object.assign(room.createThread(root.getId(), root, [b]), {
-              initialize: () => sdkBootstrap,
-            });
+          const makeThread = () => {
+            const thread = room.createThread(root.getId(), root, [b]);
+            return Object.assign(
+              thread as typeof thread & {
+                addEvents(events: ReturnType<typeof makeEvent>[], toStart: boolean): void;
+                getUnfilteredTimelineSet(): { getLiveTimeline(): ReturnType<typeof makeTimeline> };
+              },
+              { initialize: () => sdkBootstrap }
+            );
+          };
           const initialThread = waitingForThread ? undefined : makeThread();
           const showRows = (events: ReturnType<typeof makeEvent>[]) => {
             threadRenderStateMock.threadEvents = events;
@@ -523,7 +530,7 @@ describe('RoomTimeline', () => {
             );
           };
           showRows([root, b]);
-          const lookup = Promise.withResolvers<ReturnType<typeof makeTimeline>>();
+          const lookup = deferred<ReturnType<typeof makeTimeline>>();
           if (initialThread) matrixClientMock.getEventTimeline.mockReturnValueOnce(lookup.promise);
           else {
             matrixClientMock.getThreadTimeline.mockReturnValueOnce(lookup.promise);
