@@ -23,7 +23,7 @@ it('Home persists the legacy panel minimum without its visual strip', () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
   render(
     <PanelFrameProvider value={{ label: 'Test panel', layout: 'beside', setLayout: vi.fn() }}>
-      <ResizablePanel openStrip storageKey={key}>
+      <ResizablePanel openStrip storageKey={key} resizeLabel="Resize panel" testId="test-panel">
         Test contents
       </ResizablePanel>
     </PanelFrameProvider>

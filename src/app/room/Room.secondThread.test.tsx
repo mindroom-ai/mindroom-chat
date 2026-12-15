@@ -69,7 +69,7 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     room: {
       roomId: '!r',
-      getMyMembership: () => 'join',
+      getMyMembership: (): 'join' | 'leave' => 'join',
       isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
