@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
@@ -105,32 +106,6 @@ const openFixture = async (
   const editor = composer.locator('[data-editable-name="RoomInput"]');
   await expect(editor).toBeVisible({ timeout: 60_000 });
   return { composer, editor, fixture, user };
-};
-
-const attachFiles = async (
-  page: Page,
-  composer: Locator,
-  firstName: string,
-  ...moreNames: string[]
-) => {
-  const chooser = page.waitForEvent('filechooser');
-  const more = composer.getByRole('button', { name: 'More actions', exact: true });
-  if (await more.isVisible()) {
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
-  } else {
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
-  }
-  await (
-    await chooser
-  ).setFiles(
-    [firstName, ...moreNames].map((name) => ({
-      name,
-      mimeType: 'text/plain',
-      buffer: Buffer.from('Example file contents.'),
-    }))
-  );
-  await expect(composer.getByText(firstName, { exact: true })).toBeVisible();
 };
 
 const queueUpload = async (
