@@ -230,7 +230,7 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
         state: { events: [] },
         account_data: { events: [] },
         ephemeral: { events: [] },
-        summary: {},
+        summary: { 'm.heroes': [] },
         unread_notifications: {},
       },
     };
