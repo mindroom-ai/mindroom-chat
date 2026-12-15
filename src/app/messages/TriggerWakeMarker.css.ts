@@ -1,48 +1,13 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import * as modelCss from './ModelChangeMarker.css';
+import { focusRing, quietMarkerTrigger } from './quietMarker.css';
 
 export { Marker, Title, Model as Summary } from './ModelChangeMarker.css';
 
-const focusRing = {
-  outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
-  outlineOffset: toRem(1),
-} as const;
-
-// Matches ModelChangeMarker.Trigger geometry while keeping >= 4.5:1 WCAG AA contrast across all 23
-// palettes: resting P400 (0.9) is >= 5.35:1 on Surface/SurfaceVariant, and hover/expanded
-// Primary.OnContainer on Primary.Container is >= 7.26:1.
-export const Trigger = style({
-  display: 'inline-flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  columnGap: config.space.S200,
-  rowGap: 0,
-  minInlineSize: 0,
-  maxInlineSize: `calc(100% + ${config.space.S100})`,
-  border: 0,
-  borderRadius: config.radii.R300,
-  paddingBlock: toRem(1),
-  paddingInline: config.space.S100,
-  marginInlineStart: `calc(-1 * ${config.space.S100})`,
-  background: 'transparent',
-  color: 'inherit',
-  textAlign: 'start',
-  transition: 'opacity 120ms ease, color 120ms ease, background-color 120ms ease',
-  opacity: config.opacity.P400,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover, &:focus-visible, &[aria-expanded="true"]': {
-      opacity: 1,
-      color: color.Primary.OnContainer,
-      background: color.Primary.Container,
-    },
-    '&:focus-visible': focusRing,
-  },
-});
-
-globalStyle(`${Trigger} > svg`, { flexShrink: 0 });
+// Keep >= 4.5:1 WCAG AA contrast across all 23 palettes: resting P400 (0.9) is >= 5.35:1 on
+// Surface/SurfaceVariant, and highlighted Primary.OnContainer on Primary.Container is >= 7.26:1.
+export const Trigger = quietMarkerTrigger({ layout: 'wrap', highContrast: true });
 
 export const Panel = style([
   modelCss.Panel,

@@ -1,52 +1,14 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { quietMarkerTrigger } from './quietMarker.css';
 
-export const Marker = style({
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'flex-start',
-  minWidth: 0,
-});
+export { MarkerStack as Marker } from './quietMarker.css';
 
-// The thread title marker's trigger: a muted line that lights up on hover, focus or open.
-export const MarkerTrigger = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '0.3rem',
-  minWidth: 0,
-  // The start margin pulls it past the line's start; it may reach the line's end too. In a row
-  // of markers sized to their content, plain 100% would cut the label short.
-  maxWidth: `calc(100% + ${config.space.S100})`,
-  border: 0,
-  borderRadius: config.radii.R300,
-  padding: `${toRem(1)} ${config.space.S100}`,
-  marginInlineStart: `calc(-1 * ${config.space.S100})`,
-  background: 'transparent',
-  color: 'inherit',
-  textAlign: 'start',
-  transition: 'opacity 120ms ease, color 120ms ease, background-color 120ms ease',
-  opacity: config.opacity.P300,
-  font: 'inherit',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover, &:focus-visible, &[aria-expanded="true"]': {
-      opacity: 1,
-      color: color.Primary.Main,
-      background: color.Primary.Container,
-    },
-    '&:focus-visible': {
-      outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
-      outlineOffset: toRem(1),
-    },
-  },
-});
+export const MarkerTrigger = quietMarkerTrigger({ layout: 'bounded' });
 
 export const Name = style({
   overflowWrap: 'anywhere',
 });
-
-// The icon keeps its size when the label beside it is cut short.
-globalStyle(`${MarkerTrigger} > svg`, { flexShrink: 0 });
 
 // Beside other markers (a run row in the thread timeline), the label keeps to one line and its
 // skill name, at its end, ends in an ellipsis; the card shows it in full.
