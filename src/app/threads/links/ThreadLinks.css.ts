@@ -7,13 +7,14 @@ import {
 } from '../../ui/styles/MessageDisclosure.css';
 
 export const Panel = style({ inlineSize: 'min(25rem, calc(100vi - 2rem))' });
-export const Body = style({ display: 'grid', gap: config.space.S300, padding: config.space.S300 });
-export const Group = style({ display: 'grid', gap: config.space.S100 });
+const stack = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } as const;
+export const Body = style({ ...stack, gap: config.space.S300, padding: config.space.S300 });
+export const Group = style({ ...stack, gap: config.space.S100 });
 export const Entry = style({
   border: `1px solid ${color.Surface.ContainerLine}`,
   borderRadius: config.radii.R300,
   padding: config.space.S200,
-  display: 'grid',
+  ...stack,
   gap: config.space.S100,
 });
 export const TitleButton = style({
@@ -25,7 +26,8 @@ export const Reasons = style({ display: 'flex', flexWrap: 'wrap', gap: config.sp
 export const Reference = style({
   inlineSize: '100%',
   minInlineSize: 0,
-  selectors: { '&&': { justifyContent: 'start' } },
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  selectors: { '&&': { display: 'grid', textAlign: 'start' } },
 });
 export const Disclosure = style([
   SectionLabel,
@@ -34,7 +36,7 @@ export const Disclosure = style([
     alignItems: 'center',
     justifyContent: 'space-between',
     minBlockSize: toRem(28),
-    borderRadius: config.radii.R200,
+    borderRadius: config.radii.R300,
     paddingInlineEnd: config.space.S100,
     listStyle: 'none',
     cursor: 'pointer',

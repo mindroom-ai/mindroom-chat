@@ -43,6 +43,22 @@ async function shot(page: Page, name: string) {
   }
 }
 
+async function expectNoHorizontalScroll(page: Page) {
+  await expect
+    .poll(() =>
+      panel(page).evaluate((dialog) => {
+        const scrollAreas = [dialog, ...dialog.querySelectorAll('*')].filter((el) =>
+          ['auto', 'scroll'].includes(getComputedStyle(el).overflowY)
+        );
+        return (
+          scrollAreas.length > 0 &&
+          scrollAreas.every((el) => el.scrollWidth <= el.clientWidth && el.scrollLeft === 0)
+        );
+      })
+    )
+    .toBe(true);
+}
+
 const permalink = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
 
 async function seedRooms(encryptMap = false) {
@@ -151,6 +167,7 @@ test(
       threadRelation(launch)
     );
     await links(page).click();
+    await expectNoHorizontalScroll(page);
     await panel(page)
       .getByRole('button', { name: /^Reference\b/ })
       .click({ timeout: TIMEOUT });
@@ -340,6 +357,9 @@ test.describe('phone thread links', () => {
           panel(page).getByRole('button', { name: new RegExp(`Referenced by.*${text}`) })
         ).toHaveCount(1);
       }
+      await expectNoHorizontalScroll(page);
+      await incoming.last().scrollIntoViewIfNeeded();
+      await expectNoHorizontalScroll(page);
       await shot(page, 'phone-reference-spots');
       await incoming.filter({ hasText: messages[2][0] }).tap();
       await checkJump(page, launch, mentions[2]!);
