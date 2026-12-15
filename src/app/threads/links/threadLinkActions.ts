@@ -144,8 +144,11 @@ export async function resolvePastedThread(
   signal: AbortSignal
 ): Promise<ThreadEndpoint | undefined> {
   const ref = parseMatrixConversationPermalink(href.trim());
-  if (!ref) return undefined;
-  const roomId = resolveKnownRoomId(mx, ref.roomIdOrAlias);
+  if (!ref || signal.aborted) return undefined;
+  const roomId =
+    resolveKnownRoomId(mx, ref.roomIdOrAlias) ??
+    (await mx.getRoomIdForAlias(ref.roomIdOrAlias)).room_id;
+  if (signal.aborted) return undefined;
   const room = roomId ? mx.getRoom(roomId) : null;
   if (!canWriteThreadLink(mx, room)) return undefined;
   const index = threadLinkIndex(mx);
@@ -175,14 +178,14 @@ export async function startLinkedThread(
   if (!index.root(source)) throw new Error('Unavailable source root');
   const id = source.event.getId();
   const anchor = id ? index.locate(source.roomId, id, source.threadId) : undefined;
-  if (!anchor && id && index.event(source.roomId, id)) throw new Error('Wrong source thread');
+  if (!anchor) throw new Error('Unavailable source message');
   const content = {
     msgtype: MsgType.Text as const,
     body: body.trim(),
     [MINDROOM_THREAD_ORIGIN]: {
       v: 1,
       thread_id: source.threadId,
-      event_id: anchor?.eventId ?? source.threadId,
+      event_id: anchor.eventId,
     },
   };
   return sendFromLinkForm(mx, room, (txnId) => mx.sendMessage(room.roomId, content, txnId));

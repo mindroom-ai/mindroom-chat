@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import {
   endpointKey,
   hasManualLink,
@@ -131,7 +132,11 @@ export function ThreadLinkPicker({
     setError(undefined);
     try {
       const target =
-        picked ?? (await resolvePastedThread(mx, href, controller.signal).catch(() => undefined));
+        picked ??
+        (await resolvePastedThread(mx, href, controller.signal).catch((error: unknown) => {
+          if (isThreadHistoryUnavailable(error)) return undefined;
+          throw error;
+        }));
       if (controller.signal.aborted) return;
       if (!target || endpointKey(target) === endpointKey(source)) {
         setError('invalid');

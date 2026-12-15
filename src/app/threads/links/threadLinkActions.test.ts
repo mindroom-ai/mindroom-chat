@@ -2,9 +2,11 @@ import {
   ClientEvent,
   createClient,
   EventStatus,
+  EventType,
   MatrixError,
   MatrixEvent,
   PendingEventOrdering,
+  RelationType,
   Room,
 } from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -12,6 +14,9 @@ import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLi
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import { resolvePastedThread, startLinkedThread } from './threadLinkActions';
+
+const alias = '#directory:example.org';
+const aliasLink = 'https://matrix.to/#/%23directory:example.org/$root';
 
 function setup() {
   const userId = '@reader:example.org';
@@ -42,6 +47,9 @@ it('opens pasted thread links and indexes live backlinks without URL.canParse', 
   });
 
   const { mx, roomId, root } = setup();
+  const directory = vi
+    .spyOn(mx, 'getRoomIdForAlias')
+    .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
   const visit = new AbortController();
   onTestFinished(() => visit.abort());
   onTestFinished(recordThreadLinkHistory(mx));
@@ -52,6 +60,14 @@ it('opens pasted thread links and indexes live backlinks without URL.canParse', 
       ...root.event,
       event_id: '$citation',
       content: { msgtype: 'm.text', body: `See https://matrix.to/#/${roomId}/$root` },
+    })
+  );
+  mx.emit(
+    ClientEvent.Event,
+    new MatrixEvent({
+      ...root.event,
+      event_id: '$aliasCitation',
+      content: { msgtype: 'm.text', body: `See ${aliasLink}` },
     })
   );
 
@@ -66,6 +82,88 @@ it('opens pasted thread links and indexes live backlinks without URL.canParse', 
   expect(threadLinkIndex(mx).connections(endpoint)).toMatchObject([
     { other: { threadId: '$citation' }, evidence: [{ kind: 'reference', there: '$citation' }] },
   ]);
+  expect(directory).not.toHaveBeenCalled();
+});
+
+it.each(['directory', 'advertised'])(
+  'opens a pasted permalink using the %s alias',
+  async (kind) => {
+    const { mx, room, roomId, root } = setup();
+    if (kind === 'advertised') {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: EventType.RoomCanonicalAlias,
+          state_key: '',
+          room_id: roomId,
+          content: { alt_aliases: [alias] },
+        }),
+      ]);
+    }
+    const directory = vi
+      .spyOn(mx, 'getRoomIdForAlias')
+      .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
+    const read = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    const { signal } = new AbortController();
+
+    await expect(resolvePastedThread(mx, aliasLink, signal)).resolves.toEqual({
+      roomId,
+      threadId: '$root',
+    });
+    expect(directory.mock.calls).toEqual(kind === 'directory' ? [[alias]] : []);
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      roomId,
+      '$root',
+      expect.objectContaining({ abortSignal: signal })
+    );
+  }
+);
+
+it.each(['an unjoined room', 'an aborted paste'])('does not read events for %s', async (kind) => {
+  const { mx, room, roomId } = setup();
+  const directory = vi
+    .spyOn(mx, 'getRoomIdForAlias')
+    .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
+  const read = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({});
+  const visit = new AbortController();
+  if (kind === 'an unjoined room') room.updateMyMembership('invite');
+
+  const target = resolvePastedThread(mx, aliasLink, visit.signal);
+  if (kind === 'an aborted paste') visit.abort();
+
+  await expect(target).resolves.toBeUndefined();
+  expect(directory).toHaveBeenCalledExactlyOnceWith(alias);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('does not start a linked thread from a redacted reply', async () => {
+  const { mx, roomId, root } = setup();
+  const index = threadLinkIndex(mx);
+  const reply = new MatrixEvent({
+    ...root.event,
+    event_id: '$reply',
+    content: {
+      msgtype: 'm.text',
+      body: 'The selected reply',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+    },
+  });
+  index.record(root);
+  index.record(reply);
+  index.record(
+    new MatrixEvent({
+      ...root.event,
+      event_id: '$redaction',
+      type: EventType.RoomRedaction,
+      redacts: '$reply',
+      content: {},
+    })
+  );
+  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$newRoot' });
+
+  await expect(
+    startLinkedThread(mx, { roomId, threadId: '$root', event: reply }, 'A new conversation')
+  ).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('discards the failed first-message echo before the form can retry', async () => {
