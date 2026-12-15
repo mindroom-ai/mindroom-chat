@@ -224,7 +224,7 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
       {(
         [
           [references, 'references'],
-          [backlinks, 'referencedBy'],
+          [backlinks, 'backlinks'],
         ] as const
       ).map(
         ([items, kind]) =>

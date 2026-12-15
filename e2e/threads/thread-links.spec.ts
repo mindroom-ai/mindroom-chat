@@ -28,6 +28,12 @@ const panel = (page: Page) => page.getByRole('dialog', { name: 'Linked threads',
 const row = (page: Page, id: string) =>
   page.getByTestId('thread-column').locator(`[data-message-id="${id}"]`);
 const threadId = (page: Page) => new URL(page.url()).searchParams.get('threadId');
+async function shot(page: Page, name: string) {
+  if (process.env.THREAD_LINKS_SHOTS === '1') {
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
+  }
+}
+
 const permalink = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
 
 async function seed(page: Page) {
@@ -79,6 +85,7 @@ test(
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     await links(page).click();
     await expect(panel(page).getByText('Map workshop')).toBeVisible();
+    await shot(page, 'desktop-linked-threads');
     await panel(page).getByRole('button', { name: MAP }).click();
     await checkJump(page, printing, printing);
     await page.goBack();
@@ -165,8 +172,13 @@ test.describe('phone thread links', () => {
       expect(root.content).not.toHaveProperty('io.mindroom.fork');
 
       await links(page).click();
+      await expect(
+        panel(page).getByRole('button', { name: 'Started from', exact: true })
+      ).toBeVisible();
+      await shot(page, 'phone-linked-threads');
       await panel(page).getByRole('button', { name: 'Started from', exact: true }).click();
       await checkJump(page, launch, anchor);
+      await shot(page, 'phone-started-marker');
       await page.locator('[data-thread-origin="started"]').click();
       await checkJump(page, branch, branch);
       await page.locator('[data-thread-origin="startedFrom"]').click();
