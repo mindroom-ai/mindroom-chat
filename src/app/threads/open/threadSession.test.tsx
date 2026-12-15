@@ -123,7 +123,19 @@ const openFixture = () => {
     viewport: { resetForOpen: vi.fn(), requestLatestPin: vi.fn() },
   };
   const cache = (complete = true) => cachedSnapshot(root, [reply], complete);
-  return { runtime, root, reply, timeline, bootstrap, context, rendered, cache, getThread, thread };
+  return {
+    runtime,
+    root,
+    reply,
+    timeline,
+    bootstrap,
+    context,
+    rendered,
+    cache,
+    getThread,
+    thread,
+    persist,
+  };
 };
 
 const historyError = (status: 403 | 404) =>
@@ -462,6 +474,8 @@ describe('thread session opening', () => {
           expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
           expect(live.getPaginationToken(Direction.Backward)).toBeNull();
           expect(fixture.bootstrap).not.toHaveBeenCalled();
+          // Bootstrap persists once. Refreshing the tail would persist again even without a cursor.
+          expect(fixture.persist).toHaveBeenCalledOnce();
         } else {
           expect(live.getPaginationToken(Direction.Backward)).toBe('partial-first-page');
           expect(fixture.bootstrap).toHaveBeenCalledOnce();
@@ -1223,17 +1237,22 @@ describe('thread session opening', () => {
     'loads the target with %s cache hydration',
     async (mode) => {
       const fixture = openFixture();
+      const { room } = fixture.runtime;
+      const threadTimelines = new EventTimelineSet(room, { timelineSupport: true });
+      fixture.thread.getUnfilteredTimelineSet = () => threadTimelines;
+      fixture.context.mockResolvedValue(threadTimelines.getLiveTimeline());
       const pending = deferred<ReturnType<typeof fixture.cache>>();
       const sdk = deferred<boolean>();
       vi.mocked(loadThreadCachedSnapshot).mockReturnValue(pending.promise);
       fixture.bootstrap.mockReturnValue(sdk.promise);
       const view = renderOpen(fixture.runtime, {
-        roomId: fixture.runtime.room.roomId,
+        roomId: room.roomId,
         threadId: '$a',
         eventId: '$reply',
       });
       await act(async () => {
         if (mode === 'error') pending.reject(new Error('cache unavailable'));
+        // Even a full saved history must not suppress the SDK target lookup.
         else pending.resolve(fixture.cache(mode === 'complete'));
       });
       expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
@@ -1246,10 +1265,7 @@ describe('thread session opening', () => {
       }
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
-      expect(fixture.context).toHaveBeenCalledWith(
-        fixture.runtime.room.getUnfilteredTimelineSet(),
-        '$reply'
-      );
+      expect(fixture.context).toHaveBeenCalledExactlyOnceWith(threadTimelines, '$reply');
       expect(view.session.targets.getPending()?.eventId).toBe('$reply');
       view.unmount();
     }
