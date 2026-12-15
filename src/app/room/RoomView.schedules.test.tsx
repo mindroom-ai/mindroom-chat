@@ -9,11 +9,17 @@ import type { RoomViewHeaderProps } from './RoomViewHeader';
 const mx = createClient({ baseUrl: 'https://matrix.example.org', userId: '@alice:example.org' });
 const room = new Room('!room:example.org', mx, '@alice:example.org');
 
-const { capturedHeaderProps, threadRouteState, threadLayoutState } = vi.hoisted(() => ({
-  capturedHeaderProps: [] as RoomViewHeaderProps[],
-  threadRouteState: { effectiveThreadId: undefined as string | undefined },
-  threadLayoutState: { layout: 'full' as 'full' | 'beside', roomy: false },
-}));
+const { capturedHeaderProps, threadRouteState, threadLayoutState } = vi.hoisted(() => {
+  const threadLayoutState: { layout: 'full' | 'beside'; roomy: boolean } = {
+    layout: 'full',
+    roomy: false,
+  };
+  return {
+    capturedHeaderProps: [] as RoomViewHeaderProps[],
+    threadRouteState: { effectiveThreadId: undefined as string | undefined },
+    threadLayoutState,
+  };
+});
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevelsContext: () => ({}) }));
