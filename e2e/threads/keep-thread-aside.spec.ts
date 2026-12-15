@@ -19,7 +19,29 @@ const composer = (pane: Locator) => pane.locator('[data-editable-name="RoomInput
 const banner = (pane: Locator) => pane.locator('[data-thread-context-banner]');
 const row = (pane: Locator, id: string) => pane.locator(`[data-message-id="${id}"]`);
 
-const drag = async (page: Page, source: Locator, { header = false, cancel = false } = {}) => {
+const scroller = (pane: Locator) => pane.locator('[data-thread-header-scroller]');
+const readingPlace = (pane: Locator) =>
+  scroller(pane).evaluate((area) => {
+    // The sticky wrapper still bounds the rows when native scroll padding excludes it on focus.
+    const top = area.querySelector('[data-thread-header]')?.getBoundingClientRect().bottom;
+    const rows = area.querySelector('[data-timeline-rows]');
+    if (top === undefined || !rows || getComputedStyle(rows).visibility !== 'visible') return null;
+    const { bottom } = area.getBoundingClientRect();
+    for (const message of rows.querySelectorAll('[data-message-id]')) {
+      const rect = message.getBoundingClientRect();
+      if (rect.bottom > top && rect.top < bottom) {
+        return { id: message.getAttribute('data-message-id')!, offset: rect.top - top };
+      }
+    }
+    return null;
+  });
+
+type DragOptions = { header?: boolean; cancel?: boolean; beforeDrop?: () => Promise<void> };
+const drag = async (
+  page: Page,
+  source: Locator,
+  { header = false, cancel = false, beforeDrop }: DragOptions = {}
+) => {
   const dropZone = page.getByTestId('second-thread-drop-zone');
   const from = (await source.boundingBox())!;
   const x = from.x + from.width / 3;
@@ -32,6 +54,7 @@ const drag = async (page: Page, source: Locator, { header = false, cancel = fals
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
   await expect(dropZone).toHaveAttribute('data-over', 'true');
   if (cancel) await page.keyboard.press('Escape');
+  else if (beforeDrop) await beforeDrop();
   await page.mouse.up();
   await expect(dropZone).toHaveCount(0);
 };
@@ -243,33 +266,29 @@ for (const scope of ['global', 'space'] as const) {
       ]);
       await expect(main(page).getByText('notes.txt', { exact: true })).toBeVisible();
       await row(main(page), reply).hover();
+      const scrollTop = () => scroller(main(page)).evaluate((element) => element.scrollTop);
+      const beforeWheel = await scrollTop();
       await page.mouse.wheel(0, -700);
-      const firstVisible = async (pane: Locator) =>
-        pane.locator('[data-timeline-rows]').evaluate((rows) => {
-          let scroller = rows.parentElement;
-          while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY)) {
-            scroller = scroller.parentElement;
-          }
-          if (!scroller) return undefined;
-          const area = scroller.getBoundingClientRect();
-          return [...rows.querySelectorAll<HTMLElement>('[data-message-id]')].find((message) => {
-            const rect = message.getBoundingClientRect();
-            return (
-              rect.bottom >
-                area.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop || '0') &&
-              rect.top < area.bottom
-            );
-          })?.dataset.messageId;
-        });
-      await expect.poll(() => firstVisible(main(page))).not.toBe(reply);
-      const readingAt = await firstVisible(main(page));
-      expect(readingAt).toBeTruthy();
+      await expect.poll(scrollTop).toBeLessThan(beforeWheel);
+
+      await banner(main(page)).getByRole('button', { name: 'Thread options' }).press('Shift+Tab');
+      await expect(keep).toBeFocused();
+      const readingAt = await readingPlace(main(page));
+      if (!readingAt) throw new Error('No readable message after scrolling up');
+      const expectedPlace = { id: readingAt.id, offset: expect.closeTo(readingAt.offset, 0) };
+
       await drag(page, banner(main(page)), { header: true, cancel: true });
+      expect(await readingPlace(main(page)), 'after cancelling the drag').toEqual(expectedPlace);
       await expect(keep).toBeVisible();
       await expect(side(page)).toHaveCount(0);
-      await drag(page, banner(main(page)), { header: true });
+      await drag(page, banner(main(page)), {
+        header: true,
+        beforeDrop: async () => {
+          expect(await readingPlace(main(page)), 'just before dropping').toEqual(expectedPlace);
+        },
+      });
       await expect(page).toHaveURL(listUrl);
-      await expect.poll(() => firstVisible(side(page))).toBe(readingAt);
+      await expect.poll(() => readingPlace(side(page))).toEqual(expectedPlace);
       await expect(side(page).getByText('notes.txt', { exact: true })).toBeVisible();
       await expect(composer(side(page))).toHaveText('A separate lantern draft');
       await expect(side(page).getByRole('button', { name: 'Cancel reply' })).toBeVisible();
