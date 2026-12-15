@@ -16,6 +16,11 @@ globalStyle('#root [data-titlebar-controls] button', {
 
 const sidebarStart = createVar();
 const launcherStart = createVar();
+const targetSize = 28;
+const historyGap = 2;
+const clusterGap = 8;
+// The sidebar toggle, three history buttons, and the gaps within and around the cluster.
+const launcherOffset = 4 * targetSize + 2 * historyGap + 2 * clusterGap;
 export const Controls = style({
   position: 'fixed',
   insetBlockStart: 0,
@@ -27,8 +32,7 @@ export const Controls = style({
   zIndex: 1,
   vars: {
     [sidebarStart]: 'var(--app-titlebar-controls-left, 78px)',
-    // Toggle (26), gap (8), three buttons with two gaps (82), gap (8).
-    [launcherStart]: `calc(${sidebarStart} + 124px)`,
+    [launcherStart]: `calc(${sidebarStart} + ${launcherOffset}px)`,
   },
   selectors: {
     'html[data-fullscreen] &': { vars: { [sidebarStart]: '12px' } },
@@ -41,7 +45,7 @@ globalStyle(`${Controls} [data-titlebar-sidebar]`, {
   left: sidebarStart,
 });
 
-const launcherWidth = 460;
+const launcherWidth = 480;
 export const Center = style({
   position: 'absolute',
   // eslint-disable-next-line no-restricted-syntax -- keep the history cluster clear of the physical left controls in both directions
@@ -52,16 +56,16 @@ export const Center = style({
 export const Steps = style({
   position: 'absolute',
   // eslint-disable-next-line no-restricted-syntax -- the arrow cluster always sits physically left of the launcher
-  right: 'calc(100% + 8px)',
+  right: `calc(100% + ${clusterGap}px)`,
   display: 'flex',
-  gap: 2,
+  gap: historyGap,
 });
 
 export const Button = style({
   display: 'grid',
   placeItems: 'center',
-  width: 26,
-  height: 26,
+  width: targetSize,
+  height: targetSize,
   padding: 0,
   border: 0,
   borderRadius: 7,
@@ -80,20 +84,20 @@ export const Button = style({
 export const Launcher = style({
   // The Mac chrome is a fixed 36px strip, independent of rem-based Page Zoom below it.
   selectors: {
-    '&&': { inlineSize: '100%', blockSize: 26, borderRadius: 7, gap: 6, paddingInline: 7 },
+    '&&': { inlineSize: '100%', blockSize: targetSize, borderRadius: 7, gap: 6, paddingInline: 7 },
     '&:hover, &[aria-expanded="true"]': { backgroundColor: color.Background.ContainerActive },
   },
 });
-globalStyle(`${Launcher} > svg`, { inlineSize: 15, blockSize: 15, flexShrink: 0 });
-globalStyle(`${Launcher} .${SearchPlaceholder}`, { fontSize: 12, lineHeight: '16px' });
+globalStyle(`${Launcher} > svg`, { inlineSize: 17, blockSize: 17, flexShrink: 0 });
+globalStyle(`${Launcher} .${SearchPlaceholder}`, { fontSize: 13, lineHeight: '17px' });
 globalStyle(`${Launcher} .${ShortcutHint}`, {
   display: 'inline-flex',
   paddingInline: 4,
   paddingBlock: 0,
-  blockSize: 16,
+  blockSize: 18,
   flexShrink: 0,
 });
-globalStyle(`${Launcher} kbd span`, { fontSize: 10, lineHeight: '14px' });
+globalStyle(`${Launcher} kbd span`, { fontSize: 11, lineHeight: '14px' });
 
 export const RecentMenu = style({
   selectors: { '&&': { inlineSize: 'min(22rem, 100vi - 1.25rem)' } },

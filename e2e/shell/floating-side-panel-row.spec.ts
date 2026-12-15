@@ -10,8 +10,8 @@ import {
 
 // In the floating cards layout a room's side panel is a card with a gap around it: the panel keeps
 // the gap above and below, and the row it sits in keeps the gap at its end. That end gap comes from
-// a rule that asks only rows marked `data-panel-row` (PanelRow), so a side panel mounted in another
-// parent would silently lose it. Every panel the layout treats as a side panel sits in such a row.
+// a rule that asks only rows marked `data-panel-row` (PanelRow), with the panel either directly
+// inside the row or inside a single `data-side-panel-host` child of the row.
 const PASSWORD = 'floating-side-panel-row-spec-password';
 const RUN = Date.now().toString(36);
 
@@ -25,13 +25,21 @@ test.beforeEach(async () => {
 const sidePanels = (page: Page) =>
   page.evaluate(() =>
     Array.from(document.querySelectorAll<HTMLElement>("[data-side='end']"))
-      .map((panel) => ({ panel, gap: getComputedStyle(panel).paddingTop }))
+      .map((panel) => {
+        const { paddingTop: gap, paddingBottom: bottomGap } = getComputedStyle(panel);
+        return { panel, gap, bottomGap };
+      })
       // A page's own column (the thread column) is flat: no gap.
       .filter(({ gap }) => gap !== '0px')
-      .map(({ panel, gap }) => {
-        const row = panel.parentElement;
+      .map(({ panel, gap, bottomGap }) => {
+        const parent = panel.parentElement;
+        const row =
+          parent?.hasAttribute('data-side-panel-host') && !parent.hasAttribute('data-panel-row')
+            ? parent.parentElement
+            : parent;
         return {
           gap,
+          bottomGap,
           inPanelRow: !!row?.hasAttribute('data-panel-row'),
           rowEndGap: row ? getComputedStyle(row).paddingInlineEnd : '',
         };
@@ -41,8 +49,10 @@ const sidePanels = (page: Page) =>
 const expectInPanelRows = async (page: Page, where: string) => {
   const panels = await sidePanels(page);
   expect(panels.length, `${where}: the members panel is a side panel`).toBeGreaterThan(0);
-  for (const { gap, inPanelRow, rowEndGap } of panels) {
+  for (const { gap, bottomGap, inPanelRow, rowEndGap } of panels) {
     expect(inPanelRow, `${where}: the side panel sits in a panel row`).toBe(true);
+    expect(gap, `${where}: the web side panel keeps its top gap`).toBe('8px');
+    expect(bottomGap, `${where}: the side panel keeps the gap below`).toBe(gap);
     expect(rowEndGap, `${where}: the row keeps the gap at its end`).toBe(gap);
   }
 };
