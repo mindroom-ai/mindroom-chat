@@ -312,7 +312,10 @@ test('highlights an older pasted root after its delayed context loads @webkit', 
 
   const isContext = (url: URL) =>
     decodeURIComponent(url.pathname).endsWith(`/rooms/${map}/context/${coldRoot}`);
-  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   await page.route(isContext, async (route) => {
     await held;
     await route.continue();
