@@ -25,7 +25,8 @@ export type TimelineMessageRow = Readonly<{
 }>;
 
 export type TimelineMessageData = {
-  detachedRevision?: ThreadRevision;
+  /** Exact permalink row shown for this visit, not an action target owned by the timeline. */
+  visitAnchor?: { event: MatrixEvent; revision?: ThreadRevision };
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   approvalTimeline: ReturnType<typeof useThreadApprovalTimeline>;
   threadSummaryTimeline: ThreadSummaryTimelinePlan;
@@ -49,7 +50,7 @@ export type TimelineMessageData = {
 /** What reading a row as a quiet marker needs of the timeline's data. */
 export type QuietMarkerData = Pick<
   TimelineMessageData,
-  'threadSummaryTimeline' | 'modelChanges' | 'forkPrefixEventIds'
+  'threadSummaryTimeline' | 'modelChanges' | 'forkPrefixEventIds' | 'visitAnchor'
 >;
 
 export type { TimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';

@@ -667,8 +667,10 @@ export const useTimelineMessageFeature = ({
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, rowTimelineSet);
-      const editedEvent = getEditedEvent(eventId, event, timelineSet);
-      const content = getLatestMessageContent(event, editedEvent) as Record<string, unknown>;
+      const visitAnchor = data.visitAnchor?.event === event ? data.visitAnchor : undefined;
+      const revision = visitAnchor?.revision;
+      const editedEvent = revision ? revision.shown : getEditedEvent(eventId, event, timelineSet);
+      const content = revision?.content ?? getLatestMessageContent(event, editedEvent);
       return readQuietMarker(
         eventId,
         event,
@@ -676,7 +678,7 @@ export const useTimelineMessageFeature = ({
         data,
         eventRoom,
         userId ?? undefined,
-        prefixThreadId !== undefined ? undefined : onOpenTitleSettings
+        prefixThreadId !== undefined || visitAnchor ? undefined : onOpenTitleSettings
       );
     },
     [client, room, threadId, trustVersion, userId]
@@ -707,17 +709,19 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
-      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const rowThreadId = prefixThreadId ?? threadId;
-      const readOnly = prefixThreadId !== undefined;
+      const visitAnchor = data.visitAnchor?.event === event ? data.visitAnchor : undefined;
+      const readOnly = prefixThreadId !== undefined || !!visitAnchor;
+      const editable = kind === 'message' && !readOnly;
+      const editing = editable && editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const isCrossRoomRow = eventRoom.roomId !== room.roomId;
       const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, row.timelineSet);
-      const revision = data.detachedRevision?.event === event ? data.detachedRevision : undefined;
+      const revision = visitAnchor?.revision;
       const editedEvent = revision ? revision.shown : getEditedEvent(eventId, event, timelineSet);
       // A newer edit that could not be decrypted leaves this version shown, with a note; a row
       // that shows no readable version says so itself (P2-e2ee-F004).
@@ -776,7 +780,7 @@ export const useTimelineMessageFeature = ({
             marker.event,
             data,
             marker.timelineSet,
-            markerPrefixThreadId !== undefined ? undefined : openTitleSettings
+            openTitleSettings
           );
           return node ? [{ eventId: marker.eventId, node }] : [];
         });
@@ -836,7 +840,6 @@ export const useTimelineMessageFeature = ({
         eventId !== attachmentSend?.caption?.getId();
       // In Bubble layout the reader's own messages, the only ones that fail to send, sit at the end.
       const bubbles = messageLayout === MessageLayout.Bubble;
-      const editable = kind === 'message' && !readOnly;
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
@@ -1006,13 +1009,14 @@ export const useTimelineMessageFeature = ({
               event
             )
           : event;
-      const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
+      const messageForkTarget =
+        threadId && !visitAnchor ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
-      const forks = readOnly ? undefined : forksByPoint.get(eventId);
-      const origins = readOnly ? undefined : originsByEvent.get(eventId);
+      const forks = prefixThreadId !== undefined ? undefined : forksByPoint.get(eventId);
+      const origins = prefixThreadId !== undefined ? undefined : originsByEvent.get(eventId);
       const canStartLinkedHere = canStartLinked && !readOnly && !!forkTargetFor(event, room.roomId);
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
@@ -1054,8 +1058,9 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editing ? true : undefined}
-            editDraft={editable && editing ? editDraft : undefined}
+            visitOnly={!!visitAnchor}
+            edit={editing || undefined}
+            editDraft={editing ? editDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}

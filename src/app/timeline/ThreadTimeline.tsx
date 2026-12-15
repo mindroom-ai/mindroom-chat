@@ -240,7 +240,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [dockRows, forkAt, ownThreadEvents, room, store, threadId]);
   const displayOnlyEvent =
     ownThreadRows === ownThreadEvents ? undefined : session.snapshot.open.detachedTarget;
-  const detachedRevision = displayOnlyEvent ? session.snapshot.open.detachedRevision : undefined;
+  const { detachedRevision } = session.snapshot.open;
+  const visitAnchor = useMemo(
+    () =>
+      displayOnlyEvent && {
+        event: displayOnlyEvent,
+        revision: detachedRevision?.event === displayOnlyEvent ? detachedRevision : undefined,
+      },
+    [displayOnlyEvent, detachedRevision]
+  );
   const ownThreadEventsRef = useLatestRef(ownThreadEvents);
   const forkPoint = forkPointIndex !== undefined ? threadEvents[forkPointIndex] : undefined;
   const shownForkPoint = forkPoint?.getId();
@@ -511,8 +519,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
     const contentByEvent = new Map<MatrixEvent, Record<string, unknown>>();
     return (event: MatrixEvent) => {
-      if (detachedRevision?.event === event && detachedRevision.content)
-        return detachedRevision.content;
+      if (visitAnchor?.event === event && visitAnchor.revision?.content)
+        return visitAnchor.revision.content;
       let content = contentByEvent.get(event);
       if (!content) {
         content = getLatestMessageContent(
@@ -523,7 +531,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
       return content;
     };
-  }, [detachedRevision, rowDataRevision, threadEvents, timelineSetForRow]);
+  }, [rowDataRevision, threadEvents, timelineSetForRow, visitAnchor]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -804,10 +812,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     (event: MatrixEvent) =>
       isQuietMarkerRow(
         event,
-        { threadSummaryTimeline, modelChanges, forkPrefixEventIds },
+        { threadSummaryTimeline, modelChanges, forkPrefixEventIds, visitAnchor },
         rowTimelineSet
       ),
-    [forkPrefixEventIds, isQuietMarkerRow, modelChanges, rowTimelineSet, threadSummaryTimeline]
+    [
+      forkPrefixEventIds,
+      isQuietMarkerRow,
+      modelChanges,
+      rowTimelineSet,
+      threadSummaryTimeline,
+      visitAnchor,
+    ]
   );
   const shelfRows = useMemo(() => {
     void rowDataRevision; // An edit can change the effective status without replacing the row.
@@ -1520,7 +1535,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const messageData = useMemo(
     () => ({
-      detachedRevision,
+      visitAnchor,
       approvalTimeline,
       threadSummaryTimeline,
       secretRequestTimeline,
@@ -1535,7 +1550,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       forkPrefixEventIds,
     }),
     [
-      detachedRevision,
+      visitAnchor,
       approvalTimeline,
       threadSummaryTimeline,
       secretRequestTimeline,

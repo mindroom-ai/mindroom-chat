@@ -4,6 +4,7 @@ import {
   createClient,
   EventStatus,
   MatrixEvent,
+  type MatrixClient,
   MatrixEventEvent,
   Room,
   RoomState,
@@ -49,6 +50,8 @@ import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { ThreadOriginChips } from '../../threads/links/ThreadOriginChips';
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -257,6 +260,7 @@ const mountFeature = async (
     voiceTranscripts: NO_VOICE_TRANSCRIPTS,
     replyCards: options?.replyCards,
     attachmentSends: options?.attachmentSends,
+    visitAnchor: undefined as TimelineMessageData['visitAnchor'],
     modelChanges: NO_MODEL_CHANGES,
     forkPrefixEventIds,
   };
@@ -1791,6 +1795,77 @@ describe('timeline message feature', () => {
     expect(inThread.renderer.root.findByType(Message).props.canReplyInThread).toBe(false);
   });
 });
+
+it.each(['root', 'reply'])(
+  'keeps an exact visit-only %s navigable without SDK actions',
+  async (kind) => {
+    const { Message } = await import('../../messages/Message');
+    const threadId = '$root';
+    const id = kind === 'root' ? threadId : '$reply';
+    const threadRootId = kind === 'reply' ? threadId : undefined;
+    const message = (body: string) =>
+      makeEvent(id, {
+        threadRootId,
+        content: { msgtype: 'm.text', body },
+      }) as unknown as MatrixEvent;
+    const shown = kind === 'root' ? 'verified replacement' : 'point reply';
+    const event = message(kind === 'root' ? 'obsolete original' : shown);
+    const revision =
+      kind === 'root'
+        ? { source: { eventId: id }, event, content: { msgtype: 'm.text', body: shown } }
+        : undefined;
+    const evidence = [
+      { kind: 'sent', here: id, there: '$from', outgoing: false },
+      { kind: 'sent', here: id, there: '$to', outgoing: true },
+    ] as const;
+    const connections = vi
+      .spyOn(threadLinkIndex(matrixClientMock as unknown as MatrixClient), 'connections')
+      .mockReturnValue([
+        { other: { roomId: '!other:example.org', threadId: '$other' }, evidence: [...evidence] },
+      ]);
+    try {
+      const rows = [rowFor(event)];
+      const { renderer, data, update } = await mountFeature(rows, threadId);
+      data.visitAnchor = { event, revision };
+      update();
+      const messageProps = () => renderer.root.findByType(Message).props;
+      expect(messageProps()).toMatchObject({
+        'data-message-id': id,
+        highlight: true,
+        resolvedMessageContent: { body: shown },
+      });
+      expect(messageProps().onReplyClick).toBeUndefined();
+      expect(messageProps().onEditId).toBeUndefined();
+      expect(messageProps().onForkClick).toBeUndefined();
+      expect(messageProps().onForkToRoomClick).toBeUndefined();
+      expect(messageProps().onStartLinkedThread).toBeUndefined();
+      expect(messageProps()).toMatchObject({
+        canSendReaction: false,
+        canDelete: false,
+        canPinEvent: false,
+      });
+      expect(
+        renderer.root
+          .findAllByType(ThreadOriginChips)
+          .flatMap(({ props }) => props.jumps.map(({ item }: { item: unknown }) => item))
+      ).toEqual(evidence);
+
+      // The SDK row takes over the same ID without inheriting display-only authority or content.
+      rows[0] = rowFor(message('live SDK body'));
+      update();
+      expect(messageProps()).toMatchObject({
+        highlight: true,
+        resolvedMessageContent: { body: 'live SDK body' },
+      });
+      expect(messageProps().onReplyClick).toBeDefined();
+      expect(messageProps().onEditId).toBeDefined();
+      expect(messageProps().onForkClick).toBeDefined();
+      expect(messageProps().canSendReaction).toBe(true);
+    } finally {
+      connections.mockRestore();
+    }
+  }
+);
 
 describe("a fork's rows of its parent thread", () => {
   const AGENT = '@mindroom_research:example.org';

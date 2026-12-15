@@ -95,7 +95,11 @@ import {
   type AiRunControlsRenderProps,
 } from './MessageControls';
 import { AiRunDetailsTarget as aiRunDetailsTarget } from './MessageControls.css';
-import { isCopyTextMessageContent, resolveMessageCopyTexts } from './messageCopyText';
+import {
+  getMessageCopyTextSource,
+  isCopyTextMessageContent,
+  resolveMessageCopyTexts,
+} from './messageCopyText';
 import { MessageToolbarCopyButton } from './MessageToolbarCopyButton';
 import { MessageCopyLinkItem } from './MessageCopyLinkItem';
 import {
@@ -513,6 +517,8 @@ function MessageReportItem({ room, mEvent, onClose }: EventActionItemProps) {
 type MessageSubject = {
   room: Room;
   mEvent: MatrixEvent;
+  /** Shown only for an exact permalink visit; no live SDK actions belong to this row. */
+  visitOnly?: boolean;
   /** Content after edits and long-text hydration, used by the controls. */
   resolvedMessageContent?: Record<string, unknown>;
   /** An agent reply's start and finish, which its header's time shows with its duration. */
@@ -588,6 +594,7 @@ type MessageMenuProps = Pick<
   MessageProps,
   | 'room'
   | 'mEvent'
+  | 'visitOnly'
   | 'canDelete'
   | 'firstAttachmentName'
   | 'canPinEvent'
@@ -608,6 +615,7 @@ type MessageMenuProps = Pick<
   time?: ReactNode;
   content: Record<string, unknown>;
   copyOriginalContent: Record<string, unknown>;
+  canCopyText: boolean;
   resolvedLongTextContent?: Record<string, unknown>;
   longTextSource?: LongTextSource;
   longTextLoading: boolean;
@@ -650,10 +658,12 @@ function MessageMenu(props: MessageMenuProps) {
     props.onOpenInOriginalThread ||
     (confirmed && (props.onForkClick || props.onForkToRoomClick || props.onStartLinkedThread))
   );
+  // A visit can copy what it shows and navigate, but cannot act on the SDK's copy of this ID.
+  const liveItems = (render: () => ReactNode[]) => (props.visitOnly ? [] : render());
   const groups: Array<{ id: string; label?: string; items: ReactNode[] }> = [
     {
       id: 'reactions',
-      items: [
+      items: liveItems(() => [
         props.canSendReaction && confirmed && props.onReactionToggle && (
           <MessageQuickReactions
             key="quick-reactions"
@@ -665,11 +675,11 @@ function MessageMenu(props: MessageMenuProps) {
             onAddReaction={props.onAddReaction}
           />
         ),
-      ],
+      ]),
     },
     {
       id: 'primary',
-      items: [
+      items: liveItems(() => [
         confirmed && props.onReplyClick && (
           <MenuEntry
             key="reply"
@@ -729,7 +739,7 @@ function MessageMenu(props: MessageMenuProps) {
             onSelect={props.onForward}
           />
         ),
-      ],
+      ]),
     },
     {
       id: 'copy',
@@ -737,7 +747,7 @@ function MessageMenu(props: MessageMenuProps) {
         ? t('mindroomUi.messages.mindroomMessage.copyAndForkSection')
         : t('mindroomUi.messages.mindroomMessage.copySection'),
       items: [
-        (longTextSource || isCopyTextMessageContent(content)) && (
+        props.canCopyText && (
           <MessageCopyTextItem
             key="copy-text"
             content={content}
@@ -788,7 +798,7 @@ function MessageMenu(props: MessageMenuProps) {
     {
       id: 'details',
       label: t('threadActions.detailsSection'),
-      items: [
+      items: liveItems(() => [
         props.onOpenAiRun && <AiRunMenuItem key="ai-run" onOpen={props.onOpenAiRun} />,
         confirmed && props.relations && (
           <MessageAllReactionItem
@@ -819,11 +829,11 @@ function MessageMenu(props: MessageMenuProps) {
         canReportBug && (
           <MessageBugReportItem key="bug-report" room={room} mEvent={mEvent} onClose={onClose} />
         ),
-      ],
+      ]),
     },
     {
       id: 'critical',
-      items: [
+      items: liveItems(() => [
         confirmed && props.canDelete && (
           <MessageDeleteItem
             key="delete"
@@ -837,7 +847,7 @@ function MessageMenu(props: MessageMenuProps) {
         confirmed && senderId !== client.getUserId() && (
           <MessageReportItem key="report" room={room} mEvent={mEvent} onClose={onClose} />
         ),
-      ],
+      ]),
     },
   ]
     .map((group) => ({ ...group, items: group.items.filter(Boolean) }))
@@ -1011,6 +1021,7 @@ export function Message({
   onForkToRoomClick,
   onReactionToggle,
   resolvedMessageContent,
+  visitOnly = false,
   replyTiming,
   children,
   onKeyDown,
@@ -1274,11 +1285,20 @@ export function Message({
     longTextLoading,
   } = useMessageControls(content, !!menuAnchor, textEvent);
   const aiRunInfo = grouped ? undefined : runInfo;
-  const canCopyText = !!longTextSource || isCopyTextMessageContent(content);
+  const copyOriginalContent = visitOnly ? content : textEvent.getContent<Record<string, unknown>>();
+  const canCopyText =
+    !!longTextSource ||
+    (isCopyTextMessageContent(content) &&
+      (!visitOnly || !!getMessageCopyTextSource(content, content)));
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
-    !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
+    !visitOnly &&
+    !toolRows &&
+    !edit &&
+    !onOpenInOriginalThread &&
+    !hideMidTurnChips &&
+    !mEvent.isRedacted()
       ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
@@ -1543,7 +1563,9 @@ export function Message({
         room={room}
         mEvent={mEvent}
         content={content}
-        copyOriginalContent={textEvent.getContent()}
+        visitOnly={visitOnly}
+        copyOriginalContent={copyOriginalContent}
+        canCopyText={canCopyText}
         resolvedLongTextContent={resolvedLongTextContent}
         longTextSource={longTextSource}
         longTextLoading={longTextLoading}
@@ -1689,7 +1711,7 @@ export function Message({
             {canCopyText && (
               <MessageToolbarCopyButton
                 content={content}
-                originalContent={textEvent.getContent<Record<string, unknown>>()}
+                originalContent={copyOriginalContent}
                 longTextSource={longTextSource}
                 toolRows={toolRows}
               />
@@ -1805,7 +1827,7 @@ export function Message({
         {floatingToolbar && options}
         {menuPopOut}
         {emojiBoard}
-        {forwardOpen && (
+        {!visitOnly && forwardOpen && (
           <ForwardMessageDialog
             room={room}
             event={mEvent}
@@ -1817,7 +1839,7 @@ export function Message({
             }}
           />
         )}
-        {remindOpen && (
+        {!visitOnly && remindOpen && (
           <RemindMeDialog
             mode="create"
             route={remindOpen}

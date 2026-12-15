@@ -82,6 +82,8 @@ const mountMessage = async (
       | 'messageLayout'
       | 'canSendReaction'
       | 'canReplyInThread'
+      | 'onReplyClick'
+      | 'visitOnly'
     >
   >,
   eventFields?: Record<string, unknown>,
@@ -950,6 +952,26 @@ describe('Message toolbar with an inline canvas', () => {
       fireEvent.keyDown(addReaction(), { key: 'Escape' });
       expect(screen.queryByRole('menu')).toBeNull();
       expect(toolbarShown()).toBe(false);
+    }
+  );
+
+  it.each(['keyboard', 'context menu'])(
+    'offers only copy actions on a visit via %s',
+    async (opener) => {
+      allowMenuFocus();
+      const { text } = await mountMessage(false, undefined, undefined, {
+        visitOnly: true,
+        onReplyClick: undefined,
+      });
+      act(() => row().focus());
+      expect(toolbarShown()).toBe(false);
+      if (opener === 'keyboard') fireEvent.keyDown(row(), shiftF10);
+      else fireEvent.contextMenu(text, { button: 2, clientX: 24, clientY: 24 });
+      expect(
+        within(screen.getByRole('menu'))
+          .getAllByRole('menuitem')
+          .map((item) => item.textContent?.trim())
+      ).toEqual(['Copy Text', 'Copy Link']);
     }
   );
 

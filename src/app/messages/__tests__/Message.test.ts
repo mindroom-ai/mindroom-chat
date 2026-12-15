@@ -1536,6 +1536,34 @@ describe('Grouped message menu & Reply in Thread gating', () => {
     ]);
   });
 
+  it('exposes only verified copy and link actions on a visit-only row', async () => {
+    messageSender = '@bob:example.org';
+    const original = { msgtype: 'm.text', body: 'Obsolete original' };
+    const shown = { msgtype: 'm.text', body: 'Verified revision' };
+    const renderer = await renderCustom(original, {
+      visitOnly: true,
+      resolvedMessageContent: shown,
+    });
+
+    await openContextMenu(renderer);
+    expect(inspectMenu(renderer).groups).toEqual([
+      { label: 'Copy', items: ['Copy Text', 'Copy Link'] },
+    ]);
+    await act(async () => getButtonByText(renderer, 'Copy Text')!.props.onClick());
+    await act(async () => getButtonByAriaLabel(renderer, 'Copy Text')!.props.onClick());
+    expect(domMocks.copyToClipboard.mock.calls).toEqual([[shown.body], [shown.body]]);
+  });
+
+  it('never falls back to the obsolete original when a verified revision clears the body', async () => {
+    const renderer = await renderCustom(
+      { msgtype: 'm.text', body: 'Obsolete original' },
+      { visitOnly: true, resolvedMessageContent: { msgtype: 'm.text', body: '' } }
+    );
+    expect(getButtonByAriaLabel(renderer, 'Copy Text')).toBeUndefined();
+    await openContextMenu(renderer);
+    expect(inspectMenu(renderer).groups).toEqual([{ label: 'Copy', items: ['Copy Link'] }]);
+  });
+
   it('omits empty groups and never renders leading, trailing, or consecutive dividers', async () => {
     const prefix = await renderCustom(
       { msgtype: 'm.text', body: 'prefix' },
