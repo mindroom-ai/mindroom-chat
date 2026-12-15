@@ -20,7 +20,7 @@ chat=$PWD
 scratch=$(mktemp -d)
 git -C "$backend" archive "$sha" LICENSE frontend | tar -xf - -C "$scratch"
 (cd "$scratch/frontend" && bun install --frozen-lockfile --ignore-scripts && \
-  node --test scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch")
+  bun run test --run --maxWorkers=1 scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch")
 name=mindroom-connections-ui-0.0.0-g$sha.tgz
 tar -tzf "$scratch/$name"
 cmp "$scratch/$name" "$chat/vendor/connections/$name"
