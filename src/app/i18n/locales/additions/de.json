@@ -1740,6 +1740,7 @@
         "eventId": "Ereignis-ID",
         "redacted": "Aktion geschwärzt",
         "command": "Befehl ausgeführt",
+        "unsandboxedCommand": "Befehl außerhalb der Sandbox ausgeführt",
         "readFile": "Datei gelesen",
         "searchFiles": "Dateien durchsucht",
         "requestedEmail": "Freigabe zum Senden einer E-Mail angefragt",

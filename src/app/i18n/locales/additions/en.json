@@ -1740,6 +1740,7 @@
         "eventId": "Event ID",
         "redacted": "Action redacted",
         "command": "Ran a command",
+        "unsandboxedCommand": "Ran a command outside the sandbox",
         "readFile": "Read a file",
         "searchFiles": "Searched files",
         "requestedEmail": "Asked for approval to send an email",

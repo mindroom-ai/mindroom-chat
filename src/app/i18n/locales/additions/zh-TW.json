@@ -1712,6 +1712,7 @@
         "eventId": "事件 ID",
         "redacted": "動作詳細資料已隱藏",
         "command": "執行了一個指令",
+        "unsandboxedCommand": "在沙箱外執行了一個指令",
         "readFile": "讀取了檔案",
         "searchFiles": "搜尋了檔案",
         "requestedEmail": "請求核准傳送電子郵件",

@@ -1712,6 +1712,7 @@
         "eventId": "이벤트 ID",
         "redacted": "가려진 작업",
         "command": "명령을 실행함",
+        "unsandboxedCommand": "샌드박스 밖에서 명령을 실행함",
         "readFile": "파일을 읽음",
         "searchFiles": "파일을 검색함",
         "requestedEmail": "이메일 전송 승인을 요청함",

@@ -1740,6 +1740,7 @@
         "eventId": "Gebeurtenis-ID",
         "redacted": "Actie afgeschermd",
         "command": "Heeft een opdracht uitgevoerd",
+        "unsandboxedCommand": "Heeft buiten de sandbox een opdracht uitgevoerd",
         "readFile": "Heeft een bestand gelezen",
         "searchFiles": "Heeft bestanden doorzocht",
         "requestedEmail": "Heeft toestemming gevraagd om een e-mail te sturen",

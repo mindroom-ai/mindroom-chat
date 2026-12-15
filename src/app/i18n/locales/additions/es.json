@@ -1768,6 +1768,7 @@
         "eventId": "ID del evento",
         "redacted": "Acción censurada",
         "command": "Ejecutó un comando",
+        "unsandboxedCommand": "Ejecutó un comando fuera del entorno aislado",
         "readFile": "Leyó un archivo",
         "searchFiles": "Buscó en los archivos",
         "requestedEmail": "Pidió permiso para enviar un correo",

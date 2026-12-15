@@ -1768,6 +1768,7 @@
         "eventId": "ID evento",
         "redacted": "Azione oscurata",
         "command": "Ha eseguito un comando",
+        "unsandboxedCommand": "Ha eseguito un comando fuori dalla sandbox",
         "readFile": "Ha letto un file",
         "searchFiles": "Ha cercato nei file",
         "requestedEmail": "Ha chiesto l’approvazione per inviare un’email",

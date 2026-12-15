@@ -1712,6 +1712,7 @@
         "eventId": "ID peristiwa",
         "redacted": "Tindakan disamarkan",
         "command": "Menjalankan satu perintah",
+        "unsandboxedCommand": "Menjalankan satu perintah di luar sandbox",
         "readFile": "Membaca satu berkas",
         "searchFiles": "Mencari di berkas",
         "requestedEmail": "Meminta persetujuan untuk mengirim email",

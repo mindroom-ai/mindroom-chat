@@ -1712,6 +1712,7 @@
         "eventId": "イベントID",
         "redacted": "伏せられたアクション",
         "command": "コマンドを1件実行",
+        "unsandboxedCommand": "サンドボックスの外でコマンドを1件実行",
         "readFile": "ファイルを読み取った",
         "searchFiles": "ファイルを検索した",
         "requestedEmail": "メール送信の承認を求めた",

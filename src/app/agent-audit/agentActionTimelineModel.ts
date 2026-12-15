@@ -87,24 +87,18 @@ const AUDIT_TOOL_NAMES: ReadonlyMap<string, AuditToolNameKey> = new Map(
   )
 );
 
-const commonToolNameKey = (tool: string) =>
-  toolNameKey(tool === 'run_unsandboxed_shell_command' ? 'run_shell_command' : tool);
-
-export const auditToolNameKey = (tool: string) =>
-  AUDIT_TOOL_NAMES.get(tool) ?? commonToolNameKey(tool);
-
-const readableToolIdentifier = (tool: string) =>
-  revealDirectionControls(tool.replace(/_+/g, ' ').trim() || tool);
+export const auditToolNameKey = (tool: string) => AUDIT_TOOL_NAMES.get(tool) ?? toolNameKey(tool);
 
 const toolOperation = (tool: string, t: TFunction) => {
   const auditKey = AUDIT_TOOL_NAMES.get(tool);
   if (auditKey) return t(`featureUi.agentAudit.toolNames.${auditKey}`);
-  const key = commonToolNameKey(tool);
-  return key ? t(`mindroomUi.backgroundJobs.toolNames.${key}`) : readableToolIdentifier(tool);
+  const key = toolNameKey(tool);
+  return key ? t(`mindroomUi.backgroundJobs.toolNames.${key}`) : revealDirectionControls(tool);
 };
 
 type CompletedVerb =
   | 'command'
+  | 'unsandboxedCommand'
   | 'readFile'
   | 'searchFiles'
   | 'searchWeb'
@@ -129,6 +123,7 @@ const completedTools: Partial<Record<AnyToolNameKey, CompletedVerb>> = {
 };
 
 const completedToolIds = new Map<string, CompletedVerb>([
+  ['run_unsandboxed_shell_command', 'unsandboxedCommand'],
   ['gmail_draft', 'gmailDraft'],
   ['outlook_calendar_write', 'calendarCall'],
   ['read_url', 'readWeb'],
@@ -176,7 +171,7 @@ export const actionHeadline = (action: AgentAction, count: number, t: TFunction)
       const verb = completedToolIds.get(tool) ?? (key && completedTools[key]);
       return verb
         ? t(`featureUi.agentAudit.timeline.${verb}`)
-        : t('featureUi.agentAudit.timeline.completed', { operation: readableToolIdentifier(tool) });
+        : t('featureUi.agentAudit.timeline.completed', { operation: revealDirectionControls(tool) });
     }
     case 'Tool call failed':
       return key === 'changeCalendar'

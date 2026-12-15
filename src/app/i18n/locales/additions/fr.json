@@ -1768,6 +1768,7 @@
         "eventId": "Identifiant de l’événement",
         "redacted": "Action masquée",
         "command": "A exécuté une commande",
+        "unsandboxedCommand": "A exécuté une commande en dehors du bac à sable",
         "readFile": "A lu un fichier",
         "searchFiles": "A effectué une recherche dans les fichiers",
         "requestedEmail": "A demandé l’autorisation d’envoyer un e-mail",

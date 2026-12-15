@@ -1712,6 +1712,7 @@
         "eventId": "事件 ID",
         "redacted": "操作详情已隐去",
         "command": "运行了一条命令",
+        "unsandboxedCommand": "在沙盒外运行了一条命令",
         "readFile": "读取了文件",
         "searchFiles": "搜索了文件",
         "requestedEmail": "请求批准发送邮件",

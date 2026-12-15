@@ -1740,6 +1740,7 @@
         "eventId": "Olay kimliği",
         "redacted": "Eylem gizlendi",
         "command": "Bir komut çalıştırdı",
+        "unsandboxedCommand": "Korumalı alanın dışında bir komut çalıştırdı",
         "readFile": "Bir dosya okudu",
         "searchFiles": "Dosyalarda arama yaptı",
         "requestedEmail": "E-posta göndermek için onay istedi",

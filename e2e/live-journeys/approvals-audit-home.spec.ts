@@ -94,8 +94,8 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   await expect(page).toHaveURL(/\/audit\/$/);
   const audit = page.getByTestId('agent-audit-view');
   await expect(audit.getByRole('heading', { name: 'Agent actions', level: 1 })).toBeVisible();
-  const matching = audit.getByRole('button', {
-    name: new RegExp(`Approval granted: ${tool.replaceAll('_', ' ')}`),
+  const matching = audit.getByRole('button').filter({
+    has: page.getByText(`Approval granted: ${tool}`, { exact: true }),
   });
   const lobby = await matrixFetch<{ name: string }>(
     stack.homeserver,
