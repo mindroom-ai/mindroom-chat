@@ -318,10 +318,11 @@ export function RoomView(props: RoomViewProps) {
     enterLiveRoomPeek,
     threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,
   });
-  const { effectiveThreadId: openThreadId, viewMode } = threadState;
+  const { effectiveThreadId: openThreadId, viewMode, handleExitThread } = threadState;
   const handleExitCrossRoomFork = useCallback(() => {
     onExitCrossRoomFork?.();
   }, [onExitCrossRoomFork]);
+  const exitThreadColumn = crossRoomFork ? handleExitCrossRoomFork : handleExitThread;
   const columnOpen = !!openThreadId || !!crossRoomFork;
   // An upgraded room takes no more messages; its notice leads to the replacement.
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
@@ -522,7 +523,7 @@ export function RoomView(props: RoomViewProps) {
     openThreadId: openThreadId ?? crossRoomFork?.threadId,
     viewMode,
     onOpenThread: threadState.handleOpenThread,
-    onExitThread: crossRoomFork ? handleExitCrossRoomFork : threadState.handleExitThread,
+    onExitThread: exitThreadColumn,
     onFocusComposer: focusConversation,
     onFocusThread: () => focusColumn.current?.(),
   });
@@ -601,7 +602,7 @@ export function RoomView(props: RoomViewProps) {
   const offerThreadPoll = canOfferPoll && useThreadPollOpener;
   const openPoll = offerRoomPoll || offerThreadPoll ? pollOpener : undefined;
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
-  const { handleExitThread, threadFilterState } = threadState;
+  const { threadFilterState } = threadState;
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
     () =>
@@ -610,7 +611,7 @@ export function RoomView(props: RoomViewProps) {
           sourceRoom={crossRoomFork ? crossRoomFork.sourceRoom : room}
           targetRoom={room}
           canCompose={composerShown}
-          onBack={crossRoomFork ? handleExitCrossRoomFork : handleExitThread}
+          onBack={exitThreadColumn}
           onShowBeside={onShowBeside}
           onShowFull={onShowFull}
         />
@@ -620,7 +621,7 @@ export function RoomView(props: RoomViewProps) {
             room={room}
             threadId={renderedThreadId}
             summaryInfo={summaryInfo}
-            onExitThread={peekingForwardOnly ? NOOP : handleExitThread}
+            onExitThread={peekingForwardOnly ? NOOP : exitThreadColumn}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
           />
@@ -631,8 +632,7 @@ export function RoomView(props: RoomViewProps) {
       isSameRoomForkDraft,
       room,
       composerShown,
-      handleExitCrossRoomFork,
-      handleExitThread,
+      exitThreadColumn,
       onShowBeside,
       onShowFull,
       renderedThreadId,

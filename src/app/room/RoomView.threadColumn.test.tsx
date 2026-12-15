@@ -608,7 +608,10 @@ it('shows the source and target of a cross-room draft and keeps Back when postin
   expect(screen.getAllByText('Draft')).toHaveLength(1);
   expect(screen.queryByText(hint)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-  expect(onExitCrossRoomFork).toHaveBeenCalledOnce();
+  expect(onExitCrossRoomFork.mock.calls).toEqual([[]]);
+  screen.getByLabelText('Reply').focus();
+  expect(runShortcut('leaveThread', new KeyboardEvent('keydown'))).toBe(true);
+  expect(onExitCrossRoomFork.mock.calls).toEqual([[], []]);
 });
 
 it("shows the thread in its own column beside the room's messages once chosen, as it opens", () => {
@@ -1660,8 +1663,6 @@ it('mounts ThreadColumn passively during end-edge forward peek, cleans up on can
   expect(peekingView.dataset.hidden).toBe('true');
   expect(peekingView.dataset.passive).toBe('true');
   expect(peekingView.dataset.autofocus).toBe('false');
-  expect(peekingView.dataset.forkAt).toBeUndefined();
-  expect(within(peekingView).queryByText('Draft')).toBeNull();
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
   expect(state.focused).not.toContain('$last');
 

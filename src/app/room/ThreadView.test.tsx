@@ -36,7 +36,6 @@ const state = vi.hoisted(() => ({
   mayPost: true,
   tombstone: false,
   members: [] as RoomMember[],
-  membersByRoom: new Map<string, RoomMember[]>(),
   timeline: undefined as RoomTimelineProps | undefined,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   timelineLevels: undefined as unknown,
@@ -71,8 +70,7 @@ vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoomThread: state.navigateRoomThread }),
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
-  useRoomMembers: (_mx: unknown, roomId: string) =>
-    state.membersByRoom.get(roomId) ?? state.members,
+  useRoomMembers: () => state.members,
 }));
 vi.mock('../matrix/hooks/usePowerLevels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../matrix/hooks/usePowerLevels')>()),
@@ -178,7 +176,6 @@ beforeEach(() => {
   state.mayPost = true;
   state.tombstone = false;
   state.members = [];
-  state.membersByRoom.clear();
   state.timeline = undefined;
   state.timelineLevels = undefined;
   state.dropTarget = undefined;
@@ -562,14 +559,6 @@ describe('a fork draft', () => {
 
   it('splits read scope (sourceRoom + sourcePowerLevels) from send scope (targetRoom) in a cross-room fork draft', () => {
     const sourceRoom = new Room('!alpha:example.org', mx, '@alice:example.org');
-    state.membersByRoom.set(sourceRoom.roomId, [
-      { userId: '@alice:example.org', membership: 'join' } as RoomMember,
-    ]);
-    state.membersByRoom.set(room.roomId, [
-      { userId: '@alice:example.org', membership: 'join' } as RoomMember,
-      { userId: '@mindroom_coder:example.org', membership: 'join' } as RoomMember,
-    ]);
-
     render(<ThreadView room={room} sourceRoom={sourceRoom} threadId={THREAD} forkAt="$point" />);
 
     // The timeline uses the source room and its power levels, with the target room for the divider.
@@ -581,6 +570,7 @@ describe('a fork draft', () => {
       forkTargetRoom: room,
     });
     expect(state.timelineLevels).toBe(SOURCE_LEVELS);
+    expect(state.timeline?.threadHeader).toBeUndefined();
 
     // Composer sends to targetRoom with cross-room forkFrom ref.
     expect(state.composer).toMatchObject({
@@ -602,7 +592,6 @@ describe('a fork draft', () => {
   it('registers a visible cross-room fork draft under its view without claiming targetRoom/threadId and keeps composer menus open', () => {
     const store = getDefaultStore();
     const sourceRoom = new Room('!alpha:example.org', mx, '@alice:example.org');
-    sourceRoom.name = 'Project Alpha';
     state.showActionsMenu = true;
 
     const { rerender } = render(
