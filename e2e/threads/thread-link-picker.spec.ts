@@ -39,8 +39,7 @@ test(
     };
     const sourceRoot = await start(source);
     const destinationRoot = await start(destination);
-    // Move the source out of startup sync. The overview can still list the thread from its
-    // bounded catalogue without opening it or registering its root with the SDK.
+    // Move the source out of startup sync. Use the overview card without opening the thread.
     await Promise.all(
       Array.from({ length: 48 }, (_, i) =>
         sendStateEvent(HS, accessToken, source, 'm.room.topic', '', { topic: `Orchard visit ${i}` })
@@ -60,18 +59,12 @@ test(
 
     const overviewUrl = page.url();
     await sourceCard.click({ button: 'right', timeout: TIMEOUT });
-    const sourceRead = page.waitForResponse(
-      (response) =>
-        response.ok() &&
-        decodeURIComponent(response.url()).endsWith(`/rooms/${source}/event/${sourceRoot}`)
-    );
     await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
     const picker = page.getByRole('dialog', { name: 'Link a thread…' });
     await picker.getByRole('searchbox').fill(summary);
     const target = picker.getByRole('menuitemradio', { name: /Garden seed inventory/ });
     await expect(target).toContainText(opening);
     await target.click();
-    await sourceRead;
     await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
     await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
     expect(page.url()).toBe(overviewUrl);

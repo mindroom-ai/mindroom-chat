@@ -3,7 +3,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
-import { primeThreadLinks } from './threadLinkHistory';
+import { createThreadLinkHistoryReader, primeThreadLinks } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
 
 const local = fixture.sameRoomOrigin.room_id;
@@ -198,6 +198,35 @@ describe('connected conversations', () => {
     await decrypt(root, rootData);
     index.record(root);
     expect(index.root(source)).toBe(root);
+  });
+
+  it('loads an unindexed card root by ID without opening or hydrating an SDK thread', async () => {
+    const { mx, index, rooms } = setup();
+    const room = rooms[0]!;
+    const threadId = '$overviewRoot';
+    const endpoint = { roomId: room.roomId, threadId };
+    expect(index.root(endpoint)).toBeUndefined();
+    const get = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+      origin_server_ts: 1,
+      sender: author,
+      event_id: threadId,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Restored card' },
+    });
+    const controller = new AbortController();
+    const { loadExact } = createThreadLinkHistoryReader(mx, room, controller.signal);
+    try {
+      await loadExact(threadId);
+      await loadExact(threadId);
+      expect(get).toHaveBeenCalledExactlyOnceWith(room.roomId, threadId, {
+        abortSignal: controller.signal,
+        localTimeoutMs: 8_000,
+      });
+      expect(index.root(endpoint)?.getContent().body).toBe('Restored card');
+      expect(room.findEventById(threadId)).toBeUndefined();
+    } finally {
+      controller.abort();
+    }
   });
 
   it.each(['open', 'aborted', 'left'] as const)(

@@ -125,7 +125,9 @@ test('thread link markers leave unread counts alone @webkit', async ({
     await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
     const picker = page.getByRole('dialog', { name: 'Link a thread…' });
     await picker.getByRole('searchbox').fill('Bridge survey');
-    await picker.getByRole('menuitemradio', { name: /Bridge survey/ }).click({ timeout: TIMEOUT });
+    await picker
+      .getByRole('menuitemradio', { name: /^Bridge survey Bridge survey$/ })
+      .click({ timeout: TIMEOUT });
     await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
 
     const checkMarkers = async (operation: 'link' | 'unlink', count: number) => {
