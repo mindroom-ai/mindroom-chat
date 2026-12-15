@@ -64,8 +64,9 @@ describe('useRoomEventOpenController thread jumps', () => {
     act(() => {
       renderer = create(createElement(Probe, { eventId }));
     });
-    const clearRoute = () => act(() => renderer?.update(createElement(Probe, {})));
-    return { clearRoute, controller, scrollEl, setFocusItem, ...scroll };
+    const updateRoute = (eventId?: string) =>
+      act(() => renderer?.update(createElement(Probe, { eventId })));
+    return { updateRoute, controller, scrollEl, setFocusItem, ...scroll };
   };
 
   it('applies instant, stopInView: false, and updateFocus: false for mounted and virtualized thread targets', async () => {
@@ -131,23 +132,29 @@ describe('useRoomEventOpenController thread jumps', () => {
     });
   });
 
-  it.each(['current', 'cleared'])('retries only the current thread route (%s)', (route) => {
+  it.each(['current', 'cleared', 'missing reply'])('retries only a current route (%s)', (route) => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
     const retry = mount(null, '$m1');
     expect(retry.scrollThreadEventIntoView).toHaveBeenCalledExactlyOnceWith('$m1');
     expect(frames).toHaveLength(1);
 
-    const cleared = route === 'cleared';
-    if (cleared) retry.clearRoute();
-    act(() => frames.shift()?.(0));
-    expect(retry.scrollToElement).not.toHaveBeenCalled();
-    expect(retry.scrollThreadEventIntoView).toHaveBeenCalledTimes(cleared ? 1 : 2);
-    expect(frames).toHaveLength(cleared ? 0 : 1);
-    if (cleared) return;
-
     const row = document.createElement('div');
     row.setAttribute('data-message-id', '$m1');
+    if (route === 'cleared') retry.updateRoute();
+    if (route === 'missing reply') {
+      // The replacement is missing, so it does not start a new indexed jump.
+      retry.updateRoute('$missing');
+      retry.scrollEl.appendChild(row);
+    }
+
+    act(() => frames.shift()?.(0));
+    expect(retry.scrollToElement).not.toHaveBeenCalled();
+    const current = route === 'current';
+    expect(retry.scrollThreadEventIntoView).toHaveBeenCalledTimes(current ? 2 : 1);
+    expect(frames).toHaveLength(current ? 1 : 0);
+    if (!current) return;
+
     retry.scrollEl.appendChild(row);
     act(() => frames.shift()?.(0));
     expect(retry.scrollToElement).toHaveBeenCalledExactlyOnceWith(row, {
