@@ -206,6 +206,31 @@ it.each([false, true])(
   }
 );
 
+it('keeps a detached reply in an ignored thread unavailable after fetching it', async () => {
+  const room = new Room(ROOM, mx, USER);
+  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(knownReply().event);
+  render(
+    <QueryClientProvider client={client}>
+      <PinHistoryCard
+        room={room}
+        target={TARGET}
+        ignored={new Set()}
+        isPinThreadHidden={(_id, root) => root === '$root'}
+      />
+    </QueryClientProvider>
+  );
+
+  const button = await screen.findByRole('button', { name: 'Message unavailable' });
+  expect(room.findEventById(TARGET)).toBeUndefined();
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(button.tabIndex).toBe(-1);
+  expect(screen.queryByText(STALE)).toBeNull();
+  expect(screen.queryByText(AUTHOR)).toBeNull();
+  pressEnter(button);
+  fireEvent.click(button);
+  expect(openPin).not.toHaveBeenCalled();
+});
+
 it('opens a known reply in its thread when fetching the pin preview fails', async () => {
   const room = new Room(ROOM, mx, USER);
   room.addKnownEvent(knownReply());

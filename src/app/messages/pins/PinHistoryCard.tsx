@@ -55,10 +55,11 @@ export function PinHistoryCard({
   // server refused the read because the sender is ignored.
   const known = result === null ? room.findEventById(target) : undefined;
   const threadRootId = (observedRoomEvent(observation) ?? known)?.threadRootId;
-  if (isPinThreadHidden?.(target, threadRootId)) return null;
-  const preview = getPinPreview(room, observation, ignored);
+  // A detached reply can reveal its ignored root after the timeline has placed the card.
+  const hidden = isPinThreadHidden?.(target, threadRootId);
+  const preview = getPinPreview(room, hidden ? null : observation, ignored);
   const canOpenKnown =
-    !!known && known.getId() === target && !!getEligiblePinSender(room, known, ignored);
+    !hidden && !!known && known.getId() === target && !!getEligiblePinSender(room, known, ignored);
   const canOpen = canOpenKnown || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
