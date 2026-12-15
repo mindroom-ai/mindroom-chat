@@ -10,10 +10,9 @@ import { serveBuild } from '../helpers/staticBuildServer';
 
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. The plugin's header action,
-// "Wave", goes in the row except on phones (placement `auto`): a button in a wide room header,
-// in the thread open there, and an entry of the room menu on a phone, where the row keeps only Back
-// and the menu's button. Either runs it in the open room. Once the app's language is German it is
-// "Winken" in both.
+// "Wave", uses placement `auto`: a button in the desktop header row when space permits,
+// including in an open thread, otherwise an entry in More. Either runs it in the open room.
+// Once the app's language is German, it is "Winken" in both.
 const PLUGIN = resolve('src/app/plugins/__fixtures__/example-plugin');
 const WIDE = { width: 1600, height: 1000 };
 const PHONE = { width: 390, height: 844 };

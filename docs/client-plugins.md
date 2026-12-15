@@ -516,7 +516,7 @@ One that throws shows nothing there, and the failure is logged and reported with
 ## Header actions
 
 Header actions (`src/app/plugins/headerActions.ts`) are the fourth kind: `{ id, label, icon, placement?, run }`.
-Each is one of the room header's actions (`src/app/room/roomHeaderActions.tsx`), which the core ones are too: `placement` puts it in the room menu (`menu`, the default) or in the header's row of buttons, except on phones, where it goes in the room menu (`auto`); the room menu offers, in the row's order, every action its row leaves out.
+Each is one of the room header's actions (`src/app/room/roomHeaderActions.tsx`), which the core ones are too: `placement` puts it in the room menu (`menu`, the default) or in the desktop header's row of buttons when space permits (`auto`); the room menu offers, in the row's order, every action its row leaves out.
 The command palette also offers it, named by its `label`, while its room is open.
 `label` is a key of the plugin's strings, shown in the app's language as the button's tooltip and name or as the entry's text; `icon` is drawn as folds draws its icons (`Icons.Star`); `run({ roomId, threadId })` runs it in the open room, and in the thread open there once the server has its root.
 A `run` that throws, or whose promise rejects, is logged with `[plugin <id>@<version>]`.
