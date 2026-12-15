@@ -11,6 +11,7 @@ import {
 import { sendRoomMessage } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
+import { showResolvedThreads } from '../helpers/threadOverview';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // Into a thread and out of it by keyboard, in a Compact room against the disposable homeserver of
@@ -256,6 +257,8 @@ test('the keyboard goes into a thread and out again, and between the cards', asy
 test('beside its thread, the keys reach the cards and open the next thread', async ({ page }) => {
   test.setTimeout(180_000);
   const order = await openOrchard(page, 'beside', 1600);
+  // Later shortcuts need to reach the second card after its thread is resolved.
+  await showResolvedThreads(page);
   const [, second, third] = order as [string, string, string, string];
 
   await card(page, second).click();
