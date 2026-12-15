@@ -328,7 +328,7 @@ export function ThreadContextBanner({
   const latestDragSource = useLatestRef({
     roomId: room.roomId,
     rootId: threadRootId,
-    keep: canDrag ? onKeepOnSide : undefined,
+    onKeep: canDrag ? onKeepOnSide : undefined,
   });
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
@@ -598,7 +598,7 @@ export function ThreadContextBanner({
             const source = { roomId: room.roomId, rootId: threadRootId };
             setThreadDragData(event.dataTransfer, source, () => {
               const active = latestDragSource.current;
-              if (sameThread(active, source)) active.keep?.();
+              if (sameThread(active, source)) active.onKeep?.();
             });
           } else if (onKeepOnSide) event.preventDefault();
         }}
