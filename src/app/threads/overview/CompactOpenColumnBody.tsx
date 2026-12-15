@@ -59,15 +59,17 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
-// A board can mount several independent windows. Cap the extra work per tall column.
-const MAX_COLUMN_FLICK_BUFFER_PX = 512;
+const SHORT_COLUMN_BUFFER_PX = 512;
 const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Element>) => {
   const height = virtual.scrollRect?.height ?? 0;
   const first = virtual.measurementsCache[range.startIndex];
   const last = virtual.measurementsCache[range.endIndex];
   if (height <= 0 || !first || !last) return defaultRangeExtractor(range);
 
-  const buffer = Math.min(compactFlickBuffer(height), MAX_COLUMN_FLICK_BUFFER_PX);
+  // Limit extra work across columns. Use a full viewport once the short buffer covers
+  // less than two-thirds of it.
+  const shortBuffer = Math.min(compactFlickBuffer(height), SHORT_COLUMN_BUFFER_PX);
+  const buffer = height > 1.5 * shortBuffer ? height : shortBuffer;
   // Extend the usual row overscan only where the pixel buffer reaches farther.
   const start = Math.min(
     Math.max(0, range.startIndex - range.overscan),

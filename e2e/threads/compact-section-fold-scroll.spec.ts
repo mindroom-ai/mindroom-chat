@@ -20,7 +20,8 @@ import {
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
-const COUNTS = { needsYou: 15, working: 18, later: 7, done: 40 };
+// Leave an unmounted prefix at the bottom with Later and Done folded.
+const COUNTS = { needsYou: 40, working: 18, later: 7, done: 40 };
 const ACTIVE = COUNTS.needsYou + COUNTS.working;
 
 test.use(PHONE);

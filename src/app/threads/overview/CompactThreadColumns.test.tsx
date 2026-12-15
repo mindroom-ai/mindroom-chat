@@ -441,21 +441,23 @@ describe('CompactThreadColumns', () => {
   });
 
   it.each([
-    [9, -480],
-    [9, 480],
-    [24, -600],
-    [24, 600],
-  ])('with a %spx rem, covers a %spx flick before scroll delivery', (rem, delta) => {
+    [9, -480, 376, 40],
+    [9, 480, 376, 40],
+    [16, -800, 800, 32],
+    [16, 800, 800, 32],
+    [24, -600, 540, 16],
+    [24, 600, 540, 16],
+  ])('with a %spx rem, covers a %spx flick before scroll delivery', (rem, delta, height, limit) => {
     const zoomedOut = rem === 9;
     restoreLayout();
-    restoreLayout = stubColumnLayout(zoomedOut ? 376 : 540);
+    restoreLayout = stubColumnLayout(height);
     const html = document.documentElement;
     const fontSize = html.style.fontSize;
     html.style.fontSize = `${rem}px`;
     const scale = rem / 16;
     const gap = 4 * scale;
     const tileHeight = (index: number) => {
-      if (!zoomedOut) return 129;
+      if (!zoomedOut) return 86 * scale;
       return index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
     };
     const bounds = HTMLElement.prototype.getBoundingClientRect;
@@ -475,8 +477,10 @@ describe('CompactThreadColumns', () => {
       offset += size + gap;
       return { index, key, start, end: start + size, size, lane: 0 };
     });
-    // At 150% zoom, align the edge in the flick direction with a card edge.
-    const initialTop = zoomedOut ? 4_200 : measurements[100]!.start - (delta > 0 ? gap : 0);
+    // With uniform cards, align the edge in the flick direction with a card edge.
+    const { start, end } = measurements[100]!;
+    const alignedTop = delta < 0 ? start : end - height;
+    const initialTop = zoomedOut ? 4_200 : alignedTop;
     try {
       const { container } = render(
         <CompactThreadColumns
@@ -492,7 +496,7 @@ describe('CompactThreadColumns', () => {
       body.scrollTop = initialTop;
       fireEvent.scroll(body);
       const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
-      expect(tiles.length).toBeLessThan(zoomedOut ? 40 : 16);
+      expect(tiles.length).toBeLessThan(limit);
 
       // Move the native viewport without delivering a scroll event or running an animation frame.
       body.scrollTop += delta;
