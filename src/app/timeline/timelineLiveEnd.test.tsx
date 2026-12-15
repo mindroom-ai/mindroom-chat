@@ -17,7 +17,6 @@ import {
   computeHeldEndSpacer,
   isAtHeldListEnd,
   useHeldRowsLayout,
-
   useTimelineLiveEnd,
   type HeldRowsLayout,
   type HeldRowsLayoutLedger,
@@ -1426,7 +1425,10 @@ describe('thread opening placement', () => {
       },
       scrollTo,
     };
-    Object.assign(scroller, { addEventListener: () => undefined, removeEventListener: () => undefined });
+    Object.assign(scroller, {
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    });
     const bottomFollow = createBottomFollowOwner();
     bottomFollow.commitThreadVisit('$thread-1', true);
     let correction = 0;
@@ -1445,7 +1447,8 @@ describe('thread opening placement', () => {
           visit: '$thread-1',
           hasRows: true,
           setAtBottom: () => undefined,
-          scrollThreadToEnd: () => scrollTo({ top: scroller.scrollHeight - scroller.clientHeight, behavior: 'instant' }),
+          scrollThreadToEnd: () =>
+            scrollTo({ top: scroller.scrollHeight - scroller.clientHeight, behavior: 'instant' }),
         },
         readMeasurementCorrectionPx,
         listHeightHeld,

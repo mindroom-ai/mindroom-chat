@@ -98,7 +98,6 @@ const useRenderedThreadSession = ({
         append: timeline.setSupplementalThreadEvents,
         getEvents: timeline.getThreadRenderEvents,
       },
-
     }),
     [
       mx,

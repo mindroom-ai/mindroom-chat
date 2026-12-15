@@ -28,7 +28,10 @@ import {
   visualTopOf,
 } from './test-utils/virtualizerScrollFixture';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
-import type { ThreadPaginationRequest, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import type {
+  ThreadPaginationRequest,
+  ThreadTargetCommands,
+} from '../threads/open/threadSessionTypes';
 
 const ROW_HEIGHT = 100;
 const VIEWPORT_HEIGHT = 600;
@@ -177,7 +180,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       mounted.virtualizer = controller.virtualizer;
       mounted.back = backController;
       mounted.prepend = useThreadPrependViewport({
-        controller: backController, scrollRef, bottomFollow, virtualizer: controller.virtualizer,
+        controller: backController,
+        scrollRef,
+        bottomFollow,
+        virtualizer: controller.virtualizer,
       });
       renderedListHeight = controller.virtualizer.getTotalSize();
       const rows = controller.virtualizer.getVirtualItems();
@@ -240,7 +246,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       useTimelineLiveEnd({
         bottomFollow,
         surface: 'thread',
-        threadOpening: { visit, hasRows: keys.length > 0, scrollThreadToEnd, setAtBottom: () => undefined },
+        threadOpening: {
+          visit,
+          hasRows: keys.length > 0,
+          scrollThreadToEnd,
+          setAtBottom: () => undefined,
+        },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
         itemCount,
         virtualizer: controller.virtualizer,
@@ -305,7 +316,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       target: (eventId: string) => {
         pendingTargets.current = {
           ...noTargets,
-          getPending: () => ({ requestId: 1, eventId, threadId: currentVisit, attempts: 0, highlight: false }),
+          getPending: () => ({
+            requestId: 1,
+            eventId,
+            threadId: currentVisit,
+            attempts: 0,
+            highlight: false,
+          }),
         };
         render();
         pendingTargets.current = noTargets;
@@ -539,39 +556,51 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it.each([false, true])('reconciles touch contact only at native rest (TouchEvents: %s)', async (dual) => {
-    const { scrollElement, getVirtualizer, render } = await mountThread();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const v = getVirtualizer();
-    let atRest = false;
-    Object.defineProperty(v, '_canWriteScroll', { value: () => atRest, configurable: true });
-    const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
-    message.dataset.messageId = '$m-49';
-    const pointer = (type: string) => new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch' });
-    message.dispatchEvent(pointer('pointerdown'));
-    if (dual) message.dispatchEvent(new Event('touchstart', { bubbles: true }));
-    v.resizeItem(49, ROW_HEIGHT + 200);
-    render();
-    document.body.dispatchEvent(pointer('pointerup'));
-    await Promise.resolve();
-    if (dual) {
-      vi.advanceTimersByTime(300);
-      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
-      message.dispatchEvent(new Event('touchend', { bubbles: true }));
+  it.each([
+    { dual: false, move: false },
+    { dual: true, move: false },
+    { dual: true, move: true },
+  ])(
+    'checks touch contact at native rest (TouchEvents: $dual, movement: $move)',
+    async ({ dual, move }) => {
+      const { scrollElement, getVirtualizer, render } = await mountThread();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const v = getVirtualizer();
+      let atRest = false;
+      Object.defineProperty(v, '_canWriteScroll', { value: () => atRest, configurable: true });
+      const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+      message.dataset.messageId = '$m-49';
+      const pointer = (type: string) =>
+        new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch' });
+      message.dispatchEvent(pointer('pointerdown'));
+      if (dual) message.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      v.resizeItem(49, ROW_HEIGHT + 200);
+      render();
+      document.body.dispatchEvent(pointer('pointerup'));
       await Promise.resolve();
+      if (dual) {
+        vi.advanceTimersByTime(300);
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+        message.dispatchEvent(new Event('touchend', { bubbles: true }));
+        await Promise.resolve();
+      }
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+      if (move) scrollElement.scrollTop -= 180; // Momentum advances after release without a scroll event.
+      const topAtRelease = scrollElement.scrollTop;
+      vi.advanceTimersByTime(300);
+      expect(scrollElement.scrollTop).toBe(topAtRelease);
+      atRest = true;
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+      expect(scrollElement.scrollTop).toBe(move ? topAtRelease : REAL_BOTTOM + 200);
     }
-    expect(readVirtualizerHoldOffset(v)).toBe(0);
-    vi.advanceTimersByTime(300);
-    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
-    atRest = true;
-    vi.advanceTimersByTime(150);
-    await Promise.resolve();
-    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
-  });
+  );
 
   it('only an accepted older-page request supersedes opening', async () => {
     const { scrollElement, initialKeys, render, beginPage, lockPage } = await mountThread();
-    const request = { lease: { roomId: '!room:example.org', threadId: '$thread-1', generation: 1 } };
+    const request = {
+      lease: { roomId: '!room:example.org', threadId: '$thread-1', generation: 1 },
+    };
     expect(lockPage(request)).toBe(true);
     expect(beginPage({ ...request })).toBe(false);
     render([...initialKeys, '$growth']);

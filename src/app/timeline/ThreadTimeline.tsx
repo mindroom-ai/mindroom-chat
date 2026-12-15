@@ -160,7 +160,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     canCompose: canComposeDraft = true,
   } = props;
-  const opensAtLatest = !eventId && !forkAt && !isLocalEchoEventId(threadId);
+  // Fork previews still place their last row, but do not seed the parent viewport at its end.
+  const opensThreadAtLatest = !eventId && !isLocalEchoEventId(threadId);
+  const opensAtLatest = opensThreadAtLatest && !forkAt;
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -290,8 +292,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
   useLayoutEffect(() => {
-    if (bottomFollow.commitThreadVisit(visit, opensAtLatest)) backController.reset();
-  }, [backController, bottomFollow, opensAtLatest, visit]);
+    if (bottomFollow.commitThreadVisit(visit, opensThreadAtLatest)) backController.reset();
+  }, [backController, bottomFollow, opensThreadAtLatest, visit]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -1068,7 +1070,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     suspendThreadHistoryAnchor:
-      bottomFollow.isOpeningThread(visit, opensAtLatest) ||
+      bottomFollow.isOpeningThread(visit, opensThreadAtLatest) ||
       !!focusItem?.scrollTo ||
       !!session.targets.getPending(),
     foldedRowKeys: threadHiddenIds,
@@ -1192,7 +1194,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
-    opensAtLatest: !eventId && !isLocalEchoEventId(threadId),
+    opensAtLatest: opensThreadAtLatest,
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,

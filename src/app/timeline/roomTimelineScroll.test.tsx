@@ -81,7 +81,9 @@ function OpenThread({
   const scrollRef = useRef(scroller as unknown as HTMLDivElement);
   const readerScrolledRef = useViewScopedFlag(visit);
   const [, rerender] = useReducer((value: number) => value + 1, 0);
-  useLayoutEffect(() => { bottomFollow.commitThreadVisit(visit, true); }, [bottomFollow, visit]);
+  useLayoutEffect(() => {
+    bottomFollow.commitThreadVisit(visit, true);
+  }, [bottomFollow, visit]);
   const onReaderGesture = useReaderGestureNotification({
     readerScrolledRef,
     onFirstGesture: rerender,
@@ -104,8 +106,14 @@ function OpenThread({
   useTimelineLiveEnd({
     surface: 'thread',
     threadOpening: {
-      visit, hasRows: rows > 0, setAtBottom: () => undefined,
-      scrollThreadToEnd: () => scroller.scrollTo({ top: scroller.scrollHeight - scroller.clientHeight, behavior: 'instant' }),
+      visit,
+      hasRows: rows > 0,
+      setAtBottom: () => undefined,
+      scrollThreadToEnd: () =>
+        scroller.scrollTo({
+          top: scroller.scrollHeight - scroller.clientHeight,
+          behavior: 'instant',
+        }),
     },
     itemCount: rows,
     virtualizer: { scrollToIndex: ignoreRowIndex, cancelScroll: ignoreRowIndex },
@@ -185,7 +193,10 @@ describe('thread opening and live requests', () => {
     const thread = openAtLatest();
     thread.element.scrollHeight = 3400;
     thread.showRows(21);
-    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 2800, behavior: 'instant' });
+    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      top: 2800,
+      behavior: 'instant',
+    });
     expect(thread.pins.current.count).toBe(0);
   });
 
@@ -225,7 +236,10 @@ describe('thread opening and live requests', () => {
     thread.showRows(20, '$thread-b');
     thread.element.scrollTo.mockClear();
     thread.showRows(21);
-    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 2800, behavior: 'instant' });
+    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({
+      top: 2800,
+      behavior: 'instant',
+    });
     expect(thread.bottomFollow.shouldApply(canceled)).toBe(false);
   });
 

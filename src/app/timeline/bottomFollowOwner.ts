@@ -60,6 +60,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     isContactHeld: () => contact !== undefined,
     arm: (kind?: 'own-send') => {
       opening = false;
+      if (kind !== 'own-send') contact = undefined;
       intent = kind === 'own-send' ? 'own-send' : 'explicit';
     },
     disarm: () => {

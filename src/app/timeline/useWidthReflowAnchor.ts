@@ -181,6 +181,7 @@ export const useWidthReflowAnchor = ({
         onClampedWrite?: OnClampedWrite;
       }
     ) => {
+      if (session.kind === 'live-end' && bottomFollow?.isContactHeld()) return;
       const measurements = readVirtualizerMeasurements(v);
       const held = readVirtualizerHoldOffset(v);
       const scrollTop = scrollEl.scrollTop;
@@ -248,7 +249,7 @@ export const useWidthReflowAnchor = ({
       }
       if (committed.current?.scroll === scrollEl) committed.current.scrollTop = scrollEl.scrollTop;
     },
-    [latestAtTopRef, requestCommit, writeTop]
+    [bottomFollow, latestAtTopRef, requestCommit, writeTop]
   );
   const applyDirectAnchor = useCallback(
     (v: TimelineVirtualizer, onClampedWrite: OnClampedWrite) => {

@@ -221,14 +221,18 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       useTimelineLiveEnd({
         bottomFollow,
         surface: threadSurface ? 'thread' : 'room',
-        threadOpening: threadSurface ? {
-          visit,
-          hasRows: keys.length > 0,
-          scrollThreadToEnd: () => scrollElement.scrollTo({
-            top: scrollElement.scrollHeight - scrollElement.clientHeight, behavior: 'instant',
-          }),
-          setAtBottom,
-        } : undefined,
+        threadOpening: threadSurface
+          ? {
+              visit,
+              hasRows: keys.length > 0,
+              scrollThreadToEnd: () =>
+                scrollElement.scrollTo({
+                  top: scrollElement.scrollHeight - scrollElement.clientHeight,
+                  behavior: 'instant',
+                }),
+              setAtBottom,
+            }
+          : undefined,
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
         widthReflowRef: threadSurface ? widthReflowRef : undefined,
         itemCount: keys.length,

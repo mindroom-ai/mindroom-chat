@@ -42,7 +42,12 @@ const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDow
 const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
   const { type, target } = event;
   if (type !== 'pointerdown' && type !== 'touchstart' && type !== 'keydown') return false;
-  if (typeof Element === 'undefined' || !(target instanceof Element) || !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)) return false;
+  if (
+    typeof Element === 'undefined' ||
+    !(target instanceof Element) ||
+    !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)
+  )
+    return false;
   if (type !== 'keydown') return true;
   const { key } = event as KeyboardEvent;
   // Tab can focus an already visible message without emitting a scroll event.
@@ -376,7 +381,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
   } = options;
   const visit = threadOpening?.visit;
   const roomOpeningRef = useRef(surface === 'room' && opensAtLatest && !focusItem?.scrollTo);
-  const openingPositionRef = useRef<{ revision: number; top: number; correction: number }>(undefined);
+  const openingPositionRef = useRef<{ revision: number; top: number; correction: number }>(
+    undefined
+  );
   const pinRef = useRef<LiveEndPin>(undefined);
   const initialOpenRef = useRef(true);
   const seenCountRef = useRef(scrollToBottomRef?.current.count ?? 0);
@@ -385,56 +392,66 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
   const activeViewStateRef = viewStateRef ?? internalViewStateRef;
   const latestRef = useLatestRef({ ...options, itemCount, latestAtTop, startAligned });
 
-  const threadWriteSafe = useCallback((element: HTMLElement) => {
-    const cur = latestRef.current;
-    return (
-      !bottomFollow.isContactHeld() &&
-      canWriteScroll(cur.virtualizer) &&
-      !hasAnySmoothScrollPhase(cur.virtualizer) &&
-      readVirtualizerHoldOffset(cur.virtualizer) === 0 &&
-      !cur.widthReflowRef?.current.ownsHeldOffset?.() &&
-      !isDisclosureRevealActive(element)
-    );
-  }, [bottomFollow, latestRef]);
-  const readOpening = useCallback((element: HTMLElement) => {
-    const cur = latestRef.current;
-    const opening = cur.threadOpening;
-    if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
-    if (isDisclosureRevealActive(element)) {
-      bottomFollow.disarm();
-      return;
-    }
-    if (!opening.hasRows || !threadWriteSafe(element)) return;
-    const prev = openingPositionRef.current;
-    const revision = bottomFollow.readRevision();
-    const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-    // A native or assistive scroll can change the position before its scroll event arrives.
-    if (
-      prev?.revision === revision &&
-      distanceBelowView(element) > 1 &&
-      element.scrollTop < prev.top + correction - prev.correction - 1
-    ) {
-      bottomFollow.disarm();
-      return;
-    }
-    return { opening, revision, correction };
-  }, [bottomFollow, latestRef, threadWriteSafe]);
-  const placeThreadOpening = useCallback((element: HTMLElement) => {
-    const placement = readOpening(element);
-    if (!placement) return false;
-    const cur = latestRef.current;
-    const { opening, revision, correction } = placement;
-    const previousTop = element.scrollTop;
-    const firstPlacement = openingPositionRef.current?.revision !== revision;
-    if (
-      distanceBelowView(element) > 1 &&
-      !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx)
-    ) opening.scrollThreadToEnd();
-    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
-    openingPositionRef.current = { revision, top: element.scrollTop, correction };
-    if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
-    return true;
-  }, [latestRef, readOpening]);
+  const threadWriteSafe = useCallback(
+    (element: HTMLElement) => {
+      const cur = latestRef.current;
+      return (
+        !bottomFollow.isContactHeld() &&
+        canWriteScroll(cur.virtualizer) &&
+        !hasAnySmoothScrollPhase(cur.virtualizer) &&
+        readVirtualizerHoldOffset(cur.virtualizer) === 0 &&
+        !cur.widthReflowRef?.current.ownsHeldOffset?.() &&
+        !isDisclosureRevealActive(element)
+      );
+    },
+    [bottomFollow, latestRef]
+  );
+  const readOpening = useCallback(
+    (element: HTMLElement) => {
+      const cur = latestRef.current;
+      const opening = cur.threadOpening;
+      if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
+      if (isDisclosureRevealActive(element)) {
+        bottomFollow.disarm();
+        return;
+      }
+      if (!opening.hasRows || !threadWriteSafe(element)) return;
+      const prev = openingPositionRef.current;
+      const revision = bottomFollow.readRevision();
+      const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
+      // A native or assistive scroll can change the position before its scroll event arrives.
+      if (
+        prev?.revision === revision &&
+        distanceBelowView(element) > 1 &&
+        element.scrollTop < prev.top + correction - prev.correction - 1
+      ) {
+        bottomFollow.disarm();
+        return;
+      }
+      return { opening, revision, correction };
+    },
+    [bottomFollow, latestRef, threadWriteSafe]
+  );
+  const placeThreadOpening = useCallback(
+    (element: HTMLElement) => {
+      const placement = readOpening(element);
+      if (!placement) return false;
+      const cur = latestRef.current;
+      const { opening, revision, correction } = placement;
+      const previousTop = element.scrollTop;
+      const firstPlacement = openingPositionRef.current?.revision !== revision;
+      if (
+        distanceBelowView(element) > 1 &&
+        !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx)
+      )
+        opening.scrollThreadToEnd();
+      cur.widthReflowRef?.current.noteThreadOpeningPin?.();
+      openingPositionRef.current = { revision, top: element.scrollTop, correction };
+      if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
+      return true;
+    },
+    [latestRef, readOpening]
+  );
 
   const resolveActivePin = useCallback(
     (
@@ -535,7 +552,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       markPinned(ctx.scrollElement);
       return true;
     });
-  }, [bottomFollow, latestRef, markPinned, readOpening, registerLiveEndPin, resolveActivePin, threadWriteSafe]);
+  }, [
+    bottomFollow,
+    latestRef,
+    markPinned,
+    readOpening,
+    registerLiveEndPin,
+    resolveActivePin,
+    threadWriteSafe,
+  ]);
 
   useLayoutEffect(() => {
     if (activeViewStateRef.current.view !== committedView) {
@@ -543,7 +568,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       activeViewStateRef.current = { view: committedView, roomId };
       roomOpeningRef.current =
         surface === 'room' &&
-        ((sameRoom && sameRoomOpensAtLatest) || opensAtLatest) && !focusItem?.scrollTo;
+        ((sameRoom && sameRoomOpensAtLatest) || opensAtLatest) &&
+        !focusItem?.scrollTo;
       pinRef.current = undefined;
       if (surface === 'room' && !roomOpeningRef.current) bottomFollow.disarm();
       initialOpenRef.current = true;
@@ -671,7 +697,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       const grew = scrollElement.scrollHeight > seenScrollHeight;
       const clampedInGrowth = !atTop && pinned && grew && (hasNewFrame() || hasLivePin());
       const away = atTop ? top > lastTop : top < lastTop;
-      const movedDuringContact = isThread && bottomFollow.isContactHeld() && Math.abs(top - lastTop) > 1;
+      const movedDuringContact =
+        isThread && bottomFollow.isContactHeld() && Math.abs(top - lastTop) > 1;
       const max = scrollHeight - clientHeight;
       // A list/footer shrink or core's correction can move scrollTop away from its previous
       // value without reader intent. A same-layout scroll away has no such explanation.
@@ -712,7 +739,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
               pinRef.current = undefined;
               if (isThread && isOpening()) bottomFollow.disarm();
               pinned = followsNow();
-            } else if (grew && atLiveEndRef.current && !held && (!isThread || threadWriteSafe(scrollElement))) {
+            } else if (
+              grew &&
+              atLiveEndRef.current &&
+              !held &&
+              (!isThread || threadWriteSafe(scrollElement))
+            ) {
               const explicitPin = bottomFollow.isArmed() || hasLivePin();
               const framed = (explicitPin || pinned || atObservedEdge) && hasNewFrame();
               if (explicitPin || framed) {
@@ -755,21 +787,26 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     };
     const hasSelection = () => {
       const selection = doc?.getSelection();
-      return !!selection && !selection.isCollapsed && (
-        scrollElement.contains(selection.anchorNode) || scrollElement.contains(selection.focusNode)
+      return (
+        !!selection &&
+        !selection.isCollapsed &&
+        (scrollElement.contains(selection.anchorNode) ||
+          scrollElement.contains(selection.focusNode))
       );
     };
     const onSelection = () => {
       if (isOpening() && hasSelection()) release();
     };
-    let contact: {
-      token: object;
-      pointerId: number;
-      touch: boolean;
-      waitsForTouchEnd?: boolean;
-      revision: number;
-      ending?: boolean;
-    } | undefined;
+    let contact:
+      | {
+          token: object;
+          pointerId: number;
+          touch: boolean;
+          waitsForTouchEnd?: boolean;
+          revision: number;
+          ending?: boolean;
+        }
+      | undefined;
     const listeners = new AbortController();
     const capture = { passive: true, capture: true, signal: listeners.signal };
     const endContact = (event: Event) => {
@@ -811,12 +848,18 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
-        const target = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
-        const touch = event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
+        const target =
+          typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
+        const touch =
+          event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
         const press = event.type === 'pointerdown' || event.type === 'touchstart';
-        if (isThread && isOpening() && press && !rowDisclosure(target) && (
-          touch || target?.closest('[data-message-id]')
-        )) {
+        if (
+          isThread &&
+          isOpening() &&
+          press &&
+          !rowDisclosure(target) &&
+          (touch || target?.closest('[data-message-id]'))
+        ) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
               token: bottomFollow.pauseForContact(),
@@ -836,19 +879,38 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           return;
         }
         if (isNonScrollingThreadHeaderIntent(event)) return;
-        if (isThread && target?.closest('input, textarea, [contenteditable="true"]') && (
-          press || (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Tab')
-        )) return;
-        const wheelNeedsRange = event.type === 'wheel' && isOpening() && latestRef.current.openingWheelNeedsRange;
+        if (isThread) {
+          const editable = target?.closest('input, textarea, [contenteditable="true"]');
+          if (press && editable) return;
+          if (event.type === 'keydown') {
+            const { key } = event as KeyboardEvent;
+            const scrolls =
+              VERTICAL_SCROLL_KEYS.has(key) ||
+              (key === ' ' && !target?.closest('button, [role="button"], [role="menuitem"]'));
+            if (key !== 'Tab' && (editable || !scrolls)) return;
+          }
+        }
+        const wheelNeedsRange =
+          event.type === 'wheel' && isOpening() && latestRef.current.openingWheelNeedsRange;
         if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
       }
       release();
     };
     if (isThread) {
       doc?.addEventListener('selectionchange', onSelection, capture);
-      doc?.addEventListener('click', (event) => {
-        if (isOpening() && event.target instanceof Element && scrollElement.contains(event.target) && rowDisclosure(event.target)) release();
-      }, capture);
+      doc?.addEventListener(
+        'click',
+        (event) => {
+          if (
+            isOpening() &&
+            event.target instanceof Element &&
+            scrollElement.contains(event.target) &&
+            rowDisclosure(event.target)
+          )
+            release();
+        },
+        capture
+      );
       for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
         doc?.addEventListener(type, endContact, capture);
       }

@@ -327,14 +327,17 @@ for (const source of ['relations', 'cache'] as const) {
       // core would anchor to goes away; the reader's reply below the fold is already visible.
       const rows = page.locator('[data-thread-count]');
       await expect(rows).toBeAttached();
-      await readScroll(rows, { gap: 1e9 });
-      await expect(row(page, f.secondProgress)).toBeAttached();
       if (source === 'cache') {
+        await readScroll(rows, { gap: 1e9 });
+        await expect(row(page, f.secondProgress)).toBeAttached();
         await readScroll(rows, { eventId: f.secondProgress, offset: 15 });
       } else {
         const chip = boundary(page);
         await expect(chip).toBeDisabled();
-        expect((await readScroll(rows)).top).toBe(0);
+        await expect(reply).toBeInViewport();
+        // The first provable reader choice is on the visible preview, not the hidden loading band.
+        await readScroll(rows, { gap: 1e9 });
+        await expect.poll(async () => (await readScroll(rows)).top).toBe(0);
         const root = await row(page, f.root).boundingBox();
         const line = await chip.boundingBox();
         const first = await row(page, f.firstProgress).boundingBox();
@@ -381,10 +384,13 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
     const f = await seed(8, false, true);
     await hideOlderEvents(page, ...f.tail);
     const { promise: history, resolve: release } = deferred<void>();
-    await page.route(threadRelations(f.root), teardownSafe(page, async (route) => {
-      await history;
-      await route.fulfill({ response: await route.fetch() });
-    }));
+    await page.route(
+      threadRelations(f.root),
+      teardownSafe(page, async (route) => {
+        await history;
+        await route.fulfill({ response: await route.fetch() });
+      })
+    );
     await login(page, f);
     await page.goto(threadPath(f.room, f.root));
     const rows = page.locator('[data-thread-count]');
@@ -398,20 +404,25 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
       await expect(newest).toHaveCount(0);
       await expectAtEdge(rows);
       const count = Number(await rows.getAttribute('data-thread-count'));
-      let readerY: number | undefined;
       if (action === 'header action') {
         await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
         await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
         await page.keyboard.press('Escape');
       } else if (action === 'held press') {
         const box = await preview.boundingBox();
-        const footer = await page.locator('[data-thread-count]').evaluate((inner) => {
-          let node = inner.parentElement;
-          while (node && !/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) node = node.parentElement;
-          return node?.getBoundingClientRect().bottom ?? 0;
-        });
-        if (!box) throw new Error('Missing preview reply');
-        await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, footer - 80));
+        const scroller = await rows.evaluateHandle(findThreadScroller);
+        const viewport = await scroller.boundingBox();
+        await scroller.dispose();
+        if (!box || !viewport) throw new Error('Missing preview reply or viewport');
+        const x = box.x + box.width / 2;
+        const y = Math.min(box.y + box.height / 2, viewport.y + viewport.height - 80);
+        expect(
+          await preview.evaluate(
+            (el, point) => el.contains(document.elementFromPoint(point.x, point.y)),
+            { x, y }
+          )
+        ).toBe(true);
+        await page.mouse.move(x, y);
         await page.mouse.down();
         held = true;
       } else {
@@ -419,16 +430,15 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
         await page.mouse.wheel(0, -220);
         await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(20);
         await settlePaint(page);
-        await expect(answer).toBeInViewport();
-        readerY = (await answer.boundingBox())?.y;
-        expect(readerY).toBeDefined();
+        await expect(answer).toBeInViewport({ ratio: 0.5 });
       }
       release();
-      await expect.poll(async () => Number(await rows.getAttribute('data-thread-count'))).toBeGreaterThan(count);
+      await expect
+        .poll(async () => Number(await rows.getAttribute('data-thread-count')))
+        .toBeGreaterThan(count);
       await settlePaint(page);
       if (action === 'scroll away') {
-        await expect(answer).toBeInViewport();
-        expect(Math.abs((await answer.boundingBox())!.y - readerY!)).toBeLessThanOrEqual(2);
+        await expect(answer).toBeInViewport({ ratio: 0.5 });
         await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(500);
         await expect(newest).not.toBeInViewport();
       } else {

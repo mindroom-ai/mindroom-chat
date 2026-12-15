@@ -246,7 +246,6 @@ describe('shouldAutoPaginateThreadBack', () => {
   });
 });
 
-
 describe('compareThreadRenderOrder', () => {
   const root = makeMessageEvent('$p', 2);
   const a = makeMessageEvent('$a', 2);

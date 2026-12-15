@@ -983,11 +983,22 @@ describe('bottom-pin requests', () => {
     const renderer = render(<OpeningHarness options={options} />);
     return { area, options, renderer, scrollTo };
   };
-  function OpeningHarness({ options }: { options: Pick<Parameters<typeof useTimelineLiveEnd>[0], 'scrollElement' | 'bottomFollow' | 'readMeasurementCorrectionPx'> }) {
+  function OpeningHarness({
+    options,
+  }: {
+    options: Pick<
+      Parameters<typeof useTimelineLiveEnd>[0],
+      'scrollElement' | 'bottomFollow' | 'readMeasurementCorrectionPx'
+    >;
+  }) {
     useTimelineLiveEnd({
-      ...options, surface: 'thread', itemCount: 20,
+      ...options,
+      surface: 'thread',
+      itemCount: 20,
       threadOpening: {
-        visit: '$thread', hasRows: true, setAtBottom: () => undefined,
+        visit: '$thread',
+        hasRows: true,
+        setAtBottom: () => undefined,
         scrollThreadToEnd: () => {
           const area = options.scrollElement;
           area?.scrollTo({ top: area.scrollHeight - area.clientHeight, behavior: 'instant' });
