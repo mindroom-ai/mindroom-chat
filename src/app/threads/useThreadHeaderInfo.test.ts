@@ -369,7 +369,9 @@ describe('useThreadHeaderInfo', () => {
         makeSlot('e', '2026-04-04T18:00:10.000Z', '$other'),
       ];
       const { getSnapshot, renderer } = renderSlotHeader(() => slots);
-      onTestFinished(() => act(() => renderer.unmount()));
+      onTestFinished(() => {
+        act(() => renderer.unmount());
+      });
 
       const initial = getSnapshot();
       expect(initial.scheduledDisplayText).toBe('3 scheduled tasks');
@@ -408,7 +410,9 @@ describe('useThreadHeaderInfo', () => {
   it('updates the countdown text as time advances', () => {
     const slots = [makeSlot('a', '2026-04-04T18:03:45.000Z')];
     const { getSnapshot, renderer } = renderSlotHeader(() => slots);
-    onTestFinished(() => act(() => renderer.unmount()));
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
 
     expect(getSnapshot().scheduledDisplayText).toBe('in 3m 45s');
     expect(vi.getTimerCount()).toBe(1);
