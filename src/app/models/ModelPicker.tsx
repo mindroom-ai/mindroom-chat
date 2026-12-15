@@ -259,7 +259,7 @@ function ModelPickerPanel({
   const disabledItem = (item: PickerItem): boolean =>
     item.kind === 'default' && roomSetting ? !roomSetting.canReset : mutationsDisabled;
   const runtimeId = state.runtime?.id;
-  const columnShown = !!runtimeId && state.models.some((model) => model.reasoning_levels);
+  const hasEffort = !!runtimeId && state.models.some((model) => model.reasoning_levels);
   const current = currentChoice(state);
   // Only explicit activation retargets the levels. Resolve against the latest catalog, not the
   // entry that was clicked; don't revive a preview if its model or runtime goes away and returns.
@@ -640,12 +640,14 @@ function ModelPickerPanel({
       onLeave={mode === 'view' ? closeLevels : leaveColumn}
     />
   );
+  // Unknown selection has no current effort to show. An explicit preview can still open levels.
+  const showColumn = !stacked && (!state.selectionUnknown || !!previewModel);
   // On a phone the levels take the models' place, also accessible via the pinned Effort row.
-  const panes = columnShown && (
+  const panes = hasEffort && (
     <>
       <div className={css.Picker}>{picker}</div>
-      {!stacked && effort('column')}
-      {stacked && levels && !state.selectionUnknown && (
+      {showColumn && effort('column')}
+      {stacked && levels && (
         <ModelEffortEntry
           levels={levels}
           active={effortActive}
@@ -669,7 +671,7 @@ function ModelPickerPanel({
             : 'mindroomUi.models.modelPicker.modelForThread'
         )
       }
-      className={panes && !stacked ? css.EffortPanel : css.Panel}
+      className={panes && showColumn ? css.EffortPanel : css.Panel}
       style={
         panes
           ? { height: `min(${limit}, ${room})` }

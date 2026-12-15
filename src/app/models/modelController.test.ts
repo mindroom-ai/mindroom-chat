@@ -2115,6 +2115,47 @@ describe('model mutation acknowledgement', () => {
     await flush();
     expect(h.send).toHaveBeenCalledTimes(2);
   });
+  it('keeps mutation recovery across inactive scope eviction pressure after a settled send', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.member('@someone:test');
+    h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember('@someone:test')!);
+    expect(h.snapshot('$earlier').canMutate).toBe(false);
+
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(12000);
+    const { error } = h.snapshot();
+    expect(error).toContain('Model selection unconfirmed');
+    expect(h.snapshot()).toMatchObject({ pending: false, canMutate: false });
+    const abandoned = h.request();
+    leave();
+
+    for (let i = 0; i < 64; i += 1) h.snapshot('$cold-' + i);
+    // Catalog revalidation alone does not pin the old scope. The room's offer is still live.
+    expect(h.snapshot('$earlier')).toMatchObject({ canMutate: true, selectionUnknown: true });
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    const reopened = h.request();
+    expect(reopened.request_id).not.toBe(abandoned.request_id);
+    h.response(abandoned);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: false, error });
+    h.controller.selectModel(h.room, '$root', 'fast');
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+
+    h.response(reopened, { selection: { override: 'fast', inherited: [] } });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, override: 'fast', error: undefined });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
   it.each([
     ['timeout', 'resolve'],
     ['timeout', 'reject'],

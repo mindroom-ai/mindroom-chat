@@ -76,7 +76,8 @@ type Scope = {
   /** Verified selections from the current subscription only, never the picker's retained display. */
   threadOverrides?: ThreadModelOverride[];
   generation: number;
-  needsRefresh: boolean;
+  /** Catalog revalidation is evictable; an uncertain mutation needs a new thread answer. */
+  needsRefresh?: 'catalog' | 'mutation';
   chosenRuntimeId?: string;
   refreshScheduled?: boolean;
   /** Discovery attempts that ended without an answer since the last accepted one. */
@@ -348,10 +349,16 @@ export class ModelController {
     const key = scopeKey(room, threadId, catalogOnly);
     let scope = this.scopes.get(key);
     if (!scope) {
-      // Keep inactive scope caches bounded without evicting subscriptions or pending commands.
+      // Keep inactive catalogs bounded without losing subscriptions or unfinished mutations.
       if (this.scopes.size >= 64) {
         const stale = [...this.scopes.entries()].find(
-          ([, s]) => !s.listeners.size && !s.watchers.size && !s.command && !s.send && !s.draft
+          ([, s]) =>
+            !s.listeners.size &&
+            !s.watchers.size &&
+            !s.command &&
+            !s.send &&
+            !s.draft &&
+            s.needsRefresh !== 'mutation'
         );
         if (stale) {
           this.cancelQuery(stale[1]);
@@ -370,7 +377,6 @@ export class ModelController {
         typedCommands: new Set(),
         catalogs: new Map(),
         generation: 0,
-        needsRefresh: false,
         failures: 0,
         kept,
         seedDeferred: !room.membersLoaded(),
@@ -676,7 +682,7 @@ export class ModelController {
       if (cached) save(scope.room.roomId, cached);
     }
     this.updateThreadOverrides(scope, [...scope.catalogs.values()].map(threadChoice), true);
-    scope.needsRefresh = !!scope.send;
+    scope.needsRefresh = scope.send ? 'mutation' : undefined;
     this.showCatalogs(scope, {
       loading: false,
       pending: !!scope.send,
@@ -835,7 +841,7 @@ export class ModelController {
       // is there before someone types `!model`. A different runtime than the thread was showing
       // must wait for discovery to finish, not take over an active room offer.
       scope.catalogs = new Map([[runtime.id, catalog]]);
-      scope.needsRefresh = false;
+      scope.needsRefresh = undefined;
       this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
     } else if (scope.threadId && !scope.catalogs.size && !scope.needsRefresh) {
       this.reseed(scope);
@@ -1096,7 +1102,7 @@ export class ModelController {
     if (this.currentCommand(command)) return;
     // A query completed before settlement can precede the delayed server mutation.
     // Keep the barrier until a new query, started after settlement, confirms selection.
-    scope.needsRefresh = true;
+    scope.needsRefresh = 'mutation';
     this.cancelQuery(scope);
     scope.generation += 1;
     this.publish(scope, { pending: this.active() });
@@ -1247,7 +1253,7 @@ export class ModelController {
     const { scope } = command;
     clearTimeout(command.timer);
     scope.command = undefined;
-    scope.needsRefresh = true;
+    scope.needsRefresh = 'mutation';
     this.publish(scope, {
       pending: !!scope.send,
       error: 'Model selection unconfirmed. Try again once the models reload.',
@@ -1262,7 +1268,8 @@ export class ModelController {
     scope.generation += 1;
     // A fresh room offer can restore the available choices, but never settle a thread mutation
     // or revalidate a thread selection we previously learned from discovery.
-    scope.needsRefresh ||= !!(scope.command || scope.send || scope.catalogs.size);
+    if (scope.command || scope.send) scope.needsRefresh = 'mutation';
+    else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
     if (scope.command) clearTimeout(scope.command.timer);
     scope.command = undefined;
     scope.catalogs.clear();

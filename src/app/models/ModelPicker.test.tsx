@@ -1099,7 +1099,7 @@ describe('composer model picker', () => {
         );
         await click(trigger());
         expect(container.querySelector('[data-effort-entry]')).toBeNull();
-        expect(group()).toBeNull();
+        expect(column()).toBeNull();
         for (let step = 0; step < 4; step += 1) await keyDown(list()!, 'ArrowDown');
         await keyDown(list()!, 'Enter');
         expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
@@ -1598,6 +1598,26 @@ describe('composer model picker', () => {
         screen.getByRole('listbox').focus();
         await keyDown(list()!, 'ArrowRight');
         expect(document.activeElement).toBe(radio('Low, default'));
+        await click(radio('Medium'));
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
+      });
+
+      it('reopens explicitly previewed effort by touch while the current choice is unknown', async () => {
+        const state = levelled({ selectionUnknown: true, models: [luna] });
+        await openOnPhone(state);
+        expect(entry()).toBeNull();
+        await click(optionNamed(luna.display_name));
+        expect(column()?.getAttribute('data-mode')).toBe('view');
+
+        await click(back()!);
+        expect(document.activeElement).toBe(list());
+        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
+        expect(entry()?.getAttribute('aria-label')).toBe('Effort');
+        await click(entry()!);
+        expect(group()?.getAttribute('aria-label')).toBe('Effort for Luna');
+        expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+        expect(state.selectModel).not.toHaveBeenCalled();
+        expect(state.resetToRoomDefault).not.toHaveBeenCalled();
         await click(radio('Medium'));
         expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
       });
