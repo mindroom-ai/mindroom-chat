@@ -582,6 +582,9 @@ const expectStandaloneReviewTogglesCompact = async (page: Page, startsCompact: b
   await expectRoomCompact(page, false);
   const { pathname, search } = new URL(page.url());
   if (startsCompact) {
+    // Leave the review URL first: a reload of the same entry can keep its router state.
+    await page.goto(roomPath);
+    await expectRoomCompact(page, true);
     // Like iOS Back from a thread, only the saved path and query are available here.
     await page.goto(`${pathname}${search}`);
     await expect(approve).toBeVisible();
