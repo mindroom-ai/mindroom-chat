@@ -14,8 +14,48 @@ const Workspace = lazy(async () => {
 });
 
 const gateway = 'https://gateway.example.test';
+const services = [
+  { provider: 'notes', name: 'Example Notes', tool: 'Find notes', shared: false },
+  { provider: 'calendar', name: 'Example Calendar', tool: 'Find events', shared: true },
+];
 const fixtureApi = new Map<string, object>([
-  ['/api/connections', { agents: [] }],
+  [
+    '/api/connections',
+    {
+      agents: [
+        {
+          agent_name: 'archive',
+          agent_display_name: 'Archive agent',
+          is_shared: false,
+          can_use: true,
+          managers: [],
+          mcp_available: true,
+          services: services.map(({ provider, name, shared }) => ({
+            provider,
+            is_shared: shared,
+            can_manage: !shared,
+            display_name: name,
+            description: '',
+            icon: null,
+            tools: [provider],
+            consent_group: null,
+          })),
+          tools: services.map(({ provider, tool }) => ({
+            name: provider,
+            display_name: tool,
+            description: '',
+            icon: null,
+            provider,
+            mcp_available: true,
+          })),
+        },
+      ],
+    },
+  ],
+  [
+    '/api/connections/agents/archive/state',
+    { connected: { notes: false, calendar: true }, egress_services: null },
+  ],
   ['/api/connections/model-accounts', { accounts: [] }],
   ['/api/connections/mcp/selection', { enabled: true, agents: {} }],
   [
@@ -37,6 +77,9 @@ const fixtureApi = new Map<string, object>([
   ],
 ]);
 const request: ConnectionsWorkspaceProps['request'] = async (path, { method }, read) => {
+  if (method === 'GET' && path === '/api/connections/agents/archive/avatar') {
+    return read(new Response(null, { status: 404 }));
+  }
   const value = fixtureApi.get(path);
   if (method !== 'GET' || !value) throw new Error(`Unexpected fixture request: ${method} ${path}`);
   return read(Response.json(value));

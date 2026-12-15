@@ -254,9 +254,10 @@ A `welcome` text equal to its English default is shown translated into the app l
 Open **Connections** in the sidebar or in Home's **⋮** menu. In **Settings > MindRoom > Agents & servers**, find **Connected accounts** and click **Open Connections**.
 In the model picker, **Manage accounts** opens **Model accounts** directly. Use **Back to chat** to return to where you started.
 
-Connections shows the signed-in Matrix account and the MindRoom server it is managing. Choose the server if there is more than one.
+Connections opens to **Agents & tools** and shows the signed-in Matrix account and the MindRoom server it is managing. Choose the server if there is more than one.
+On a phone, tap the current section name to choose another section; on a wider screen, use the side list.
 
-- **Agents & tools:** Review the services and tools available to each agent, and connect, reconnect or remove service accounts.
+- **Agents & tools:** Review the services and tools available to each agent, and connect, reconnect or remove service accounts. Search for an agent, tool or service. The list starts **By agent**; Chat remembers your choice of **By agent** or **By service** on this device for the current Matrix account and MindRoom server. A link to a specific agent opens **By agent** without changing your saved choice.
 - **Model accounts:** Manage personal model sign-ins and see plan, usage and reset details when the server provides them.
 - **Agent Keys:** Add keys or explicitly reuse an account for an agent, set request restrictions and limits, and review request history.
 - **Contacts:** Review requests, adjust rules and tool access before accepting, and manage existing contacts.
@@ -279,7 +280,9 @@ You can also go directly to `/connections/` on a MindRoom backend you trust, eve
 
 Links to known Connections pages, such as **Agent Keys** or **Model accounts**, open in Chat when the server is trusted for in-app Connections. On web Chat, if Chat knows the server only through discovery, the link can still open its exact destination in a signed-in browser popup when the homeserver binds OpenID tokens to that server.
 
-When Chat shows **Continue in browser**, authorize the provider there. Copy your own **Return code** back into the original Connections dialog and choose **Submit code**. Never paste it into a conversation.
+When Chat shows **Continue in browser**, authorize the provider there. Automatic completion requires Chat, the MindRoom server and the callback page to share an origin, and Chat and the callback page to be open in the same browser.
+In native Chat, when the origins differ, on older servers, or whenever automatic completion does not happen, copy your own **Return code** back into the original Connections prompt and choose **Submit code**. Never paste it into a conversation.
+After opening the browser, press Escape or choose **Hide for now**, then choose **Resume sign-in** when ready. The prompt is available only while the service you started from stays open. Collapsing it, filtering it out, or switching the grouping or section discards the pending sign-in in Chat.
 If **Model accounts** gives you a device code, follow its instructions instead: enter that code on the provider's sign-in page.
 
 #### Server compatibility

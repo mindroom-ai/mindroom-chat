@@ -7,9 +7,9 @@ for (const dark of [false, true]) {
     await page.setViewportSize(dark ? { width: 375, height: 700 } : { width: 1280, height: 850 });
     await page.goto(`/e2e/fixtures/connections-workspace.html${dark ? '?dark' : ''}`);
     const workspace = page.locator('.mr-connections-root');
-    await expect(workspace.getByRole('heading', { name: 'Connections' })).toBeVisible();
+    const directory = workspace.getByRole('region', { name: 'Connections', exact: true });
     await expect(workspace).toHaveCSS('color-scheme', dark ? 'dark' : 'light');
-    await expect(workspace.getByRole('region', { name: 'Connections', exact: true })).toBeVisible();
+    await expect(directory).toBeVisible();
     await expect(workspace.getByRole('main')).toHaveCount(0);
     await expect(page.getByText('Outside the workspace')).toBeVisible();
     await expect(page.getByText('Outside the workspace')).toHaveCSS(
@@ -18,7 +18,41 @@ for (const dark of [false, true]) {
     );
     await expect(page.getByText('Outside the workspace')).toHaveCSS('margin-top', '9px');
 
-    await workspace.getByRole('button', { name: /External apps/ }).click();
+    await expect(
+      directory.getByRole('heading', { name: 'Agents & tools', level: 1 })
+    ).toBeVisible();
+    const search = directory.getByRole('searchbox', { name: 'Search agents, tools, or services' });
+    const grouping = directory.getByRole('radiogroup', { name: 'Group connections by' });
+    const byService = grouping.getByRole('radio', { name: 'By service' });
+    const notes = directory.getByRole('button', { name: 'Expand Example Notes' });
+    const calendar = directory.getByRole('button', { name: 'Expand Example Calendar' });
+    await expect(search).toBeVisible();
+    await expect(grouping.getByRole('radio', { name: 'By agent' })).toBeChecked();
+    await expect(directory.getByRole('button', { name: 'Expand Archive agent' })).toBeVisible();
+    await byService.click();
+    await expect(calendar).toBeVisible();
+    await search.fill('Find notes');
+    await expect(notes).toBeVisible();
+    await expect(calendar).toHaveCount(0);
+
+    await page.reload();
+    await expect(byService).toBeChecked();
+    await expect(search).toHaveValue('');
+    await expect(notes).toBeVisible();
+    await expect(calendar).toBeVisible();
+
+    if (dark) {
+      const picker = workspace.getByRole('button', { name: 'Connections sections', exact: true });
+      await expect(picker).toHaveText('Agents & tools');
+      await picker.click();
+      const menu = page.getByRole('menu', { name: 'Connections sections' });
+      await expect(menu.getByRole('menuitemradio', { name: 'Agents & tools' })).toBeChecked();
+      await menu.getByRole('menuitemradio', { name: 'External apps' }).click();
+      await expect(picker).toHaveText('External apps');
+    } else {
+      const sections = workspace.getByRole('navigation', { name: 'Connections sections' });
+      await sections.getByRole('button', { name: 'External apps' }).click();
+    }
     await expect(workspace.getByRole('heading', { name: 'MindRoom MCP gateway' })).toBeVisible();
     const opener = workspace.getByRole('button', { name: 'Disconnect all' });
     await opener.click();

@@ -82,6 +82,11 @@ test('opens native Connections from a conversation and saves personal MCP access
   };
   expect(matrixUserId).toBe(stack.tester.userId);
   await expect(page).toHaveURL(isChatView(lobby, 'overview'));
+  const directory = page.getByRole('region', { name: 'Connections', exact: true });
+  await expect(directory.getByRole('heading', { name: 'Agents & tools', level: 1 })).toBeVisible();
+  await expect(
+    directory.getByRole('searchbox', { name: 'Search agents, tools, or services' })
+  ).toBeVisible();
   await expect(page.getByText(displayName, { exact: true }).and(page.locator('bdi'))).toBeVisible();
 
   const sections = page.getByRole('navigation', { name: 'Connections sections' });
@@ -105,7 +110,8 @@ test('opens native Connections from a conversation and saves personal MCP access
   await expect(exposeHelper).toBeChecked({ checked: enabled });
 
   await agents.click();
-  await expect(page.getByRole('heading', { name: 'Agents & tools' })).toBeVisible();
+  await expect(page).toHaveURL(isChatView(lobby, 'overview'));
+  await expect(directory.getByRole('heading', { name: 'Agents & tools' })).toBeVisible();
   await apps.click();
   await helper.click();
   await expect(exposeHelper).toBeChecked({ checked: enabled });
