@@ -22,7 +22,7 @@ const MENU_HEADING_LINE_HEIGHT = 18;
 /** The tallest the desktop dialog grows, and its margin to the window's edges. */
 const DIALOG_HEIGHT = 844;
 const DIALOG_MARGIN = 20;
-/** Both title bars on wider screens: the 32 px search field and the inset above and below it. */
+/** The paired title bars in desktop Room Settings. */
 const BAR = 56;
 const THEMES = ['dark-theme', 'light-theme'] as const;
 
@@ -109,7 +109,7 @@ type MenuMeasures = {
   belowField: number | null;
   groupGaps: number[];
   /** Space from the last row (scrolled into view) to Logout. */
-  aboveLogout: number;
+  aboveLogout: number | null;
   /** How far the menu list scrolls: 0 when every row fits. */
   menuOverflow: number;
 };
@@ -121,16 +121,13 @@ type BarMeasures = {
   text: number;
   textCenter: number;
   /**
-   * The button's box from the dialog's top edge and the bar's start and end edges, and its icon
-   * (none in a room's menu title bar on wider screens).
+   * The button's top inset in the dialog, end inset in the bar, and vertical center.
+   * Null for a bar without an icon button.
    */
   button: null | {
     top: number;
-    start: number;
     end: number;
     center: number;
-    iconStart: number;
-    iconEnd: number;
   };
 };
 
@@ -149,8 +146,8 @@ type PageMeasures = {
   bottom: number;
   scrolls: boolean;
   /**
-   * Where the page's text starts, from the pane's start edge: the first section heading's text, or
-   * the first card's rows on a page without headings.
+   * Start inset to the first card edge on desktop global Settings, otherwise to the first
+   * section heading's text or, without a heading, the first card's rows.
    */
   textEdge: number;
 };
@@ -280,7 +277,7 @@ const measure = (dialog: Locator) =>
         },
         belowField: firstHeading && !listbox ? round(firstHeading.top - fieldBox.bottom) : null,
         groupGaps: listbox ? [] : groupGaps,
-        aboveLogout: lastRow ? round(logoutBox.top - lastRow.bottom) : -1,
+        aboveLogout: lastRow ? round(logoutBox.top - lastRow.bottom) : null,
         menuOverflow: round(overflow),
       };
     }
@@ -290,7 +287,7 @@ const measure = (dialog: Locator) =>
       const buttons = [...header.querySelectorAll('button')];
       const button = buttons[buttons.length - 1];
       const box = button?.getBoundingClientRect();
-      const icon = button?.querySelector('svg')?.getBoundingClientRect();
+      const icon = button?.querySelector('svg');
       return {
         height: round(bar.height),
         text: start(textBox(text), bar),
@@ -299,11 +296,8 @@ const measure = (dialog: Locator) =>
           box && icon
             ? {
                 top: round(box.top - frame.top),
-                start: start(box, bar),
                 end: end(box, bar),
                 center: center(box),
-                iconStart: start(icon, bar),
-                iconEnd: end(icon, bar),
               }
             : null,
       };
@@ -471,7 +465,7 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
     near(menu.logout.icon, menu.searchIcon, `${state}: Logout icon`);
     if (menu.belowField !== null) near(menu.belowField, INSET, `${state}: field to first heading`);
     for (const gap of menu.groupGaps) near(gap, INSET, `${state}: between groups`);
-    if (menu.aboveLogout >= 0)
+    if (menu.aboveLogout !== null)
       expect
         .soft(menu.aboveLogout, `${state}: last row to Logout`)
         .toBeGreaterThanOrEqual(INSET - 1);

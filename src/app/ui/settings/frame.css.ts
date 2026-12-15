@@ -104,27 +104,30 @@ export const SettingsMenuRow = style({
   },
 });
 
-export const SettingsNavRow = style({
-  selectors: {
-    '&&': { position: 'relative', minBlockSize: toRem(36), blockSize: 'auto' },
-    '&& + &&': { marginBlockStart: 0 },
-    '&&&[aria-pressed="true"]': {
-      backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 62%, ${color.Surface.Container})`,
-      boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.Primary.ContainerLine}`,
+export const SettingsNavRow = style([
+  SettingsMenuRow,
+  {
+    selectors: {
+      '&&': { position: 'relative', minBlockSize: toRem(36), blockSize: 'auto' },
+      '&& + &&': { marginBlockStart: 0 },
+      '&&&[aria-pressed="true"]': {
+        backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 62%, ${color.Surface.Container})`,
+        boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.Primary.ContainerLine}`,
+      },
+      '&&&[aria-pressed="true"]::before': {
+        content: '""',
+        position: 'absolute',
+        insetInlineStart: 0,
+        insetBlock: '30%',
+        borderInlineStart: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
+        borderRadius: config.radii.R300,
+      },
     },
-    '&&&[aria-pressed="true"]::before': {
-      content: '""',
-      position: 'absolute',
-      insetInlineStart: 0,
-      insetBlock: '30%',
-      borderInlineStart: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
-      borderRadius: config.radii.R300,
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.25rem)' } } },
     },
   },
-  '@media': {
-    '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.25rem)' } } },
-  },
-});
+]);
 
 globalStyle(`${SettingsNavRow} > span`, {
   minInlineSize: 0,

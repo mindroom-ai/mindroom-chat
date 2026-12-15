@@ -248,8 +248,7 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'settings_phone');
-  await openSettings(page);
-  const dialog = dialogOf(page);
+  const dialog = await openSettings(page);
   await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
   await expect(menuButton(dialog, 'Chats')).toBeVisible();
   await expect(setting(dialog, 'systemTheme')).toHaveCount(0);

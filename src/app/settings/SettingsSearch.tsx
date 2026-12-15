@@ -39,8 +39,8 @@ type SettingsSearchProps = {
   onQueryChange: (query: string) => void;
   results: SettingsSearchResult[];
   onChoose: (result: SettingsSearchResult) => void;
-  /** Rows over the search field, such as the dialog's title on a phone. */
-  title?: ReactNode;
+  /** The pinned Settings title directly above the field. */
+  title: ReactNode;
   /** The field shows the `/` key that focuses it; phones have no keyboard to press it on. */
   keyHint: boolean;
   /** The menu, shown while the field is empty. */
@@ -166,9 +166,8 @@ export function SettingsSearch({
       {formatShortcut('settingsSearch')}
     </kbd>
   );
-  // On a phone the field is the title bar's second row, not a separate header.
   const field = (
-    <PageNavHeader as={title ? 'div' : 'header'} outlined={false} className={SettingsSearchHeader}>
+    <PageNavHeader as="div" className={SettingsSearchHeader}>
       <TextField
         ref={fieldRef}
         value={query}

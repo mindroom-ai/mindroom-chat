@@ -260,19 +260,27 @@ const pageLines = (dialog: Locator) =>
       drawn(getComputedStyle(header, '::before'));
     const cards = [...element.querySelectorAll('[data-settings-page] [data-sequence-card]')];
     const rows = cards.flatMap((card) => [...card.children]);
-    const separators = (row: Element) => {
+    // Computed colors can have legacy RGBA or modern slash-alpha syntax.
+    const transparent = /^transparent$|^rgba\([^)]*,\s*0\)$|\/\s*0%?\)$/;
+    const insetRows = rows.filter((row) => {
       const line = getComputedStyle(row, '::before');
       return (
-        drawn(line) && parseFloat(line.insetInlineStart) > 0 && parseFloat(line.insetInlineEnd) > 0
+        drawn(line) &&
+        line.display !== 'none' &&
+        line.visibility === 'visible' &&
+        Number(line.opacity) > 0 &&
+        line.borderBlockStartStyle === 'solid' &&
+        parseFloat(line.borderBlockStartWidth) > 0 &&
+        !transparent.test(line.borderBlockStartColor) &&
+        parseFloat(line.insetInlineStart) > 0 &&
+        parseFloat(line.insetInlineEnd) > 0
       );
-    };
+    });
     return {
       titleBar: headers.length > 0 ? headers.some(lined) : null,
       rows: rows.length,
-      firstRowLines: cards.filter(
-        (card) => card.firstElementChild && separators(card.firstElementChild)
-      ).length,
-      insetRowLines: rows.filter(separators).length,
+      firstRowLines: insetRows.filter((row) => row.matches(':first-child')).length,
+      insetRowLines: insetRows.length,
       rowBorders: rows.filter((row) => {
         const style = getComputedStyle(row);
         return parseFloat(style.borderTopWidth) > 0 || parseFloat(style.borderBottomWidth) > 0;

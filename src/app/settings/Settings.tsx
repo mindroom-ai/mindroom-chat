@@ -54,7 +54,6 @@ import {
   SettingsMenuGroup,
   SettingsMenuGroupLabel,
   SettingsMenuHeading,
-  SettingsMenuRow,
   SettingsMenuTitle,
   SettingsNav,
   SettingsNavRow,
@@ -172,7 +171,7 @@ function SettingsMenuList({ items, activePage, onSelect }: SettingsMenuListProps
                 size="300"
                 radii="400"
                 variant="Background"
-                className={`${SettingsMenuRow} ${SettingsNavRow}`}
+                className={SettingsNavRow}
                 before={<Icon size="100" src={icon} />}
                 aria-pressed={current}
                 onClick={() => onSelect(page)}
@@ -201,7 +200,7 @@ function LogoutButton() {
         size="300"
         radii="400"
         variant="Critical"
-        className={`${SettingsMenuRow} ${SettingsNavRow}`}
+        className={SettingsNavRow}
         before={<Icon size="100" src={Icons.Power} />}
         onClick={() => setConfirming(true)}
       >
