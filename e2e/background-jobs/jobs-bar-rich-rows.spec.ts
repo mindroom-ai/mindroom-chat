@@ -1,6 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
-import { disposableHomeserverIsUp, DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
-import { allowBackgroundJobsState, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
+import {
+  disposableHomeserverIsUp,
+  DISPOSABLE_HOMESERVER,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  allowBackgroundJobsState,
+  joinRoom,
+  matrixFetch,
+  sendRoomMessage,
+  sendStateEvent,
+  setRoomTyping,
+} from '../helpers/matrix';
 import { openPanelRoom, panelLocator, type PanelRoom } from '../helpers/sidePanels';
 
 // The jobs bar's rows join each job to what the client holds of it: a sub-agent job, by the
@@ -290,6 +302,151 @@ test('the jobs bar shows each job with its model, task, what it does now, time a
   await expect(phoneLead.locator('[data-job-elapsed]')).toBeVisible();
   await expect(phoneLead.locator('[data-job-open]')).toBeVisible();
   await phoneBar.screenshot({ path: testInfo.outputPath('jobs-bar-c-phone.png') });
+});
+
+test.describe('folded quiet jobs on touch at minimum room width', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 844 } });
+
+  test('keeps the title, resume status, timer and approval usable', async ({ context, page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
+    const server = DISPOSABLE_HOMESERVER;
+    const room = await openPanelRoom(context, page);
+    await allowBackgroundJobs(room);
+    await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+
+    const entry = {
+      job_id: 'job_lanterns',
+      thread_id: room.rootId,
+      requester_id: room.viewer.userId,
+      kind: 'subagent',
+      tool: 'panels',
+      subagent: 'lanterns-session',
+      run: 'lanterns-next',
+      started_at: new Date(Date.now() - 754_000).toISOString(),
+    };
+    const publish = (status: string) =>
+      sendStateEvent(
+        server,
+        room.agent.accessToken,
+        room.roomId,
+        'io.mindroom.background_jobs',
+        room.agent.userId,
+        { jobs: [{ ...entry, status }] }
+      );
+    const folded = page.locator('[data-job-folded]');
+    const toggle = folded.locator('button[aria-expanded]');
+    await publish('running');
+    await expect(toggle).toHaveText(/#lanterns$/);
+    await sendRun(
+      room,
+      entry.run,
+      { subagent: entry.subagent, title: 'Lantern inventory and stock check' },
+      []
+    );
+    await expect(toggle).toHaveText('Lantern inventory and stock check');
+
+    const approval = folded.locator('button[data-job-review-approval]');
+    const checkLayout = async (waiting: boolean) => {
+      await expect(folded.getByText('This turn', { exact: true })).toBeVisible();
+      if (waiting) await expect(approval).toBeVisible();
+      expect(
+        await folded.evaluate((row, waiting) => {
+          const title = row.querySelector('button[aria-expanded]')!;
+          const resumed = title.nextElementSibling!;
+          const box = (node: Element) => node.getBoundingClientRect();
+          const inside = (inner: DOMRect, outer: DOMRect) =>
+            inner.width > 0 &&
+            inner.height > 0 &&
+            inner.left >= outer.left - 0.5 &&
+            inner.right <= outer.right + 0.5 &&
+            inner.top >= outer.top - 0.5 &&
+            inner.bottom <= outer.bottom + 0.5;
+          const controls = [
+            ...row.querySelectorAll(
+              'button[data-job-open], button[data-job-thread], button[data-cancel-job]'
+            ),
+          ];
+          const pill = row.querySelector('button[data-job-review-approval]');
+          if (waiting && pill) controls.push(pill);
+          const ink = document.createRange();
+          ink.selectNodeContents(resumed);
+          const timer = row.querySelector('[data-job-elapsed]')!.parentElement!;
+          return {
+            title: box(title).width >= 32 && inside(box(title), box(row)),
+            resume: inside(ink.getBoundingClientRect(), box(resumed.parentElement!)),
+            timer: inside(box(timer), box(row)) && timer.scrollWidth <= timer.clientWidth,
+            controls:
+              controls.length === (waiting ? 4 : 3) &&
+              controls.every((control) => {
+                const rect = box(control);
+                return (
+                  inside(rect, box(row)) &&
+                  control.contains(
+                    document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                  )
+                );
+              }),
+          };
+        }, waiting)
+      ).toEqual({ title: true, resume: true, timer: true, controls: true });
+    };
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await checkLayout(false);
+    }
+
+    await matrixFetch(
+      server,
+      `/rooms/${encodeURIComponent(room.roomId)}/send/io.mindroom.tool_approval/lantern-check`,
+      {
+        method: 'PUT',
+        accessToken: room.agent.accessToken,
+        body: JSON.stringify({
+          approval_id: 'lantern-check',
+          background_run_id: `tool-job:${entry.job_id}`,
+          tool_call_id: 'lantern-check',
+          tool_name: 'read_file',
+          arguments: { path: 'inventory.txt' },
+          agent_name: 'panels',
+          requester_id: room.viewer.userId,
+          approver_user_id: room.viewer.userId,
+          approvable: true,
+          status: 'pending',
+          requested_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          thread_id: room.rootId,
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: room.rootId,
+            is_falling_back: true,
+            'm.in_reply_to': { event_id: room.replyId },
+          },
+        }),
+      }
+    );
+    await publish('awaiting_approval');
+    const typer = await registerDisposableUser(`casey_${randomUUID().slice(0, 8)}`, randomUUID());
+    await matrixFetch(server, `/rooms/${encodeURIComponent(room.roomId)}/invite`, {
+      method: 'POST',
+      accessToken: room.viewer.accessToken,
+      body: JSON.stringify({ user_id: typer.userId }),
+    });
+    await joinRoom(server, typer.accessToken, room.roomId);
+    const typing = (active: boolean) => setRoomTyping(server, room.roomId, typer, active);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await checkLayout(true);
+      await typing(true);
+      await expect(folded.locator('[data-inline-typing]')).toBeVisible();
+      await checkLayout(true);
+      await typing(false);
+      await expect(folded.locator('[data-inline-typing]')).toHaveCount(0);
+    }
+    await page.setViewportSize({ width: 320, height: 844 });
+    await approval.tap();
+    await expect(page.getByRole('dialog')).toBeVisible();
+  });
 });
 
 test('a folded quiet bar cuts its title short before the time, with Open, Thread and Stop', async ({

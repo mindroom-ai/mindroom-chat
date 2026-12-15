@@ -121,8 +121,9 @@ function BackgroundJobsBarActive({
   const lookups = useJobLookups(room, jobs, details && showRows, showRows);
   // When the bar first showed each job ended, so a held job's time stays as its rows fold and open.
   const ended = useRef(new Map<string, number>()).current;
+  // A restarted job can go live again without its individual row being shown.
+  for (const { jobId } of viewJobs) ended.delete(jobId);
   const endedAt = ({ finished, run, workflowRun, jobId, elapsedKind }: BackgroundJobsBarItem) => {
-    if (!finished) ended.delete(jobId); // A restart can bring the same job back with a new run.
     // An exact turn's terminal frame can arrive before or after the job leaves the state.
     if (elapsedKind === 'turnElapsed' && run?.meta.endedAt != null) return run.meta.endedAt * 1000;
     if (!finished) return undefined;
@@ -262,7 +263,7 @@ function BackgroundJobsBarActive({
     const failure =
       item.plainName !== undefined
         ? t('mindroomUi.backgroundJobs.stopStepFailed', { step: item.plainName })
-        : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
+        : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.headline });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
   const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');

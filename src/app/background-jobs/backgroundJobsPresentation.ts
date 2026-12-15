@@ -28,7 +28,6 @@ export type BackgroundJobsBarItem = {
   finished: boolean;
   // A sub-agent's run, which the room's Sub-agents panel shows: its row's name opens the panel.
   subagent: boolean;
-  resumed?: boolean;
   headline: string;
   hint?: SubagentJobHint;
   // Workflow run job (`kind: 'workflow'`), holding its run ID (or empty string before arrival).
@@ -101,7 +100,7 @@ const subagentHeadline = (
   const member = room && agentMember(room, agent);
   const name = (room && member && getMemberDisplayName(room, member.userId)) || agent;
   if (run) return name;
-  const identity = `${name} #${(job.subagent ?? job.jobId).slice(-8)}`;
+  const identity = `${name} #${(job.subagent ?? job.jobId).slice(0, 8)}`;
   return hint?.title ? `${hint.title} · ${identity}` : identity;
 };
 
@@ -259,7 +258,6 @@ export const presentBackgroundJobs = (
       finished,
       state,
       subagent,
-      ...(resumed ? { resumed: true } : {}),
       ...(hint ? { hint } : {}),
       threadId: job.threadId,
       startedAt: turnKnown ? turnStart : Date.parse(job.startedAt),

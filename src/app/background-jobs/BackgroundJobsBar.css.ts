@@ -1,4 +1,10 @@
-import { createVar, globalStyle, style, styleVariants } from '@vanilla-extract/css';
+import {
+  createVar,
+  globalStyle,
+  style,
+  styleVariants,
+  type CSSProperties,
+} from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import * as approvals from '../approvals/ThreadApprovals.css';
 import { logoRing as rowBackground, logoSize } from '../subagents/RunLogo.css';
@@ -826,6 +832,41 @@ globalStyle(`${Bar}:has(> ${Folded}${threeActions})`, {
 globalStyle(`${tightFolded} > [data-job-logo], ${tightFolded} ${Chevron}`, {
   '@container': { [tightRoom]: { display: 'none' } },
 });
+
+// Let the three controls flow onto a second line rather than take the space needed by the title.
+// Within its own lane the title and approval get priority, and the resume badge can wrap.
+const touchResume = `${Folded}${threeActions}[data-job-annotated-time]`;
+const titleFloor = '7ch';
+const touchPhone = (rule: CSSProperties) => ({
+  '@container': { [phone]: { '@media': { '(pointer: coarse)': rule } } },
+});
+globalStyle(touchResume, touchPhone({ display: 'flex', flexWrap: 'wrap', gap }));
+globalStyle(
+  `${touchResume} > ${FoldedText}`,
+  touchPhone({
+    // Leave enough width for some title text, the approval icon and their gap.
+    flex: `1 0 calc(${titleFloor} + ${config.lineHeight.T200} + ${config.space.S200})`,
+  })
+);
+globalStyle(`${touchResume} ${Headline}`, touchPhone({ flexWrap: 'wrap' }));
+globalStyle(
+  `${touchResume} ${Task}`,
+  touchPhone({
+    flex: `1 1 ${titleFloor}`,
+    minInlineSize: `min(${titleFloor}, 100%)`,
+  })
+);
+globalStyle(
+  `${touchResume} ${Resumed}`,
+  touchPhone({
+    order: 1,
+    maxInlineSize: '100%',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+  })
+);
+globalStyle(`${touchResume} > ${Elapsed}`, touchPhone({ flex: `0 0 ${time}` }));
+globalStyle(`${touchResume} > ${FoldedActions}`, touchPhone({ marginInlineStart: 'auto' }));
 
 // Hovering the pill button highlights only the pill, not the row or folded toggle underneath.
 globalStyle(

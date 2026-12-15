@@ -74,12 +74,7 @@ function JobElapsed({
   const ticked = useLiveClock(endedAt === undefined);
   const started = useRelativeTime(kind ? undefined : startedAt);
   const duration = formatWorkDuration((endedAt ?? ticked) - startedAt, language);
-  const caption =
-    kind === 'turnElapsed'
-      ? t('mindroomUi.backgroundJobs.turnElapsed')
-      : kind === 'jobAge'
-        ? t('mindroomUi.backgroundJobs.jobAge')
-        : undefined;
+  const caption = kind && t(`mindroomUi.backgroundJobs.${kind}` as const);
   const time =
     kind === 'turnElapsed'
       ? dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(startedAt)
@@ -316,7 +311,7 @@ export function BackgroundJobRow({
       <span className={folded ? css.FoldedText : css.JobText}>
         <span className={css.Headline}>
           {title}
-          {item.resumed && (
+          {item.elapsedKind && (
             <Text as="span" className={css.Resumed} size="T200" priority="300">
               {t('mindroomUi.backgroundJobs.resumed')}
             </Text>

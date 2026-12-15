@@ -1030,7 +1030,7 @@ it.each(['frame first', 'removal first'] as const)(
       state.jobs = [restarted];
       act(() => showUsageDetails(true));
       render();
-      expect(toggle()?.textContent).toMatch(/^Original turn · dev #original/);
+      expect(toggle()?.textContent).toMatch(/^Original turn · dev #run-orig/);
       expect(jobModelText()).toBeUndefined();
       expect(elapsed()).toBe('1m 0s');
       expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
@@ -1089,6 +1089,31 @@ it.each(['frame first', 'removal first'] as const)(
     }
   }
 );
+
+it('clears a held end when the resumed job returns in a folded group', () => {
+  vi.useFakeTimers();
+  try {
+    const start = Date.parse(turnStart);
+    vi.setSystemTime(start + 30_000);
+    state.jobs = [continuation];
+    render();
+    state.jobs = [];
+    render();
+    expect(container.querySelector('[data-job-elapsed]')?.textContent).toBe('30s');
+
+    vi.setSystemTime(start + 45_000);
+    state.jobs = [continuation, job('other')];
+    render();
+    expect(container.querySelector('[data-job-elapsed]')).toBeNull();
+    state.jobs = [];
+    render();
+    expand();
+    const resumed = container.querySelector('li .ElapsedCaption')?.parentElement;
+    expect(resumed?.querySelector('[data-job-elapsed]')?.textContent).toBe('45s');
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }], [undefined]])(
   'never skips a failed predecessor to show an older turn model (%j)',
@@ -1224,12 +1249,12 @@ it('shows the original title with the second turn model until the third turn is 
   });
   state.jobs = [continuation];
   render('$thread', true, false, target);
-  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #456789ab/);
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #01234567/);
   expect(toggle()?.title).not.toContain('Second turn task');
   expect(jobModelText()).toBeUndefined();
 
   act(() => showUsageDetails(true));
-  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #456789ab/);
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #01234567/);
   expect(jobModelText()).toBe(
     tr('mindroomUi.backgroundJobs.previousModel', { model: 'Second Model' })
   );
@@ -1244,32 +1269,23 @@ it('shows the original title with the second turn model until the third turn is 
 it.each([
   [
     'background_after=0.5, model=asked-model, title=Draft plan, task=Clipped…',
-    'Draft plan',
-    'asked-model',
+    { title: 'Draft plan', requestedModel: 'asked-model' },
     true,
   ],
   [
     'agent_name=dev, title=Draft plan, model=not-metadata, background_after=0, task=Text',
-    'Draft plan',
-    undefined,
-    false,
+    { title: 'Draft plan' },
   ],
   [
     'model=asked-model, task=Compare, model=not-metadata, title=Not a title',
-    undefined,
-    'asked-model',
-    false,
+    { requestedModel: 'asked-model' },
   ],
-  ['task=Compare, model=not-metadata, title=Not a title', undefined, undefined, false],
-  ['title=An incomplete ti', undefined, undefined, true],
+  ['task=Compare, model=not-metadata, title=Not a title', undefined],
+  ['title=An incomplete ti', undefined, true],
 ] as const)(
   'uses only the intact receipt prefix: %s',
-  (args_preview, title, requestedModel, truncated) => {
-    expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(
-      title || requestedModel
-        ? { ...(title && { title }), ...(requestedModel && { requestedModel }) }
-        : undefined
-    );
+  (args_preview, expected, truncated = false) => {
+    expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(expected);
   }
 );
 
@@ -1302,7 +1318,7 @@ it.each([
   state.jobs = [continuation];
   showUsageDetails(true);
   render('$thread', true, false, target());
-  expect(toggle()?.textContent).not.toMatch(/Draft plan|Conflict|Compare baselines/);
+  expect(toggle()?.textContent).not.toMatch(/Draft plan|Conflict/);
   expect(jobModelText()).toBeUndefined();
 });
 
@@ -1311,7 +1327,6 @@ it("opens the Sub-agents panel on a sub-agent job's run from its row's title, an
   // The room's bar lists every thread's jobs: the panel opens for the job's own thread.
   state.jobs = [
     subagentJob('a', { threadId: '$other', subagent: 's1', run: 'run-s1' }),
-    // An older backend names no sub-agent, and one whose run sent no frame yet has none to show.
     subagentJob('c'),
     subagentJob('d', { subagent: 's2' }),
     job('b'),
@@ -1748,6 +1763,13 @@ it('restores the button and shows an error when the send fails', async () => {
   });
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     'mindroomUi.backgroundJobs.stopFailed{"tool":"tool_a"}'
+  );
+  state.jobs = [continuation];
+  render();
+  const headline = 'dev #01234567';
+  await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: headline }));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.stopFailed', { tool: headline })
   );
 });
 
