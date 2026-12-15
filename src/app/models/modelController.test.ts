@@ -1,6 +1,7 @@
 import {
   createClient,
   Device,
+  EventStatus,
   MatrixEvent,
   MatrixEventEvent,
   MatrixScheduler,
@@ -1083,6 +1084,7 @@ describe('shared model discovery', () => {
     await flush();
     h.response(h.request(), {}, { senderCurve25519KeyBase64: 'other-curve' }, other);
     await flush();
+    expect(h.snapshot('$new')).toMatchObject({ loading: true, canMutate: false });
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot('$new')).toMatchObject({ runtime: { userId: other }, canMutate: true });
 
@@ -1552,6 +1554,71 @@ describe('shared model discovery', () => {
       '$a',
       expect.objectContaining({ body: '!model fast' })
     );
+  });
+  it('keeps room offers ambiguous when a sibling discovery hears only one runtime', async () => {
+    const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+    const close = h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request());
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+    await flush();
+    close();
+
+    h.controller.subscribe(h.room, '$partial', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+    h.controller.subscribe(h.room, '$unanswered', () => {});
+    await vi.advanceTimersByTimeAsync(12000);
+
+    expect(h.snapshot('$partial')).toMatchObject({
+      runtime: { deviceId: 'SECOND' },
+      canMutate: true,
+    });
+    for (const thread of ['$unanswered', '$unvisited']) {
+      expect(h.snapshot(thread).canMutate).toBe(false);
+      h.controller.selectModel(h.room, thread, 'fast');
+    }
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it('cannot target a pending root, but can pick a model after the root is confirmed', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    const localId = '~pending';
+    const root = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: localId,
+      room_id: h.room.roomId,
+      sender: viewer,
+      content: { msgtype: 'm.text', body: 'A new thread' },
+    });
+    root.setStatus(EventStatus.SENDING);
+    h.room.addPendingEvent(root, 'pending');
+    const close = h.controller.subscribe(h.room, localId, () => {});
+    const requests = h.sent.length;
+    expect(h.snapshot(localId)).toMatchObject({ eligible: false, canMutate: false });
+    h.controller.selectModel(h.room, localId, 'fast');
+    h.controller.resetToRoomDefault(h.room, localId);
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.sent).toHaveLength(requests);
+    close();
+
+    h.room.updatePendingEvent(root, EventStatus.SENT, '$root');
+    const confirmedId = root.getId()!;
+    h.controller.subscribe(h.room, confirmedId, () => {});
+    expect(h.snapshot(confirmedId)).toMatchObject({ canMutate: true, selectionUnknown: true });
+    h.controller.selectModel(h.room, confirmedId, 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({ body: '!model fast' })
+    );
+    h.ack();
+    await flush();
+    expect(h.snapshot(confirmedId)).toMatchObject({ override: 'fast', pending: false });
   });
   it('updates an already-open thread as composer offers are learned, become ambiguous, and are withdrawn', async () => {
     const h = setup();

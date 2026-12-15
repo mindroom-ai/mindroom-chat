@@ -143,6 +143,9 @@ const scopeKey = (room: Room, threadId?: string, catalogOnly = false): string =>
   catalogOnly
     ? JSON.stringify([room.roomId, null, 'catalog'])
     : JSON.stringify([room.roomId, threadId]);
+// A local echo has no confirmed thread relation to discover or mutate.
+const validThreadId = (id?: string): boolean =>
+  id === undefined || (id.startsWith('$') && id.length <= 1024);
 /** Discovery asks again after these delays while a composer shows the scope, the last repeating. */
 const RETRY_DELAYS = [3000, 10000, 30000, 60000];
 /** Failed attempts after which a button shown without a confirmed catalog hides. */
@@ -297,7 +300,10 @@ export class ModelController {
   }
 
   private roomSeed(room: Room, threadId?: string, catalogOnly = false, chosenRuntimeId?: string) {
-    const cached = catalogOnly ? undefined : this.roomCatalogs.rooms.get(room.roomId);
+    const cached =
+      catalogOnly || !validThreadId(threadId)
+        ? undefined
+        : this.roomCatalogs.rooms.get(room.roomId);
     const kept = (cached ?? []).filter(
       ({ runtime, agentUserIds, supportsRootModel: supports }) =>
         (threadId || supports) && hasJoinedModelAgent(this.mx, room, runtime, agentUserIds)
@@ -550,8 +556,7 @@ export class ModelController {
     const { room, threadId } = scope;
     if (
       !this.active() ||
-      threadId === '' ||
-      (threadId !== undefined && threadId.length > 1024) ||
+      !validThreadId(threadId) ||
       room.roomId.length > 1024 ||
       scope.command ||
       scope.query
@@ -659,13 +664,16 @@ export class ModelController {
       scope.threadId || scope.catalogOnly
         ? query.replies
         : new Map([...query.replies].filter(([, catalog]) => supportsRootModel(catalog)));
-    if (!scope.catalogOnly) {
-      const cached = roomCatalogsOf(
-        [...query.replies.values()].filter(({ response }) =>
-          response.capabilities.includes('model_selection')
-        )
-      );
-      this.saveComposerCatalogs(scope, cached, true);
+    if (
+      !scope.catalogOnly &&
+      [...query.replies.values()].some(({ response }) =>
+        response.capabilities.includes('model_selection')
+      )
+    ) {
+      // Touch the room's LRU entry without replaying responses or forgetting nonresponders.
+      const { rooms, save } = this.roomCatalogs;
+      const cached = rooms.get(scope.room.roomId);
+      if (cached) save(scope.room.roomId, cached);
     }
     this.updateThreadOverrides(scope, [...scope.catalogs.values()].map(threadChoice), true);
     scope.needsRefresh = !!scope.send;
@@ -676,13 +684,12 @@ export class ModelController {
     });
   }
 
-  private saveComposerCatalogs(source: Scope, incoming: RoomCatalog[], replace: boolean): void {
+  private saveComposerCatalog(source: Scope, catalog: RoomCatalog): void {
     const { roomId } = source.room;
     const { rooms, save } = this.roomCatalogs;
     const oldest = rooms.keys().next().value;
-    incoming.forEach((catalog) => this.liveOffers.add(catalog));
-    const next = replace ? incoming : mergeRuntimeCatalogs(rooms.get(roomId) ?? [], incoming);
-    save(roomId, next, replace);
+    this.liveOffers.add(catalog);
+    save(roomId, mergeRuntimeCatalogs(rooms.get(roomId) ?? [], [catalog]), false);
     this.syncRoomSeeds(roomId, source);
     if (oldest && oldest !== roomId && !rooms.has(oldest)) this.syncRoomSeeds(oldest);
   }
@@ -786,14 +793,13 @@ export class ModelController {
       const displayCatalog = roomCatalogOf(catalog);
       // Update at receipt, not at query completion, which could replay an older reply.
       this.updateBadgeCatalog(scope.room.roomId, displayCatalog);
+      if (!scope.catalogOnly && modelSelection) this.saveComposerCatalog(scope, displayCatalog);
       query.replies.set(runtime.id, catalog);
       scope.failures = 0;
       if (query.devices.length > 0 && query.devices.every((d) => query.replies.has(d.id))) {
         this.finishQuery(query);
         return;
       }
-      if (!scope.catalogOnly && modelSelection)
-        this.saveComposerCatalogs(scope, [roomCatalogOf(catalog)], false);
       this.updateThreadOverrides(scope, [threadChoice(catalog)], false);
     }
     if (scope.catalogOnly) {
@@ -820,10 +826,14 @@ export class ModelController {
     } else if (
       !scope.catalogs.size &&
       !scope.send &&
-      (scope.chosenRuntimeId ?? runtime.id) === runtime.id
+      (scope.chosenRuntimeId ?? runtime.id) === runtime.id &&
+      (!scope.threadId ||
+        (query.replies.size === 1 &&
+          (!scope.snapshot.runtime || scope.snapshot.runtime.id === runtime.id)))
     ) {
       // A first discovery shows its first answer now rather than when the window ends, so the chip
-      // is there before someone types `!model`, and a runtime that answers it can ask again.
+      // is there before someone types `!model`. A different runtime than the thread was showing
+      // must wait for discovery to finish, not take over an active room offer.
       scope.catalogs = new Map([[runtime.id, catalog]]);
       scope.needsRefresh = false;
       this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
@@ -940,7 +950,7 @@ export class ModelController {
 
   private mutationAgents(scope: Scope): string[] | undefined {
     const { runtime } = scope.snapshot;
-    if (!runtime) return undefined;
+    if (!runtime || !validThreadId(scope.threadId)) return undefined;
     const catalog = scope.catalogs.get(runtime.id);
     const agents =
       catalog &&

@@ -743,7 +743,8 @@ export function ModelPicker({
 }) {
   const { t } = useTranslation();
   const usage = useRuntimeProviderUsage(membersRoom?.roomId, state.runtime);
-  const [open, setOpen] = useState(false);
+  const [openedFor, setOpenedFor] = useState<string | null>();
+  const open = openedFor !== undefined;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const triggerId = useId();
   const triggerLabelId = useId();
@@ -797,10 +798,15 @@ export function ModelPicker({
   );
 
   const close = () => {
-    setOpen(false);
+    setOpenedFor(undefined);
     triggerRef.current?.focus();
   };
-  if (conversationHidden && open) setOpen(false);
+  const runtimeId = state.runtime?.id;
+  if (conversationHidden && open) setOpenedFor(undefined);
+  else if (!newThread && open && runtimeId && openedFor !== runtimeId) {
+    // Discovery can reveal a chooser, but a new automatic target needs a fresh opening.
+    setOpenedFor(openedFor ? undefined : runtimeId);
+  }
 
   // The page can change size under an open menu: the window resizes, or a phone's keyboard comes
   // up and useMobileKeyboardViewportFix shortens #root a frame later. Once the page has its new
@@ -829,7 +835,7 @@ export function ModelPicker({
   const openPicker = () => {
     commandStartedRef.current = false;
     sawPendingRef.current = false;
-    setOpen(true);
+    setOpenedFor(runtimeId ?? null);
     state.refresh();
     usage.ensureLoaded();
   };
@@ -852,13 +858,19 @@ export function ModelPicker({
       content={
         anchor ? (
           <TrappedModelPickerPanel
-            state={state}
+            state={{
+              ...state,
+              chooseRuntime: (id) => {
+                setOpenedFor(id);
+                state.chooseRuntime(id);
+              },
+            }}
             newThread={newThread}
             defaults={defaults}
             room={room}
             usageSnapshot={usage.snapshot}
             usageAvailable={usage.available}
-            onBeforeOpenUsage={() => setOpen(false)}
+            onBeforeOpenUsage={() => setOpenedFor(undefined)}
             requestClose={close}
             onCommand={() => {
               if (newThread) close();
