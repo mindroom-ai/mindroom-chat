@@ -82,7 +82,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ]
         XCTAssertEqual(details(outside), MindRoomDiagnosticState(osLogStatus: .available))
         let state = details(outside + [
-            log("WebPageProxy::dispatchProcessDidTerminate: reason=RequestedByNetworkProcess", at: 1),
+            log("WebPageProxy::dispatchProcessDidTerminate: reason=RequestedByNetworkProcess"),
             log("GPUProcessProxy::gpuProcessExited: reason=Crash", at: 2),
             log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -15),
             log("NetworkProcessProxy::networkProcessDidClose", at: 2),
@@ -125,6 +125,30 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertNil(latest.webContentExitCode, "Do not mix fields from different exit statuses")
     }
 
+    func testEachCallbackUsesItsOwnWebContentPIDAcrossARecoveryReload() {
+        let entries = [
+            log("WebContent[123] phys_footprint_mb: 42", at: -3, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 64", at: -2, category: "PerformanceLogging"),
+            log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01),
+            runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8),
+            log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2),
+            runningboardExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        ]
+        let first = details(entries)
+        XCTAssertEqual(first.webkitTerminationReason, .crash)
+        XCTAssertEqual(first.webContentExitDomain, "signal")
+        XCTAssertEqual(first.webContentExitCode, 11)
+        XCTAssertEqual(first.webContentFootprintMb, 42)
+
+        let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
+            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25)
+        )
+        XCTAssertEqual(second.webkitTerminationReason, .exceededMemoryLimit)
+        XCTAssertEqual(second.webContentExitDomain, "jetsam")
+        XCTAssertEqual(second.webContentExitCode, 7)
+        XCTAssertEqual(second.webContentFootprintMb, 64)
+    }
+
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
         let status = "domain:jetsam(1) code:per-process-limit(7)"
         let exits = [extensionExit(123, status, at: 1.5),
@@ -134,6 +158,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(viaExtension.webContentExitDomain, "jetsam")
         XCTAssertEqual(viaExtension.webContentExitCode, 7)
         XCTAssertNil(details(Array(exits.dropFirst())).webContentExitDomain)
+        let replacementExit = extensionExit(456, "domain:signal(2) code:SIGKILL(9)", at: 2)
+        XCTAssertEqual(details(exits + [replacementExit]).webContentExitCode, 7)
 
         let state = details([
             runningboardExit(123, "domain:runningboard(15) code:0", at: -1),
@@ -210,6 +236,22 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 osLogStatus: .available, gpuProcessExited: true, gpuProcessExitReason: .crash, gpuProcessExitDeltaMs: -201
             ))
         }
+    }
+
+    func testGPUCrashCountSummaryDoesNotReplaceTheActualExit() {
+        let crash = log("WebProcessPool::gpuProcessDidExit: PID=456, reason=Crash", at: -0.2)
+        let summary = log(
+            "WebProcessPool::gpuProcessDidExit: GPU Process has crashed more than 2 times in the last 30 seconds, terminating all WebProcesses",
+            at: -0.1
+        )
+        XCTAssertEqual(details([crash, summary]), MindRoomDiagnosticState(
+            osLogStatus: .available, gpuProcessExited: true, gpuProcessExitReason: .crash, gpuProcessExitDeltaMs: -200
+        ))
+        XCTAssertEqual(details([summary]), MindRoomDiagnosticState(osLogStatus: .available))
+        let reasonless = log("WebProcessPool::gpuProcessDidExit: PID=456", at: -0.2)
+        XCTAssertEqual(details([reasonless, summary]), MindRoomDiagnosticState(
+            osLogStatus: .available, gpuProcessExited: true, gpuProcessExitDeltaMs: -200
+        ))
     }
 
     func testStandaloneFootprintsAreFreshAndNeverInheritHeapOrUseAnotherPID() {
@@ -315,7 +357,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     @MainActor
-    func testPendingReasonIsEnrichedInPlaceUsingBoundedOffMainRead() async throws {
+    func testPendingReasonIsEnrichedInPlaceAfterLateLogsArrive() async throws {
         struct LogFailure: Error {}
         let webView = WKWebView(frame: .zero)
         let termination = terminatedAt
@@ -326,7 +368,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
             let releaseReader = DispatchSemaphore(value: 0)
             var clock = termination.addingTimeInterval(launchOffset)
+            let startedAt = DispatchTime.now()
             let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { since in
+                let readAt = DispatchTime.now()
                 XCTAssertFalse(Thread.isMainThread)
                 XCTAssertEqual(since, termination.addingTimeInterval(sinceOffset))
                 guard releaseReader.wait(timeout: .now() + 2) == .success else {
@@ -336,8 +380,10 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 if status == .unavailable { throw LogFailure() }
                 if status == .empty { return [] }
                 return [self.log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive"),
-                        self.runningboardExit(123, "domain:signal(2) code:SIGKILL(9)"),
-                        self.log("GPUProcessProxy::gpuProcessExited: reason=IdleExit", at: 1)]
+                        self.runningboardExit(123, "domain:signal(2) code:SIGKILL(9)", at: 2),
+                        self.log("GPUProcessProxy::gpuProcessExited: reason=IdleExit", at: 1.2)].filter {
+                    readAt >= startedAt + $0.date.timeIntervalSince(termination)
+                }
             }, now: { clock })
             defer {
                 releaseReader.signal()
@@ -355,7 +401,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
             XCTAssertNotNil(expectedData.msSinceMemoryWarning)
             releaseReader.signal()
 
-            let deadline = ContinuousClock.now + .seconds(2)
+            let deadline = ContinuousClock.now + .seconds(5)
             while store.read().events.last?.data?.osLogStatus == .pending && ContinuousClock.now < deadline {
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
@@ -367,7 +413,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 expectedData.webContentExitDomain = "signal"
                 expectedData.webContentExitCode = 9
                 expectedData.gpuProcessExitReason = .idleExit
-                expectedData.gpuProcessExitDeltaMs = 1_000
+                expectedData.gpuProcessExitDeltaMs = 1_200
             }
             XCTAssertEqual(events.last, MindRoomDiagnosticEvent(
                 at: pending.at, monotonicMs: pending.monotonicMs, sequence: pending.sequence,

@@ -9,6 +9,8 @@ final class MindRoomDiagnosticsRecorder {
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
+    private static let postTerminationWindow: TimeInterval = 2
+
     private let store: MindRoomDiagnosticsStore
     private let osLogQueue = DispatchQueue(label: "chat.mindroom.native-diagnostics-oslog", qos: .utility)
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
@@ -83,9 +85,11 @@ final class MindRoomDiagnosticsRecorder {
         }
         data.osLogStatus = .pending
         let terminatedAt = now()
+        // Let late OSLog entries arrive without blocking Capacitor's reload.
+        let scanDeadline = DispatchTime.now() + Self.postTerminationWindow
         let since = max(launchedAt.addingTimeInterval(-5), terminatedAt.addingTimeInterval(-600))
         store.record(name: .webViewTerminationReason, data: data) { [weak self] sequence in
-            self?.osLogQueue.async { [weak self] in
+            self?.osLogQueue.asyncAfter(deadline: scanDeadline) { [weak self] in
                 self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt)
             }
         }
@@ -161,19 +165,24 @@ final class MindRoomDiagnosticsRecorder {
 
     static func parseTerminationDetails(_ entries: [WebKitLogEntry], terminatedAt: Date) -> MindRoomDiagnosticState {
         let windowStart = terminatedAt.addingTimeInterval(-15)
-        let windowEnd = terminatedAt.addingTimeInterval(2)
+        let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         var terminatedPID: Int?
-        var extensionPID: Int?
+        var nearestExtensionExit: (pid: Int, distance: TimeInterval)?
         let ordered = entries.sorted { $0.date < $1.date }
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
-        for (_, subsystem, category, message) in window {
+        for (date, subsystem, category, message) in window {
             if subsystem == "com.apple.extensionkit", category == "launch",
                let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
-                extensionPID = pid
+                let distance = abs(date.timeIntervalSince(terminatedAt))
+                if distance < (nearestExtensionExit?.distance ?? .infinity) {
+                    nearestExtensionExit = (pid, distance)
+                }
             }
-            guard subsystem == webKitSubsystem else { continue }
+            // WebKit logs its page termination before notifying the delegate. A later
+            // marker can belong to the replacement process after Capacitor reloads.
+            guard subsystem == webKitSubsystem, date <= terminatedAt else { continue }
             for line in message.split(whereSeparator: \.isNewline)
             where terminationMarkers.contains(where: { line.contains($0) }) {
                 if let reason = logTerminationReason(line) { details.webkitTerminationReason = reason }
@@ -183,7 +192,7 @@ final class MindRoomDiagnosticsRecorder {
                 if let pid { terminatedPID = pid }
             }
         }
-        terminatedPID = terminatedPID ?? extensionPID
+        terminatedPID = terminatedPID ?? nearestExtensionExit?.pid
 
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
@@ -232,7 +241,8 @@ final class MindRoomDiagnosticsRecorder {
     private static func gpuExit(in message: String) -> (abnormal: Bool, reason: MindRoomWebKitTerminationReason?)? {
         var exit: (abnormal: Bool, reason: MindRoomWebKitTerminationReason?)?
         for line in message.split(whereSeparator: \.isNewline) {
-            if let end = gpuExitMarkers.lazy.compactMap({ line.range(of: $0)?.upperBound }).first {
+            if let end = gpuExitMarkers.lazy.compactMap({ line.range(of: $0)?.upperBound }).first,
+               !line[end...].hasPrefix(": GPU Process has crashed more than ") {
                 let reason = logTerminationReason(line[end...])
                 let abnormal = reason != .idleExit && reason != .requestedByClient
                 if abnormal || exit?.abnormal != true { exit = (abnormal, reason) }
