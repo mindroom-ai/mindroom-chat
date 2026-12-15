@@ -135,6 +135,7 @@ export function ThreadLinkPicker({
         <PickerOptions
           searchable
           limit={60}
+          onSearchChange={() => select(undefined)}
           options={options}
           selected={(value) => selected === value}
           onChoose={(value) => {

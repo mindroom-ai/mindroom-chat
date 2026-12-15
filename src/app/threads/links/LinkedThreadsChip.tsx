@@ -11,7 +11,7 @@ import {
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useMatrixClient, useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -164,7 +164,12 @@ function ConnectionRow({
   );
 }
 
-export function LinkedThreadsChip({ room, threadId }: { room: Room; threadId: string }) {
+export function LinkedThreadsChip(props: { room: Room; threadId: string }) {
+  const mx = useOptionalMatrixClient();
+  return mx ? <ActiveLinkedThreadsChip {...props} /> : null;
+}
+
+function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: string }) {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;

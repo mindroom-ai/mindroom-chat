@@ -119,6 +119,19 @@ test(
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)');
     await redactEvent(HS, user.accessToken, trail, mention);
     await expect(links(page)).toHaveCount(0);
+
+    // Pasting a reply link selects its real thread, not a new thread at that reply.
+    await page
+      .getByTestId('thread-column')
+      .getByRole('button', { name: 'Thread options', exact: true })
+      .click();
+    await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
+    await picker.getByLabel('Or paste a thread link').fill(permalink(map, route));
+    await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)');
+    await links(page).click();
+    await panel(page).getByRole('button', { name: MAP }).click();
+    await checkJump(page, printing, printing);
   }
 );
 

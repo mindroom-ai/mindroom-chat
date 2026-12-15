@@ -112,7 +112,7 @@ import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { StartLinkedThreadDialog } from '../../threads/links/StartLinkedThreadDialog';
-import { canStartLinkedThread } from '../../threads/links/threadLinkActions';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ThreadOriginChips, threadOriginsByEvent } from '../../threads/links/ThreadOriginChips';
 import { useThreadLinks } from '../../threads/links/useThreadLinks';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
@@ -342,9 +342,16 @@ const useMessagePermissions = (room: Room, userId: string | null) => {
   const creators = useRoomCreators(room);
   const levels = usePowerLevelsContext();
   const permissions = useRoomPermissions(creators, levels);
-  if (!userId) return { canPinEvent: false, canSendRedaction: false, canRedactOthers: false };
+  if (!userId)
+    return {
+      canPinEvent: false,
+      canSendRedaction: false,
+      canRedactOthers: false,
+      canSendMessage: false,
+    };
   return {
     canPinEvent: canPinRoomEvents(creators, levels, userId),
+    canSendMessage: permissions.event(MessageEvent.RoomMessage, userId),
     // A redaction needs permission to send `m.room.redaction`; redacting someone else's event also
     // needs the room's `redact` level (Matrix specification, redaction authorization rules).
     canSendRedaction: permissions.event(MessageEvent.RoomRedaction, userId),
@@ -545,7 +552,10 @@ export const useTimelineMessageFeature = ({
   );
 
   const userId = client.getUserId();
-  const { canPinEvent, canSendRedaction, canRedactOthers } = useMessagePermissions(room, userId);
+  const { canPinEvent, canSendRedaction, canRedactOthers, canSendMessage } = useMessagePermissions(
+    room,
+    userId
+  );
 
   const { toggle: toggleReaction, failedEventId: reactionFailedEventId } = useReactionToggle(
     room,
@@ -573,7 +583,7 @@ export const useTimelineMessageFeature = ({
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
   const forksAnswered = useRoomThreadMode(forkDestRoom.roomId, !!threadId) !== 'room';
   const forksByPoint = useThreadForks(room, threadId);
-  const canStartLinked = !!threadId && canStartLinkedThread(client, room);
+  const canStartLinked = !!threadId && canSendMessage && isJoinedRoom(room);
   const connections = useThreadLinks(room, threadId);
   const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
   const [startLinkedSource, setStartLinkedSource] = useState<{

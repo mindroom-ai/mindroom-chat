@@ -17,7 +17,7 @@ import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 
 export const canWriteThreadLink = (mx: MatrixClient, room: Room | null): room is Room => {
-  const userId = mx.getUserId();
+  const userId = mx.getUserId?.();
   return (
     !!room &&
     !!userId &&

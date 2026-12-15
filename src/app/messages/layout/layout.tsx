@@ -21,6 +21,7 @@ export const MessageBase = as<'div', MessageBaseProps>(
   ({ className, space, collapse, embedded, autoCollapse, highlight, selected, ...props }, ref) => (
     <div
       {...props}
+      data-highlighted={highlight || undefined}
       ref={ref}
       className={classNames(
         css.MessageBase({ space, collapse, embedded, highlight, selected }),

@@ -1,14 +1,14 @@
 {
   "threadLinks": {
     "title": "المحادثات المرتبطة",
-    "count": "المحادثات المرتبطة ({{count}})",
+    "count": "المحادثات المرتبطة (⁨{{count}}⁩)",
     "close": "إغلاق",
     "choose": "ربط محادثة…",
     "link": "ربط المحادثة",
     "unlink": "إزالة الربط اليدوي",
     "connected": "مرتبطة",
-    "references": "الإشارات ({{count}})",
-    "referencedBy": "أشارت إليها ({{count}})",
+    "references": "الإشارات (⁨{{count}}⁩)",
+    "referencedBy": "أشارت إليها (⁨{{count}}⁩)",
     "started": "بدأت هنا",
     "startedFrom": "بدأت من",
     "sent": "أُرسل إلى",
@@ -27,10 +27,10 @@
     "create": "إنشاء محادثة",
     "firstMessage": "الرسالة الأولى",
     "marker": {
-      "started": "بدأت ← {{title}}",
-      "startedFrom": "بدأت من {{title}}",
-      "sent": "أُرسل إلى {{title}}",
-      "sentFrom": "من {{title}}"
+      "started": "بدأت ← ⁨{{title}}⁩",
+      "startedFrom": "بدأت من ⁨{{title}}⁩",
+      "sent": "أُرسل إلى ⁨{{title}}⁩",
+      "sentFrom": "من ⁨{{title}}⁩"
     }
   },
   "threadFilter": {

@@ -140,3 +140,60 @@ describe('connected conversations', () => {
     expect(read()).toEqual([]);
   });
 });
+
+describe('evidence owners and ambiguity', () => {
+  it('does not show an ID paired with three distinct roots, or accept a tombstone from elsewhere', () => {
+    const { put, read, text, redact } = setup();
+    fixture.manualHalves.forEach(put);
+    text('$unrelated');
+    put({
+      ...fixture.unlink,
+      room_id: local,
+      content: {
+        ...fixture.unlink.content,
+        'm.relates_to': { rel_type: 'm.reference', event_id: '$unrelated' },
+      },
+    });
+    expect(read()).toHaveLength(1);
+    put({
+      ...fixture.manualHalves[0]!,
+      event_id: '$extra',
+      content: {
+        ...fixture.manualHalves[0]!.content,
+        'm.relates_to': { rel_type: 'm.reference', event_id: '$unrelated' },
+      },
+    });
+    expect(read()).toEqual([]);
+    redact('$extra');
+    expect(read()).toHaveLength(1);
+  });
+
+  it('honors originals through edits but never counts reply fallback or non-message references', () => {
+    const { put, read, text } = setup();
+    const href = `https://matrix.to/#/${remote}/$notes`;
+    put(fixture.sameRoomOrigin);
+    put({
+      type: 'm.room.message',
+      event_id: '$rename',
+      origin_server_ts: 2,
+      content: {
+        msgtype: 'm.text',
+        body: '* An updated title',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$started' },
+        'm.new_content': { msgtype: 'm.text', body: 'An updated title' },
+      },
+    });
+    text('$quoted', {
+      format: 'org.matrix.custom.html',
+      formatted_body: `<mx-reply><a href="${href}">quoted</a></mx-reply><p>Looks good</p>`,
+    });
+    text('$html', {
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p><a href="${href}">Open the notes</a></p>`,
+    });
+    expect(read()).toMatchObject([{ evidence: [{ kind: 'started', there: '$started' }] }]);
+    expect(read(notes)).toMatchObject([
+      { other: { threadId: '$html' }, evidence: [{ kind: 'reference', there: '$html' }] },
+    ]);
+  });
+});

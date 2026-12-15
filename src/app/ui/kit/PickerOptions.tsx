@@ -48,6 +48,7 @@ export function PickerOptions({
   options,
   searchable,
   limit,
+  onSearchChange,
   selected,
   onChoose,
   multiple,
@@ -56,6 +57,7 @@ export function PickerOptions({
   options: readonly SelectOption[];
   searchable?: boolean;
   limit?: number;
+  onSearchChange?: () => void;
   selected: (value: string) => boolean;
   onChoose: (value: string) => void;
   multiple?: boolean;
@@ -81,7 +83,10 @@ export function PickerOptions({
             ariaLabel={t('sharedUi.kit.search')}
             placeholder={t('sharedUi.kit.search')}
             value={query}
-            onChange={(event) => setQuery(event.currentTarget.value)}
+            onChange={(event) => {
+              setQuery(event.currentTarget.value);
+              onSearchChange?.();
+            }}
             onKeyDown={(event) => {
               const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
               if (
