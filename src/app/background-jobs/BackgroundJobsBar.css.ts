@@ -835,38 +835,38 @@ globalStyle(`${tightFolded} > [data-job-logo], ${tightFolded} ${Chevron}`, {
 
 // Let the controls flow onto a second line rather than take the space needed by the title.
 // Within its own lane the title and approval get priority, and the resume badge can wrap.
-const touchResume = `${Folded}[data-job-annotated-time]`;
+const foldedResume = `${Folded}[data-job-annotated-time]`;
 const titleFloor = '7ch';
-const touchPhone = (rule: CSSProperties) => ({
-  '@container': { [phone]: { '@media': { '(pointer: coarse)': rule } } },
+const atPhoneWidth = (rule: CSSProperties) => ({
+  '@container': { [phone]: rule },
 });
-globalStyle(touchResume, touchPhone({ display: 'flex', flexWrap: 'wrap', gap }));
+globalStyle(foldedResume, atPhoneWidth({ display: 'flex', flexWrap: 'wrap', gap }));
 globalStyle(
-  `${touchResume} > ${FoldedText}`,
-  touchPhone({
+  `${foldedResume} > ${FoldedText}`,
+  atPhoneWidth({
     // Leave enough width for some title text, the approval icon and their gap.
     flex: `1 0 calc(${titleFloor} + ${config.lineHeight.T200} + ${config.space.S200})`,
   })
 );
-globalStyle(`${touchResume} ${Headline}`, touchPhone({ flexWrap: 'wrap' }));
+globalStyle(`${foldedResume} ${Headline}`, atPhoneWidth({ flexWrap: 'wrap' }));
 globalStyle(
-  `${touchResume} ${Task}`,
-  touchPhone({
+  `${foldedResume} ${Task}`,
+  atPhoneWidth({
     flex: `1 1 ${titleFloor}`,
     minInlineSize: `min(${titleFloor}, 100%)`,
   })
 );
 globalStyle(
-  `${touchResume} ${Resumed}`,
-  touchPhone({
+  `${foldedResume} ${Resumed}`,
+  atPhoneWidth({
     order: 1,
     maxInlineSize: '100%',
     whiteSpace: 'normal',
     overflowWrap: 'anywhere',
   })
 );
-globalStyle(`${touchResume} > ${Elapsed}`, touchPhone({ flex: `0 0 ${time}` }));
-globalStyle(`${touchResume} > ${FoldedActions}`, touchPhone({ marginInlineStart: 'auto' }));
+globalStyle(`${foldedResume} > ${Elapsed}`, atPhoneWidth({ flex: `0 0 ${time}` }));
+globalStyle(`${foldedResume} > ${FoldedActions}`, atPhoneWidth({ marginInlineStart: 'auto' }));
 
 // Hovering the pill button highlights only the pill, not the row or folded toggle underneath.
 globalStyle(
