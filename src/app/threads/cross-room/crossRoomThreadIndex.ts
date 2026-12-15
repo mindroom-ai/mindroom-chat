@@ -93,6 +93,12 @@ export type CrossRoomThreadIndexSnapshot = {
   eventIdToThreadRoots: CrossRoomThreadEventReverseIndex;
   version: number;
   bootstrapped: boolean;
+  /** Work covered by one batch, usable only against its immediate predecessor. */
+  change?: {
+    from: WeakRef<ReadonlyMap<string, CrossRoomThreadIndexEntry>>;
+    to: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
+    roomIds: ReadonlySet<string>;
+  };
 };
 
 export const emptyCrossRoomThreadIndexSnapshot = (): CrossRoomThreadIndexSnapshot => ({
@@ -567,8 +573,12 @@ export const applyCrossRoomThreadIndexBatch = (
   if (!entries) return snapshot;
 
   const evicted = evictOverflowEntries(entries);
+  // Include rooms whose attempted rebuild produced equivalent entries, not just changed rows.
+  const roomIds = new Set(upserts.map(({ roomId }) => roomId));
+  removals.forEach(({ roomId }) => roomIds.add(roomId));
   evicted.evictedEntries.forEach((evictedEntry) => {
     draftRemoveEntryFromEventReverseIndex(reverseDraft, evictedEntry);
+    roomIds.add(evictedEntry.roomId);
   });
 
   return {
@@ -576,6 +586,7 @@ export const applyCrossRoomThreadIndexBatch = (
     entries: evicted.entries,
     eventIdToThreadRoots: reverseDraft.index,
     version: snapshot.version + 1,
+    change: { from: new WeakRef(snapshot.entries), to: evicted.entries, roomIds },
   };
 };
 
@@ -604,6 +615,7 @@ export const removeRoomCrossRoomThreadIndexEntries = (
     entries,
     eventIdToThreadRoots: removeRoomFromEventReverseIndex(snapshot.eventIdToThreadRoots, roomId),
     version: snapshot.version + 1,
+    change: undefined,
   };
 };
 

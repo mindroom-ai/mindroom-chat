@@ -6,6 +6,7 @@ import { withHistory } from 'slate-history';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
+import { withWordUndo } from '../editor/history';
 import { toPlainText } from '../editor/output';
 import {
   estimateTextMessageContentBytes,
@@ -129,10 +130,12 @@ const renderHarness = (
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
+    linkSchemes?: readonly string[];
+    parseCommands?: boolean;
   }
 ) => {
   const store = createStore();
-  const editor = withHistory(createEditor());
+  const editor = withWordUndo(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
   const mx = {
     cancelUpload: vi.fn(),
@@ -166,6 +169,8 @@ const renderHarness = (
         (threadId ? getRoomInputDraftKey('@tester:example.org', roomId, threadId) : undefined),
       editor,
       isMarkdown: options?.isMarkdown ?? true,
+      linkSchemes: options?.linkSchemes,
+      parseCommands: options?.parseCommands,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
@@ -223,6 +228,322 @@ describe('smart paste routing', () => {
     kick: { name: 'kick', source: 'app', description: '', run: vi.fn() },
     leave: { name: 'leave', source: 'app', description: '', runBare: vi.fn() },
   } satisfies Record<string, SlashCommand>;
+
+  it.each([true, false])(
+    'pastes a web URL onto the selected label (Markdown: %s)',
+    (isMarkdown) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', isMarkdown ? {} : { mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness(undefined, { isMarkdown });
+      if (!isMarkdown) harness.changeThread('$thread');
+      const { editor, feature } = harness;
+      withInlineElements(editor);
+      const text = 'Read the guide (v2), please.';
+      editor.insertText(text);
+      Transforms.select(editor, {
+        anchor: { path: [0, 0], offset: text.indexOf(',') },
+        focus: { path: [0, 0], offset: text.indexOf('guide') },
+      });
+      const url = 'https://example.org/Guide_(v2)?source=chat&lang=en';
+      const event = paste(`  ${url}\n`);
+      act(() => feature.onPaste(event as never));
+
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(getPasteSource).not.toHaveBeenCalled();
+      const html =
+        'Read the <a href="https://example.org/Guide_(v2)?source=chat&amp;lang=en">guide (v2)</a>, please.';
+      expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+        body: isMarkdown ? `Read the [guide (v2)](${url}), please.` : text,
+        formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+      });
+      editor.insertText('!');
+      expect(toPlainText(editor.children)).toContain('!, please.');
+      editor.undo();
+      editor.undo();
+      expect(toPlainText(editor.children)).toBe(text);
+      editor.redo();
+      editor.insertText('!');
+      expect(toPlainText(editor.children)).toContain('!, please.');
+    }
+  );
+
+  it.each([
+    { isMarkdown: true, bold: false },
+    { isMarkdown: false, bold: false },
+    { isMarkdown: true, bold: true },
+    { isMarkdown: false, bold: true },
+  ])('types after link redo (Markdown: $isMarkdown, bold: $bold)', ({ isMarkdown, bold }) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness(undefined, { isMarkdown });
+    withInlineElements(editor);
+    const text = 'Read the guide';
+    editor.insertText(text);
+    if (bold) {
+      Transforms.select(editor, Editor.range(editor, []));
+      Editor.addMark(editor, 'bold', true);
+    }
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: text.indexOf('guide') },
+      focus: Editor.end(editor, []),
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    Object.assign(event.clipboardData, {
+      types: ['text/plain', 'text/html'],
+      getData: (type: string) => (type === 'text/html' ? `<a href="${url}">${url}</a>` : url),
+    });
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe(text);
+    editor.redo();
+    editor.insertText('.');
+    const prefix = bold ? '<strong>Read the </strong>' : 'Read the ';
+    const label = bold ? '<strong>guide</strong>' : 'guide';
+    const html = `${prefix}<a href="${url}">${label}</a>.`;
+    expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+      body: isMarkdown ? `Read the [guide](${url}).` : `${text}.`,
+      formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+    });
+  });
+
+  it.each([
+    { surface: 'All Threads', prefix: 'Read ', parseCommands: true },
+    { surface: 'Home Ask', prefix: '/plain ', parseCommands: false },
+  ])('links a selection in the staged $surface draft', ({ surface, prefix, parseCommands }) => {
+    const getPasteSource = vi.fn(() => 'code');
+    vi.stubGlobal('window', { mindroomDesktop: { getPasteSource } });
+    const { editor, feature } = renderHarness(undefined, { stagedListKey: surface, parseCommands });
+    editor.insertText(`${prefix}the guide`);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: prefix.length },
+      focus: Editor.end(editor, []),
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(getPasteSource).not.toHaveBeenCalled();
+    expect(composeTextMessage(editor, true, undefined, undefined, parseCommands)).toMatchObject({
+      body: `${prefix}[the guide](${url})`,
+      formatted_body: `<p>${prefix}<a href="${url}">the guide</a></p>`,
+    });
+  });
+
+  it.each([
+    {
+      name: 'a word plus its trailing space',
+      draft: 'Read the guide ',
+      start: 9,
+      prefix: 'Read the ',
+    },
+    {
+      name: 'a word plus its space before the next word',
+      draft: 'Read the guide please',
+      start: 9,
+      end: 15,
+      prefix: 'Read the ',
+    },
+    { name: 'select-all with surrounding spaces', draft: '  guide  ', start: 0, prefix: '  ' },
+  ])('links $name without wrapping its spaces', ({ draft, start, end = draft.length, prefix }) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    editor.insertText(draft);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: end },
+      focus: { path: [0, 0], offset: start },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    const throughLink = `${prefix}[guide](${url})`;
+    const following = draft.slice(prefix.length + 'guide'.length);
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: throughLink + following,
+      formatted_body: `<p>${prefix.trimStart()}<a href="${url}">guide</a>${following.trimEnd()}</p>`,
+    });
+    const caret = { path: [0, 0], offset: throughLink.length };
+    expect(editor.selection).toEqual({ anchor: caret, focus: caret });
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe(draft);
+    editor.redo();
+    editor.insertText('.');
+    expect(toPlainText(editor.children)).toBe(`${throughLink}.${following}`);
+  });
+
+  it.each([
+    {
+      draft: 'See [site][docs]\n\n[docs]: https://old.example/docs',
+      selected: 'site',
+      html: '<p>See <a href="https://old.example/docs">site</a></p>',
+    },
+    {
+      draft: 'See [site][docs]\n\n[docs]: obsidian://open?vault=docs',
+      selected: 'site',
+      linkSchemes: ['obsidian'],
+      html: '<p>See <a href="obsidian://open?vault=docs">site</a></p>',
+    },
+    {
+      draft: 'Read **the guide** today.',
+      selected: 'guide** today',
+      html: '<p>Read <strong>the guide</strong> today.</p>',
+    },
+    { draft: 'See !guide', selected: 'guide', html: undefined },
+  ])(
+    'leaves the selection in $draft to ordinary paste',
+    ({ draft, selected, html, linkSchemes }) => {
+      vi.stubGlobal('window', {});
+      const { editor, feature } = renderHarness(undefined, { linkSchemes });
+      for (const [index, line] of draft.split('\n').entries()) {
+        if (index) Editor.insertBreak(editor);
+        Editor.insertText(editor, line);
+      }
+      const offset = draft.indexOf(selected);
+      Transforms.select(editor, {
+        anchor: { path: [0, 0], offset },
+        focus: { path: [0, 0], offset: offset + selected.length },
+      });
+      const event = paste('https://example.org');
+      act(() => feature.onPaste(event as never));
+
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      const content = composeTextMessage(editor, true, undefined, linkSchemes);
+      expect(content?.body).toBe(draft);
+      expect(content?.formatted_body).toBe(html);
+    }
+  );
+
+  it('keeps a Markdown spoiler hidden when pasting into an italicized leaf', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    const draft = '||secret release date||';
+    editor.insertText(draft);
+    Transforms.select(editor, Editor.range(editor, []));
+    Editor.addMark(editor, 'italic', true);
+    expect(composeTextMessage(editor, true, undefined)?.formatted_body).toBe(
+      '<p><i><span data-mx-spoiler>secret release date</span></i></p>'
+    );
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('release') },
+      focus: { path: [0, 0], offset: draft.lastIndexOf('||') },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) editor.insertText(url);
+    });
+
+    const composed = composeTextMessage(editor, true, undefined);
+    expect(composed).toMatchObject({
+      body: `||secret ${url}||`,
+      formatted_body: `<p><i><span data-mx-spoiler>secret ${url}</span></i></p>`,
+    });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Markdown spoiler spanning marked and unmarked leaves hidden', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    const draft = '||secret Q4 ||';
+    editor.insertText(draft);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('Q4') },
+      focus: { path: [0, 0], offset: draft.lastIndexOf('||') },
+    });
+    Editor.addMark(editor, 'italic', true);
+    const html = '<p><span data-mx-spoiler>secret <i>Q4 </i></span></p>';
+    expect(composeTextMessage(editor, true, undefined)?.formatted_body).toBe(html);
+    Transforms.select(editor, {
+      anchor: Editor.start(editor, []),
+      focus: { path: [0, 1], offset: 2 },
+    });
+    const event = paste('https://example.org/docs');
+    act(() => feature.onPaste(event as never));
+
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: draft,
+      formatted_body: html,
+    });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('links a Markdown table cell to a URL containing a pipe without losing its neighbor', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    editor.insertText('| Label | Neighbor |');
+    editor.insertBreak();
+    editor.insertText('| --- | --- |');
+    editor.insertBreak();
+    editor.insertText('| guide | Keep |');
+    Transforms.select(editor, {
+      anchor: { path: [2, 0], offset: 2 },
+      focus: { path: [2, 0], offset: 7 },
+    });
+    const event = paste('https://example.org/search?q=a|b');
+    act(() => feature.onPaste(event as never));
+
+    const html = composeTextMessage(editor, true, undefined)?.formatted_body?.replaceAll('\n', '');
+    expect(html).toContain('<td><a href="https://example.org/search?q=a%7Cb">guide</a></td>');
+    expect(html).toContain('<td>Keep</td>');
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['/notice', 'm.notice', true],
+    ['/me', 'm.emote', true],
+    ['/notice', 'm.notice', false],
+    ['/me', 'm.emote', false],
+  ])('links text after %s (message type: %s, Markdown: %s)', (command, msgtype, isMarkdown) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness(undefined, { isMarkdown });
+    withInlineElements(editor);
+    editor.insertText(`${command} Read the guide.`);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: command.length + 6 },
+      focus: { path: [0, 0], offset: command.length + 15 },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    const html = `Read <a href="${url}">the guide</a>.`;
+    expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+      msgtype,
+      body: isMarkdown ? `Read [the guide](${url}).` : 'Read the guide.',
+      formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+    });
+  });
+
+  it.each([
+    ['file', 'docs'],
+    ['oversized URL', 'x'.repeat(MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES)],
+    ['URL that exceeds budget only when escaped', '|'.repeat(10_000)],
+  ])('gives attachment handling priority for a pasted %s', async (kind, path) => {
+    const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
+      async () => []
+    );
+    const { editor, feature } = renderHarness(prepare);
+    editor.insertText('label');
+    Transforms.select(editor, Editor.range(editor, []));
+    const url = `https://example.org/${path}`;
+    const event = paste(url);
+    const file = new File(['content'], 'notes.txt');
+    if (kind === 'file') Object.assign(event.clipboardData, { files: [file] });
+    await act(async () => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledOnce();
+    const attached = prepare.mock.calls[0]?.[0][0];
+    if (kind === 'file') expect(attached).toBe(file);
+    else expect(await attached?.text()).toBe(url);
+    expect(toPlainText(editor.children)).toBe('label');
+  });
 
   it.each([undefined, '$thread'])(
     'handles native code paste in room and thread drafts (%s)',

@@ -13,6 +13,10 @@ final class MindRoomDiagnosticsRecorder {
 
     private let store: MindRoomDiagnosticsStore
     private let osLogQueue = DispatchQueue(label: "chat.mindroom.native-diagnostics-oslog", qos: .utility)
+    private let enrichmentGroup = DispatchGroup()
+    private let readWaitQueue = DispatchQueue(label: "chat.mindroom.native-diagnostics-read-wait", qos: .utility)
+    private let enrichmentDelay: TimeInterval
+    private let readWaitTimeout: TimeInterval
     private let webKitLogReader: (Date) throws -> [WebKitLogEntry]
     private let now: () -> Date
     private let launchedAt: Date
@@ -23,9 +27,13 @@ final class MindRoomDiagnosticsRecorder {
     init(
         store: MindRoomDiagnosticsStore,
         webKitLogReader: ((Date) throws -> [WebKitLogEntry])? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        enrichmentDelay: TimeInterval = MindRoomDiagnosticsRecorder.postTerminationWindow,
+        readWaitTimeout: TimeInterval = 4 // Leave headroom under the JS collector's 5 s deadline.
     ) {
         self.store = store
+        self.enrichmentDelay = enrichmentDelay
+        self.readWaitTimeout = readWaitTimeout
         self.webKitLogReader = webKitLogReader ?? Self.readWebKitLog
         self.now = now
         launchedAt = now()
@@ -86,10 +94,14 @@ final class MindRoomDiagnosticsRecorder {
         data.osLogStatus = .pending
         let terminatedAt = now()
         // Let late OSLog entries arrive without blocking Capacitor's reload.
-        let scanDeadline = DispatchTime.now() + Self.postTerminationWindow
+        let scanDeadline = DispatchTime.now() + enrichmentDelay
         let since = max(launchedAt.addingTimeInterval(-5), terminatedAt.addingTimeInterval(-600))
-        store.record(name: .webViewTerminationReason, data: data) { [weak self] sequence in
-            self?.osLogQueue.asyncAfter(deadline: scanDeadline) { [weak self] in
+        let group = enrichmentGroup
+        group.enter()
+        store.record(name: .webViewTerminationReason, data: data) { [weak self, osLogQueue] sequence in
+            osLogQueue.asyncAfter(deadline: scanDeadline) { [weak self] in
+                // Leave even if the recorder is gone; otherwise leave only after update is enqueued.
+                defer { group.leave() }
                 self?.enrichTerminationReason(sequence: sequence, since: since, terminatedAt: terminatedAt)
             }
         }
@@ -120,7 +132,12 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     func read(completion: @escaping (MindRoomDiagnosticsSnapshot) -> Void) {
-        store.read(completion: completion)
+        let deadline = DispatchTime.now() + readWaitTimeout
+        readWaitQueue.async { [enrichmentGroup, store] in
+            _ = enrichmentGroup.wait(timeout: deadline)
+            // Completed enrichments have enqueued their updates ahead of this read on the store queue.
+            store.read(completion: completion)
+        }
     }
 
     private static let webKitSubsystem = "com.apple.WebKit"
