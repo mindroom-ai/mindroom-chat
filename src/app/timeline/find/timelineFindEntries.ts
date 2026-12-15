@@ -20,6 +20,8 @@ type Options = {
   timelineSetFor: (event: MatrixEvent) => TimelineFindEntry['timelineSet'];
   voiceEchoes: ReadonlyMap<string, MatrixEvent>;
   alwaysShowSender?: boolean;
+  chronologicalRoom?: boolean;
+  sanitizeOptions?: TimelineFindEntry['sanitizeOptions'];
   groupStartIndex?: number;
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -35,6 +37,8 @@ export function timelineFindEntries({
   timelineSetFor,
   voiceEchoes,
   alwaysShowSender,
+  chronologicalRoom,
+  sanitizeOptions,
   groupStartIndex,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -98,6 +102,8 @@ export function timelineFindEntries({
         voiceTranscript = html ? visibleHtmlText(html) : voiceTranscriptText(transcript);
       }
     }
-    return [{ event, timelineSet, senderName, voiceTranscript }];
+    return [
+      { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions },
+    ];
   });
 }

@@ -225,7 +225,7 @@ function RenderPlaceholder({ attributes, children }: RenderPlaceholderProps) {
   );
 }
 
-export type EditorLayout = 'row' | 'stacked';
+export type EditorLayout = 'row' | 'stacked' | 'slim';
 
 /** What the editor frames: `top` and `bottom` rows around the text row, `before` and `after` controls beside the text box. */
 type EditorSlots = Partial<Record<'top' | 'bottom' | 'before' | 'after', ReactNode>>;
@@ -244,7 +244,8 @@ type CustomEditorProps = EditorSlots & {
   /**
    * The composer's frame, which can change without remounting the text box: `row` puts the
    * controls beside the text, `stacked` under it (text at least two lines tall). Without it,
-   * the controls sit beside the text in a plain row.
+   * the controls sit beside the text in a plain row. `slim` grows with the text and moves the
+   * controls below it in narrow panes.
    */
   layout?: EditorLayout;
   /** A `stacked` frame wide enough holds the `bottom` row between its leading and trailing controls. */
@@ -400,7 +401,11 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
         {top}
         {layout ? (
           <div
-            className={classNames(css.EditorGrid, layout === 'stacked' && css.EditorGridStacked)}
+            className={classNames(
+              css.EditorGrid,
+              layout === 'stacked' && css.EditorGridStacked,
+              layout === 'slim' && css.EditorGridSlim
+            )}
             data-editor-layout={layout}
           >
             {/* The text box first, so no layout moves it; the bottom row after the leading

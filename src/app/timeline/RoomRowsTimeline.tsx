@@ -81,6 +81,7 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
+import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptions';
 import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
@@ -115,6 +116,10 @@ export function RoomRowsTimeline({
   const { renderableEvents } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
+  const chronologicalRoom =
+    !compactViewRequested &&
+    (!threadIndex.roomOverviewOrderActive ||
+      threadIndex.effectiveThreadFilterState.sortBy === 'natural');
   const showThreadRepliesInRoom = viewMode === 'classic';
   const {
     threadFilteredEvents: loadedRoomRows,
@@ -620,6 +625,7 @@ export function RoomRowsTimeline({
       attachmentSendsByAnchor: attachmentSends.byAnchor,
       pasteAttachments,
       compactLayout: env.compactLayout,
+      chronologicalRoom,
       showThreadRepliesInRoom,
       hasRoomIntro: hasRoomLeadingTile,
       roomWindowRows,
@@ -629,6 +635,9 @@ export function RoomRowsTimeline({
       threadRecordMapRef,
       membershipFoldsRef,
       hiddenIds: groupedTailIds,
+      isHiddenForDate: (event) =>
+        isHiddenBeforeFolding(event) ||
+        !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
       renderedRoomRowsRef,
       wrapChars,
       foldedBodyPx: env.foldedBodyPx,
@@ -645,6 +654,7 @@ export function RoomRowsTimeline({
   }, [
     activeRangeRef,
     activeTimelineRange.start,
+    chronologicalRoom,
     coarsePointer,
     env.compactLayout,
     env.foldedBodyPx,
@@ -653,6 +663,7 @@ export function RoomRowsTimeline({
     feature.matchMessageLink,
     feature.showUrlPreview,
     hasRoomLeadingTile,
+    isHiddenBeforeFolding,
     membershipFolds.view,
     membershipFoldsRef,
     mx,
@@ -669,6 +680,7 @@ export function RoomRowsTimeline({
     showToolCalls,
     threadIndex.threadRecordMap,
     threadRecordMapRef,
+    workflowRunShelves,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
@@ -962,6 +974,7 @@ export function RoomRowsTimeline({
     ]
   );
 
+  const sanitizeOptions = useBodySanitizeOptions();
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     if (!findSearching) return [];
@@ -973,10 +986,13 @@ export function RoomRowsTimeline({
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
+      chronologicalRoom,
+      sanitizeOptions,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
+    chronologicalRoom,
     findSearching,
     timelineSetForRow,
     isHiddenBeforeFolding,
@@ -986,6 +1002,7 @@ export function RoomRowsTimeline({
     roomProjection.entries,
     roomRows,
     rowDataRevision,
+    sanitizeOptions,
     settings.messageLayout,
     voiceTranscripts.byVoiceId,
     windowState.readUptoAbsoluteIndex,
@@ -1052,6 +1069,7 @@ export function RoomRowsTimeline({
       scroll={scroll}
       list={list}
       hideRows={automaticFill.hideInitialRows}
+      chronologicalRoom={chronologicalRoom}
       virtualInnerTestId="room-virtual-inner"
       imageSlideSource={imageSlideSource}
       feature={feature}

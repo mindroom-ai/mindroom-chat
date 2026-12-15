@@ -114,6 +114,27 @@ export const EditorGridStacked = style({
 export const EditorSlotBefore = style({ gridArea: 'before' });
 export const EditorSlotText = style({ gridArea: 'text', alignSelf: 'stretch' });
 export const EditorSlotAfter = style({ gridArea: 'after' });
+export const EditorGridSlim = style({
+  alignItems: 'end',
+  vars: {
+    [textPaddingTop]: config.space.S200,
+    [textPaddingBottom]: config.space.S200,
+  },
+  '@container': {
+    [`${frame} (width < 32rem)`]: {
+      gridTemplateAreas: '"text text" "before after" "bottom bottom"',
+      gridTemplateColumns: 'minmax(0, 1fr) auto',
+      vars: { [textPaddingInline]: config.space.S200 },
+    },
+  },
+});
+
+globalStyle(`${EditorGridSlim} > :is(${EditorSlotBefore}, ${EditorSlotAfter})`, {
+  flexWrap: 'wrap',
+  paddingBlock: config.space.S100,
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px', rowGap: config.space.S300 } },
+});
+
 export const EditorSlotBottom = style({
   gridArea: 'bottom',
   minWidth: 0,

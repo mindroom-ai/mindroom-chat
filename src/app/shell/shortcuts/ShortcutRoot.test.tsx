@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DesktopShellEvent } from '../../lib/desktopBridge';
 import { holdModalSheet } from '../../lib/portalOverlay';
@@ -62,11 +62,13 @@ it('dispatches from a text field and repeats navigation, not Find', () => {
 it('sends Cmd+G from a revealed thread-list search to the open timeline', () => {
   function ThreadList() {
     const containerRef = useRef<HTMLDivElement>(null);
+    const [revealedScope, setRevealedScope] = useState<string>();
     const { findSearchRevealed } = useThreadListFind({
       containerRef,
       enabled: true,
       hidden: true,
       scopeKey: 'test',
+      reveal: { revealedScope, setRevealedScope },
     });
     return (
       <div ref={containerRef}>
