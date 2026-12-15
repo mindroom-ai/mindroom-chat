@@ -44,6 +44,7 @@ const { mx, room, state } = vi.hoisted(() => {
       ...route,
       members,
       defaultMembers: false,
+      pathname: '/home/!r',
       config: {},
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
@@ -99,7 +100,7 @@ vi.mock('react-router-dom', async (original) => ({
   useNavigationType: () => 'POP',
   useLocation: () => ({
     key: 'room-entry',
-    pathname: '/home/!r',
+    pathname: state.pathname,
     search: state.thread ? `?threadId=${state.thread}` : '',
     state: state.origin,
   }),
@@ -356,6 +357,7 @@ beforeEach(() => {
   activeClient = makeClient();
   state.origin = undefined;
   state.defaultMembers = false;
+  state.pathname = '/home/!r';
   state.second = undefined;
   state.focusComposer.mockClear();
 });
@@ -671,6 +673,36 @@ describe('the second thread beside the open one', () => {
       }
     }
   );
+
+  it('closing narrow recovery returns focus to the overview list', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480);
+    try {
+      state.pathname = '/threads/';
+      state.thread = undefined;
+      localStorage.setItem(
+        overviewSecondThreadStorageKey('@alice:example.org'),
+        JSON.stringify({ global: { roomId: '!r', rootId: '$b' } })
+      );
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      await act(async () =>
+        render(
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <SecondThreadOverviewHost scope={{ kind: 'all' }}>
+              <button type="button">Overview card</button>
+            </SecondThreadOverviewHost>
+          </ScreenSizeProvider>
+        )
+      );
+      const close = screen.getByRole('button', { name: 'Close thread' });
+      close.focus();
+      await act(async () => close.click());
+      expect(screen.queryByTestId('second-thread-recovery')).toBeNull();
+      const list = screen.getByRole('button', { name: 'Overview card' }).parentElement;
+      expect(document.activeElement).toBe(list);
+    } finally {
+      width.mockRestore();
+    }
+  });
 
   it('offers Keep only before another thread takes the side', async () => {
     await renderRoom('$a');
