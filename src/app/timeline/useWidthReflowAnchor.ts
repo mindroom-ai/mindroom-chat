@@ -66,19 +66,21 @@ const needsHeldReflowAdjustment = (
   scrollTop: number,
   delta: number,
   distanceToEnd: number,
+  held: number,
   clampReadback = 0
 ) => {
   const distance = Math.abs(delta);
   if (distance <= 0.01) return false;
+  const renderedGap = bottomOffset(scroll) - scrollTop;
+  // Before there is a bank to reconcile, actual forward room may be small but reachable.
+  if (held === 0 && delta > 0 && renderedGap > 0) return true;
   // An interior anchor still earns subpixel corrections. Yield at the end only if the
   // previous hold would already have reached that target without the backward clamp.
   if (distanceToEnd > 0 && !(delta > 0 && delta <= clampReadback + 0.01)) return true;
   // Banking an end residual moves the sizer and clamp together. The two integer CSSOM
   // dimensions can round by one CSS px combined, and scrollTop can snap by a physical px.
   const edgeResolution = 1 + 1 / (scroll.ownerDocument.defaultView?.devicePixelRatio ?? 1);
-  return (
-    Math.max(distance, distanceToEnd, Math.abs(bottomOffset(scroll) - scrollTop)) > edgeResolution
-  );
+  return Math.max(distance, distanceToEnd, Math.abs(renderedGap)) > edgeResolution;
 };
 
 const clampedBelow = (scroll: HTMLElement, previousTop: number) => {
@@ -226,6 +228,7 @@ export const useWidthReflowAnchor = ({
                 scrollTop,
                 delta,
                 layout.maxScroll - clampedTarget,
+                held,
                 clampReadback
               ) &&
               applyVirtualizerScrollAdjustment(v, delta) &&
@@ -391,12 +394,8 @@ export const useWidthReflowAnchor = ({
           if (canWriteScroll(v) || !inner) return bottomOffset(scroll) - scroll.scrollTop > 1;
           const { maxScroll: target } = measureUnshiftedListLayout(v, scroll, inner);
           const top = scroll.scrollTop;
-          return needsHeldReflowAdjustment(
-            scroll,
-            top,
-            target - (top + readVirtualizerHoldOffset(v)),
-            0
-          );
+          const held = readVirtualizerHoldOffset(v);
+          return needsHeldReflowAdjustment(scroll, top, target - (top + held), 0, held);
         };
         if (
           evicted > 0 ||
