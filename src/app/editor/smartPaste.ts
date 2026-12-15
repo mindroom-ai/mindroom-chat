@@ -336,8 +336,11 @@ export const insertLinkPaste = (
   if (
     !trimmed ||
     text.includes('\n') ||
-    findLinks(source, 'url').some(
-      ({ start: a, end: b, value }) => a < to && b > from && claimedSite(value) !== undefined
+    findLinks(source).some(
+      ({ start: a, end: b, type, value }) =>
+        a < to &&
+        b > from &&
+        (type === 'email' || (type === 'url' && claimedSite(value) !== undefined))
     )
   )
     return undefined;

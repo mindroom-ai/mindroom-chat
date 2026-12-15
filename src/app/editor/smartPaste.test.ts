@@ -166,6 +166,8 @@ describe('pasting web links on selected text', () => {
     { children: [paragraph('See https://old.org/docs')], offsets: [20, 24] },
     { children: [paragraph('See example.org')], offsets: [4, 11] },
     { children: [paragraph('http://example.sh')] },
+    { children: [paragraph('support@example.org')] },
+    { children: [paragraph('Email support@example.org')], offsets: [6, 13], markdown: false },
     {
       children: [
         {
