@@ -12,7 +12,9 @@ import {
   matrixFetch,
   seedRoomOverviewState,
   sendRoomMessage,
+  threadRelation,
 } from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 
@@ -29,13 +31,6 @@ const expectActionOpacity = async (action: Locator, opacity: number) => {
     )
     .toBe(opacity);
 };
-
-const buildThreadRelation = (rootId: string) => ({
-  rel_type: 'm.thread',
-  event_id: rootId,
-  is_falling_back: true,
-  'm.in_reply_to': { event_id: rootId },
-});
 
 for (const touch of [false, true]) {
   test.describe(`compact actions ${touch ? 'touch' : 'desktop'}`, () => {
@@ -73,7 +68,7 @@ for (const touch of [false, true]) {
         {
           msgtype: 'm.text',
           body: `Compact resolve reply ${stamp}`,
-          'm.relates_to': buildThreadRelation(rootId),
+          ...threadRelation(rootId),
         },
         'compact-resolve-hover-reply'
       );
@@ -91,7 +86,7 @@ for (const touch of [false, true]) {
         {
           msgtype: 'm.text',
           body: `Idle compact reply ${stamp}`,
-          'm.relates_to': buildThreadRelation(idleRootId),
+          ...threadRelation(idleRootId),
         },
         'compact-resolve-idle-reply'
       );
@@ -124,23 +119,45 @@ for (const touch of [false, true]) {
       await expect(roomLink).toBeVisible({ timeout: 30_000 });
       await roomLink.click();
 
-      const threadCard = page.locator(`[data-thread-root-id="${rootId}"]`);
-      const cardShell = threadCard.locator('xpath=..');
-      const resolveButton = cardShell.locator('[data-compact-thread-resolve="true"]');
-      const idleThreadCard = page.locator(`[data-thread-root-id="${idleRootId}"]`);
-      const idleCardShell = idleThreadCard.locator('xpath=..');
-      const idleResolveButton = idleCardShell.locator('[data-compact-thread-resolve="true"]');
-      const activateAction = (action: Locator) => (hasTouch ? action.tap() : action.click());
+      const compact = page.locator('[data-compact-room-view]');
+      const cardControls = (id: string) => {
+        const card = compact.locator(`[data-thread-root-id="${id}"]`);
+        const shell = card.locator('xpath=..');
+        return {
+          card,
+          shell,
+          resolve: shell.locator('[data-compact-thread-resolve="true"]'),
+          more: shell.getByRole('button', {
+            name: hasTouch ? 'Threadopties' : 'Thread options',
+            exact: true,
+          }),
+        };
+      };
+      const {
+        card: threadCard,
+        shell: cardShell,
+        resolve: resolveButton,
+        more: moreButton,
+      } = cardControls(rootId);
+      const {
+        card: idleThreadCard,
+        shell: idleCardShell,
+        resolve: idleResolveButton,
+        more: idleMoreButton,
+      } = cardControls(idleRootId);
       const staticActions = await page.evaluate(
         () => matchMedia('(max-width: 480px), (hover: none)').matches
       );
       await expect(threadCard).toBeVisible({ timeout: 30_000 });
       await expect(idleThreadCard).toBeVisible({ timeout: 30_000 });
-      if (!staticActions) await expect(resolveButton).toHaveAccessibleName('Resolve');
-      if (staticActions) await expect(resolveButton).toBeHidden();
-      else await expectActionOpacity(resolveButton, 0);
-      if (staticActions) await expect(idleResolveButton).toBeHidden();
-      else await expectActionOpacity(idleResolveButton, 0);
+      if (staticActions) {
+        await expect(resolveButton).toBeHidden();
+        await expect(idleResolveButton).toBeHidden();
+      } else {
+        await expect(resolveButton).toHaveAccessibleName('Resolve');
+        await expectActionOpacity(resolveButton, 0);
+        await expectActionOpacity(idleResolveButton, 0);
+      }
 
       const titleBeforeHover = await threadCard.getByText(rootBody, { exact: true }).boundingBox();
       expect(titleBeforeHover, 'title bounding box before hover').not.toBeNull();
@@ -212,14 +229,6 @@ for (const touch of [false, true]) {
       await page.evaluate(() => {
         document.documentElement.dir = 'rtl';
       });
-      const moreButton = cardShell.getByRole('button', {
-        name: hasTouch ? 'Threadopties' : 'Thread options',
-        exact: true,
-      });
-      const idleMoreButton = idleCardShell.getByRole('button', {
-        name: hasTouch ? 'Threadopties' : 'Thread options',
-        exact: true,
-      });
       await expect(resolveButton).toBeHidden();
       await expect(cardShell.locator('[data-compact-thread-pin]')).toBeHidden();
       await expect(moreButton).toBeVisible();
@@ -271,40 +280,51 @@ for (const touch of [false, true]) {
       });
       await page.screenshot({ path: testInfo.outputPath('compact-actions-mobile.png') });
       if (hasTouch) {
-        const pinnedCard = page.locator(
+        const menu = page.getByRole('menu');
+        const pin = menu.locator('[data-thread-action="pin"]');
+        const pinStatePath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.pinned_events`;
+        const pinnedCard = compact.locator(
           `[data-pinned-threads="true"] [data-thread-root-id="${rootId}"]`
         );
-        await activateAction(moreButton);
-        await activateAction(page.locator('[data-thread-action="pin"]'));
-        await expect(pinnedCard).toBeVisible();
-        await expect(page.locator('[data-thread-action="pin"]')).toBeEnabled();
-        await page.keyboard.press('Escape');
-        await activateAction(moreButton);
-        await activateAction(page.locator('[data-thread-action="pin"]'));
-        await expect(pinnedCard).toHaveCount(0);
-        await expect(page.locator('[data-thread-action="pin"]')).toBeEnabled();
-        await page.keyboard.press('Escape');
+        const savePin = async (before: string, after: string, pinned: string[]) => {
+          await moreButton.tap();
+          await expect(pin).toHaveAccessibleName(before);
+          await pin.tap();
+          await expect(pin).toHaveAccessibleName(after);
+          await expect(pin).toBeEnabled();
+          const state = await matrixFetch<{ pinned: string[] }>(homeserver, pinStatePath, {
+            accessToken: session.accessToken,
+          });
+          expect(state.pinned).toEqual(pinned);
+          // The saved state changes before the visible tier does.
+          await expect(menu).toBeVisible();
+          await expect(pinnedCard).toHaveCount(pinned.length ? 0 : 1);
+          await expect(threadCard).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(menu).toBeHidden();
+          await expect(pinnedCard).toHaveCount(pinned.length);
+          await expect(threadCard).toBeVisible();
+        };
+        await savePin('Thread vastmaken', 'Thread losmaken', [rootId]);
+        await savePin('Thread losmaken', 'Thread vastmaken', []);
       }
       const resolveFromMenu = async (trigger: Locator) => {
-        await activateAction(trigger);
-        await activateAction(
-          page.getByRole('menuitem', { name: hasTouch ? 'Oplossen' : 'Resolve', exact: true })
-        );
-        await expect(page.locator('[data-thread-action="resolve"]')).toHaveText(
-          hasTouch ? 'Thread heropenen' : 'Reopen thread'
-        );
-        await expect(page.locator('[data-thread-action="resolve"]')).toBeEnabled();
+        const menu = page.getByRole('menu');
+        const resolve = menu.locator('[data-thread-action="resolve"]');
+        await trigger.tap();
+        await menu.getByRole('menuitem', { name: 'Oplossen', exact: true }).tap();
+        await expect(resolve).toHaveText('Thread heropenen');
+        await expect(resolve).toBeEnabled();
         await page.keyboard.press('Escape');
-        await expect(page.getByRole('menu')).toBeHidden();
+        await expect(menu).toBeHidden();
       };
 
       // Desktop quick actions allow another thread to resolve while a save is pending.
       // Touch menus hold focus until their save completes.
       if (!hasTouch) await page.setViewportSize({ width: 1280, height: 800 });
-      let releaseSave!: () => void;
-      const saveGate = new Promise<void>((resolve) => {
-        releaseSave = resolve;
-      });
+      const saveGate = deferred<void>();
+      const resolvedKey = JSON.stringify([rootId, 'resolved']);
+      const idleResolvedKey = JSON.stringify([idleRootId, 'resolved']);
       const tagWrites: string[] = [];
       await page.route('**/state/com.mindroom.thread.tags/**', async (route) => {
         if (route.request().method() !== 'PUT') {
@@ -315,13 +335,13 @@ for (const touch of [false, true]) {
           new URL(route.request().url()).pathname.split('/').pop()!
         );
         tagWrites.push(stateKey);
-        if (!hasTouch && stateKey === JSON.stringify([rootId, 'resolved'])) await saveGate;
+        if (!hasTouch && stateKey === resolvedKey) await saveGate.promise;
         await route.continue();
       });
       if (hasTouch) await resolveFromMenu(moreButton);
       else {
         await cardShell.hover();
-        await activateAction(resolveButton);
+        await resolveButton.click();
       }
       await expect.poll(() => tagWrites.length).toBe(1);
       if (hasTouch) {
@@ -331,16 +351,14 @@ for (const touch of [false, true]) {
         await expect(idleResolveButton).toBeEnabled();
         await idleCardShell.hover();
         await expectActionOpacity(idleResolveButton, 1);
-        await activateAction(idleResolveButton);
+        await idleResolveButton.click();
       }
-      await expect
-        .poll(() => tagWrites)
-        .toEqual([JSON.stringify([rootId, 'resolved']), JSON.stringify([idleRootId, 'resolved'])]);
-      releaseSave();
+      await expect.poll(() => tagWrites).toEqual([resolvedKey, idleResolvedKey]);
+      saveGate.resolve();
       await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBeNull();
       const resolvedStatePath = `/rooms/${encodeURIComponent(roomId)}/state/${encodeURIComponent(
         'com.mindroom.thread.tags'
-      )}/${encodeURIComponent(JSON.stringify([rootId, 'resolved']))}`;
+      )}/${encodeURIComponent(resolvedKey)}`;
       await expect
         .poll(
           async () => {
