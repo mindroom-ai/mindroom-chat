@@ -23,43 +23,25 @@ const ACTIVE_SESSION_STORE = {
 const setMatchMedia = (matches: boolean) => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
+    value: () => ({ matches }),
   });
 };
 
-const setStoredSettings = (value: unknown) => {
-  if (typeof value === 'string') {
-    window.localStorage.setItem('settings', value);
-    return;
-  }
+const setStored = (key: string, value: unknown) =>
+  window.localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
 
-  window.localStorage.setItem('settings', JSON.stringify(value));
-};
+const setStoredSettings = (value: unknown) => setStored('settings', value);
 
 // What ClientConfigLoader cached from the last config.json it loaded.
 const setCachedConfig = (config: object) =>
-  window.localStorage.setItem('io.mindroom.client-config:/config.json', JSON.stringify(config));
+  setStored('io.mindroom.client-config:/config.json', config);
 
-const setStoredSessionStore = (value: unknown) => {
-  if (typeof value === 'string') {
-    window.localStorage.setItem(SESSION_STORE_KEY, value);
-    return;
-  }
-
-  window.localStorage.setItem(SESSION_STORE_KEY, JSON.stringify(value));
-};
+const setStoredSessionStore = (value: unknown) => setStored(SESSION_STORE_KEY, value);
 
 const expectInitialTheme = (id: string, pathname?: string, hash?: string) => {
-  applyAppTheme(resolveInitialTheme(pathname, hash));
+  const theme = resolveInitialTheme(pathname, hash);
+  expect(theme.id).toBe(id);
+  applyAppTheme(theme);
   expect(document.documentElement.classList.contains(id)).toBe(true);
 };
 
@@ -88,6 +70,18 @@ describe('themeBootstrap', () => {
       expectInitialTheme('green-theme');
       setMatchMedia(true);
       expectInitialTheme('green-theme', '/login');
+    });
+
+    it('does not query the system when a deployment or fixed theme takes precedence', () => {
+      const matchMedia = vi.fn(() => ({ matches: true }));
+      Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });
+      expectInitialTheme('green-theme');
+
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setStoredSettings({ useSystemTheme: false, themeId: 'silver-theme' });
+      expectInitialTheme('silver-theme', '/');
+
+      expect(matchMedia).not.toHaveBeenCalled();
     });
 
     it('shows it signed in until a theme is picked, though the stored switch follows the system', () => {
@@ -146,15 +140,13 @@ describe('themeBootstrap', () => {
 
   it('uses the explicit theme when useSystemTheme is false', () => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({
-      useSystemTheme: false,
-      themeId: 'dark-theme',
-    });
+    setStoredSettings('{"useSystemTheme":false,"themeId":"dark-theme"}');
 
     expectInitialTheme('dark-theme');
   });
 
   it('falls back to light-theme when useSystemTheme is false and themeId is missing', () => {
+    setMatchMedia(true);
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({
       useSystemTheme: false,
@@ -187,6 +179,7 @@ describe('themeBootstrap', () => {
   it.each(['purple-theme', 'toString'])(
     'falls back to light-theme when the fixed theme id is %s',
     (themeId) => {
+      setMatchMedia(true);
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: false, themeId });
 
@@ -294,7 +287,10 @@ describe('themeBootstrap', () => {
 
   it('uses the stored explicit theme on / when the session store has a matching active session', () => {
     setMatchMedia(true);
-    setStoredSessionStore(ACTIVE_SESSION_STORE);
+    setStoredSessionStore({
+      ...ACTIVE_SESSION_STORE,
+      sessions: [null, ...ACTIVE_SESSION_STORE.sessions],
+    });
     setStoredSettings({
       useSystemTheme: false,
       themeId: 'butter-theme',
@@ -330,6 +326,13 @@ describe('themeBootstrap', () => {
     expectInitialTheme('light-theme', '/');
   });
 
+  it.each(['', 1])('ignores invalid activeSessionId %j even if a record matches it', (id) => {
+    setStoredSessionStore({ sessions: [{ sessionId: id }], activeSessionId: id });
+    setStoredSettings({ useSystemTheme: false, themeId: 'silver-theme' });
+
+    expectInitialTheme('light-theme', '/');
+  });
+
   it('falls back to light-theme on / when the session store JSON is malformed', () => {
     setStoredSessionStore('{bad json');
     setStoredSettings({
@@ -340,22 +343,24 @@ describe('themeBootstrap', () => {
     expectInitialTheme('light-theme', '/');
   });
 
-  it.each([{ hash: '#/login' }, { hash: '#/mindroom/register' }, { hash: '#/reset-password' }])(
-    'ignores an active session theme on hash-router unauth route $hash',
-    ({ hash }) => {
-      setStoredSessionStore(ACTIVE_SESSION_STORE);
-      setStoredSettings({
-        useSystemTheme: false,
-        themeId: 'silver-theme',
-      });
+  it.each([
+    { hash: '#login' },
+    { hash: '#/login' },
+    { hash: '#/mindroom/register' },
+    { hash: '#/reset-password' },
+  ])('ignores an active session theme on hash-router unauth route $hash', ({ hash }) => {
+    setStoredSessionStore(ACTIVE_SESSION_STORE);
+    setStoredSettings({
+      useSystemTheme: false,
+      themeId: 'silver-theme',
+    });
 
-      window.location.hash = hash;
-      expectInitialTheme('light-theme');
+    window.location.hash = hash;
+    expectInitialTheme('light-theme');
 
-      setMatchMedia(true);
-      expectInitialTheme('dark-theme');
-    }
-  );
+    setMatchMedia(true);
+    expectInitialTheme('dark-theme');
+  });
 
   it.each([
     { pathname: '/', hash: '#/login?addAccount=1' },
@@ -409,7 +414,9 @@ describe('themeBootstrap', () => {
       heard(kind, root.dataset.themeKind, root.dataset.themeName);
     });
     try {
-      applyAppTheme(resolveInitialTheme());
+      const initial = resolveInitialTheme();
+      expect(initial).toBe(theme);
+      applyAppTheme(initial);
       expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind);
       expect(heard).toHaveBeenCalledAfter(nativeSync);
       expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);

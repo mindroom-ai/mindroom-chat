@@ -1,12 +1,13 @@
 import { configClass, varsClass } from 'folds';
 import {
   DarkTheme,
-  LightTheme,
   THEMES,
   type Theme,
   deploymentDefaultTheme,
   effectiveThemeSettings,
   getThemeById,
+  resolveChosenTheme,
+  resolveSignedOutTheme,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
@@ -15,8 +16,8 @@ import { getSettings } from '../preferences/settings';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
-const stripSearchAndHash = (raw: string | undefined): string => {
-  if (typeof raw !== 'string') return '';
+const isUnauthRoute = (raw: string | undefined): boolean => {
+  if (typeof raw !== 'string') return false;
 
   let normalized = raw.startsWith('#') ? raw.slice(1) : raw;
   const queryIndex = normalized.indexOf('?');
@@ -24,20 +25,8 @@ const stripSearchAndHash = (raw: string | undefined): string => {
     normalized = normalized.slice(0, queryIndex);
   }
 
-  return normalized;
+  return UNAUTH_ROUTE_PATH_PATTERN.test(normalized);
 };
-
-const pathLooksLikeUnauthRoute = (path: string | undefined): boolean =>
-  typeof path === 'string' && UNAUTH_ROUTE_PATH_PATTERN.test(path);
-
-const isUnauthRouteUrl = (pathname: string | undefined, hash: string | undefined): boolean =>
-  pathLooksLikeUnauthRoute(stripSearchAndHash(pathname)) ||
-  pathLooksLikeUnauthRoute(stripSearchAndHash(hash));
-
-const prefersDarkMode = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-color-scheme: dark)').matches;
 
 const hasActiveStoredSession = (): boolean => {
   try {
@@ -58,25 +47,15 @@ const hasActiveStoredSession = (): boolean => {
     } | null;
     if (!parsed || typeof parsed !== 'object') return false;
 
-    const sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
-    if (sessions.length === 0) return false;
-
-    const activeSessionId =
-      typeof parsed.activeSessionId === 'string' ? parsed.activeSessionId : undefined;
-    if (!activeSessionId) return false;
+    const { sessions, activeSessionId } = parsed;
+    if (!Array.isArray(sessions) || typeof activeSessionId !== 'string' || !activeSessionId) {
+      return false;
+    }
 
     return sessions.some((session) => session && session.sessionId === activeSessionId);
   } catch {
     return false;
   }
-};
-
-const resolveStoredThemeSettings = (deploymentTheme: Theme | undefined): Theme => {
-  const settings = effectiveThemeSettings(getSettings(), deploymentTheme);
-
-  if (!settings.useSystemTheme) return getThemeById(settings.themeId) ?? LightTheme;
-  if (prefersDarkMode()) return getThemeById(settings.darkThemeId) ?? DarkTheme;
-  return getThemeById(settings.lightThemeId) ?? LightTheme;
 };
 
 const setMetaContent = (name: string, content: string): void => {
@@ -94,11 +73,11 @@ export const resolveInitialTheme = (
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): Theme => {
   const deploymentTheme = deploymentDefaultTheme(readCachedClientConfig());
-  if (isUnauthRouteUrl(pathname, hash) || !hasActiveStoredSession()) {
-    return deploymentTheme ?? (prefersDarkMode() ? DarkTheme : LightTheme);
+  if (isUnauthRoute(pathname) || isUnauthRoute(hash) || !hasActiveStoredSession()) {
+    return resolveSignedOutTheme(deploymentTheme);
   }
 
-  return resolveStoredThemeSettings(deploymentTheme);
+  return resolveChosenTheme(effectiveThemeSettings(getSettings(), deploymentTheme));
 };
 
 export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
@@ -113,7 +92,7 @@ export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
   body.className = '';
   body.classList.add(configClass, varsClass, ...theme.classNames);
 
-  html.classList.remove(...THEMES.map(({ id }) => id));
+  html.classList.remove(...THEMES.map((entry) => entry.id));
   html.classList.add(theme.id);
   html.style.setProperty('--app-bg-color', theme.pageColor);
   html.style.backgroundColor = theme.pageColor;
