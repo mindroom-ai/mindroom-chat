@@ -148,18 +148,33 @@ export function createConnectionsTransport(
       try {
         assertCurrent(caller);
         const credential = await untilAborted(credentialFor(), caller);
-        if (credential.expiresAt <= Date.now())
-          throw new MindroomServerError('Connections session expired.', 401);
         request.headers.delete('Cookie');
-        request.headers.set('Authorization', `Bearer ${credential.token}`);
         request.headers.set('X-MindRoom-Connections-User', userId);
-        if (url.pathname === `${API_PATH}/me` && isMindroomRead(init.method))
+        const isRead = isMindroomRead(request.method);
+        if (url.pathname === `${API_PATH}/me` && isRead)
           deadline = abortDeadline(DEFAULT_TIMEOUT_MS, caller);
         const signal = deadline?.signal ?? caller;
-        const response = await send(url, request, signal);
+        const sendWithSession = async (credential: Session) => {
+          if (credential.expiresAt <= Date.now())
+            throw new MindroomServerError('Connections session expired.', 401);
+          const headers = new Headers(request.headers);
+          headers.set('Authorization', `Bearer ${credential.token}`);
+          const response = await send(url, { ...request, headers }, signal);
+          assertCurrent(signal);
+          if (response.status === 401 && session === credential) session = undefined;
+          return response;
+        };
+        let response = await sendWithSession(credential);
+        // Only the backend's stale-session challenge permits a read replay, not an account refusal.
+        if (
+          isRead &&
+          response.status === 401 &&
+          response.headers.get('WWW-Authenticate')?.toLowerCase() === 'bearer'
+        ) {
+          assertCurrent(signal);
+          response = await sendWithSession(await untilAborted(credentialFor(), signal));
+        }
         assertCurrent(signal);
-        // A later user action can sign in again. This operation is never replayed.
-        if (response.status === 401 && session === credential) session = undefined;
         const result = await untilAborted(read(response), signal);
         assertCurrent(signal);
         return result;

@@ -15,6 +15,7 @@ const second = 'https://second.example.org';
 const alice = '@alice:example.org';
 const bob = '@bob:example.org';
 const me = '/api/connections/me';
+const usagePath = '/api/connections/model-accounts/codex/usage';
 const revokeClient = '/api/connections/mcp/clients/demo/revoke';
 const revokeGrant = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
 const tokenPath = '/api/connections/session/token';
@@ -69,6 +70,9 @@ const mount = (origin = first) => {
 
 const readJson = (response: Response): Promise<unknown> => response.json();
 const readStatus = async (response: Response) => response.status;
+const refusal = (status: number, scheme?: string) =>
+  new Response(null, { status, headers: scheme ? { 'WWW-Authenticate': scheme } : {} });
+const staleSession = () => refusal(401, 'Bearer');
 
 const fixture = (
   options: {
@@ -76,8 +80,10 @@ const fixture = (
     issueStatus?: number;
     issuedFor?: string;
     mutation?: () => Response | Promise<Response>;
+    usage?: () => Response | Promise<Response>;
   } = {}
 ) => {
+  let issues = 0;
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     if (url.startsWith(matrix)) {
       expect(url).toBe(`${matrix}/_matrix/client/versions`);
@@ -97,15 +103,16 @@ const fixture = (
       expect(JSON.parse(String(init.body))).toEqual({ openid_token: proof });
       expect(headers.get('authorization')).toBeNull();
       return options.issueStatus
-        ? new Response(null, { status: options.issueStatus })
+        ? refusal(options.issueStatus, 'Bearer')
         : Response.json({
-            token: `bearer-${origin}-${user}`,
+            token: `bearer-${origin}-${user}-${++issues}`,
             matrix_user_id: options.issuedFor ?? user,
             expires_in: 60,
           });
     }
     expect(headers.get('x-mindroom-connections-user')).toBe(user);
-    expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}`);
+    expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}-${issues}`);
+    if (pathname === usagePath && options.usage) return options.usage();
     if (pathname === me) return Response.json({ matrix_user_id: user });
     if (pathname === tokenPath && init.method === 'DELETE') throw new TypeError('Offline');
     expect(pathname).toBe(revokeClient);
@@ -138,7 +145,7 @@ it('releases the held session once on route leave, even if the DELETE fails', as
   const closing = fetch.mock.lastCall?.[1];
   expect(closing).toMatchObject({ method: 'DELETE', credentials: 'omit', redirect: 'error' });
   expect(Object.fromEntries(new Headers(closing?.headers))).toEqual({
-    authorization: `Bearer bearer-${first}-${alice}`,
+    authorization: `Bearer bearer-${first}-${alice}-1`,
     'x-mindroom-connections-user': alice,
   });
   expect(closing?.signal?.aborted).not.toBe(true);
@@ -232,8 +239,62 @@ it('rejects an API path outside the personal namespace before asking for proof',
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('does not replay an unauthorized mutation', async () => {
-  const fetch = fixture({ mutation: () => new Response(null, { status: 401 }) });
+it('renews once for concurrent usage reads after a backend restart', async () => {
+  const usage = vi.fn(() => new Response(null, { status: 204 }));
+  const fetch = fixture({ usage });
+  const { result } = mount();
+  const transport = result.current!;
+  await transport.request(me, {}, readJson);
+  usage.mockImplementationOnce(staleSession).mockImplementationOnce(staleSession);
+  await expect(
+    Promise.all([
+      transport.request(usagePath, {}, readStatus),
+      transport.request(usagePath, { method: 'HEAD' }, readStatus),
+    ])
+  ).resolves.toEqual([204, 204]);
+  expect(issueProof).toHaveBeenCalledTimes(2);
+  expect(
+    fetch.mock.calls.filter(([url]) => url.endsWith(usagePath)).map(([, init]) => init.method)
+  ).toEqual([undefined, 'HEAD', undefined, 'HEAD']);
+});
+
+it.each([
+  [401, 'Bearer', 2],
+  [401, undefined, 1],
+  [401, 'Basic', 1],
+  [403, 'Bearer', 1],
+] as const)('makes only %s/%s allowed usage attempts', async (status, scheme, attempts) => {
+  const usage = vi.fn(() => refusal(status, scheme));
+  fixture({ usage });
+  const { result } = mount();
+  await expect(result.current!.request(usagePath, {}, readStatus)).resolves.toBe(status);
+  expect(usage).toHaveBeenCalledTimes(attempts);
+  expect(issueProof).toHaveBeenCalledTimes(attempts);
+});
+
+it('ignores a stale-session challenge that arrives after switching accounts', async () => {
+  const started = deferred<void>();
+  const response = deferred<Response>();
+  const usage = vi.fn(() => {
+    started.resolve();
+    return response.promise;
+  });
+  fixture({ usage });
+  const { result } = mount();
+  const oldRead = expect(result.current!.request(usagePath, {}, readStatus)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  await started.promise;
+  act(() => signIn(bob));
+  await act(async () => response.resolve(staleSession()));
+  await oldRead;
+  expect(usage).toHaveBeenCalledTimes(1);
+  expect(issueProof).toHaveBeenCalledTimes(1);
+  await expect(result.current!.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: bob });
+});
+
+it('does not replay a mutation even with an explicit Bearer challenge', async () => {
+  const fetch = fixture({ mutation: staleSession });
   const { result } = mount();
   await expect(result.current!.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(401);
   expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
@@ -286,14 +347,16 @@ it('never requests a token for an origin outside the chosen list, or on an unbou
   expect(fetch.mock.calls.every(([url]) => url.startsWith(matrix))).toBe(true);
 });
 
-it.each([{ issueStatus: 404 }, { issuedFor: bob }])(
+it.each([{ issueStatus: 404 }, { issueStatus: 401 }, { issuedFor: bob }])(
   'never sends an operation when token exchange fails (%j)',
   async (options) => {
     const fetch = fixture(options);
     const { result } = mount();
     const request = result.current!.request(me, {}, readJson);
-    if ('issueStatus' in options) await expect(request).rejects.toMatchObject({ status: 404 });
+    if ('issueStatus' in options)
+      await expect(request).rejects.toMatchObject({ status: options.issueStatus });
     else await expect(request).rejects.toThrow();
     expect(fetch.mock.calls.some(([url]) => url.endsWith(me))).toBe(false);
+    expect(issueProof).toHaveBeenCalledTimes(1);
   }
 );
