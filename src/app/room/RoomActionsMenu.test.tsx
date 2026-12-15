@@ -28,6 +28,8 @@ const state = vi.hoisted(() => {
   const rooms = {} as Record<string, unknown>;
   const makeClient = () => ({
     getSafeUserId: () => '@me:example.org',
+    getUserId: () => '@me:example.org',
+    getHomeserverUrl: () => 'https://example.org',
     getRoom: (roomId: string) => rooms[roomId] ?? null,
     sendStateEvent,
   });
@@ -242,12 +244,22 @@ afterEach(() => {
 });
 
 describe('standalone meeting transcription', () => {
-  it('requests native consent for this exact room without any plugin', () => {
+  it.each([
+    {},
+    {
+      homeserverList: ['example.org'],
+      mindroom: { computers: { apiUrl: 'https://api.example.org' } },
+    },
+  ])('requests consent for the exact room without a guarded deployment (%j)', (config) => {
     vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
     state.meetingSupported = true;
     state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
     const close = vi.fn();
-    render(<Harness close={close} />);
+    render(
+      <ClientConfigProvider value={config}>
+        <Harness close={close} />
+      </ClientConfigProvider>
+    );
     fireEvent.click(screen.getByRole('menuitem', { name: 'Transcribe a meeting' }));
     expect(state.startMeeting).toHaveBeenCalledExactlyOnceWith(room.roomId);
     expect(close).toHaveBeenCalledOnce();
@@ -257,6 +269,22 @@ describe('standalone meeting transcription', () => {
     vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
     state.meetingSupported = true;
     render(<Harness />);
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+  });
+
+  it('does not mistake a configured API with a hostname list for an authorized route', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    render(
+      <ClientConfigProvider
+        value={{
+          homeserverList: ['example.org'],
+          mindroom: { computers: { apiUrl: 'https://api.example.org' } },
+        }}
+      >
+        <Harness />
+      </ClientConfigProvider>
+    );
     expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
   });
 

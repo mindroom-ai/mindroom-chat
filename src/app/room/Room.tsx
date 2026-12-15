@@ -608,7 +608,7 @@ function RoomContent() {
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           passthrough={mobile}
           resizeLabel={t('featureUi.calls.window.resizeTranscript')}
-          collapseLabel={t('featureUi.calls.transcript.close')}
+          collapseLabel={t('featureUi.calls.panel.dismiss')}
           onCollapse={transcript.close}
           testId="resizable-transcript-panel"
         >

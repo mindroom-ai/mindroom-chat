@@ -81,10 +81,7 @@ function RoomTranscript({
             </Text>
           )}
         </div>
-        <PanelHeaderControls
-          onClose={onClose}
-          closeLabel={t('featureUi.calls.transcript.close')}
-        >
+        <PanelHeaderControls onClose={onClose} closeLabel={t('featureUi.calls.panel.dismiss')}>
           {pausable && state === 'live' && nativeCall && <PauseControl room={room} small />}
         </PanelHeaderControls>
       </header>

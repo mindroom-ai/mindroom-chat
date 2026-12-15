@@ -11,7 +11,11 @@ import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
 import { callTranscriptionAtom } from '../transcription/transcriptionState';
-import { dismissCallTranscriptPanel, transcriptRoomId, transcriptTitleKey } from '../transcription/transcriptPanel';
+import {
+  dismissCallTranscriptPanel,
+  transcriptRoomId,
+  transcriptTitleKey,
+} from '../transcription/transcriptPanel';
 import { useLiveTranscript } from '../transcription/useLiveTranscript';
 import { useCallWindowSize } from './callWindowFrame';
 import {

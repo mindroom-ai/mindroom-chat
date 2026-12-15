@@ -194,9 +194,7 @@ describe('LiveTranscriptPanel', () => {
     render(store);
     const header = container.querySelector('header');
     const pause = header?.querySelector<HTMLButtonElement>('[aria-label="Pause transcription"]');
-    const close = header?.querySelector<HTMLButtonElement>(
-      '[aria-label="Close the live transcript"]'
-    );
+    const close = header?.querySelector<HTMLButtonElement>('[aria-label="Close"]');
     expect(pause).not.toBeNull();
     expect(close).not.toBeNull();
     expect(Array.from(pause!.classList)).toEqual(
@@ -375,11 +373,7 @@ describe('LiveTranscriptPanel', () => {
 
   it('closes with its close button', () => {
     const { onClose } = render(inCall());
-    act(() =>
-      container
-        .querySelector<HTMLButtonElement>('[aria-label="Close the live transcript"]')
-        ?.click()
-    );
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

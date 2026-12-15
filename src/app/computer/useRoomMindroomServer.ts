@@ -108,9 +108,11 @@ export const useRoomMindroomServer = (
   enabled = true,
   { allowDeploymentFallback = true } = {}
 ) => {
-  const { bindingState, trusted, deploymentUrl: configured } = useRoutingConfig(
-    enabled && !!roomId
-  );
+  const {
+    bindingState,
+    trusted,
+    deploymentUrl: configured,
+  } = useRoutingConfig(enabled && !!roomId);
   const deploymentUrl = allowDeploymentFallback ? configured : undefined;
   // A room the client does not know yet has no agent; its members render again once it does.
   const room = enabled && roomId ? mx.getRoom(roomId) : null;

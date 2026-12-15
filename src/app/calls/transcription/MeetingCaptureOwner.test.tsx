@@ -12,8 +12,9 @@ import { encodeBase64 } from '../../matrix/matrixHttpEncoding';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agent, roomId, setup } from '../../matrix/matrixHttpTransport.testHarness';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MatrixEvent } from 'matrix-js-sdk';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
-import { useMeetingCapture } from './meetingCaptureState';
+import { useMeetingCapture, useMeetingWatcher } from './meetingCaptureState';
 
 const navigation = vi.hoisted(() => ({ room: '' }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => navigation.room }));
@@ -37,13 +38,22 @@ afterEach(() => {
 function Start() {
   const { controller, state } = useMeetingCapture();
   return controller && state?.status?.supported ? (
-    <button type="button" onClick={() => void controller.start(roomId)}>
-      Start
-    </button>
+    <>
+      <button type="button" onClick={() => void controller.start(roomId)}>
+        Start
+      </button>
+      <output>{state.issue}</output>
+    </>
   ) : null;
 }
 
-function rig(config?: ClientConfig) {
+const watcher = { enabled: true, roomIds: [roomId], preferred: roomId, ignored: [] };
+function Watcher() {
+  useMeetingWatcher(watcher);
+  return null;
+}
+
+function rig(config?: ClientConfig, watch = false) {
   const t = setup();
   const { mx } = t;
   const matrixRoom = mx.getRoom(roomId)!;
@@ -107,6 +117,7 @@ function rig(config?: ClientConfig) {
       <MatrixClientProvider value={mx}>
         <MeetingCaptureOwner />
         <Start />
+        {watch && <Watcher />}
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -132,62 +143,69 @@ function rig(config?: ClientConfig) {
   return { ...t, app, tree, host, session, start, consent, emit, startedAtMs };
 }
 
-it('preflights stock manual capture on the room route and stays there on navigation and through leave', async () => {
-  navigation.room = roomId;
-  const t = rig();
-  await t.start();
-  expect(t.requests).toMatchObject([
-    {
-      method: 'GET',
-      path: `${API}/destination`,
-      query: new URLSearchParams({ roomId }).toString(),
-    },
-  ]);
-  expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith({
-    enabled: false,
-    destinations: [{ id: roomId, personal: false, label: 'Project' }],
-    defaultDestinationId: null,
-  });
-  navigation.room = '!other:example.org';
-  t.app.rerender(t.tree());
-  const interval = vi.spyOn(globalThis, 'setInterval');
-  try {
-    act(t.consent);
-    await waitFor(() => expect(t.requests).toHaveLength(3));
-    const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
-    if (typeof heartbeat !== 'function') throw new Error('Expected the external heartbeat');
-    act(() => {
-      heartbeat();
+it.each([false, true])(
+  'keeps the Matrix room pin through navigation and leave (configured API: %s)',
+  async (configured) => {
+    navigation.room = roomId;
+    const config = configured ? hostnameConfig : undefined;
+    const t = rig(config);
+    await t.start();
+    expect(t.requests).toMatchObject([
+      {
+        method: 'GET',
+        path: `${API}/destination`,
+        query: new URLSearchParams({ roomId }).toString(),
+      },
+    ]);
+    expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith({
+      enabled: false,
+      destinations: [{ id: roomId, personal: false, label: 'Project' }],
+      defaultDestinationId: null,
     });
-    await waitFor(() => expect(t.requests).toHaveLength(4));
-    act(() =>
-      t.emit({
-        type: 'audio-stretch',
-        sessionId: 'native-1',
-        source: 'self',
-        startedAtMs: t.startedAtMs,
-        durationMs: 1,
-        wav: new Uint8Array(76),
-      })
-    );
-    await waitFor(() => expect(t.requests).toHaveLength(5));
-    act(() => t.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' }));
-    await waitFor(() => expect(t.requests).toHaveLength(6));
-  } finally {
-    interval.mockRestore();
+    navigation.room = '!other:example.org';
+    t.app.rerender(t.tree(config));
+    const interval = vi.spyOn(globalThis, 'setInterval');
+    try {
+      act(t.consent);
+      await waitFor(() => expect(t.requests).toHaveLength(3));
+      const heartbeat = interval.mock.calls.find(([, delay]) => delay === 30_000)?.[0];
+      if (typeof heartbeat !== 'function') throw new Error('Expected the external heartbeat');
+      act(() => {
+        heartbeat();
+      });
+      await waitFor(() => expect(t.requests).toHaveLength(4));
+      act(() =>
+        t.emit({
+          type: 'audio-stretch',
+          sessionId: 'native-1',
+          source: 'self',
+          startedAtMs: t.startedAtMs,
+          durationMs: 1,
+          wav: new Uint8Array(76),
+        })
+      );
+      await waitFor(() => expect(t.requests).toHaveLength(5));
+      act(() => t.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' }));
+      await waitFor(() => expect(t.requests).toHaveLength(6));
+    } finally {
+      interval.mockRestore();
+    }
+    expect(t.requests.slice(1).map(({ method, path }) => [method, path])).toEqual([
+      ['GET', `${API}/destination`],
+      ['POST', startPath],
+      ['POST', startPath],
+      ['POST', `${API}/calls/meeting-1/speech`],
+      ['POST', `${API}/calls/meeting-1/leave`],
+    ]);
+    expect(t.hellos).toHaveLength(1);
+    expect(
+      vi.mocked(fetch).mock.calls.every(([input]) => String(input).endsWith('/versions'))
+    ).toBe(true);
+    expect(t.host.subscribe).toHaveBeenCalledOnce();
   }
-  expect(t.requests.slice(1).map(({ method, path }) => [method, path])).toEqual([
-    ['GET', `${API}/destination`],
-    ['POST', startPath],
-    ['POST', startPath],
-    ['POST', `${API}/calls/meeting-1/speech`],
-    ['POST', `${API}/calls/meeting-1/leave`],
-  ]);
-  expect(t.hellos).toHaveLength(1);
-  expect(t.host.subscribe).toHaveBeenCalledOnce();
-});
+);
 
-it.each(['agent', 'account', 'deployment'] as const)(
+it.each(['agent', 'account', 'device', 'deployment', 'membership', 'encryption'] as const)(
   'rejects stale consent after the %s changes',
   async (changed) => {
     const t = rig();
@@ -198,6 +216,12 @@ it.each(['agent', 'account', 'deployment'] as const)(
       t.members.set(userId, { userId, membership: 'join' });
     } else if (changed === 'account') {
       putSession({ ...t.session, userId: '@other:example.org' });
+    } else if (changed === 'device') {
+      vi.mocked(t.mx.getDeviceId).mockReturnValue('other-device');
+    } else if (changed === 'membership') {
+      t.members.delete(t.session.userId);
+    } else if (changed === 'encryption') {
+      vi.spyOn(t.mx.getRoom(roomId)!, 'hasEncryptionStateEvent').mockReturnValue(true);
     } else {
       t.app.rerender(
         t.tree({
@@ -214,6 +238,140 @@ it.each(['agent', 'account', 'deployment'] as const)(
     expect(t.host.subscribe).toHaveBeenCalledOnce();
   }
 );
+
+const configuredOrigin = 'https://configured.example.org';
+const publishedOrigin = 'https://published.example.org';
+const hostnameConfig: ClientConfig = {
+  homeserverList: ['example.org'],
+  mindroom: { computers: { apiUrl: configuredOrigin, trustedApiUrls: [publishedOrigin] } },
+};
+
+it.each([false, true])(
+  'uses the trusted published direct room, never the bare configured deployment (policy changed: %s)',
+  async (changed) => {
+    const t = rig(hostnameConfig);
+    const room = t.mx.getRoom(roomId)!;
+    const advertised = new MatrixEvent({
+      type: 'io.mindroom.server',
+      room_id: roomId,
+      sender: agent,
+      state_key: agent,
+      content: { api_origin: publishedOrigin },
+    });
+    Object.assign(room.currentState, {
+      getStateEvents: (type: string) => (type === 'io.mindroom.server' ? [advertised] : []),
+    });
+    vi.spyOn(t.mx.http, 'authedRequest').mockResolvedValue({ access_token: 'bound-ticket' });
+    const reads: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: URL | string) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith('/versions'))
+          return Response.json({
+            versions: [],
+            unstable_features: { 'io.mindroom.openid_audience': true },
+          });
+        if (url.origin !== publishedOrigin) throw new Error(`Unexpected origin: ${url.origin}`);
+        if (url.pathname === '/api/client-sessions/health')
+          return Response.json({ status: 'ok', service: 'mindroom' });
+        reads.push(url.pathname);
+        if (url.pathname === '/api/client-sessions')
+          return Response.json({
+            session_token: 'room-token',
+            expires_at: Date.now() / 1000 + 3600,
+          });
+        if (url.pathname === startPath)
+          return Response.json({
+            call: { id: 'meeting-1', roomId, source: 'external', endedAt: null },
+          });
+        if (url.pathname === `${API}/calls/meeting-1/speech`) return Response.json({ line: null });
+        if (url.pathname === `${API}/calls/meeting-1/leave`) return Response.json({});
+        return Response.json({ id: roomId, label: 'Project', isPersonalAssistant: false });
+      })
+    );
+    await t.start();
+    expect(t.hellos).toHaveLength(0);
+    expect(reads).toEqual(['/api/client-sessions', `${API}/destination`]);
+    if (changed) {
+      // A newly authorized deployment is not a replacement for the room pin.
+      t.app.rerender(t.tree({ ...hostnameConfig, homeserverList: [t.session.baseUrl] }));
+      act(t.consent);
+      await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+      expect(reads).toHaveLength(2);
+    } else {
+      act(t.consent);
+      await waitFor(() => expect(reads).toHaveLength(4));
+      act(() =>
+        t.emit({
+          type: 'audio-stretch',
+          sessionId: 'native-1',
+          source: 'self',
+          startedAtMs: t.startedAtMs,
+          durationMs: 1,
+          wav: new Uint8Array(76),
+        })
+      );
+      await waitFor(() => expect(reads).toHaveLength(5));
+      act(() => t.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' }));
+      await waitFor(() => expect(reads).toHaveLength(6));
+      expect(reads.slice(2)).toEqual([
+        `${API}/destination`,
+        startPath,
+        `${API}/calls/meeting-1/speech`,
+        `${API}/calls/meeting-1/leave`,
+      ]);
+    }
+    expect(t.requests).toHaveLength(0);
+  }
+);
+
+it('does not treat a bare configured origin as a manual route without a room agent', async () => {
+  const t = rig(hostnameConfig);
+  t.members.delete(agent);
+  fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+  await screen.findByText('destinationsUnavailable');
+  expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+  expect(t.requests).toHaveLength(0);
+  expect(t.hellos).toHaveLength(0);
+  expect(vi.mocked(fetch).mock.calls.every(([input]) => String(input).endsWith('/versions'))).toBe(
+    true
+  );
+});
+
+it('does not arm an opted-in watcher on an independent room route', async () => {
+  const t = rig(hostnameConfig, true);
+  await screen.findByRole('button', { name: 'Start' });
+  expect(t.requests).toHaveLength(0);
+  expect(t.hellos).toHaveLength(0);
+  expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
+  act(t.consent);
+  await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+  expect(t.requests).toHaveLength(0);
+});
+
+it('does not send speech or leave after room policy changes mid-recording', async () => {
+  const t = rig(hostnameConfig);
+  await t.start();
+  act(t.consent);
+  await waitFor(() => expect(t.requests).toHaveLength(3));
+  t.app.rerender(
+    t.tree({ ...hostnameConfig, mindroom: { computers: { apiUrl: 'https://new.example.org' } } })
+  );
+  act(() =>
+    t.emit({
+      type: 'audio-stretch',
+      sessionId: 'native-1',
+      source: 'self',
+      startedAtMs: t.startedAtMs,
+      durationMs: 1,
+      wav: new Uint8Array(76),
+    })
+  );
+  await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+  expect(t.requests).toHaveLength(3);
+  expect(t.host.notifySaved).not.toHaveBeenCalled();
+});
 
 it('keeps an explicit deployment on its guarded direct path', async () => {
   const origin = 'https://deployment.example.org';

@@ -120,7 +120,9 @@ describe('the call controls for transcripts', () => {
     render('transcribing', store);
     store.set(callPanelRoomAtom, ROOM_ID);
     const transcript = () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Live transcript"]');
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Live transcript"], [aria-label="Transcript"]'
+      );
 
     act(() => transcript()?.click());
     expect(store.get(transcriptPanelAtom)).toEqual({ roomId: ROOM_ID, replacedCall: true });
@@ -189,7 +191,7 @@ describe('the call controls for transcripts', () => {
 
     // MindRoom went away: the window still shows what it read, and the switch still hides it.
     act(() => store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' }));
-    expect(labels()).toEqual(['Live transcript']);
+    expect(labels()).toEqual(['Transcript']);
     expect(transcript()?.getAttribute('aria-pressed')).toBe('true');
     act(() => transcript()?.click());
     expect(store.get(settings()).transcript).toBe(false);
@@ -246,7 +248,9 @@ describe('the call controls for transcripts', () => {
 // Read anew each time: the registry makes a new atom after each test clears it.
 const settings = () => getCallWindowSettingsAtom('@ann:example.org');
 const transcript = () =>
-  container.querySelector<HTMLButtonElement>('[aria-label="Live transcript"]');
+  container.querySelector<HTMLButtonElement>(
+    '[aria-label="Live transcript"], [aria-label="Transcript"]'
+  );
 
 const ORIGIN_ID = '!conversation:example.org';
 

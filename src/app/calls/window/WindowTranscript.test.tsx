@@ -246,6 +246,15 @@ describe('the live transcript in the floating window', () => {
     expect(store.get(focusHandOffAtom)).toBeUndefined();
   });
 
+  it('keeps the transcript readable without a live label during an outage', () => {
+    inCall('unavailable');
+    showTranscript();
+    render(windowWith({ width: 400, height: 480 }));
+    expect(screen.getByRole('group', { name: 'Transcript' })).toBeDefined();
+    expect(screen.queryByRole('group', { name: 'Live transcript' })).toBeNull();
+    expect(screen.getByText('Transcripts are unavailable')).toBeDefined();
+  });
+
   it("hands the focus the transcript had to the window's handle when it goes out of sight or away", () => {
     inCall();
     showTranscript();

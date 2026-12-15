@@ -1697,14 +1697,13 @@ describe('the side panels of a room', () => {
     await renderRoom();
     await open('call');
     await open('transcript');
-    await act(async () => frameButton('Fold Live transcript to the edge')?.click());
-    expect(frameButton('Unfold Live transcript')).not.toBeNull();
+    await act(async () => frameButton('Fold Transcript to the edge')?.click());
+    expect(frameButton('Unfold Transcript')).not.toBeNull();
 
     await open('transcript');
-    expect(frameButton('Unfold Live transcript')).toBeNull();
-    expect(frameButton('Fill the room with Live transcript')?.getAttribute('aria-pressed')).toBe(
-      'false'
-    );
+    expect(frameButton('Unfold Transcript')).toBeNull();
+    const fill = frameButton('Fill the room with Transcript');
+    expect(fill?.getAttribute('aria-pressed')).toBe('false');
     expect(shown()).toEqual(['transcript']);
 
     await act(async () => closeTranscriptPanel(store, room.roomId));

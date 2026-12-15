@@ -910,10 +910,12 @@ describe('CallRow', () => {
         sideTranscript()?.querySelector('[data-live-transcript-text]')?.textContent;
       await advance(0);
       expect(lines()).toBe('First line.');
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Live transcript');
 
       phase = 'miss';
       await advance(2_000);
       expect(sideTranscript()?.textContent).toContain(message);
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Transcript');
       if (deployment !== 503 && room !== 503) {
         expect(lines()).toBeUndefined();
         return;
@@ -927,6 +929,55 @@ describe('CallRow', () => {
       expect(sideTranscript()?.textContent).not.toContain(message);
     }
   );
+
+  it('keeps a restarted external row neutral and labels only an exact current read live', () => {
+    renderExternal(createStore());
+    inView(true);
+    expect(state.polls).toHaveLength(0);
+    expect(container.querySelector('[data-call-row]')?.textContent).toContain(
+      'Call in Example Talk'
+    );
+    expect(container.querySelector('[data-call-row]')?.textContent).not.toMatch(
+      /in progress|saved/i
+    );
+    press(button('Transcript'));
+    const title = () => sideTranscript()?.getAttribute('aria-label');
+    const poll = state.polls[0]!;
+    const answer = (live: LiveCall) => act(() => poll.onLive(live));
+    const exact = externalCall(EXTERNAL_ROW.callId, 'Matching transcript.');
+    expect(title()).toBe('Transcript');
+    answer({ call: null, lines: [], names: {} });
+    expect(title()).toBe('Transcript');
+    answer(externalCall('other-meeting', 'Wrong external call.'));
+    expect(title()).toBe('Transcript');
+    answer({ ...exact, call: { ...exact.call!, source: undefined } });
+    expect(title()).toBe('Transcript');
+    answer({ ...exact, call: { ...exact.call!, roomId: '!other:example.org' } });
+    expect(title()).toBe('Transcript');
+    answer({ ...exact, call: { ...exact.call!, endedAt: '2026-01-01T01:01:00.000Z' } });
+    expect(title()).toBe('Transcript');
+    answer(exact);
+    expect(title()).toBe('Live transcript');
+    expect(sideTranscript()?.textContent).toContain('Matching transcript.');
+    expect(state.polls).toHaveLength(1);
+  });
+
+  it('drops the live label when the selected reader loses its deployment authority', () => {
+    const store = createStore();
+    state.apiUrl = PUBLISHED;
+    signIn();
+    renderExternal(store, EXTERNAL_ROW, DEPLOYMENT);
+    press(button('Transcript'));
+    const first = state.polls[0]!;
+    act(() => first.onLive(externalCall(EXTERNAL_ROW.callId, 'Previously verified.')));
+    expect(sideTranscript()?.getAttribute('aria-label')).toBe('Live transcript');
+
+    renderExternal(store, EXTERNAL_ROW, DEPLOYMENT, ['example.org']);
+    expect(first.signal.aborted).toBe(true);
+    expect(sideTranscript()?.getAttribute('aria-label')).toBe('Transcript');
+    expect(sideTranscript()?.textContent).not.toContain('Previously verified.');
+    expect(store.get(transcriptPanelAtom)?.externalCallId).toBe(EXTERNAL_ROW.callId);
+  });
 
   it('starts a fresh room read when another external transcript is selected in the same panel', () => {
     const store = createStore();
