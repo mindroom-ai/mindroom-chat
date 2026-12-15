@@ -599,7 +599,7 @@ export const isTimelineRowHidden = (
   }
   const sender = event.getSender();
   if (sender && ignoredUsersSet.has(sender)) return true;
-  if (event.isRedacted()) return !showHiddenEvents;
+  if (event.isRedacted() && !showHiddenEvents) return true;
   return isHiddenByPlugin(event);
 };
 
@@ -767,6 +767,9 @@ export const renderTimelineTiles = (p: {
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
+  /** Real state notices and view-only annotations that stay inside their owning tile. */
+  renderAfterRoomRow?: (eventId: string) => ReactNode;
+  hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
@@ -862,6 +865,7 @@ export const renderTimelineTiles = (p: {
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -966,6 +970,7 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
+        {!threadId && (row || fold?.open === false) && p.renderAfterRoomRow?.(id)}
         {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
           <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
             {p.threadLoadOlderNode}

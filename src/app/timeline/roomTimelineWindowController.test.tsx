@@ -39,6 +39,7 @@ it('keeps natural paging coordinates when a root is hidden and preserves direct 
     ({ eventId, threadFilterState, mode }) =>
       useRoomTimelineWindowController({
         mode,
+        currentUserId: userId,
         eventId,
         threadFilterState,
         normalThreadRecordMap: new Map([[root, record]]),

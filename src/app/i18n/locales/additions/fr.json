@@ -1834,6 +1834,15 @@
       "messageReactionActions": {
         "reactionFailed": "Impossible de modifier votre réaction. Réessayez."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} a épinglé un message",
+        "pinned": "Un message a été épinglé",
+        "previewBy": "{{author}} : {{preview}}",
+        "messageBy": "Message de {{author}}",
+        "loading": "Chargement du message…",
+        "unavailable": "Message indisponible",
+        "pinListUpdated": "Messages épinglés mis à jour"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Aller au message de {{name}}"
       },

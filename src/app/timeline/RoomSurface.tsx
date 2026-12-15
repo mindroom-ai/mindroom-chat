@@ -231,6 +231,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         : paused || compactCards
           ? 'rows'
           : 'rows-and-prewarm',
+    currentUserId: mx.getUserId(),
     eventId,
     threadFilterState: threadIndex.effectiveThreadFilterState,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,

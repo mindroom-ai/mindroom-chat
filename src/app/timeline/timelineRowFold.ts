@@ -144,6 +144,7 @@ const primeReplyRun = (
   isSkipped: (event: MatrixEvent) => boolean,
   isQuietMarker: (event: MatrixEvent) => boolean,
   isBreakRow: (index: number) => boolean,
+  hasContentAfter: (event: MatrixEvent) => boolean,
   resolveReplyTarget: ReplyTargetResolver
 ): ReplyRun => {
   const markerIds: string[] = [];
@@ -152,6 +153,7 @@ const primeReplyRun = (
   for (let above = index - 1; above >= 0 && !isBreakRow(above); above -= 1) {
     const event = getEvent(above);
     if (showsRow(event, isSkipped)) {
+      if (hasContentAfter(event)) break;
       if (rowId !== undefined && event.getId() === targetId) {
         return { rowId, targetId, markerIds: markerIds.reverse() };
       }
@@ -177,6 +179,8 @@ type FoldOptions = {
   getEvent: (index: number) => MatrixEvent | undefined;
   /** Events that render nothing and do not count as the row above the next one. */
   isSkipped: (event: MatrixEvent) => boolean;
+  /** Visible content after a row interrupts grouping, but has no timeline position of its own. */
+  hasContentAfter?: (event: MatrixEvent) => boolean;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
   resolveReplyTarget?: ReplyTargetResolver;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
@@ -238,6 +242,7 @@ export const foldTimelineRowContexts = ({
   indexes,
   getEvent,
   isSkipped,
+  hasContentAfter = () => false,
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -326,6 +331,7 @@ export const foldTimelineRowContexts = ({
     isSkipped,
     isQuietMarker,
     isBreakRow,
+    hasContentAfter,
     resolveReplyTarget
   );
   let quietRun: number[] = [];
@@ -369,6 +375,7 @@ export const foldTimelineRowContexts = ({
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !isRowlessTimelineEvent(event);
+      const insertsAfter = hasRow && hasContentAfter(event);
       const absoluteIndex = getAbsoluteIndex?.(index);
       const groupsWithAbove =
         hasRow &&
@@ -407,12 +414,17 @@ export const foldTimelineRowContexts = ({
         if (marker) quietRun.push(index);
         dayChanged = false;
         if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
-        replyRun = isQuietMarker(event)
-          ? passMarker(replyRun, event)
-          : continueReplyRun(replyRun, event, resolveReplyTarget);
+        if (insertsAfter) {
+          endQuietRun();
+          replyRun = {};
+        } else {
+          replyRun = isQuietMarker(event)
+            ? passMarker(replyRun, event)
+            : continueReplyRun(replyRun, event, resolveReplyTarget);
+        }
       }
       above = event;
-      aboveHasRow = hasRow;
+      aboveHasRow = hasRow && !insertsAfter;
     }
   }
   endQuietRun();

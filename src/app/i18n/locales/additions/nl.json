@@ -1804,6 +1804,15 @@
       "messageReactionActions": {
         "reactionFailed": "Je reactie kon niet worden gewijzigd. Probeer het opnieuw."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} heeft een bericht vastgemaakt",
+        "pinned": "Een bericht is vastgemaakt",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Bericht van {{author}}",
+        "loading": "Bericht laden…",
+        "unavailable": "Bericht niet beschikbaar",
+        "pinListUpdated": "Vastgemaakte berichten bijgewerkt"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Naar bericht van {{name}} springen"
       },
