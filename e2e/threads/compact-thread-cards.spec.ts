@@ -234,14 +234,17 @@ test(
 );
 
 test('a cold Columns reload restores the bottom', { tag: '@webkit' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await openColumns(page, 'coldColumn');
   const column = page.locator('[data-compact-column-body="done"]');
   const last = column.locator('[data-thread-root-id="$thread-1299"]');
   const remaining = () => column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
   // Measure the prefix in native-sized steps before the cold mount loses those sizes.
   await column.evaluate(async (el) => {
-    for (let i = 0; i < 250 && el.scrollHeight - el.clientHeight - el.scrollTop > 1; i += 1) {
-      el.scrollTop += 548;
+    const step = Math.floor((el.clientHeight * 2) / 3);
+    const budget = Math.ceil((el.scrollHeight * 1.25) / step);
+    for (let i = 0; i < budget && el.scrollHeight - el.clientHeight - el.scrollTop > 1; i += 1) {
+      el.scrollTop += step;
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
     }
@@ -261,6 +264,11 @@ test('a cold Columns reload restores the bottom', { tag: '@webkit' }, async ({ p
     .toBe(true);
 
   await page.reload();
+  await last.waitFor({ state: 'attached' });
+  // Inspect the settled frame, not the first paint against estimates.
+  await column.evaluate(async () => {
+    for (let i = 0; i < 12; i += 1) await new Promise(requestAnimationFrame);
+  });
   await expect(last).toBeInViewport({ ratio: 0.98 });
   // The column treats a gap of up to two pixels as the end.
   await expect.poll(remaining).toBeLessThanOrEqual(2);
