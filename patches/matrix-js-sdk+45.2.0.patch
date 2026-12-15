@@ -1717,7 +1717,7 @@ index 47f49ab..8dba3d5 100644
  
      // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
-index 3dfd2fa39..87f69c682 100644
+index 3dfd2fa39..8cf459523 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 @@ -45,10 +45,13 @@ export declare class EventTimeline {
@@ -1734,16 +1734,15 @@ index 3dfd2fa39..87f69c682 100644
      private prevTimeline;
      private nextTimeline;
      paginationRequests: Record<Direction, Promise<boolean> | null>;
-@@ -146,6 +149,8 @@ export declare class EventTimeline {
+@@ -146,6 +149,7 @@ export declare class EventTimeline {
       * @returns state at the start/end of the timeline
       */
      getState(direction: Direction): RoomState | undefined;
 +    private peekState;
-+    private ensureState;
      /**
       * Get a pagination token
       *
-@@ -164,8 +169,17 @@ export declare class EventTimeline {
+@@ -164,8 +168,17 @@ export declare class EventTimeline {
       * @param direction -    EventTimeline.BACKWARDS to set the pagination
       *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
@@ -1763,7 +1762,7 @@ index 3dfd2fa39..87f69c682 100644
      /**
       * Get the next timeline in the series
       *
-@@ -188,6 +202,8 @@ export declare class EventTimeline {
+@@ -188,6 +201,8 @@ export declare class EventTimeline {
       * it is already set.
       */
      setNeighbouringTimeline(neighbour: EventTimeline, direction: Direction): void;
@@ -1772,7 +1771,7 @@ index 3dfd2fa39..87f69c682 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -207,6 +223,17 @@ export declare class EventTimeline {
+@@ -207,6 +222,17 @@ export declare class EventTimeline {
       * @internal
       */
      insertEvent(event: MatrixEvent, insertIndex: number, roomState: RoomState, addToState: boolean): void;
@@ -1791,7 +1790,7 @@ index 3dfd2fa39..87f69c682 100644
       * Remove an event from the timeline
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.js b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
-index 18c3f4590..9df3076fb 100644
+index 18c3f4590..3c1428fb1 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 @@ -57,12 +57,14 @@ export class EventTimeline {
@@ -1833,23 +1832,12 @@ index 18c3f4590..9df3076fb 100644
        timelineWasEmpty
      });
    }
-@@ -206,6 +208,10 @@ export class EventTimeline {
+@@ -206,6 +208,22 @@ export class EventTimeline {
     * @returns state at the start/end of the timeline
     */
    getState(direction) {
-+    return this.peekState(direction) ?? this.ensureState(direction);
-+  }
-+
-+  peekState(direction) {
-     if (direction == EventTimeline.BACKWARDS) {
-       return this.startState;
-     } else if (direction == EventTimeline.FORWARDS) {
-@@ -215,6 +221,21 @@ export class EventTimeline {
-     }
-   }
- 
-+  ensureState(direction) {
-+    if (!this.roomId || !this.eventTimelineSet.thread) return undefined;
++    const existing = this.peekState(direction);
++    if (existing || !this.roomId || !this.eventTimelineSet.thread) return existing;
 +    const state = new RoomState(this.roomId);
 +    if (direction == Direction.Backward) {
 +      state.paginationToken = this.startToken;
@@ -1863,10 +1851,11 @@ index 18c3f4590..9df3076fb 100644
 +    return state;
 +  }
 +
-   /**
-    * Get a pagination token
-    *
-@@ -225,8 +246,9 @@ export class EventTimeline {
++  peekState(direction) {
+     if (direction == EventTimeline.BACKWARDS) {
+       return this.startState;
+     } else if (direction == EventTimeline.FORWARDS) {
+@@ -225,8 +243,9 @@ export class EventTimeline {
     * @returns pagination token
     */
    getPaginationToken(direction) {
@@ -1878,7 +1867,7 @@ index 18c3f4590..9df3076fb 100644
      } else if (direction === Direction.Backward) {
        return this.startToken;
      } else {
-@@ -242,10 +264,16 @@ export class EventTimeline {
+@@ -242,10 +261,16 @@ export class EventTimeline {
     * @param direction -    EventTimeline.BACKWARDS to set the pagination
     *   token for going backwards in time; EventTimeline.FORWARDS to set the
     *   pagination token for going forwards in time.
@@ -1898,7 +1887,7 @@ index 18c3f4590..9df3076fb 100644
      } else if (direction === Direction.Backward) {
        this.startToken = token;
      } else {
-@@ -253,6 +281,27 @@ export class EventTimeline {
+@@ -253,6 +278,27 @@ export class EventTimeline {
      }
    }
  
@@ -1926,7 +1915,7 @@ index 18c3f4590..9df3076fb 100644
    /**
     * Get the next timeline in the series
     *
-@@ -299,6 +348,15 @@ export class EventTimeline {
+@@ -299,6 +345,15 @@ export class EventTimeline {
      this.setPaginationToken(null, direction);
    }
  
@@ -1942,7 +1931,7 @@ index 18c3f4590..9df3076fb 100644
    /**
     * Add a new event to the timeline, and update the state
     *
-@@ -312,7 +370,7 @@ export class EventTimeline {
+@@ -312,7 +367,7 @@ export class EventTimeline {
      addToState
    }) {
      if (!roomState) {
@@ -1951,7 +1940,7 @@ index 18c3f4590..9df3076fb 100644
      }
      const timelineSet = this.getTimelineSet();
      if (timelineSet.room) {
-@@ -345,6 +403,7 @@ export class EventTimeline {
+@@ -345,6 +400,7 @@ export class EventTimeline {
        insertIndex = this.events.length;
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -1959,7 +1948,7 @@ index 18c3f4590..9df3076fb 100644
      if (toStartOfTimeline) {
        this.baseIndex++;
      }
-@@ -385,6 +444,24 @@ export class EventTimeline {
+@@ -385,6 +441,24 @@ export class EventTimeline {
        }
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -8236,7 +8225,7 @@ index 47291e4..91ebd0a 100644
  
          // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline.ts b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
-index 20b7016cc..b5a76baf7 100644
+index 20b7016cc..b83b64ce5 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 @@ -75,13 +75,15 @@ export class EventTimeline {
@@ -8277,23 +8266,12 @@ index 20b7016cc..b5a76baf7 100644
      }
  
      /**
-@@ -240,6 +242,10 @@ export class EventTimeline {
+@@ -240,6 +242,23 @@ export class EventTimeline {
       * @returns state at the start/end of the timeline
       */
      public getState(direction: Direction): RoomState | undefined {
-+        return this.peekState(direction) ?? this.ensureState(direction);
-+    }
-+
-+    private peekState(direction: Direction): RoomState | undefined {
-         if (direction == EventTimeline.BACKWARDS) {
-             return this.startState;
-         } else if (direction == EventTimeline.FORWARDS) {
-@@ -249,6 +255,22 @@ export class EventTimeline {
-         }
-     }
- 
-+    private ensureState(direction: Direction): RoomState | undefined {
-+        if (!this.roomId || !this.eventTimelineSet.thread) return undefined;
++        const existing = this.peekState(direction);
++        if (existing || !this.roomId || !this.eventTimelineSet.thread) return existing;
 +
 +        const state = new RoomState(this.roomId);
 +        if (direction == Direction.Backward) {
@@ -8308,10 +8286,11 @@ index 20b7016cc..b5a76baf7 100644
 +        return state;
 +    }
 +
-     /**
-      * Get a pagination token
-      *
-@@ -259,8 +281,9 @@ export class EventTimeline {
++    private peekState(direction: Direction): RoomState | undefined {
+         if (direction == EventTimeline.BACKWARDS) {
+             return this.startState;
+         } else if (direction == EventTimeline.FORWARDS) {
+@@ -259,8 +278,9 @@ export class EventTimeline {
       * @returns pagination token
       */
      public getPaginationToken(direction: Direction): string | null {
@@ -8323,7 +8302,7 @@ index 20b7016cc..b5a76baf7 100644
          } else if (direction === Direction.Backward) {
              return this.startToken;
          } else {
-@@ -276,10 +299,16 @@ export class EventTimeline {
+@@ -276,10 +296,16 @@ export class EventTimeline {
       * @param direction -    EventTimeline.BACKWARDS to set the pagination
       *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
@@ -8343,7 +8322,7 @@ index 20b7016cc..b5a76baf7 100644
          } else if (direction === Direction.Backward) {
              this.startToken = token;
          } else {
-@@ -287,6 +316,27 @@ export class EventTimeline {
+@@ -287,6 +313,27 @@ export class EventTimeline {
          }
      }
  
@@ -8371,7 +8350,7 @@ index 20b7016cc..b5a76baf7 100644
      /**
       * Get the next timeline in the series
       *
-@@ -339,6 +389,15 @@ export class EventTimeline {
+@@ -339,6 +386,15 @@ export class EventTimeline {
          this.setPaginationToken(null, direction);
      }
  
@@ -8387,7 +8366,7 @@ index 20b7016cc..b5a76baf7 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -350,7 +409,7 @@ export class EventTimeline {
+@@ -350,7 +406,7 @@ export class EventTimeline {
          { toStartOfTimeline, roomState, timelineWasEmpty, addToState }: IAddEventOptions,
      ): void {
          if (!roomState) {
@@ -8396,7 +8375,7 @@ index 20b7016cc..b5a76baf7 100644
          }
  
          const timelineSet = this.getTimelineSet();
-@@ -386,6 +445,7 @@ export class EventTimeline {
+@@ -386,6 +442,7 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element
@@ -8404,7 +8383,7 @@ index 20b7016cc..b5a76baf7 100644
          if (toStartOfTimeline) {
              this.baseIndex++;
          }
-@@ -428,6 +488,24 @@ export class EventTimeline {
+@@ -428,6 +485,24 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element
