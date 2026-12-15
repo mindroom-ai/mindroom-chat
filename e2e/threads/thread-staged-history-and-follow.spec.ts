@@ -405,7 +405,16 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
       await expectAtEdge(rows);
       const count = Number(await rows.getAttribute('data-thread-count'));
       if (action === 'header action') {
-        await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+        const button = banner.getByRole('button', { name: 'Thread options', exact: true });
+        await expect(button).toBeInViewport();
+        const box = await button.boundingBox();
+        if (!box) throw new Error('Missing thread options button');
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        // Click the visible sticky control without Playwright scrolling it into view first.
+        expect(
+          await button.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point)
+        ).toBe(true);
+        await page.mouse.click(point.x, point.y);
         await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
         await page.keyboard.press('Escape');
       } else if (action === 'held press') {

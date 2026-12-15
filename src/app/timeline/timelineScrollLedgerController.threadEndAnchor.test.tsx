@@ -492,6 +492,36 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(firstRows?.[0]).toBeGreaterThan(100);
   });
 
+  it.each([false, true])(
+    'places a preview after the first-paint hold only if opening still owns it (target: %s)',
+    async (targetDuringHold) => {
+      const { scrollElement, scrollTo, render, target } = await mountThread(0);
+      const preview = Array.from({ length: 12 }, (_, index) => `$preview-${index}`);
+      const hydrated = [...preview, ...PAGE_ONE, '$latest'];
+      render(preview, undefined, '$thread-2');
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+      expect(scrollElement.scrollTop).toBeGreaterThan(0);
+      scrollElement.dispatchEvent(new Event('scroll'));
+
+      render([]); // The session holds its first paint after the SDK preview committed.
+      expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+      scrollElement.scrollTop = 0; // The browser clamps the emptied viewport without input.
+      scrollElement.dispatchEvent(new Event('scroll'));
+      if (targetDuringHold) target(preview[0]!);
+      scrollTo.mockClear();
+
+      render(hydrated);
+      if (targetDuringHold) {
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(scrollElement.scrollTop).toBe(0);
+      } else {
+        expect(scrollElement.scrollTop).toBe(
+          scrollElement.scrollHeight - scrollElement.clientHeight
+        );
+      }
+    }
+  );
+
   it('does not pull a reader 120px above the real bottom when the last reply grows by 200px', async () => {
     const readerTop = REAL_BOTTOM - 120;
     const { scrollElement, getVirtualizer, render } = await mountThread(readerTop);
@@ -533,6 +563,28 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     });
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
+  });
+
+  it('catches up after a bare press when hydration removes the older boundary and extends the tail', async () => {
+    const { scrollElement, initialKeys, render } = await mountThread();
+    render(['$load-older', ...initialKeys]);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + ROW_HEIGHT);
+    scrollElement.dispatchEvent(new Event('scroll'));
+
+    const message = appendMeasuredRow(scrollElement, initialKeys.length, ROW_HEIGHT);
+    message.dataset.messageId = initialKeys.at(-1)!;
+    message.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+
+    render([...initialKeys, '$newer-1', '$newer-2']);
+    // The core preserves the visible row when the boundary above it disappears.
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+    scrollElement.dispatchEvent(new Event('scroll'));
+
+    document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 2 * ROW_HEIGHT);
   });
 
   it.each(['selection', 'native scroll', 'target', 'text disclosure'] as const)(

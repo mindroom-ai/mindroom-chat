@@ -563,6 +563,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
   ]);
 
   useLayoutEffect(() => {
+    // First-paint holds can empty an already placed preview. Its old offset cannot
+    // distinguish a browser clamp from reader motion when rows come back.
+    if (threadOpening?.hasRows === false) openingPositionRef.current = undefined;
     if (activeViewStateRef.current.view !== committedView) {
       const sameRoom = activeViewStateRef.current.roomId === roomId;
       activeViewStateRef.current = { view: committedView, roomId };
@@ -715,6 +718,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         pendingShrink = max > end && Math.abs(top - end) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
       }
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
+      const opening = openingPositionRef.current;
+      if ((layoutScroll || atEdge) && top !== lastTop && opening?.revision === followRevision) {
+        // Remember the landed layout correction, not just the measured height deltas.
+        opening.top = top;
+        opening.correction = latestRef.current.readMeasurementCorrectionPx?.() ?? 0;
+      }
       if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll) release();
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
