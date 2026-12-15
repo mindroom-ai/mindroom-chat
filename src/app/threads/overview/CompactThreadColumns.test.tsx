@@ -440,6 +440,89 @@ describe('CompactThreadColumns', () => {
     }
   });
 
+  const mediumHeight = 720;
+  const mediumScreenRows = Math.ceil(mediumHeight / (86 + 4));
+  // One screen each way, plus a viewport that can intersect one extra partial row.
+  const mediumMaxTiles = 3 * mediumScreenRows + 1;
+  it.each([
+    [9, -480, 'measured', 376, 39],
+    [9, 480, 'measured', 376, 39],
+    [16, -720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, 720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, -720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, 720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, -800, 'estimated', 800, 31],
+    [16, 800, 'estimated', 800, 31],
+    [24, -600, 'measured', 540, 15],
+    [24, 600, 'measured', 540, 15],
+  ])('%spx rem covers a %spx flick before scroll (%s)', (rem, delta, sizing, height, maxTiles) => {
+    const zoomedOut = rem === 9;
+    restoreLayout();
+    restoreLayout = stubColumnLayout(height);
+    const html = document.documentElement;
+    const fontSize = html.style.fontSize;
+    html.style.fontSize = `${rem}px`;
+    const scale = rem / 16;
+    const gap = 4 * scale;
+    const tileHeight = (index: number) => {
+      if (!zoomedOut) return 86 * scale;
+      return index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
+    };
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const body = this.closest<HTMLElement>('[data-compact-column-body]');
+      if (!body || !this.classList.contains(CardTile)) return bounds.call(this);
+      const top = Number.parseFloat(this.style.top) - body.scrollTop;
+      return new DOMRect(0, top, 320, tileHeight(Number(this.dataset.index)));
+    });
+    const ids = Array.from({ length: 400 }, (_, i) => `$item-${i}`);
+    let offset = 8 * scale;
+    const measurements = ids.map((key, index) => {
+      const size = tileHeight(index);
+      const start = offset;
+      offset += size + gap;
+      return { index, key, start, end: start + size, size, lane: 0 };
+    });
+    // With uniform cards, align the edge in the flick direction with a card edge.
+    const { start, end } = measurements[100]!;
+    const alignedTop = delta < 0 ? start : end - height;
+    const initialTop = zoomedOut ? 4_200 : alignedTop;
+    const cached = sizing === 'measured' ? measurements : undefined;
+    try {
+      const { container } = render(
+        <CompactThreadColumns
+          sections={[{ id: 'done', rootIds: ids }]}
+          folded={[]}
+          positions={new Map([['done', { top: initialTop, rem, measurements: cached }]])}
+          onToggleFold={vi.fn()}
+          onReorder={vi.fn()}
+          renderCard={(id) => (tileHeight(ids.indexOf(id)) ? <div>{id}</div> : null)}
+        />
+      );
+      const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      body.scrollTop = initialTop;
+      fireEvent.scroll(body);
+      const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
+      expect(tiles.length).toBeLessThanOrEqual(maxTiles);
+
+      // Move the native viewport without delivering a scroll event or running an animation frame.
+      body.scrollTop += delta;
+      let edge = 0;
+      for (const tile of tiles) {
+        const { top, bottom } = tile.getBoundingClientRect();
+        if (bottom <= 0 || top >= body.clientHeight || bottom === top) continue;
+        expect(top - edge).toBeLessThanOrEqual(2 * gap); // Up to two gaps around a zero-height tile.
+        edge = bottom;
+      }
+      expect(edge).toBeGreaterThanOrEqual(body.clientHeight - 2 * gap);
+    } finally {
+      cleanup();
+      html.style.fontSize = fontSize;
+    }
+  });
+
   it('reports visible anchors and restores the window by scope, including an old checkpoint', async () => {
     const manyIds = Array.from({ length: 1200 }, (_, index) => `$item-${index}`);
     const sections: CompactThreadSection[] = [{ id: 'needsYou', rootIds: manyIds }];

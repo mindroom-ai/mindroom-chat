@@ -510,7 +510,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const readOpenBackwardStart = () => readBackwardStart(room.getThread(threadId));
         // The first SDK page can rebuild a thread segment without changing the room's sync window.
         const cacheRoomWindow = room.getLiveTimeline();
-        let cacheResult: Awaited<ReturnType<typeof runThreadOpenCacheFirst>> | undefined;
+        let settledCachePage: HydratedThreadCachePage | undefined;
         let liveProgressed = false;
         let networkLoadError = false;
         let cacheComplete = false;
@@ -597,8 +597,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                 unbackedBackwardGap: current.unbackedBackwardGap || cacheBackwardGap,
               }));
             },
-          }).then((result) => {
-            cacheResult = result;
+          }).then((page) => {
+            settledCachePage = page;
             if (cacheCompleteForWindow()) firstPaint.ready();
           });
 
@@ -681,16 +681,17 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (!isCurrentThreadOpen()) return;
             if (!shouldContinue) return;
             liveProgressed = true;
+            // The cache can publish rows before it settles. Only the settled page can guide pagination.
             const cachedPage =
-              cacheResult?.shouldContinue === false && !cacheCompleteForWindow()
+              settledCachePage && cacheComplete && !cacheCompleteForWindow()
                 ? undefined
-                : cacheResult?.hydratedCachedPage;
+                : settledCachePage;
             const thread = room.getThread(threadId);
             const liveTimeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
             const firstTimeline = liveTimeline
               ? getFirstLinkedTimeline(liveTimeline, Direction.Backward)
               : undefined;
-            const cacheOnly = cacheResult?.shouldContinue === false && cachedPage !== undefined;
+            const cacheOnly = cachedPage !== undefined && cacheComplete;
             if (cacheOnly && cachedPage.cacheCoverage.relationSnapshotComplete) {
               if (firstTimeline?.getBackwardPaginationTokenForCache() !== undefined)
                 firstTimeline.setPaginationToken(null, Direction.Backward);

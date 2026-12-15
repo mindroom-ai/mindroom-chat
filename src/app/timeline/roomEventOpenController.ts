@@ -432,6 +432,7 @@ export const useRoomEventOpenController = (opts: {
         const [err, threadEventTimeline] = await to(
           mx.getEventTimeline(currentThreadTimelineSet, evtId)
         );
+        if (context?.isCurrentRoute?.() === false) return;
         if (err || !threadEventTimeline) {
           onScroll?.(false);
           return;
