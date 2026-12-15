@@ -3272,7 +3272,6 @@
     "hideDetails": "Sembunyikan detail",
     "copyId": "Salin ID",
     "copied": "Disalin",
-    "edit": "Edit",
     "cancel": "Batalkan",
     "cancelConfirm": "Batalkan tugas terjadwal ini?",
     "keep": "Simpan",
@@ -3280,7 +3279,6 @@
     "cancelling": "Membatalkan...",
     "cancelError": "Tidak dapat membatalkan tugas. Coba lagi.",
     "cancellationSent": "Pembatalan dikirim",
-    "editDraftBusy": "Hapus draf saat ini sebelum mengedit jadwal ini.",
     "copyFailed": "Tidak dapat menyalin. Pilih ID Tugas di Detail."
   },
   "roomTriggers": {

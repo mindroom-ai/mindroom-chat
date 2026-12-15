@@ -21,7 +21,6 @@ The person's latest message picks a scenario by hashtag:
   #resolve     resolve_thread / thread_resolution (action="resolve", needs approval)
   #expire      untag_thread / thread_tags (action="untag"), whose approval expires quickly
   #schedule    a reminder in 150 s     #schedulesoon   a reminder in 20 s
-  #editschedule   change a reminder to drink water
   #canvas      show_canvas with a page that submits a color
   #canvasrtl   the same page, titled in Arabic around a Latin file name
   #job         a shell call that runs 45 s as a background job
@@ -179,37 +178,6 @@ def schedule_arguments(delay_seconds: int) -> Callable[[Turn], dict]:
     return build
 
 
-def edit_schedule_tool_name(turn: Turn) -> str:
-    return "scheduler" if "scheduler" in turn.tool_properties else "edit_schedule"
-
-
-def edit_schedule_arguments(turn: Turn) -> dict | str:
-    expected = "Expected an edit prompt with 'Edit schedule <id>: '."
-    prefix = re.match(r"(?:@[^\r\n]+? )?Edit schedule ", turn.said)
-    if not prefix:
-        return expected
-    request = turn.said[prefix.end():]
-    if request.startswith('"'):
-        try:
-            task_id, end = json.JSONDecoder().raw_decode(request)
-        except json.JSONDecodeError:
-            return expected
-        if not request.startswith(": ", end):
-            return expected
-    else:
-        task_id, separator, _ = request.partition(": ")
-        if not separator:
-            return expected
-    if not task_id:
-        return expected
-    arguments = {"task_id": task_id, "message": "@helper remind me to drink water", "description": "Water reminder"}
-    if "scheduler" in turn.tool_properties:
-        return {"action": "edit", **arguments}
-    if turn.tool_properties.get("edit_schedule", frozenset()) & {"message", "description"}:
-        return arguments
-    return {"task_id": task_id, "request": "change reminder to drink water"}
-
-
 TOOL_SCENARIOS: dict[str, list[Step]] = {
     "#shell": [("run_shell_command", {"args": "echo hello from the stub"})],
     "#multi": [
@@ -233,7 +201,6 @@ TOOL_SCENARIOS: dict[str, list[Step]] = {
     "#expire": [consolidated_step("thread_tags", "untag_thread", "untag", {"tag": "stub-tag"})],
     "#schedulesoon": [(schedule_tool_name, schedule_arguments(20))],
     "#schedule": [(schedule_tool_name, schedule_arguments(150))],
-    "#editschedule": [(edit_schedule_tool_name, edit_schedule_arguments)],
     "#canvas": [("show_canvas", {"title": "Stub canvas", "html": CANVAS_PAGE})],
     "#canvasrtl": [("show_canvas", {"title": "لوحة التخطيط deploy.yaml للإطلاق", "html": CANVAS_PAGE})],
     "#job": [
@@ -422,9 +389,9 @@ def schema_value(schema: dict, defs: dict, text: str, key: str = ""):
     if key in ("cron_schedule", "history_limit", "model", "created_by", "thread_id", "room_id"):
         return None
     if key == "message":
-        return "@helper remind me to drink water" if "drink water" in text.lower() else "@helper remind me to stretch"
+        return "@helper remind me to stretch"
     if key == "description":
-        return "Water reminder" if "drink water" in text.lower() else "Stretch reminder"
+        return "Stretch reminder"
     if "$ref" in schema:
         return schema_value(defs.get(schema["$ref"].rsplit("/", 1)[-1], {}), defs, text, key)
     for combination in ("anyOf", "oneOf"):

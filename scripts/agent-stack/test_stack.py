@@ -80,17 +80,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(pick("ask scout"), "scout")
         self.assertEqual(pick("hello"), "helper")
 
-    def test_legacy_schedule_schema_uses_the_requested_reminder(self) -> None:
-        schema = {"type": "object", "properties": {key: {"type": "string"} for key in ("message", "description")}}
-        self.assertEqual(
-            stub_model.schema_value(schema, {}, "Change the reminder to DRINK WATER"),
-            {"message": "@helper remind me to drink water", "description": "Water reminder"},
-        )
-        self.assertEqual(
-            stub_model.schema_value(schema, {}, "Remind me to stretch"),
-            {"message": "@helper remind me to stretch", "description": "Stretch reminder"},
-        )
-
     def test_thread_summary_schema_supports_title_and_limits_length(self) -> None:
         title_schema = {"type": "object", "properties": {"title": {"type": "string"}}}
         legacy_schema = {"type": "object", "properties": {"summary": {"type": "string"}}}
@@ -456,10 +445,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_client_sessions_default_reuses_the_explicit_stub_stack(self) -> None:
         sha, homeserver = "a" * 40, "http://127.0.0.1:28105"
-        state = {
-            "sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003, "clientSessions": True,
-            "fixtureHash": stack.fixture_fingerprint(),
-        }
+        state = {"sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003, "clientSessions": True}
         explicit = self.up_args_of("--model", "stub", "--client-sessions", "--transcription", "stub")
         self.assertFalse(stack.started_with(state, self.up_args_of(), sha, homeserver))
         with mock.patch.dict(os.environ, {"E2E_AGENT_CLIENT_SESSIONS": "1"}):
@@ -1145,7 +1131,6 @@ class OptionTests(unittest.TestCase):
             "sha": sha,
             "homeserver": homeserver,
             "approvalExpiryDays": 0.0003,
-            "fixtureHash": stack.fixture_fingerprint(),
         }
         sessions = {**state, "clientSessions": True, "computers": None}
         # A stack that the script started before these options is one without them.
@@ -1175,14 +1160,6 @@ class OptionTests(unittest.TestCase):
         # 0.000301 days is 26 s too, rounded, but the backend's config would differ.
         nearly_the_same = up_args(client_sessions=True, approval_expiry_days=0.000301)
         self.assertFalse(stack.started_with(sessions, nearly_the_same, sha, homeserver))
-
-    def test_an_old_or_changed_fixture_cannot_reuse_a_running_stack(self) -> None:
-        sha, homeserver = "a" * 40, "http://127.0.0.1:28142"
-        state = {"sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003}
-        fixture_hash = stack.fixture_fingerprint()
-        self.assertFalse(stack.started_with(state, up_args(), sha, homeserver, fixture_hash=fixture_hash))
-        self.assertFalse(stack.started_with({**state, "fixtureHash": "older"}, up_args(), sha, homeserver))
-        self.assertTrue(stack.started_with({**state, "fixtureHash": fixture_hash}, up_args(), sha, homeserver))
 
 
 # Stands in for the docker CLI: logs each call, keeps the build context, and builds once unless told to fail.
@@ -1621,10 +1598,7 @@ class TranscriptionTests(unittest.TestCase):
 
     def test_a_running_stack_is_reused_only_with_the_call_transcripts_it_started_with(self) -> None:
         sha, homeserver = "a" * 40, "http://127.0.0.1:28142"
-        state = {
-            "model": "stub", "calls": None, "sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003,
-            "fixtureHash": stack.fixture_fingerprint(),
-        }
+        state = {"model": "stub", "calls": None, "sha": sha, "homeserver": homeserver, "approvalExpiryDays": 0.0003}
         transcribed = {**state, "transcription": self.STUB}
         self.assertTrue(stack.started_with(transcribed, up_args(), sha, homeserver, transcription=self.STUB))
         self.assertFalse(stack.started_with(transcribed, up_args(), sha, homeserver, transcription=self.REAL))
@@ -1760,7 +1734,6 @@ class PluginDirTests(unittest.TestCase):
             "sha": sha,
             "homeserver": homeserver,
             "pluginDirs": plugin_dirs,
-            "fixtureHash": stack.fixture_fingerprint(),
         }
         self.assertTrue(stack.started_with(state, up_args(), sha, homeserver, plugin_dirs))
         self.assertFalse(stack.started_with(state, up_args(), sha, homeserver))
@@ -2114,24 +2087,6 @@ class StubScenarioTests(unittest.TestCase):
         self.assertEqual(kind, "text")
         self.assertIn("Finished **schedulesoon** after 1 tool call(s)", text)
         self.assertIn("Scheduled task task-1", text)
-
-    def test_edit_schedule_scenario_preserves_opaque_ids_across_tool_schemas(self) -> None:
-        scenarios = stub_model.tool_scenarios([])
-        structured = {"message": "@helper remind me to drink water", "description": "Water reminder"}
-        quoted = 'slot: Daily "Brief" \\ updates'
-        for tool_name, properties, prefix, task_id, arguments in (
-            ("scheduler", {}, "Edit schedule slot:Daily/Brief", "slot:Daily/Brief", {"action": "edit", **structured}),
-            ("edit_schedule", {"description": {}}, f"@Helper Bot Edit schedule {json.dumps(quoted)}", quoted, structured),
-            ("edit_schedule", {"request": {}}, "@Helper Edit schedule TaSk_007", "TaSk_007", {"request": "change reminder to drink water"}),
-        ):
-            with self.subTest(tool=tool_name, properties=properties):
-                body = self.turn(f"{prefix}: change reminder to drink water #EditSchedule")
-                function = {"name": tool_name, "parameters": {"properties": properties}}
-                body["tools"] = [{"type": "function", "function": function}]
-                self.assertEqual(stub_model.plan(body, scenarios), ("tool", tool_name, {"task_id": task_id, **arguments}))
-
-        bad = self.turn('@Helper Edit schedule "unterminated: change reminder to drink water #editschedule')
-        self.assertEqual(stub_model.plan(bad, scenarios), ("text", "Expected an edit prompt with 'Edit schedule <id>: '."))
 
     def test_thread_tags_scenarios_adapt_to_consolidated_and_legacy_tools(self) -> None:
         scenarios = stub_model.tool_scenarios([])

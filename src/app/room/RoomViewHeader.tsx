@@ -8,7 +8,6 @@ import {
   type FocusEvent,
   type ReactElement,
 } from 'react';
-import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
@@ -58,7 +57,6 @@ import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
-import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';
@@ -78,7 +76,7 @@ import {
 } from '../event-store/threads/roomThreadOverviewModel';
 import { listedThreadFilterState } from '../event-store/timeline/roomTimelineViewState';
 import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
-import { prepareScheduleEditDraft, sendCancelScheduledTask } from './roomScheduleActions';
+import { sendCancelScheduledTask } from './roomScheduleActions';
 import { CompactViewIcon } from './CompactViewIcon';
 import {
   HeaderActionButton,
@@ -105,10 +103,6 @@ export type RoomViewHeaderProps = {
   /** The room's thread filters: the filter button marks them while their bar is hidden. */
   threadFilterState?: ThreadFilterState;
   threadSections?: boolean;
-  /** Focuses the target conversation composer after an action closes a header dialog. */
-  onFocusComposer?: (targetThreadId?: string) => void;
-  /** False when the active view has no eligible composer to receive an edit prompt. */
-  canEditSchedule?: boolean;
   openPoll?: () => void;
   computerAvailable?: boolean;
   computerOpen?: boolean;
@@ -238,8 +232,6 @@ export function RoomViewHeader({
   openThreadId = threadId,
   threadFilterState,
   threadSections: grouped = false,
-  onFocusComposer,
-  canEditSchedule = true,
   openPoll,
   computerAvailable,
   computerOpen,
@@ -480,16 +472,6 @@ export function RoomViewHeader({
     (task: ParsedScheduledTask) => sendCancelScheduledTask(mx, room, task),
     [mx, room]
   );
-  const editScheduledTask = (task: ParsedScheduledTask): EditScheduledTaskResult => {
-    const applyDraft = prepareScheduleEditDraft(store, room, myUserId, threadId, task);
-    if (typeof applyDraft !== 'function') return applyDraft;
-    const opener = schedules?.opener;
-    flushSync(() => setSchedules(undefined));
-    if (onFocusComposer) onFocusComposer(threadId);
-    else restoreFocusAfterDismiss(opener);
-    applyDraft();
-    return 'prefilled';
-  };
 
   // The header's actions, in the order both the row and the room menu use.
   const triggerCount = roomTriggers.triggers.length;
@@ -908,7 +890,6 @@ export function RoomViewHeader({
           }}
           onOpenThread={openScheduledThread}
           onCancelTask={canManageSchedules ? cancelScheduledTask : undefined}
-          onEditTask={canManageSchedules && canEditSchedule ? editScheduledTask : undefined}
         />
       )}
       {triggersOpen && (

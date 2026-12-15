@@ -7,14 +7,12 @@ import {
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import {
-  buildScheduleEditPrefix,
   formatCompactExecutionTime,
   formatRelativeCountdown,
   formatShortCadence,
   getPendingRoomSchedules,
   getScheduleTimestamp,
   isCommandSafeTaskId,
-  isEditableTaskId,
   isRecurringTask,
 } from './roomSchedules';
 
@@ -97,38 +95,6 @@ describe('isRecurringTask & isCommandSafeTaskId', () => {
     expect(isCommandSafeTaskId('')).toBe(false);
     expect(isCommandSafeTaskId('task 1')).toBe(false);
     expect(isCommandSafeTaskId('task/1')).toBe(false);
-  });
-});
-
-describe('schedule edit prompts', () => {
-  it.each(['sched_1-A', 'all', '00123', 'task/1', 'slot:daily-brief'])(
-    'accepts the opaque ID %j',
-    (id) => expect(isEditableTaskId(id)).toBe(true)
-  );
-
-  it.each([
-    '',
-    '  ',
-    ' a',
-    'a ',
-    'a\nb',
-    'a\u0000b',
-    'a\u007Fb',
-    'a\u0085b',
-    'a\u2028b',
-    'a\u2029b',
-    'a\u200Eb',
-    'a\u200Fb',
-    'a\u202Eb',
-    'a\u2068b\u2069',
-  ])('rejects the unsafe ID %j', (id) => expect(isEditableTaskId(id)).toBe(false));
-
-  it.each(['abc12345', 'all', 'task/1', 'slot:Daily-Brief'])('leaves %j unquoted', (id) => {
-    expect(buildScheduleEditPrefix(id)).toBe(`Edit schedule ${id}: `);
-  });
-
-  it.each(['slot: daily', 'Daily Brief', 'task"1', 'task\\1'])('JSON-quotes %j', (id) => {
-    expect(buildScheduleEditPrefix(id)).toBe(`Edit schedule ${JSON.stringify(id)}: `);
   });
 });
 

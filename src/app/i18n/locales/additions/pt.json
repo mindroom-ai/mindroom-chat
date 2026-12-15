@@ -3514,7 +3514,6 @@
     "hideDetails": "Ocultar detalhes",
     "copyId": "Copiar ID",
     "copied": "Copiado",
-    "edit": "Editar",
     "cancel": "Cancelar",
     "cancelConfirm": "Cancelar esta tarefa agendada?",
     "keep": "Manter",
@@ -3522,7 +3521,6 @@
     "cancelling": "Cancelando...",
     "cancelError": "Não foi possível cancelar a tarefa. Tente novamente.",
     "cancellationSent": "Cancelamento enviado",
-    "editDraftBusy": "Limpe o rascunho atual antes de editar este agendamento.",
     "copyFailed": "Não foi possível copiar. Selecione o ID da tarefa em Detalhes."
   },
   "roomTriggers": {

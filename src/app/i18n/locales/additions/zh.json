@@ -3272,7 +3272,6 @@
     "hideDetails": "隐藏详情",
     "copyId": "复制 ID",
     "copied": "已复制",
-    "edit": "编辑",
     "cancel": "取消",
     "cancelConfirm": "确定取消此定时任务吗？",
     "keep": "保留",
@@ -3280,7 +3279,6 @@
     "cancelling": "正在取消...",
     "cancelError": "无法取消任务，请重试。",
     "cancellationSent": "已发送取消请求",
-    "editDraftBusy": "编辑此定时任务前，请先清空当前草稿。",
     "copyFailed": "无法复制。请在详情中手动选择任务 ID。"
   },
   "roomTriggers": {

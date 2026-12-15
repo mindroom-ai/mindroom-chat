@@ -3272,7 +3272,6 @@
     "hideDetails": "隱藏詳細資訊",
     "copyId": "複製 ID",
     "copied": "已複製",
-    "edit": "編輯",
     "cancel": "取消",
     "cancelConfirm": "確定要取消此排程任務嗎？",
     "keep": "保留",
@@ -3280,7 +3279,6 @@
     "cancelling": "正在取消...",
     "cancelError": "無法取消任務，請再試一次。",
     "cancellationSent": "已傳送取消請求",
-    "editDraftBusy": "編輯此排程任務前，請先清除目前的草稿。",
     "copyFailed": "無法複製。請在詳細資訊中手動選取任務 ID。"
   },
   "roomTriggers": {

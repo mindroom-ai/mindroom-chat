@@ -1,14 +1,11 @@
 import React from 'react';
 import { Provider, createStore } from 'jotai';
-import { RoomMember } from 'matrix-js-sdk';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Node, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRoomInputDraft } from './useRoomInputDraft';
-import { resetEditor, withInlineElements } from '../editor/utils';
-import { buildScheduleEditOffer } from '../room/roomScheduleActions';
-import { composeTextMessage } from './composeTextMessage';
+import { resetEditor } from '../editor/utils';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
 
 const ROOM = '!draft-room:example.org';
@@ -73,26 +70,6 @@ describe('composer draft lifecycle', () => {
   const type = async (editor: Editor, text: string) => {
     await act(async () => Transforms.insertText(editor, text));
   };
-
-  it('restores a mentioned schedule edit at its end without changing the draft structure', async () => {
-    const editor = withInlineElements(makeEditor());
-    const recipient = Object.assign(new RoomMember(ROOM, '@mindroom_helper:example.org'), {
-      rawDisplayName: 'Helper',
-    });
-    const offer = buildScheduleEditOffer('slot: daily', recipient);
-    await mount(editor);
-    const atom = roomIdToMsgDraftAtomFamily(getRoomInputDraftKey(USER, ROOM));
-    await act(async () => store.set(atom, offer));
-
-    expect(JSON.stringify(editor.children)).toBe(JSON.stringify(offer));
-    expect(store.get(atom)).toBe(offer);
-    expect(editor.selection).toEqual(Editor.range(editor, Editor.end(editor, [])));
-    await type(editor, 'tomorrow');
-    expect(composeTextMessage(editor, true, USER)).toMatchObject({
-      body: '@Helper Edit schedule "slot: daily": tomorrow',
-      'm.mentions': { user_ids: [recipient.userId] },
-    });
-  });
 
   it('keeps room and thread drafts separate when the same editor changes destination', async () => {
     const editor = makeEditor();

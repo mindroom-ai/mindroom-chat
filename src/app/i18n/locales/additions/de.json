@@ -3393,7 +3393,6 @@
     "hideDetails": "Details ausblenden",
     "copyId": "ID kopieren",
     "copied": "Kopiert",
-    "edit": "Bearbeiten",
     "cancel": "Abbrechen",
     "cancelConfirm": "Diese geplante Aufgabe abbrechen?",
     "keep": "Behalten",
@@ -3401,7 +3400,6 @@
     "cancelling": "Wird abgebrochen...",
     "cancelError": "Aufgabe konnte nicht abgebrochen werden. Bitte erneut versuchen.",
     "cancellationSent": "Abbruch gesendet",
-    "editDraftBusy": "Leere zuerst deinen aktuellen Entwurf, bevor du diesen Zeitplan bearbeitest.",
     "copyFailed": "Kopieren fehlgeschlagen. Wähle die Aufgaben-ID in den Details aus."
   },
   "roomTriggers": {

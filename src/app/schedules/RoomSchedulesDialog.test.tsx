@@ -344,6 +344,8 @@ describe('RoomSchedulesDialog', () => {
     });
     cleanup = view.unmount;
 
+    expect(btnAria(view.host, 'Edit')).toBeUndefined();
+
     // Open cancel bar -> Keep focuses cancel button.
     const cancelBtn = btnAria(view.host, 'Cancel')!;
     await click(cancelBtn);
@@ -395,55 +397,6 @@ describe('RoomSchedulesDialog', () => {
       await click(toggle);
       expect(btnAria(view.host, 'Cancel')).toBeUndefined();
     }
-  });
-
-  it('handles edit click, draft-busy notice, and hides edit for preApprovedCall tasks', async () => {
-    const onEditTask = vi.fn(() => 'draft-busy' as const);
-    const view = mountDialog({
-      roomId: '!r:example.org',
-      tasks: [makeTask({ taskId: 'editable' })],
-      onClose: vi.fn(),
-      onOpenThread: vi.fn(),
-      onEditTask,
-    });
-    cleanup = view.unmount;
-
-    await click(btnAria(view.host, 'Edit')!);
-    expect(onEditTask).toHaveBeenCalledTimes(1);
-    expect(view.host.querySelector('[data-schedule-action-status]')?.textContent).toBe(
-      'Clear your current draft before editing this schedule.'
-    );
-
-    // Keep the row expanded when switching to preApprovedCall so the guard itself is tested.
-    view.rerender({
-      roomId: '!r:example.org',
-      tasks: [makeTask({ taskId: 'editable', preApprovedCall: true })],
-      onClose: vi.fn(),
-      onOpenThread: vi.fn(),
-      onEditTask,
-    });
-    expect(btnText(view.host, 'Copy ID')).toBeTruthy();
-    expect(btnAria(view.host, 'Edit')).toBeUndefined();
-  });
-
-  it.each([
-    ['all', true],
-    ['task/1', true],
-    ['bad\nid', false],
-  ])('checks Edit separately from Cancel for ID %j', (taskId, canEdit) => {
-    const view = mountDialog({
-      roomId: '!r:example.org',
-      tasks: [makeTask({ taskId })],
-      onClose: vi.fn(),
-      onOpenThread: vi.fn(),
-      onCancelTask: vi.fn(async () => undefined),
-      onEditTask: vi.fn(),
-    });
-    cleanup = view.unmount;
-
-    expect(btnText(view.host, 'Copy ID')).toBeTruthy();
-    expect(Boolean(btnAria(view.host, 'Edit'))).toBe(canEdit);
-    expect(btnAria(view.host, 'Cancel')).toBeUndefined();
   });
 
   it('does not steal focus when a pending cancel completes after focus moved to another task', async () => {
