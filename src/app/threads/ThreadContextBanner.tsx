@@ -45,6 +45,7 @@ import { ThreadTagPill } from './tags/ThreadTagPill';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
+import { LinkedThreadsChip } from './links/LinkedThreadsChip';
 import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -516,7 +517,10 @@ export function ThreadContextBanner({
   const resolverBylineId = useId();
   // Plugins' controls, for a thread the server has, as the menu's details are.
   const pluginControls = canOpenMenu ? (
-    <ThreadHeaderSlot room={room} threadId={threadRootId} />
+    <>
+      <ThreadHeaderSlot room={room} threadId={threadRootId} />
+      <LinkedThreadsChip key={threadRootId} room={room} threadId={threadRootId} />
+    </>
   ) : null;
 
   const backButton = (

@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Utas tertaut",
+    "count": "Utas tertaut ({{count}})",
+    "close": "Tutup",
+    "choose": "Tautkan utas…",
+    "link": "Tautkan utas",
+    "unlink": "Hapus tautan manual",
+    "connected": "Terhubung",
+    "references": "Rujukan ({{count}})",
+    "referencedBy": "Dirujuk oleh ({{count}})",
+    "started": "Dimulai di sini",
+    "startedFrom": "Dimulai dari",
+    "sent": "Dikirim ke",
+    "sentFrom": "Dari",
+    "forked": "Bercabang di sini",
+    "forkedFrom": "Bercabang dari",
+    "manual": "Ditautkan secara manual",
+    "reference": "Rujukan",
+    "resolved": "Terselesaikan",
+    "snoozed": "Ditunda",
+    "untitled": "Utas tanpa judul",
+    "paste": "Atau tempel tautan utas",
+    "invalid": "Pilih utas lain di ruang yang dapat Anda gunakan.",
+    "failed": "Tindakan tidak dapat diselesaikan. Coba lagi.",
+    "start": "Mulai utas tertaut",
+    "create": "Buat utas",
+    "firstMessage": "Pesan pertama",
+    "marker": {
+      "started": "Dimulai → {{title}}",
+      "startedFrom": "Dimulai dari {{title}}",
+      "sent": "Dikirim ke {{title}}",
+      "sentFrom": "Dari {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "Tata letak utas",
     "list": "Daftar",

@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Verknüpfte Threads",
+    "count": "Verknüpfte Threads ({{count}})",
+    "close": "Schließen",
+    "choose": "Thread verknüpfen…",
+    "link": "Thread verknüpfen",
+    "unlink": "Manuelle Verknüpfung entfernen",
+    "connected": "Verbunden",
+    "references": "Verweise ({{count}})",
+    "referencedBy": "Erwähnt von ({{count}})",
+    "started": "Hier begonnen",
+    "startedFrom": "Begonnen in",
+    "sent": "Gesendet an",
+    "sentFrom": "Von",
+    "forked": "Hier abgezweigt",
+    "forkedFrom": "Abgezweigt von",
+    "manual": "Manuell verknüpft",
+    "reference": "Verweis",
+    "resolved": "Erledigt",
+    "snoozed": "Zurückgestellt",
+    "untitled": "Unbenannter Thread",
+    "paste": "Oder einen Thread-Link einfügen",
+    "invalid": "Wähle einen anderen Thread in einem Raum, den du nutzen kannst.",
+    "failed": "Aktion konnte nicht abgeschlossen werden. Versuche es erneut.",
+    "start": "Verknüpften Thread starten",
+    "create": "Thread erstellen",
+    "firstMessage": "Erste Nachricht",
+    "marker": {
+      "started": "Begonnen → {{title}}",
+      "startedFrom": "Begonnen in {{title}}",
+      "sent": "Gesendet an {{title}}",
+      "sentFrom": "Von {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "Thread-Layout",
     "list": "Liste",

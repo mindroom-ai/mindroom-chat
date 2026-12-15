@@ -71,6 +71,8 @@ import * as css from './ThreadActionsMenu.css';
 import { latestForkPoint } from '../event-store/threads/threadFork';
 import { ForkIcon } from '../messages/ForkIcon';
 import { useStartThreadFork } from './fork/useStartThreadFork';
+import { canWriteThreadLink } from './links/threadLinkActions';
+import { ThreadLinkPicker } from './links/ThreadLinkPicker';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 
 export type ThreadActionsMenuProps = {
@@ -104,7 +106,7 @@ export type ThreadActionsMenuProps = {
   sidebarPin?: ThreadSidebarPinAction;
 };
 
-type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom';
+type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom' | 'threadLink';
 
 /**
  * Thread options, grouped as open (card menu), triage (resolve, snooze, pin, ignore), details (tags,
@@ -462,6 +464,10 @@ export function ThreadActionsMenu({
     );
   }
 
+  if (dialog === 'threadLink') {
+    return <ThreadLinkPicker room={room} threadId={rootId} onClose={() => onClose()} />;
+  }
+
   if (dialog === 'forkToRoom') {
     const latestPoint = latestForkPoint(room, rootId);
     if (latestPoint) {
@@ -593,6 +599,15 @@ export function ThreadActionsMenu({
       label: t('threadFork.forkToRoom'),
       icon: ForkIcon,
       onSelect: () => openDialog('forkToRoom'),
+    });
+  }
+
+  if (canWriteThreadLink(mx, room)) {
+    forkItems.push({
+      action: 'threadLink',
+      label: t('threadLinks.choose'),
+      icon: Icons.Link,
+      onSelect: () => openDialog('threadLink'),
     });
   }
 

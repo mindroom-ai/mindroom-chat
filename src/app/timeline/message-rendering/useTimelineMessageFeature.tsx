@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -110,6 +111,10 @@ import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPre
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
+import { StartLinkedThreadDialog } from '../../threads/links/StartLinkedThreadDialog';
+import { canStartLinkedThread } from '../../threads/links/threadLinkActions';
+import { ThreadOriginChips, threadOriginsByEvent } from '../../threads/links/ThreadOriginChips';
+import { useThreadLinks } from '../../threads/links/useThreadLinks';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
 import { displayThreadReplyCount } from '../../threads/threadBadgeViewModel';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
@@ -568,6 +573,14 @@ export const useTimelineMessageFeature = ({
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
   const forksAnswered = useRoomThreadMode(forkDestRoom.roomId, !!threadId) !== 'room';
   const forksByPoint = useThreadForks(room, threadId);
+  const canStartLinked = !!threadId && canStartLinkedThread(client, room);
+  const connections = useThreadLinks(room, threadId);
+  const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
+  const [startLinkedSource, setStartLinkedSource] = useState<{
+    roomId: string;
+    threadId: string;
+    event: MatrixEvent;
+  }>();
   const handleReplyClick = useCallback(
     (replyEventId: string, startThread = false) => {
       const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread);
@@ -977,6 +990,9 @@ export const useTimelineMessageFeature = ({
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
       const forks = readOnly ? undefined : forksByPoint.get(eventId);
+      const origins = readOnly ? undefined : originsByEvent.get(eventId);
+      const linkSource =
+        canStartLinked && !readOnly && eventRoom === room && forkTargetFor(event, room.roomId);
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
@@ -1004,6 +1020,11 @@ export const useTimelineMessageFeature = ({
 
       return (
         <React.Fragment key={eventId}>
+          {!!origins?.above.length && (
+            <MessageAside messageLayout={messageLayout} end={bubbles}>
+              <ThreadOriginChips jumps={origins.above} />
+            </MessageAside>
+          )}
           <Message
             data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
             data-message-item={shelved || options?.groupTail ? undefined : row.index}
@@ -1099,6 +1120,11 @@ export const useTimelineMessageFeature = ({
                     })
                 : undefined
             }
+            onStartLinkedThread={
+              linkSource && threadId
+                ? () => setStartLinkedSource({ roomId: room.roomId, threadId, event })
+                : undefined
+            }
             onForkClick={
               forkTarget
                 ? () =>
@@ -1149,6 +1175,11 @@ export const useTimelineMessageFeature = ({
               )}
             </div>
           </Message>
+          {!!origins?.below.length && (
+            <MessageAside messageLayout={messageLayout} end={bubbles}>
+              <ThreadOriginChips jumps={origins.below} />
+            </MessageAside>
+          )}
           {historyRecords && historyRecords.length > 0 && (
             <MessageAside messageLayout={messageLayout}>
               <ApprovalHistory records={historyRecords} />
@@ -1171,6 +1202,7 @@ export const useTimelineMessageFeature = ({
       canPinEvent,
       canRedactOthers,
       canSendRedaction,
+      canStartLinked,
       consumeLiveExpansion,
       dateFormatString,
       editDraft,
@@ -1195,6 +1227,7 @@ export const useTimelineMessageFeature = ({
       navigateRoom,
       navigateRoomThread,
       openTitleSettings,
+      originsByEvent,
       reactionFailedEventId,
       readRowQuietMarker,
       renderThreadRootQuote,
@@ -1348,6 +1381,13 @@ export const useTimelineMessageFeature = ({
     joinsQuietMarkerRun,
     forksByPoint,
     forkToRoomDialog,
+    startLinkedDialog:
+      startLinkedSource?.roomId === room.roomId && startLinkedSource.threadId === threadId ? (
+        <StartLinkedThreadDialog
+          source={startLinkedSource}
+          onClose={() => setStartLinkedSource(undefined)}
+        />
+      ) : null,
     wrapExpansion,
     markLiveExpansionCandidate,
     isLiveExpansionCandidate: liveExpansion.has,

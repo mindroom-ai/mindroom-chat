@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "المحادثات المرتبطة",
+    "count": "المحادثات المرتبطة ({{count}})",
+    "close": "إغلاق",
+    "choose": "ربط محادثة…",
+    "link": "ربط المحادثة",
+    "unlink": "إزالة الربط اليدوي",
+    "connected": "مرتبطة",
+    "references": "الإشارات ({{count}})",
+    "referencedBy": "أشارت إليها ({{count}})",
+    "started": "بدأت هنا",
+    "startedFrom": "بدأت من",
+    "sent": "أُرسل إلى",
+    "sentFrom": "من",
+    "forked": "تفرّعت هنا",
+    "forkedFrom": "تفرّعت من",
+    "manual": "مرتبطة يدويًا",
+    "reference": "إشارة",
+    "resolved": "تم الحل",
+    "snoozed": "مؤجّلة",
+    "untitled": "محادثة بلا عنوان",
+    "paste": "أو الصق رابط محادثة",
+    "invalid": "اختر محادثة أخرى في غرفة يمكنك استخدامها.",
+    "failed": "تعذّر إكمال الإجراء. حاول مجددًا.",
+    "start": "بدء محادثة مرتبطة",
+    "create": "إنشاء محادثة",
+    "firstMessage": "الرسالة الأولى",
+    "marker": {
+      "started": "بدأت ← {{title}}",
+      "startedFrom": "بدأت من {{title}}",
+      "sent": "أُرسل إلى {{title}}",
+      "sentFrom": "من {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "تخطيط المحادثات",
     "list": "قائمة",

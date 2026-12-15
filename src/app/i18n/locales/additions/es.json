@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Hilos vinculados",
+    "count": "Hilos vinculados ({{count}})",
+    "close": "Cerrar",
+    "choose": "Vincular un hilo…",
+    "link": "Vincular hilo",
+    "unlink": "Quitar el vínculo manual",
+    "connected": "Conectados",
+    "references": "Referencias ({{count}})",
+    "referencedBy": "Mencionado por ({{count}})",
+    "started": "Iniciado aquí",
+    "startedFrom": "Iniciado desde",
+    "sent": "Enviado a",
+    "sentFrom": "Desde",
+    "forked": "Bifurcado aquí",
+    "forkedFrom": "Bifurcado desde",
+    "manual": "Vinculado manualmente",
+    "reference": "Referencia",
+    "resolved": "Resuelto",
+    "snoozed": "Pospuesto",
+    "untitled": "Hilo sin título",
+    "paste": "O pega el enlace a un hilo",
+    "invalid": "Elige otro hilo en una sala que puedas usar.",
+    "failed": "No se pudo completar la acción. Inténtalo de nuevo.",
+    "start": "Iniciar hilo vinculado",
+    "create": "Crear hilo",
+    "firstMessage": "Primer mensaje",
+    "marker": {
+      "started": "Iniciado → {{title}}",
+      "startedFrom": "Iniciado desde {{title}}",
+      "sent": "Enviado a {{title}}",
+      "sentFrom": "Desde {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "Diseño de hilos",
     "list": "Lista",

@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Conversas vinculadas",
+    "count": "Conversas vinculadas ({{count}})",
+    "close": "Fechar",
+    "choose": "Vincular uma conversa…",
+    "link": "Vincular conversa",
+    "unlink": "Remover vínculo manual",
+    "connected": "Conectadas",
+    "references": "Referências ({{count}})",
+    "referencedBy": "Referenciada por ({{count}})",
+    "started": "Iniciada aqui",
+    "startedFrom": "Iniciada a partir de",
+    "sent": "Enviado para",
+    "sentFrom": "De",
+    "forked": "Ramificada aqui",
+    "forkedFrom": "Ramificada a partir de",
+    "manual": "Vinculada manualmente",
+    "reference": "Referência",
+    "resolved": "Resolvida",
+    "snoozed": "Adiada",
+    "untitled": "Conversa sem título",
+    "paste": "Ou cole o link de uma conversa",
+    "invalid": "Escolha outra conversa em uma sala que você pode usar.",
+    "failed": "Não foi possível concluir a ação. Tente novamente.",
+    "start": "Iniciar conversa vinculada",
+    "create": "Criar conversa",
+    "firstMessage": "Primeira mensagem",
+    "marker": {
+      "started": "Iniciada → {{title}}",
+      "startedFrom": "Iniciada a partir de {{title}}",
+      "sent": "Enviado para {{title}}",
+      "sentFrom": "De {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "Layout das conversas",
     "list": "Lista",

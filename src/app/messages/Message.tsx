@@ -568,6 +568,7 @@ export type MessageProps = MessageSubject &
     sourceIsThreadRoot?: boolean;
     /** Starts a fork of the message's thread that holds the thread up to this message. */
     onForkClick?: (eventId: string) => void;
+    onStartLinkedThread?: () => void;
     /** Opens the target-room picker to fork the message's thread up to this message into another room. */
     onForkToRoomClick?: (eventId: string) => void;
     /** Rooms whose emoji packs the reaction pickers offer. */
@@ -597,6 +598,7 @@ type MessageMenuProps = Pick<
   | 'onReplyClick'
   | 'onOpenInOriginalThread'
   | 'onForkClick'
+  | 'onStartLinkedThread'
   | 'onForkToRoomClick'
   | 'onReactionToggle'
 > & {
@@ -645,7 +647,8 @@ function MessageMenu(props: MessageMenuProps) {
   };
 
   const hasForkActions = Boolean(
-    props.onOpenInOriginalThread || (confirmed && (props.onForkClick || props.onForkToRoomClick))
+    props.onOpenInOriginalThread ||
+    (confirmed && (props.onForkClick || props.onForkToRoomClick || props.onStartLinkedThread))
   );
   const groups: Array<{ id: string; label?: string; items: ReactNode[] }> = [
     {
@@ -754,6 +757,14 @@ function MessageMenu(props: MessageMenuProps) {
             label={t('threadFork.openInOriginalThread')}
             icon={Icons.Thread}
             onSelect={runAndClose(props.onOpenInOriginalThread)}
+          />
+        ),
+        confirmed && props.onStartLinkedThread && (
+          <MenuEntry
+            key="start-linked-thread"
+            label={t('threadLinks.start')}
+            icon={Icons.Link}
+            onSelect={runAndClose(props.onStartLinkedThread)}
           />
         ),
         confirmed && props.onForkClick && (
@@ -996,6 +1007,7 @@ export function Message({
   onOpenInOriginalThread,
   sourceIsThreadRoot,
   onForkClick,
+  onStartLinkedThread,
   onForkToRoomClick,
   onReactionToggle,
   resolvedMessageContent,
@@ -1563,6 +1575,7 @@ export function Message({
         onEdit={startEdit}
         onOpenInOriginalThread={onOpenInOriginalThread}
         onForkClick={onForkClick}
+        onStartLinkedThread={onStartLinkedThread}
         onForkToRoomClick={onForkToRoomClick}
         keepOpenerMounted={keepMenuOpenerMounted}
         onClose={dismissMenu}

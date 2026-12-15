@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "リンクされたスレッド",
+    "count": "リンクされたスレッド（{{count}}）",
+    "close": "閉じる",
+    "choose": "スレッドをリンク…",
+    "link": "スレッドをリンク",
+    "unlink": "手動リンクを解除",
+    "connected": "接続済み",
+    "references": "参照（{{count}}）",
+    "referencedBy": "参照元（{{count}}）",
+    "started": "ここから開始",
+    "startedFrom": "開始元",
+    "sent": "送信先",
+    "sentFrom": "送信元",
+    "forked": "ここから分岐",
+    "forkedFrom": "分岐元",
+    "manual": "手動リンク",
+    "reference": "参照",
+    "resolved": "解決済み",
+    "snoozed": "スヌーズ中",
+    "untitled": "無題のスレッド",
+    "paste": "またはスレッドのリンクを貼り付け",
+    "invalid": "利用できるルームから別のスレッドを選択してください。",
+    "failed": "操作を完了できませんでした。もう一度お試しください。",
+    "start": "リンクされたスレッドを開始",
+    "create": "スレッドを作成",
+    "firstMessage": "最初のメッセージ",
+    "marker": {
+      "started": "開始 → {{title}}",
+      "startedFrom": "開始元: {{title}}",
+      "sent": "送信先: {{title}}",
+      "sentFrom": "送信元: {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "スレッドのレイアウト",
     "list": "リスト",

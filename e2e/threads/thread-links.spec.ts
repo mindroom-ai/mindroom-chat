@@ -1,0 +1,173 @@
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HS,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  matrixFetch,
+  redactEvent,
+  sendMessageEdit,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
+import { openMessageMenu } from '../helpers/messageMenu';
+
+const PASSWORD = 'thread-links-spec-password';
+const TIMEOUT = 50_000;
+const LAUNCH = 'Plan the coastal trail launch';
+const ANCHOR = 'Check the bridge detour before launch.';
+const MAP = 'Review the printed trail map';
+const MAP_REPLY = 'Mark the route past the old mill.';
+const BRANCH = 'Check the bridge detour on foot';
+
+const links = (page: Page) => page.locator('[data-linked-threads]');
+const panel = (page: Page) => page.getByRole('dialog', { name: 'Linked threads', exact: true });
+const row = (page: Page, id: string) =>
+  page.getByTestId('thread-column').locator(`[data-message-id="${id}"]`);
+const threadId = (page: Page) => new URL(page.url()).searchParams.get('threadId');
+const permalink = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
+
+async function seed(page: Page) {
+  const user = await registerDisposableUser(
+    `thread_links_${Date.now().toString(36)}_${test.info().project.name}`,
+    PASSWORD
+  );
+  const trail = await createRoom(HS, user.accessToken, { name: 'Trail launch' });
+  const map = await createRoom(HS, user.accessToken, { name: 'Map workshop' });
+  const send = (room: string, body: string, content = {}) =>
+    sendRoomMessage(HS, user.accessToken, room, { msgtype: 'm.text', body, ...content });
+  const launch = await send(trail, LAUNCH);
+  const anchor = await send(trail, ANCHOR, threadRelation(launch));
+  const printing = await send(map, MAP);
+  const route = await send(map, MAP_REPLY, threadRelation(printing));
+  await loginWithPassword(page, { homeserver: HS, username: user.username, password: PASSWORD });
+  await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
+  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
+  return { trail, map, launch, anchor, printing, route, user, send };
+}
+
+async function checkJump(page: Page, root: string, id: string) {
+  await expect.poll(() => threadId(page), { timeout: TIMEOUT }).toBe(root);
+  await expect(row(page, id)).toHaveAttribute('data-highlighted', 'true', { timeout: TIMEOUT });
+}
+
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HS}; run just hs-up`);
+  test.setTimeout(180_000);
+});
+
+test(
+  'links across rooms, jumps both ways, and keeps an independent backlink after unlinking',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { trail, map, launch, printing, route, user, send } = await seed(page);
+    await expect(links(page)).toHaveCount(0);
+    await page
+      .getByTestId('thread-column')
+      .getByRole('button', { name: 'Thread options', exact: true })
+      .click();
+    await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Link a thread…' });
+    await picker.getByRole('searchbox').fill('printed trail');
+    await picker
+      .getByRole('menuitemradio', { name: /Review the printed trail map/ })
+      .click({ timeout: TIMEOUT });
+    await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    await links(page).click();
+    await expect(panel(page).getByText('Map workshop')).toBeVisible();
+    await panel(page).getByRole('button', { name: MAP }).click();
+    await checkJump(page, printing, printing);
+    await page.goBack();
+    await expect.poll(() => threadId(page)).toBe(launch);
+
+    const mention = await send(
+      trail,
+      `Consult the route: ${permalink(map, route)}`,
+      threadRelation(launch)
+    );
+    await links(page).click();
+    await panel(page)
+      .getByRole('button', { name: 'Reference', exact: true })
+      .click({ timeout: TIMEOUT });
+    await checkJump(page, printing, route);
+    await links(page).click();
+    await panel(page).getByRole('button', { name: 'Unlink manual connection' }).click();
+    await expect(panel(page).getByRole('button', { name: 'Manually linked' })).toHaveCount(0);
+    await panel(page).getByRole('button', { name: 'Referenced by', exact: true }).click();
+    await checkJump(page, launch, mention);
+    await links(page).click();
+    await expect(panel(page).getByRole('button', { name: 'Reference', exact: true })).toBeVisible();
+    await sendMessageEdit(
+      HS,
+      user.accessToken,
+      trail,
+      mention,
+      'Consult the map at the visitor centre.'
+    );
+    await expect(links(page)).toHaveCount(0);
+    await sendMessageEdit(
+      HS,
+      user.accessToken,
+      trail,
+      mention,
+      `The revised note again points to ${permalink(map, route)}`
+    );
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)');
+    await redactEvent(HS, user.accessToken, trail, mention);
+    await expect(links(page)).toHaveCount(0);
+  }
+);
+
+test.describe('phone thread links', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test(
+    'starts a fresh root, opens the phone sheet and follows start and send anchors',
+    { tag: '@webkit' },
+    async ({ page }) => {
+      const { trail, launch, anchor, user, send } = await seed(page);
+      await openMessageMenu(page, row(page, anchor), 'bridge', true);
+      await page.getByRole('menuitem', { name: 'Start linked thread' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Start linked thread' });
+      await dialog.getByLabel('First message').fill(BRANCH);
+      await dialog.getByRole('button', { name: 'Create thread' }).click();
+      await expect.poll(() => threadId(page), { timeout: TIMEOUT }).not.toBe(launch);
+      const branch = threadId(page)!;
+      await expect(row(page, branch)).toContainText(BRANCH, { timeout: TIMEOUT });
+      await expect(row(page, anchor)).toHaveCount(0);
+      const root = await matrixFetch<{ content: Record<string, unknown> }>(
+        HS,
+        `/rooms/${encodeURIComponent(trail)}/event/${encodeURIComponent(branch)}`,
+        { accessToken: user.accessToken }
+      );
+      expect(root.content['io.mindroom.origin']).toEqual({
+        v: 1,
+        thread_id: launch,
+        event_id: anchor,
+      });
+      expect(root.content).not.toHaveProperty('m.relates_to');
+      expect(root.content).not.toHaveProperty('io.mindroom.fork');
+
+      await links(page).click();
+      await panel(page).getByRole('button', { name: 'Started from', exact: true }).click();
+      await checkJump(page, launch, anchor);
+      await page.locator('[data-thread-origin="started"]').click();
+      await checkJump(page, branch, branch);
+      await page.locator('[data-thread-origin="startedFrom"]').click();
+      await checkJump(page, launch, anchor);
+
+      const result = await send(trail, 'The footbridge is open.', threadRelation(branch));
+      const received = await send(trail, 'The detour is clear for launch.', {
+        ...threadRelation(launch),
+        'io.mindroom.origin': { v: 1, thread_id: branch, event_id: result },
+      });
+      await page.locator('[data-thread-origin="sentFrom"]').click({ timeout: TIMEOUT });
+      await checkJump(page, branch, result);
+      await page.locator('[data-thread-origin="sent"]').click();
+      await checkJump(page, launch, received);
+    }
+  );
+});

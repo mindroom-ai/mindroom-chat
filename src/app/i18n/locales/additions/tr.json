@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Bağlantılı konular",
+    "count": "Bağlantılı konular ({{count}})",
+    "close": "Kapat",
+    "choose": "Bir konu bağla…",
+    "link": "Konuyu bağla",
+    "unlink": "Elle eklenen bağlantıyı kaldır",
+    "connected": "Bağlı",
+    "references": "Referanslar ({{count}})",
+    "referencedBy": "Referans verenler ({{count}})",
+    "started": "Burada başlatıldı",
+    "startedFrom": "Başlatıldığı yer",
+    "sent": "Gönderildiği yer",
+    "sentFrom": "Gönderen konu",
+    "forked": "Burada dallandı",
+    "forkedFrom": "Dallandığı yer",
+    "manual": "Elle bağlandı",
+    "reference": "Referans",
+    "resolved": "Çözüldü",
+    "snoozed": "Ertelendi",
+    "untitled": "Başlıksız konu",
+    "paste": "Veya bir konu bağlantısı yapıştır",
+    "invalid": "Kullanabileceğin bir odadan başka bir konu seç.",
+    "failed": "İşlem tamamlanamadı. Tekrar dene.",
+    "start": "Bağlantılı konu başlat",
+    "create": "Konu oluştur",
+    "firstMessage": "İlk mesaj",
+    "marker": {
+      "started": "Başlatıldı → {{title}}",
+      "startedFrom": "{{title}} konusundan başlatıldı",
+      "sent": "{{title}} konusuna gönderildi",
+      "sentFrom": "{{title}} konusundan"
+    }
+  },
   "threadFilter": {
     "layout": "Konuşma dizisi düzeni",
     "list": "Liste",

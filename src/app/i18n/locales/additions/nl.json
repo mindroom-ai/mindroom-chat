@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "Gekoppelde threads",
+    "count": "Gekoppelde threads ({{count}})",
+    "close": "Sluiten",
+    "choose": "Een thread koppelen…",
+    "link": "Thread koppelen",
+    "unlink": "Handmatige koppeling verwijderen",
+    "connected": "Gekoppeld",
+    "references": "Verwijzingen ({{count}})",
+    "referencedBy": "Naar verwezen door ({{count}})",
+    "started": "Hier gestart",
+    "startedFrom": "Gestart vanuit",
+    "sent": "Verzonden naar",
+    "sentFrom": "Vanuit",
+    "forked": "Hier afgesplitst",
+    "forkedFrom": "Afgesplitst van",
+    "manual": "Handmatig gekoppeld",
+    "reference": "Verwijzing",
+    "resolved": "Opgelost",
+    "snoozed": "Uitgesteld",
+    "untitled": "Thread zonder titel",
+    "paste": "Of plak een threadlink",
+    "invalid": "Kies een andere thread in een ruimte die je kunt gebruiken.",
+    "failed": "De actie kon niet worden voltooid. Probeer het opnieuw.",
+    "start": "Gekoppelde thread starten",
+    "create": "Thread aanmaken",
+    "firstMessage": "Eerste bericht",
+    "marker": {
+      "started": "Gestart → {{title}}",
+      "startedFrom": "Gestart vanuit {{title}}",
+      "sent": "Verzonden naar {{title}}",
+      "sentFrom": "Vanuit {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "Threadindeling",
     "list": "Lijst",

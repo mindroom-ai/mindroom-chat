@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "關聯討論串",
+    "count": "關聯討論串（{{count}}）",
+    "close": "關閉",
+    "choose": "關聯討論串…",
+    "link": "建立關聯",
+    "unlink": "移除手動關聯",
+    "connected": "已關聯",
+    "references": "引用（{{count}}）",
+    "referencedBy": "引用此討論串（{{count}}）",
+    "started": "從這裡開始",
+    "startedFrom": "開始於",
+    "sent": "傳送至",
+    "sentFrom": "來自",
+    "forked": "從這裡分支",
+    "forkedFrom": "分支自",
+    "manual": "手動關聯",
+    "reference": "引用",
+    "resolved": "已解決",
+    "snoozed": "已延後",
+    "untitled": "無標題討論串",
+    "paste": "或貼上討論串連結",
+    "invalid": "請選擇可使用的聊天室中的另一個討論串。",
+    "failed": "無法完成操作，請再試一次。",
+    "start": "開始關聯討論串",
+    "create": "建立討論串",
+    "firstMessage": "第一則訊息",
+    "marker": {
+      "started": "開始 → {{title}}",
+      "startedFrom": "開始於 {{title}}",
+      "sent": "傳送至 {{title}}",
+      "sentFrom": "來自 {{title}}"
+    }
+  },
   "threadFilter": {
     "layout": "討論串版面",
     "list": "清單",

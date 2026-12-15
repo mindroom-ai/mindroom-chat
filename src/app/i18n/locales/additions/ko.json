@@ -1,4 +1,38 @@
 {
+  "threadLinks": {
+    "title": "연결된 스레드",
+    "count": "연결된 스레드 ({{count}})",
+    "close": "닫기",
+    "choose": "스레드 연결…",
+    "link": "스레드 연결",
+    "unlink": "수동 연결 해제",
+    "connected": "연결됨",
+    "references": "참조 ({{count}})",
+    "referencedBy": "참조한 스레드 ({{count}})",
+    "started": "여기서 시작",
+    "startedFrom": "시작된 곳",
+    "sent": "보낸 곳",
+    "sentFrom": "보낸 사람의 스레드",
+    "forked": "여기서 분기",
+    "forkedFrom": "분기된 곳",
+    "manual": "수동으로 연결됨",
+    "reference": "참조",
+    "resolved": "해결됨",
+    "snoozed": "나중에 보기",
+    "untitled": "제목 없는 스레드",
+    "paste": "또는 스레드 링크 붙여넣기",
+    "invalid": "사용할 수 있는 방에서 다른 스레드를 선택하세요.",
+    "failed": "작업을 완료하지 못했습니다. 다시 시도하세요.",
+    "start": "연결된 스레드 시작",
+    "create": "스레드 만들기",
+    "firstMessage": "첫 메시지",
+    "marker": {
+      "started": "시작 → {{title}}",
+      "startedFrom": "{{title}}에서 시작",
+      "sent": "{{title}}에 보냄",
+      "sentFrom": "{{title}}에서 옴"
+    }
+  },
   "threadFilter": {
     "layout": "스레드 레이아웃",
     "list": "목록",

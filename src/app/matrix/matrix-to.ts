@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { appUrl, getAppBasePath } from '../lib/basePath';
+import { isEventId } from '../lib/matrixIds';
 import { NATIVE_APP_WEB_ORIGIN } from '../native/nativeAppOrigin';
 
 declare global {
@@ -75,6 +76,7 @@ type ParsePermalinkOptions = {
    * default: a mention pill shows only a room or an event, and would drop what else the link says.
    */
   allowExtraParams?: boolean;
+  allowAppRoutes?: boolean;
 };
 
 const safeDecode = (value: string): string | undefined => {
@@ -132,7 +134,7 @@ const fromMatrixUri = (href: string): Permalink | undefined => {
 
 const parsePermalink = (
   href: string,
-  { allowExtraParams = false }: ParsePermalinkOptions = {}
+  { allowExtraParams = false, allowAppRoutes = false }: ParsePermalinkOptions = {}
 ): Permalink | undefined => {
   if (href.startsWith('matrix:')) return fromMatrixUri(href);
   let url: URL;
@@ -141,6 +143,7 @@ const parsePermalink = (
   } catch {
     return undefined;
   }
+  if (url.username || url.password) return undefined;
   if (url.origin === MATRIX_TO_ORIGIN) {
     const fragment = url.hash.replace(/^#\/?/, '');
     const queryStart = fragment.indexOf('?');
@@ -148,7 +151,6 @@ const parsePermalink = (
       ? fromPathAndQuery(fragment, '')
       : fromPathAndQuery(fragment.slice(0, queryStart), fragment.slice(queryStart + 1));
   }
-  if (url.username || url.password) return undefined;
   const isCurrentOrigin = typeof window !== 'undefined' && url.origin === window.location.origin;
   const isNativeWebOrigin = url.origin === NATIVE_APP_WEB_ORIGIN;
   if (!isCurrentOrigin && !isNativeWebOrigin) return undefined;
@@ -171,6 +173,17 @@ const parsePermalink = (
   }
   if (relativePath === undefined) return undefined;
 
+  if (allowAppRoutes) {
+    const [section, room] = relativePath.split('/').map(safeDecode);
+    if (
+      section &&
+      room &&
+      /^[!#]/.test(room) &&
+      (/^[!#]/.test(section) || /^(home|direct|room|threads|activity)$/.test(section))
+    ) {
+      relativePath = relativePath.slice(relativePath.indexOf('/') + 1);
+    }
+  }
   const permalink = fromPathAndQuery(relativePath, url.search.slice(1), allowExtraParams);
   // App links name a room or a user first, and any second segment must be an event ID so space
   // sub-routes such as `/!space:example.org/lobby` are not misread as event permalinks.
@@ -214,3 +227,22 @@ export const parseMatrixToRoomEvent = (
     viaServers: permalink.viaServers,
   };
 };
+
+/** Native thread routes can name a root without a second path segment. The event segment, if
+ * present, is the jump target; readers still verify that it belongs to the named thread. */
+export function parseMatrixConversationPermalink(
+  href: string
+): { roomIdOrAlias: string; eventId: string; threadId?: string } | undefined {
+  const parsed = parsePermalink(href, { allowExtraParams: true, allowAppRoutes: true });
+  if (!parsed || !/^[!#]/.test(parsed.identifier)) return undefined;
+  const url = URL.canParse(href) ? new URL(href) : undefined;
+  const appRoute =
+    url &&
+    (url.origin === NATIVE_APP_WEB_ORIGIN || url.origin === globalThis.location?.origin) &&
+    url.origin !== MATRIX_TO_ORIGIN;
+  const threadId = appRoute ? url.searchParams.get('threadId') : undefined;
+  if (threadId != null && !isEventId(threadId)) return undefined;
+  const eventId = parsed.eventId ?? threadId;
+  if (!isEventId(eventId)) return undefined;
+  return { roomIdOrAlias: parsed.identifier, eventId, ...(threadId ? { threadId } : {}) };
+}
