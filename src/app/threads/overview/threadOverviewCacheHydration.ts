@@ -183,9 +183,10 @@ const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =
   !!cachedPage.rootEvent ||
   cachedPage.beforeToken !== undefined ||
   cachedPage.expectedReplyCount !== undefined ||
-  cachedPage.snapshotComplete !== undefined ||
-  cachedPage.relationSnapshotComplete !== undefined ||
-  cachedPage.tailLoaded !== undefined;
+  cachedPage.hasMoreBefore ||
+  cachedPage.snapshotComplete === true ||
+  cachedPage.relationSnapshotComplete === true ||
+  cachedPage.tailLoaded === true;
 
 export const resolveCachedOverviewUpdate = ({
   rootId,
@@ -315,14 +316,15 @@ export const useThreadOverviewCacheHydration = ({
       return;
 
     const changedThreads = new Map(changedThreadsRef.current);
+    const attemptCounts = compactRootPreviewAttemptCountsRef.current;
 
     const threadRootIdsToLoad = overviewThreadRootIds.filter((rootId) => {
       if (changedThreads.has(rootId) || inheritedRootIdsRef.current.has(rootId)) return true;
       const row = rows.get(rootId);
-      if (!row?.coverage) return true;
-      if (!showCompactRoomView || row.root || row.removed?.includes(rootId)) return false;
+      if (!row?.coverage && !attemptCounts.has(rootId)) return true;
+      if (!showCompactRoomView || row?.root || row?.removed?.includes(rootId)) return false;
       const preview = threadRecordMap.get(rootId)?.presentation.rootPreviewText;
-      const attempts = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
+      const attempts = attemptCounts.get(rootId) ?? 0;
       return attempts < (!preview || hasLikelyIncompleteStreamingBody(preview) ? 3 : 1);
     });
     if (threadRootIdsToLoad.length === 0) return;
@@ -335,13 +337,21 @@ export const useThreadOverviewCacheHydration = ({
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
 
+    const completeRead = (rootId: string, miss = false) => {
+      inheritedRootIdsRef.current.delete(rootId);
+      // A write during this read still needs another pass, even when this pass changes no text.
+      if (changedThreadsRef.current.get(rootId) === changedThreads.get(rootId))
+        changedThreadsRef.current.delete(rootId);
+      if (rows.get(rootId)?.root) return;
+      if (showCompactRoomView) attemptCounts.set(rootId, (attemptCounts.get(rootId) ?? 0) + 1);
+      else if (miss && !attemptCounts.has(rootId)) attemptCounts.set(rootId, 0);
+    };
     const pendingReads = pendingThreadReadsRef.current;
     const readKey = (rootId: string) =>
       `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
-      const attemptedRootIds: string[] = [];
       const batchLimit = Math.min(overviewThreadMetadataCacheLimit, OVERVIEW_CACHE_READ_CHUNK_SIZE);
       for (let offset = 0; offset < threadRootIdsToLoad.length; offset += batchLimit) {
         const batchIds = threadRootIdsToLoad.slice(offset, offset + batchLimit);
@@ -403,11 +413,12 @@ export const useThreadOverviewCacheHydration = ({
           waitingForKeysRef.current?.retain
         );
         if (isObsolete()) return;
-        attemptedRootIds.push(...batchIds);
         for (const [rootId, cachedPage] of pages) {
           try {
             const update = resolveCachedOverviewUpdate({ rootId, room, mapper, cachedPage });
             if (update) nextUpdates.push(update);
+            // There is nothing to publish for a miss. Keep the attempt if a later batch restarts.
+            else if (!isObsolete()) completeRead(rootId, true);
           } catch {
             // A single unreadable cached page must not block the others.
           }
@@ -423,25 +434,9 @@ export const useThreadOverviewCacheHydration = ({
         )
           break;
       }
-      if (isObsolete()) return;
+      if (isObsolete() || nextUpdates.length === 0) return;
 
-      attemptedRootIds.forEach((rootId) => {
-        inheritedRootIdsRef.current.delete(rootId);
-        // A write during this read still needs another pass, even when this pass changes no text.
-        if (changedThreadsRef.current.get(rootId) === changedThreads.get(rootId))
-          changedThreadsRef.current.delete(rootId);
-      });
-
-      if (showCompactRoomView) {
-        attemptedRootIds.forEach((rootId) => {
-          if (rows.get(rootId)?.root) return;
-          const currentCount = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
-          compactRootPreviewAttemptCountsRef.current.set(rootId, currentCount + 1);
-        });
-      }
-
-      if (nextUpdates.length === 0) return;
-
+      for (const { rootId } of nextUpdates) completeRead(rootId);
       hasBufferedUpdates = false;
       preferImmediatePublicationRef.current = false;
       applyUpdates(nextUpdates);
