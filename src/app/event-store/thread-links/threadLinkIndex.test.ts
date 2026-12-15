@@ -5,6 +5,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from '../../matrix/client/closeClient';
 import { markChatCacheEvent } from '../../matrix/editEvent';
+import { resolveThreadPreview } from '../threads/threadMessagePreview';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import {
   createThreadLinkHistoryReader,
@@ -183,6 +184,51 @@ describe('connected conversations', () => {
       visit.abort();
     }
   });
+
+  it.each([
+    ['m.text', 'Spoiler', 'spoiler'],
+    ['m.image', 'Image', 'image'],
+  ])(
+    'hides a spoiler added by an edit in the exact Linked Threads reply preview (%s)',
+    (msgtype, fallback, kind) => {
+      const { event, index, rooms } = setup();
+      const original = rooms[0]!.addKnownEvent(
+        event({
+          event_id: '$reply',
+          type: 'm.room.message',
+          content: {
+            msgtype,
+            body: 'Original caption',
+            format: 'org.matrix.custom.html',
+            formatted_body: '<p><b>Original caption</b></p>',
+            'm.relates_to': { rel_type: 'm.thread', event_id: planning.threadId },
+          },
+        })
+      );
+      index.record(original);
+      const preview = () => resolveThreadPreview(index.currentContent(local, original));
+      expect(preview().text).toBe('Original caption');
+      const replacement = event({
+        event_id: '$edit',
+        origin_server_ts: 2,
+        type: 'm.room.message',
+        content: {
+          msgtype,
+          body: '* Edited caption',
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          'm.new_content': {
+            msgtype,
+            body: 'Ending: the comet returns',
+            format: 'org.matrix.custom.html',
+            formatted_body: '<p>Ending: <span DATA-MX-SPOILER>the comet returns</span></p>',
+          },
+        },
+      });
+      original.makeReplaced(replacement);
+      index.record(replacement);
+      expect(preview()).toEqual({ text: fallback, localization: { kind } });
+    }
+  );
 
   it('recomputes actual references through backfill, edits, replacement redaction and deletion, preserving other evidence', () => {
     const { put, text, read, redact } = setup();

@@ -13,6 +13,7 @@ import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
+import { getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
 export const ENCRYPTED_MESSAGE_PREVIEW: ThreadPreview = {
@@ -203,7 +204,7 @@ export const stripPreviewMarkdown = (value: string): string =>
     .replace(/`([^`\n]+)`/g, '$1');
 
 export type ThreadPreviewLocalization =
-  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' | 'thinking' }
+  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' | 'thinking' | 'spoiler' }
   | { kind: 'tools'; count: number; prose: string };
 
 /** Preview text and, for generated copy such as the tool badge, where it came from. */
@@ -366,6 +367,16 @@ const resolvePreview = (
   const question = readPollQuestionText(previewContent);
   if (question) return { text: tidy(question), localization: undefined };
 
+  // The plain fallback can repeat text hidden by the formatted body. Be conservative rather
+  // than parsing and rendering partially hidden captions in a passive preview.
+  if (/data-mx-spoiler/i.test(getFormattedMessageBody(previewContent) ?? ''))
+    return (
+      getMediaFallbackPreview(previewContent) ?? {
+        text: 'Spoiler',
+        localization: { kind: 'spoiler' },
+      }
+    );
+
   const { body } = previewContent;
   if (typeof body === 'string') {
     const isAgentContent = hasMindroomAgentMessageMetadata(content);
@@ -421,6 +432,8 @@ export const localizeThreadPreview = (
       return t('sharedUi.threadPreviews.voiceMessage');
     case 'encrypted':
       return t('sharedUi.threadPreviews.encrypted');
+    case 'spoiler':
+      return t('sharedUi.toolbar.spoiler');
     case 'thinking':
       return t('mindroomUi.messages.mindroomThinkingPlaceholder.thinking');
     case 'audio':
