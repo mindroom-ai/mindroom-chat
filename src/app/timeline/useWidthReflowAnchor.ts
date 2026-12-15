@@ -541,15 +541,20 @@ export const useWidthReflowAnchor = ({
       control.onViewportResize = (rewrapped, topGrowth) => {
         if (rewrapped) ensure(scroll);
         const session = sessionRef.current;
-        if (!session) return undefined;
-        if (session.kind !== 'live-end' || latestAtTopRef.current) return false;
+        if (latestAtTopRef.current || (session && session.kind !== 'live-end')) return false;
         const v = virtualizerRef.current;
-        const inner = virtualInnerRef.current;
-        // Reprice the banked live end before its release. A viewport growth can mask the
-        // spacer delta in the observer, and a subsequent clamp can cancel the deferred pin.
-        if (topGrowth > 0 && inner && !canWriteScroll(v))
-          applySessionAnchor(v, scroll, inner, session, { commitOnHoldAdjustment: false });
-        return true;
+        if (topGrowth > 0 && !canWriteScroll(v)) {
+          if (!session && !control.readWasNearBottom?.()) return false;
+          const inner = virtualInnerRef.current;
+          // Price the live end through core even before a hold has banked its first delta.
+          if (inner)
+            applySessionAnchor(v, scroll, inner, session ?? { kind: 'live-end', settled: false }, {
+              commitOnHoldAdjustment: !session,
+            });
+          // Only request a deferred pin if the session or core owns a hold to release.
+          return control.ownsHeldOffset?.() ?? false;
+        }
+        return session ? true : undefined;
       };
       control.noteWrite = noteWrite;
       control.noteThreadOpeningPin = () => {

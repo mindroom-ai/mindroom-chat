@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   type WidthReflowControl,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
-import { hasPendingVirtualizerAnchor, readVirtualizerHoldOffset } from './virtualizerPort';
+import {
+  canWriteScroll,
+  hasPendingVirtualizerAnchor,
+  readVirtualizerHoldOffset,
+} from './virtualizerPort';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
@@ -938,7 +943,7 @@ it.each([
   }
 );
 
-it('keeps a detached reading anchor when only the top spacer shrinks before a width change', async () => {
+it('keeps a detached reading anchor when the top spacer shrinks and partly regrows before a width change', async () => {
   const timeline = mount({
     pinFooter: true,
     initialTop: 3618,
@@ -953,11 +958,13 @@ it('keeps a detached reading anchor when only the top spacer shrinks before a wi
   };
   try {
     expect(gap()).toBe(3);
-    layout.topSpacerHeight -= 1;
-    layout.listTop -= 1;
-    layout.extraHeight -= 1;
-    timeline.reportTopSpacer();
-    timeline.commit();
+    for (const delta of [-2, 1]) {
+      layout.topSpacerHeight += delta;
+      layout.listTop += delta;
+      layout.extraHeight += delta;
+      timeline.reportTopSpacer();
+      timeline.commit();
+    }
     expect(scroll.scrollTop).toBe(3618);
     expect(gap()).toBe(2);
     const beforeRewrap = readingRowY();
@@ -972,6 +979,55 @@ it('keeps a detached reading anchor when only the top spacer shrinks before a wi
     timeline.unmount();
   }
 });
+
+it.each([0, 200])(
+  'banks spacer-only growth during a wheel hold without a reflow session (reader movement=%d)',
+  async (readerMovement) => {
+    const ua = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15');
+    _resetIOSDetectionForTests();
+    const timeline = mount({
+      pinFooter: true,
+      initialTop: 3621,
+      stickyHeaderHeight: 88,
+      topSpacerHeight: 133,
+    });
+    const { scroll, layout, ledger, widthReflow, followLatestRows } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      Object.defineProperty(scroll, 'scrollTo', {
+        value: ({ top }: ScrollToOptions) => {
+          scroll.scrollTop = top ?? 0;
+        },
+      });
+      scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }));
+      expect(canWriteScroll(v)).toBe(false);
+      expect(widthReflow.isActive?.()).toBe(false);
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+
+      layout.topSpacerHeight += 3;
+      layout.listTop += 3;
+      layout.extraHeight += 3;
+      timeline.reportTopSpacer();
+      expect(scroll.scrollTop).toBe(3621);
+      expect(readVirtualizerHoldOffset(v)).toBe(3);
+      expect(followLatestRows).toHaveBeenCalledExactlyOnceWith(true);
+
+      if (readerMovement) {
+        scroll.scrollTop -= readerMovement;
+        flushSync(() => scroll.dispatchEvent(new Event('scroll')));
+      }
+      await vi.advanceTimersByTimeAsync(SCROLL_QUIESCENCE_IDLE_MS + 1);
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+      expect(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop).toBe(readerMovement);
+    } finally {
+      timeline.unmount();
+      ua.mockRestore();
+      _resetIOSDetectionForTests();
+    }
+  }
+);
 
 it('reprices a held live end when a top spacer grows before the width observer reports', () => {
   const timeline = mount({

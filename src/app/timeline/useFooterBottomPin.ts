@@ -58,12 +58,11 @@ export function useFooterBottomPin(
       const nextViewHeight = scroll.clientHeight;
       const nextViewWidth = scroll.getBoundingClientRect().width;
       const topGrowth = nextSpacerHeight - spacerHeight;
-      spacerHeight = nextSpacerHeight;
       const rewrapped = nextViewWidth !== viewWidth;
-      // A spacer-only shrink can close the gap without the reader scrolling toward the end.
-      if (topGrowth < 0 && !rewrapped && nextInset === inset && nextViewHeight === viewHeight)
-        return;
+      const viewportOrFooterResized =
+        rewrapped || nextInset !== inset || nextViewHeight !== viewHeight;
       const covered = nextInset - inset + topGrowth + (viewHeight - nextViewHeight);
+      spacerHeight = nextSpacerHeight;
       inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
@@ -83,8 +82,9 @@ export function useFooterBottomPin(
       const followsRows = pinBottom && (rewrapped || (covered > 0 && held));
       // The focus controller must defer even if the first commit it sees releases the hold.
       if (followsRows) followLatestRows(held);
-      // A deferred correction has not moved the viewport yet; preserve the pre-resize snapshot.
-      if (!reflow?.isActive?.() && !held) capture();
+      // A spacer report alone can close the gap without the reader moving toward the end.
+      if ((!topSpacer || viewportOrFooterResized || pinBottom) && !reflow?.isActive?.() && !held)
+        capture();
     });
     scroll.addEventListener('scroll', onScroll, { passive: true });
     observer.observe(probe);
