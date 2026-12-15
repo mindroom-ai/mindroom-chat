@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
+import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { ConnectionsPage } from './ConnectionsPage';
 import { ConnectionsShortcutTile } from './ConnectionsShortcutTile';
-import type { ConnectionsTransport } from './connectionsTransport';
+import { createConnectionsTransport, type ConnectionsTransport } from './connectionsTransport';
 
 const first = 'https://first.example.org';
 const second = 'https://second.example.org';
@@ -170,6 +172,8 @@ const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   native = false;
   portalOnly = [];
   browser.mockClear();
@@ -322,6 +326,59 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'mindroomUi.usage.retry' }));
   expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
 });
+
+it.each(['proof', '/api/connections/session/token', '/api/connections/me'])(
+  'offers Retry when the initial %s stalls',
+  async (stalledAt) => {
+    vi.useFakeTimers();
+    origins = [first];
+    const proof = {
+      access_token: 'proof',
+      token_type: 'Bearer',
+      matrix_server_name: 'example.org',
+      expires_in: 30,
+    };
+    const mint = vi.fn(async () => proof);
+    if (stalledAt === 'proof') mint.mockReturnValueOnce(deferred<never>().promise);
+    const mx = {
+      getHomeserverUrl: () => 'https://matrix.example.org',
+      getSafeUserId: () => subject,
+      http: { authedRequest: mint },
+    } as unknown as MatrixClient;
+    transports = { [first]: createConnectionsTransport(mx, first, subject, () => true) };
+    let stalledBody = false;
+    const fetch = vi.fn(async (url: string) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/_matrix/client/versions') {
+        return Response.json({
+          versions: ['v1.1'],
+          unstable_features: { 'io.mindroom.openid_audience': true },
+        });
+      }
+      if (pathname === stalledAt && !stalledBody) {
+        stalledBody = true;
+        return new Response(new ReadableStream());
+      }
+      return Response.json(
+        pathname === '/api/connections/me'
+          ? me
+          : { matrix_user_id: subject, token: 'fixture-bearer', expires_in: 60 }
+      );
+    });
+    vi.stubGlobal('fetch', fetch);
+    visit('/manage-connections/?view=overview');
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(stalledAt === 'proof' ? mint.mock.calls.length === 1 : stalledBody).toBe(true);
+    expect(screen.getByRole('status')).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS));
+    expect(screen.getByText('mindroomUi.connectionsHost.unavailable')).toBeTruthy();
+
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'mindroomUi.usage.retry' }));
+    expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
+    expect(mint).toHaveBeenCalledTimes(stalledAt === '/api/connections/me' ? 1 : 2);
+  }
+);
 
 it.each([
   ['models', '/connections/#model-accounts', false],

@@ -1,6 +1,7 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { combineAbortSignals } from '../lib/combineAbortSignals';
+import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
+import { DEFAULT_TIMEOUT_MS, isMindroomRead } from '../lib/mindroomHttp';
 import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 
@@ -45,7 +46,7 @@ export function createConnectionsTransport(
   let session: Session | undefined;
   let exchange: Promise<Session> | undefined;
 
-  const assertCurrent = (signal = live) => {
+  const assertCurrent = (signal: AbortSignal) => {
     if (signal.aborted || !isCurrent()) throw cancelled();
   };
   const dispose = () => {
@@ -67,7 +68,7 @@ export function createConnectionsTransport(
       }).catch(() => undefined);
     });
   };
-  const send = (url: URL, init: ConnectionsRequestInit, signal = live) => {
+  const send = (url: URL, init: ConnectionsRequestInit, signal: AbortSignal) => {
     assertCurrent(signal);
     return untilAborted(
       fetch(url.href, {
@@ -81,22 +82,26 @@ export function createConnectionsTransport(
     );
   };
 
-  const issue = async (): Promise<Session> => {
-    assertCurrent();
+  const issue = async (signal: AbortSignal): Promise<Session> => {
+    assertCurrent(signal);
     const token = await untilAborted(
-      requestAudienceOpenIdToken(mx, origin, { requireBinding: true }),
-      live
+      requestAudienceOpenIdToken(mx, origin, { requireBinding: true, signal }),
+      signal
     );
     const now = Date.now();
-    const response = await send(sessionUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ openid_token: token }),
-    });
+    const response = await send(
+      sessionUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ openid_token: token }),
+      },
+      signal
+    );
     if (!response.ok)
       throw new MindroomServerError('Could not start a Connections session.', response.status);
-    const body: unknown = await untilAborted(response.json(), live);
-    assertCurrent();
+    const body: unknown = await untilAborted(response.json(), signal);
+    assertCurrent(signal);
     if (
       !isRecord(body) ||
       body.matrix_user_id !== userId ||
@@ -114,9 +119,14 @@ export function createConnectionsTransport(
 
   const credentialFor = () => {
     if (session && Date.now() < session.expiresAt) return Promise.resolve(session);
-    exchange ??= issue().finally(() => {
-      exchange = undefined;
-    });
+    if (!exchange) {
+      // The exchange belongs to the scope, not to any of its waiting callers.
+      const deadline = abortDeadline(DEFAULT_TIMEOUT_MS, live);
+      exchange = issue(deadline.signal).finally(() => {
+        deadline.stop();
+        exchange = undefined;
+      });
+    }
     return exchange;
   };
 
@@ -133,15 +143,19 @@ export function createConnectionsTransport(
     ): Promise<T> {
       const url = personalApiUrl(origin, path);
       const request = { ...init, headers: new Headers(init.headers) };
-      const { signal, cleanup } = combineAbortSignals(live, init.signal);
+      const { signal: caller, cleanup } = combineAbortSignals(live, init.signal);
+      let deadline: ReturnType<typeof abortDeadline> | undefined;
       try {
-        assertCurrent(signal);
-        const credential = await untilAborted(credentialFor(), signal);
+        assertCurrent(caller);
+        const credential = await untilAborted(credentialFor(), caller);
         if (credential.expiresAt <= Date.now())
           throw new MindroomServerError('Connections session expired.', 401);
         request.headers.delete('Cookie');
         request.headers.set('Authorization', `Bearer ${credential.token}`);
         request.headers.set('X-MindRoom-Connections-User', userId);
+        if (url.pathname === `${API_PATH}/me` && isMindroomRead(init.method))
+          deadline = abortDeadline(DEFAULT_TIMEOUT_MS, caller);
+        const signal = deadline?.signal ?? caller;
         const response = await send(url, request, signal);
         assertCurrent(signal);
         // A later user action can sign in again. This operation is never replayed.
@@ -150,6 +164,7 @@ export function createConnectionsTransport(
         assertCurrent(signal);
         return result;
       } finally {
+        deadline?.stop();
         cleanup();
       }
     },

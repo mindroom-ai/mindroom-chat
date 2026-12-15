@@ -159,6 +159,27 @@ it('releases the held session once on route leave, even if the DELETE fails', as
   ]);
 });
 
+it('does not mint proof after leaving during the first binding check', async () => {
+  const versions = deferred<Response>();
+  const fetch = fixture().mockReturnValueOnce(versions.promise);
+  const { result, updateHost } = mount();
+  const cancelled = expect(result.current!.request(me, {}, readJson)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  updateHost({ visiting: false });
+  await cancelled;
+  await act(async () => {
+    versions.resolve(
+      Response.json({
+        versions: ['v1.1'],
+        unstable_features: { 'io.mindroom.openid_audience': true },
+      })
+    );
+  });
+  expect(issueProof).not.toHaveBeenCalled();
+});
+
 it.each(['trust loss', 'client close', 'expiry', 'no credential'])(
   'does not send a DELETE on leave after %s',
   async (reason) => {

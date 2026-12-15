@@ -1,4 +1,5 @@
 import { ConnectionError, Method, type IOpenIDToken, type MatrixClient } from 'matrix-js-sdk';
+import { cancelled } from '../lib/mindroomRequestError';
 import { freshFetch, specVersions } from './cs-api';
 
 // The Tuwunel fork binds the token to this audience (`io.mindroom.openid_audience`); stock homeservers ignore it.
@@ -34,9 +35,10 @@ const assertBinding = async (mx: MatrixClient): Promise<void> => {
 export const requestAudienceOpenIdToken = async (
   mx: MatrixClient,
   audience: string,
-  { requireBinding = false }: { requireBinding?: boolean } = {}
+  { requireBinding = false, signal }: { requireBinding?: boolean; signal?: AbortSignal } = {}
 ): Promise<IOpenIDToken> => {
   if (requireBinding) await assertBinding(mx);
+  if (signal?.aborted) throw cancelled();
   const token = await mx.http.authedRequest<IOpenIDToken>(
     Method.Post,
     `/user/${encodeURIComponent(mx.getSafeUserId())}/openid/request_token`,
