@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { isComposingKey } from '../../lib/keyboard';
 import {
   firstCalendarDay,
+  formatDateTimeLocalValue,
   formatLocalValue,
   isoDay,
   lastCalendarDay,
@@ -37,7 +38,7 @@ type DateTimeFieldProps = FieldFeedback &
 
 function DateTimeDraft({
   value,
-  defaultTime = '09:00',
+  defaultTime,
   clearable,
   commit,
   cancel,
@@ -46,20 +47,29 @@ function DateTimeDraft({
   cancel: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [day, setDay] = useState(() => parseLocalValue(value, 'datetime')?.date ?? new Date());
-  const [month, setMonth] = useState(day);
-  const [time, setTime] = useState(() => value.slice(11, 16) || defaultTime);
+  const [initial] = useState(() => {
+    const selected = parseLocalValue(value, 'datetime');
+    const day = selected?.date ?? new Date();
+    const time = selected?.time?.slice(0, 5) ?? defaultTime;
+    if (time !== undefined) return { day, time };
+    // Move the wall clock forward, rather than adding elapsed time through a repeated hour.
+    day.setHours(day.getHours() + 1);
+    return { day, time: formatDateTimeLocalValue(day).slice(11) };
+  });
+  const [day, setDay] = useState(initial.day);
+  const [month, setMonth] = useState(initial.day);
+  const [time, setTime] = useState(initial.time);
   const [showError, setShowError] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useRevealFocusedEditorOnResize(panel);
 
-  const match = /^([01]\d|2[0-3]):?([0-5]\d)$/.exec(asciiDigits(time.trim()));
-  const next = match ? `${isoDay(day)}T${match[1]}:${match[2]}` : '';
+  const [, hours, minutes] = /^([01]?\d|2[0-3]):?([0-5]\d)$/.exec(asciiDigits(time.trim())) ?? [];
+  const next = hours && minutes ? `${isoDay(day)}T${hours.padStart(2, '0')}:${minutes}` : '';
   const valid = !!parseDateTimeLocalValue(next);
   const instructions = t('sharedUi.kit.timeFormat');
   const error =
-    showError && !valid ? (match ? t('sharedUi.kit.timeSkipped') : instructions) : undefined;
+    showError && !valid ? (next ? t('sharedUi.kit.timeSkipped') : instructions) : undefined;
   const apply = () => {
     if (valid) commit(next);
     else {
