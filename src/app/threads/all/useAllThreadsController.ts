@@ -96,6 +96,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     metaVersion,
     checkpointVersion,
     standalone,
+    standalonesReady,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
@@ -204,6 +205,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     live: liveEntries,
     paused,
     global: outsideView ? undefined : global,
+    space,
     showLiveWhileRestoring,
     scrollMemory,
     scopeKey,
@@ -220,7 +222,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
     checkpoint.onListed,
-    checkpoint.onPage
+    checkpoint.refresh
   );
   const mergedEntries = useMemo(
     () =>
@@ -433,13 +435,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [mx, navigateRoom, navigateRoomThread]
   );
 
+  const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
-    checkpoint.ready &&
+    !countPending &&
     indexSnapshot.bootstrapped &&
-    (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
+    (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =
     !isSettled &&
-    (checkpoint.ready ? result.scopedTotalCount === 0 : displayKeys.length === 0) &&
+    (countPending ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
     (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =
@@ -447,13 +450,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result.scopedTotalCount === 0 &&
     result.ignoredCount > 0 &&
     effectiveIgnoredFilter(result.effectiveFilterState) === 'exclude';
-  const overviewShowsFilteredEmpty = showsFilteredEmptyState(
-    displayKeys.length,
-    result.scopedTotalCount,
-    result.effectiveFilterState
-  );
+  const hideEmptyState = (!!space && countPending) || showLoading || allIgnored;
   const emptyKey: AllThreadsEmptyKey | undefined =
-    showLoading || allIgnored || overviewShowsFilteredEmpty
+    hideEmptyState ||
+    showsFilteredEmptyState(
+      displayKeys.length,
+      result.scopedTotalCount,
+      result.effectiveFilterState
+    )
       ? undefined
       : conversationRooms.length === 0
         ? 'no-rooms'
@@ -484,8 +488,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     snoozeNow,
     metaVersion,
     isSettled,
+    countPending,
     showLoading,
     allIgnored,
+    hideEmptyState,
     emptyKey,
     effectiveSortFreezeState,
     sortControlSignature,

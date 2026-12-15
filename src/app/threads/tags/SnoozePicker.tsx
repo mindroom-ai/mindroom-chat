@@ -6,17 +6,13 @@ import { ChoiceMenu } from '../../ui/ChoiceMenu';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { ActionDialog } from '../../ui/ActionDialog';
 import { KitButton } from '../../ui/kit/Button';
-import { DateField } from '../../ui/kit/DateField';
+import { DateTimeField } from '../../ui/kit/DateTimeField';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import {
-  parseDateTimeLocalValue,
-  snoozePresets,
-  toDateTimeLocalValue,
-  type SnoozePresetId,
-} from './snoozePresets';
+import { dateTimePresetTime, type DateTimePresetId } from '../../lib/dateTimePresets';
+import { parseDateTimeLocalValue } from '../../lib/localDate';
 
 type SnoozePickerProps = {
   /** Where the desktop menu opens: the thread menu's own anchor. */
@@ -30,12 +26,12 @@ type SnoozePickerProps = {
   onClose: () => void;
 };
 
-const PRESET_LABEL_KEYS = {
-  inOneHour: 'threadSnooze.inOneHour',
-  inThreeHours: 'threadSnooze.inThreeHours',
-  tomorrow: 'threadSnooze.tomorrow',
-  nextMonday: 'threadSnooze.nextMonday',
-} as const satisfies Record<SnoozePresetId, string>;
+const PRESETS = [
+  { id: 'inOneHour', label: 'threadSnooze.inOneHour' },
+  { id: 'inThreeHours', label: 'threadSnooze.inThreeHours' },
+  { id: 'tomorrow', label: 'threadSnooze.tomorrow' },
+  { id: 'nextMonday', label: 'threadSnooze.nextMonday' },
+] as const;
 
 /** The presets as of when the picker opened, each with its label and the time it shows. */
 const usePresetChoices = () => {
@@ -47,15 +43,16 @@ const usePresetChoices = () => {
       hour: 'numeric',
       minute: '2-digit',
     });
-    return snoozePresets(new Date()).map(({ id, until }) => ({
+    const now = new Date();
+    return PRESETS.map(({ id, label }) => ({
       id,
-      name: t(PRESET_LABEL_KEYS[id]),
-      detail: format.format(until),
+      name: t(label),
+      detail: format.format(dateTimePresetTime(id, now)),
     }));
   }, [language, t]);
 };
 
-/** A `datetime-local` field and its confirm button, which refuses a time that has passed. */
+/** A local date and time field and its confirm button, which refuses a time that has passed. */
 function CustomTime({
   onPick,
   onCancel,
@@ -70,8 +67,7 @@ function CustomTime({
   // Renders again when a time that was ahead has passed by the time it is confirmed.
   const [, setCheckedAt] = useState(0);
   const until = parseDateTimeLocalValue(value);
-  const now = Date.now();
-  const past = until !== undefined && until.getTime() <= now;
+  const past = until !== undefined && until.getTime() <= Date.now();
 
   const submit = (evt: FormEvent<HTMLFormElement>) => {
     evt.preventDefault();
@@ -82,11 +78,8 @@ function CustomTime({
   return (
     <form onSubmit={submit}>
       <Box direction="Column" gap="300">
-        <DateField
-          mode="datetime"
-          variant="field"
+        <DateTimeField
           ariaLabel={t('threadSnooze.pickDateTime')}
-          min={toDateTimeLocalValue(new Date(now))}
           value={value}
           onChange={setValue}
           disabled={busy}
@@ -147,10 +140,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
     onClose();
   };
   // From the time of the pick, so "In 1 hour" counts from then even if the picker stayed open.
-  const pickPreset = (id: SnoozePresetId) => {
-    const until = snoozePresets(new Date()).find((preset) => preset.id === id)?.until;
-    if (until) pick(until);
-  };
+  const pickPreset = (id: DateTimePresetId) => pick(dateTimePresetTime(id, new Date()));
 
   if (phone) {
     return (

@@ -1,14 +1,13 @@
 import { type Ref, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Text } from 'folds';
-import { localDigits } from '../lib/localDigits';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
 import { revealDirectionControls } from '../ui/directional';
 import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
 import { syncScrollHeaderInset } from '../ui/page/scrollHeaderInset';
 import { useOwnerMention } from '../messages/useOwnerMention';
+import { CountedFilterStrip } from '../schedules/CountedFilterStrip';
 import * as s from '../schedules/roomSchedules.css';
 import {
   RoomTriggerRow,
@@ -346,11 +345,6 @@ export function RoomTriggersDialog({
       );
     }),
   ];
-  const options = [
-    ['active', t('roomTriggers.filterActive'), activeCount],
-    ['off', t('roomTriggers.stateOff'), offCount],
-    ['all', t('roomTriggers.filterAll'), triggers.length],
-  ] as const;
   const updateSearch = (value: string) => {
     dismissHighlight();
     setQuery(value);
@@ -365,24 +359,16 @@ export function RoomTriggersDialog({
     !loadFailed && triggers.length > 0 ? (
       <>
         {canFilter && (
-          <div role="group" aria-label={t('roomTriggers.filterLabel')} className={s.FilterBar}>
-            {options.map(([value, label, count]) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={effectiveFilter === value}
-                className={classNames(
-                  s.FilterPill,
-                  effectiveFilter === value && s.FilterPillActive
-                )}
-                onClick={() => selectFilter(value)}
-              >
-                {effectiveFilter === value && <Icon size="50" src={Icons.Check} aria-hidden />}
-                <span>{label}</span>{' '}
-                <span className={s.FilterCount}>{localDigits(String(count), locale)}</span>
-              </button>
-            ))}
-          </div>
+          <CountedFilterStrip
+            label={t('roomTriggers.filterLabel')}
+            options={[
+              ['active', t('roomTriggers.filterActive'), activeCount],
+              ['off', t('roomTriggers.stateOff'), offCount],
+              ['all', t('roomTriggers.filterAll'), triggers.length],
+            ]}
+            value={effectiveFilter}
+            onSelect={selectFilter}
+          />
         )}
         <TextField
           value={query}
