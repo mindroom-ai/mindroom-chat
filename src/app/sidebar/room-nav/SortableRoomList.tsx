@@ -16,9 +16,6 @@ import {
   type DragOverEvent,
   type DragStartEvent,
   MouseSensor,
-  type MouseSensorOptions,
-  TouchSensor,
-  type TouchSensorOptions,
   type UniqueIdentifier,
   closestCenter,
   pointerWithin,
@@ -64,32 +61,6 @@ const dropAt = (roomIds: readonly string[], fromId: string, toId: string): DropA
   if (from < 0 || to < 0 || from === to) return undefined;
   return to < from ? 'above' : 'below';
 };
-
-/**
- * Whether a press starts on the row itself: not on its menu button, and not in the menu or dialog
- * it opened, which sit in portals outside the row but pass their events through it.
- */
-const pressedOnRow = (event: React.SyntheticEvent): boolean => {
-  const { target, currentTarget } = event;
-  return target instanceof Element && currentTarget.contains(target) && !target.closest('button');
-};
-
-class RowMouseSensor extends MouseSensor {
-  static override activators = MouseSensor.activators.map((activator) => ({
-    ...activator,
-    handler: (event: React.MouseEvent, options: MouseSensorOptions) =>
-      pressedOnRow(event) && activator.handler(event, options),
-  }));
-}
-
-/** A finger drags a row only when it moves on after a long press, which opens the row's menu. */
-class RowTouchSensor extends LongPressTouchSensor {
-  static override activators = TouchSensor.activators.map((activator) => ({
-    ...activator,
-    handler: (event: React.TouchEvent, options: TouchSensorOptions) =>
-      pressedOnRow(event) && activator.handler(event, options),
-  }));
-}
 
 /** Rows stay in place while a room is dragged; a line marks where it lands. */
 const keepInPlace = () => null;
@@ -229,8 +200,8 @@ export function SortableRoomGroup({ canMoveRoom, onMoveRoom, children }: Sortabl
   const [dropTargetSpaceId, setDropTargetSpaceId] = useState<string>();
   const listsRef = useRef(new Map<string, GroupListEntry>());
   const sensors = useSensors(
-    useSensor(RowMouseSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(RowTouchSensor)
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(LongPressTouchSensor)
   );
 
   const registerList = useCallback<RoomGroupDrag['registerList']>(
@@ -471,10 +442,10 @@ export function SortableRoomRow(props: SortableRoomRowProps) {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (drag.reorderDisabled) return;
     const step = moveStep(event.nativeEvent);
-    // Keys typed in the row's menu or dialogs (portals that pass their events through) move nothing.
-    if (!step || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) {
-      return;
-    }
+    if (!step) return;
+    // Only the room link reorders. Disclosures and portaled menus can pass their own keys through.
+    const link = event.target instanceof Element && event.target.closest('a[href]');
+    if (!link || !event.currentTarget.contains(link)) return;
     event.preventDefault();
     drag.moveBy(roomId, step);
   };
