@@ -275,7 +275,7 @@ const signIn = () =>
     accessToken: 'test-matrix-token',
   });
 
-const serveTranscript = (read: (origin: string) => Response) => {
+const serveTranscript = (read: (origin: string, after: string | null) => Response) => {
   const path = `/api/call-transcripts/v1/rooms/${encodeURIComponent(ROOM_ID)}/call`;
   vi.stubGlobal('fetch', async (input: URL | string) => {
     const url = new URL(input);
@@ -289,9 +289,15 @@ const serveTranscript = (read: (origin: string) => Response) => {
         session_token: 'test-session',
         expires_at: Date.now() / 1000 + 3600,
       });
-    if (url.pathname === path) return read(url.origin);
+    if (url.pathname === path) return read(url.origin, url.searchParams.get('after'));
     throw new Error(`Unexpected URL in test: ${url.href}`);
   });
+};
+
+const transcriptMiss = (miss: number | 'empty' | 'other') => {
+  if (typeof miss === 'number') return Response.json(null, { status: miss });
+  if (miss === 'other') return Response.json(externalCall('meeting-2', 'Not selected.'));
+  return Response.json({ call: null, lines: [], names: {} });
 };
 
 /** Presses the button as a keyboard does: the focus is on it first. */
@@ -747,10 +753,7 @@ describe('CallRow', () => {
     const reads: string[] = [];
     serveTranscript((origin) => {
       reads.push(origin);
-      if (origin === expected) return Response.json(live);
-      if (typeof miss === 'number') return Response.json(null, { status: miss });
-      if (miss === 'other') return Response.json(externalCall('meeting-2', 'Not selected.'));
-      return Response.json({ call: null, lines: [], names: {} });
+      return origin === expected ? Response.json(live) : transcriptMiss(miss);
     });
     renderExternal(createStore(), EXTERNAL_ROW, apiUrl);
     act(() => button('Transcript')?.click());
@@ -843,6 +846,60 @@ describe('CallRow', () => {
       expect(reads).toEqual([DEPLOYMENT, DEPLOYMENT, PUBLISHED, DEPLOYMENT]);
       expect(sideTranscript()?.textContent).toContain('After the timeout.');
       expect(sideTranscript()?.textContent).not.toContain('Transcripts are unavailable');
+    }
+  );
+
+  it.each([
+    [503, 'empty', 'Transcripts are unavailable'],
+    [503, 'other', 'Transcripts are unavailable'],
+    ['empty', 503, 'Transcripts are unavailable'],
+    ['empty', 'other', 'No call is on in this room.'],
+    [404, 'empty', 'No call is on in this room.'],
+    ['empty', 404, 'Calls in this room are not transcribed.'],
+    [403, 404, 'Calls in this room are not transcribed.'],
+  ] as const)(
+    'handles external call misses (deployment %s, room %s)',
+    async (deployment, room, message) => {
+      vi.useFakeTimers();
+      state.realPoll = true;
+      state.apiUrl = PUBLISHED;
+      signIn();
+      const originWithCall = room === 503 ? PUBLISHED : DEPLOYMENT;
+      const first = externalCall(EXTERNAL_ROW.callId, 'First line.', 'first-line');
+      const delta = externalCall(EXTERNAL_ROW.callId, 'Next line.', 'next-line');
+      let phase: 'initial' | 'miss' | 'recover' = 'initial';
+      let recoveryAfter: string | null | undefined;
+      serveTranscript((origin, after) => {
+        if (phase === 'miss') return transcriptMiss(origin === DEPLOYMENT ? deployment : room);
+        if (origin !== originWithCall) return transcriptMiss('empty');
+        if (phase === 'initial') return Response.json(first);
+        recoveryAfter = after;
+        return Response.json(
+          after === 'first-line' ? delta : { ...delta, lines: [...first.lines, ...delta.lines] }
+        );
+      });
+      renderExternal(createStore(), EXTERNAL_ROW, DEPLOYMENT);
+      press(button('Transcript'));
+      const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+      const lines = () =>
+        sideTranscript()?.querySelector('[data-live-transcript-text]')?.textContent;
+      await advance(0);
+      expect(lines()).toBe('First line.');
+
+      phase = 'miss';
+      await advance(2_000);
+      expect(sideTranscript()?.textContent).toContain(message);
+      if (deployment !== 503 && room !== 503) {
+        expect(lines()).toBeUndefined();
+        return;
+      }
+      expect(lines()).toBe('First line.');
+
+      phase = 'recover';
+      await advance(2_000);
+      expect(recoveryAfter).toBe('first-line');
+      expect(lines()).toBe('First line. Next line.');
+      expect(sideTranscript()?.textContent).not.toContain(message);
     }
   );
 

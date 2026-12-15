@@ -91,6 +91,7 @@ const useLiveCallReads = (
     return {
       async live(...args) {
         const [, , signal] = args;
+        let outage: { error: unknown } | undefined;
         try {
           const live = await deploymentClient.live(...args);
           signal?.throwIfAborted();
@@ -99,13 +100,15 @@ const useLiveCallReads = (
         } catch (error) {
           signal?.throwIfAborted();
           if (!fallback) throw error;
-          // A refusal from the independently authorized room route cannot settle a deployment outage.
-          return fallback.live(...args).catch((roomError: unknown) => {
-            if (isNotTranscribed(roomError) && !isNotTranscribed(error)) throw error;
-            throw roomError;
-          });
+          if (!isNotTranscribed(error)) outage = { error };
         }
-        return fallback.live(...args);
+        // No matching call on the room route cannot settle a deployment outage.
+        const live = await fallback.live(...args).catch((error: unknown) => {
+          if (outage && isNotTranscribed(error)) throw outage.error;
+          throw error;
+        });
+        if (outage && !matchesExternalCall(live, externalCallId)) throw outage.error;
+        return live;
       },
     };
   }, [deployment, externalCallId, mx, transport]);
