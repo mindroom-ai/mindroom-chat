@@ -348,18 +348,20 @@ describe('unread counts of an encrypted room', () => {
     vi.restoreAllMocks();
   });
 
-  it('resolves a detached receipt target and clears the encrypted badge without opening a view', async () => {
+  it.each(['running', 'late start', 'replaced'])('clears a cold badge (%s)', async (mode) => {
     const f = await fixture(true);
-    const engine = createSyncEngine({ mx: f.mx });
+    let engine = createSyncEngine({ mx: f.mx });
     const finish = '$cold-finish';
     f.serverHolds([encrypted(finish, AGENT, 300, editsReply)]);
     const response = deferred<void>();
     const fetchEvent = f.mx.fetchRoomEvent.bind(f.mx);
     const fetch = vi.spyOn(f.mx, 'fetchRoomEvent').mockImplementation(async (roomId, id, opts) => {
       if (id === finish) await response.promise;
+      opts?.abortSignal?.throwIfAborted();
       return fetchEvent(roomId, id, opts);
     });
-    engine.start();
+    const targetCalls = () => fetch.mock.calls.filter(([, id]) => id === finish);
+    if (mode !== 'late start') engine.start();
     try {
       await f.deliver(
         [encrypted(ROOT, ME, 100), encrypted(REPLY, AGENT, 200, inThread)],
@@ -373,7 +375,19 @@ describe('unread counts of an encrypted room', () => {
       );
       expect(exactThreadReceiptState(f.room(), ME, ROOT).missingTargets.has(finish)).toBe(true);
       expect(f.threadCount()).toBe(1);
-      await vi.waitFor(() => expect(fetch.mock.calls.some(([, id]) => id === finish)).toBe(true));
+      if (mode === 'late start') {
+        expect(targetCalls()).toHaveLength(0);
+        engine.start();
+      }
+      await vi.waitFor(() => expect(targetCalls()).toHaveLength(1));
+      if (mode === 'replaced') {
+        const firstSignal = targetCalls()[0]?.[2]?.abortSignal;
+        engine.stop();
+        expect(firstSignal?.aborted).toBe(true);
+        engine = createSyncEngine({ mx: f.mx });
+        engine.start();
+        await vi.waitFor(() => expect(targetCalls()).toHaveLength(2));
+      }
       response.resolve();
       await vi.waitFor(() => expect(f.threadCount()).toBe(0));
       expect(exactThreadReceiptState(f.room(), ME, ROOT).readUpToTs).toBe(300);

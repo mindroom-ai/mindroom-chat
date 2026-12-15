@@ -16,6 +16,7 @@ import type {
   RoomEventHandlerMap,
   RoomState,
 } from 'matrix-js-sdk';
+import { recountEncryptedRooms } from '../../matrix/client/encryptedRoomCounts';
 import { onMissingReceiptTargets } from '../../matrix/receiptReadTs';
 import { resolveThreadReceiptTargets } from '../threads/resolveThreadReceiptTargets';
 import { findPlacedEvent } from '../../matrix/room';
@@ -397,6 +398,7 @@ export const createSyncEngine = ({
           effectiveScheduler.abortSignal()
         );
     });
+    recountEncryptedRooms(mx);
     mx.getRooms?.().forEach(trackRoom);
     mx.on(ClientEvent.Room, trackRoom);
     mx.on(ClientEvent.DeleteRoom, handleDeleteRoom);

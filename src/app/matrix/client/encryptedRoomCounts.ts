@@ -285,6 +285,12 @@ const recount = (mx: MatrixClient, room: Room): void => {
   });
 };
 
+const activeRecountAll = new WeakMap<MatrixClient, () => void>();
+
+export const recountEncryptedRooms = (mx: MatrixClient): void => {
+  activeRecountAll.get(mx)?.();
+};
+
 /**
  * Keeps the unread counts of the client's encrypted rooms in line with the server's rules for the
  * events the client can read; call it before the client starts. Returns a function that stops it.
@@ -300,6 +306,12 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
   };
+  const scheduleAll = () => {
+    for (const room of mx.getRooms()) {
+      if (room.hasEncryptionStateEvent()) schedule(room.roomId);
+    }
+  };
+  activeRecountAll.set(mx, scheduleAll);
   const stopReceiptTargets = onReceiptTargetTsChange((room) => {
     if (room.client === mx) schedule(room.roomId);
   });
@@ -307,11 +319,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {
     if (roomId !== undefined) schedule(roomId);
-    else {
-      for (const room of mx.getRooms()) {
-        if (room.hasEncryptionStateEvent()) schedule(room.roomId);
-      }
-    }
+    else scheduleAll();
   }, mx);
 
   // An event can reach its thread after the sync announced it, so a timeline change counts too.
@@ -321,6 +329,7 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
   mx.on(RoomEvent.Redaction, onRoomChange);
   mx.on(RoomEvent.Receipt, onRoomChange);
   return () => {
+    if (activeRecountAll.get(mx) === scheduleAll) activeRecountAll.delete(mx);
     unsubscribeTrust();
     stopReceiptTargets();
     queued.clear();
