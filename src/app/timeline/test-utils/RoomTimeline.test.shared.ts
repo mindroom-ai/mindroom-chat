@@ -700,6 +700,8 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
+  ChronologicalRows: 'ChronologicalRows',
+  RoomDayDivider: 'RoomDayDivider',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -2039,6 +2041,7 @@ export {
   flushAsyncWork,
   getClickableByText,
   getRenderedEventIds,
+  ignoredUsersMock,
   getThreadOpenSeedSnapshot,
   harnessSyncEngine,
   isMembershipChangedMock,

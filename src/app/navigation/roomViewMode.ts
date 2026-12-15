@@ -35,6 +35,10 @@ export const focusedRoomViewMode = (viewMode: RoomViewMode, focus?: boolean): Ro
 export const DEFAULT_ROOM_VIEW_MODE: RoomViewMode = 'compact';
 export const ROOM_VIEW_MODES: readonly RoomViewMode[] = ['compact', 'threaded', 'classic'];
 
+/** A saved choice overrides the room view's toolbar default. */
+export const roomThreadFilterBarHidden = (mode: RoomViewMode, stored: boolean | undefined) =>
+  stored ?? mode === 'threaded';
+
 /** A direct message between people offers no modes: it always shows Threads. */
 export const getAvailableRoomViewModes = (humanDirectRoom: boolean): readonly RoomViewMode[] => {
   if (humanDirectRoom) return [];

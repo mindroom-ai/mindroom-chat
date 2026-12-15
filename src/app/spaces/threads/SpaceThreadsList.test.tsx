@@ -947,7 +947,9 @@ describe('AllThreadsList in a Space', () => {
     const deepWindow = mounted();
     const deepTop = body.scrollTop;
     expect(deepWindow).not.toContain('$space-col-0');
-    expect(deepWindow.length).toBeLessThan(24);
+    const rowsPerScreen = Math.ceil(body.clientHeight / (86 + 4));
+    // Three screens at the 90px tile stride, plus one partial row.
+    expect(deepWindow.length).toBeLessThanOrEqual(3 * rowsPerScreen + 1);
     rerenderProps({ columns: false });
     expect(container.querySelector('[data-compact-columns-board]')).toBeNull();
     rerenderProps({ columns: true });

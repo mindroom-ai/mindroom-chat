@@ -1774,6 +1774,15 @@
       "messageReactionActions": {
         "reactionFailed": "反応を変更できませんでした。もう一度試してください。"
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}}さんがメッセージをピン留めしました",
+        "pinned": "メッセージがピン留めされました",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "{{author}}さんのメッセージ",
+        "loading": "メッセージを読み込み中…",
+        "unavailable": "メッセージを表示できません",
+        "pinListUpdated": "ピン留めしたメッセージが更新されました"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} さんのメッセージへ移動"
       },

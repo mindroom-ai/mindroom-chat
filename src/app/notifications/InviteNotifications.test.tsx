@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientEvent, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { allInvitesAtom } from '../matrix/state/inviteList';
+import { settingsAtom } from '../preferences/settings';
+import { MESSAGE_NOTIFY_MAX_AGE_MS } from './messageNotificationRules';
 import { InviteNotifications } from './InviteNotifications';
 import { raiseOnce } from './notifiedOnce';
 import { playChime } from './playChime';
@@ -58,6 +60,8 @@ function TrackLocation() {
 const render = () =>
   act(() => {
     currentPath = '/home/';
+    // The production shell seeds the invite list before mounting the notifier.
+    store.set(allInvitesAtom, { type: 'INITIALIZE', rooms: invitedRooms });
     renderer = create(
       <Provider store={store}>
         <MatrixClientProvider value={client}>
@@ -100,6 +104,7 @@ describe('InviteNotifications', () => {
     act(() => renderer?.unmount());
     renderer = undefined;
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     vi.mocked(playChime).mockClear();
   });
 
@@ -133,6 +138,36 @@ describe('InviteNotifications', () => {
     raiseOnce(ME, ['invite:!shared:example.org'], () => undefined);
     invite('!shared:example.org');
     invite('!mine:example.org');
+    expect(bodies()).toEqual(['You have 1 new invitation request.']);
+  });
+
+  it('respects notification settings without re-announcing old invites when they change', () => {
+    const setNotifications = (enabled: boolean) =>
+      store.set(settingsAtom, {
+        ...store.get(settingsAtom),
+        showNotifications: enabled,
+        isNotificationSounds: enabled,
+      });
+    sync = { state: 'SYNCING' };
+    setNotifications(false);
+    render();
+    invite('!muted:example.org');
+    expect(playChime).not.toHaveBeenCalled();
+    expect(bodies()).toEqual([]);
+
+    const claim = vi.fn();
+    raiseOnce(ME, ['invite:!muted:example.org'], claim);
+    expect(claim).not.toHaveBeenCalled();
+
+    // An expired device claim must not make an invite that is still listed new again.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + MESSAGE_NOTIFY_MAX_AGE_MS + 1);
+    act(() => setNotifications(true));
+    expect(playChime).not.toHaveBeenCalled();
+    expect(bodies()).toEqual([]);
+
+    invite('!unmuted:example.org');
+    expect(playChime).toHaveBeenCalledOnce();
     expect(bodies()).toEqual(['You have 1 new invitation request.']);
   });
 

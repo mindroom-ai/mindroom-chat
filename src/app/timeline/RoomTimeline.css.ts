@@ -4,6 +4,56 @@ import { color, config, toRem } from 'folds';
 import { footerInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { rowSpacingScale } from '../messages/layout/layout.css';
+import { MessageBase } from '../messages/styles.css';
+import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
+import { TaskList } from '../rich-text/TaskList.css';
+
+export const ChronologicalRows = style({ vars: { [rowSpacingScale]: '0.5' } });
+globalStyle(`${ChronologicalRows} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
+
+export const RoomDayDivider = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+  alignItems: 'center',
+  columnGap: config.space.S200,
+  padding: `${config.space.S200} ${config.space.S400}`,
+  selectors: {
+    [`${ChronologicalRows} &`]: {
+      gridTemplateColumns: 'minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr)',
+      paddingBlock: config.space.S100,
+    },
+  },
+});
+globalStyle(`${ChronologicalRows} ${RoomDayDivider} > :nth-child(2)`, {
+  background: color.SurfaceVariant.Container,
+  border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+  borderRadius: config.radii.Pill,
+  paddingInline: config.space.S200,
+  fontSize: config.fontSize.T200,
+  lineHeight: config.lineHeight.T200,
+  maxInlineSize: 'min(22rem, 75vw)',
+  textAlign: 'center',
+  overflowWrap: 'anywhere',
+});
+
+globalStyle(`${ChronologicalRows} :is(${Paragraph}, ${BlockQuote}):not(:first-child)`, {
+  marginBlockStart: config.space.S100,
+});
+globalStyle(`${ChronologicalRows} :is(${Paragraph}, ${BlockQuote}):not(:last-child)`, {
+  marginBlockEnd: config.space.S100,
+});
+globalStyle(`${ChronologicalRows} ${BlockQuote}`, {
+  paddingInlineStart: config.space.S200,
+  borderInlineStartWidth: toRem(2),
+});
+globalStyle(`${ChronologicalRows} ul${List}:not(${TaskList})`, { listStyleType: 'disc' });
+globalStyle(`${ChronologicalRows} ol${List}:not([type])`, { listStyleType: 'decimal' });
+globalStyle(`${ChronologicalRows} [data-find-searchable] [data-checked-message-link]`, {
+  color: `color-mix(in srgb, ${color.Primary.Main} 55%, ${color.Surface.OnContainer})`,
+  textDecoration: 'underline',
+  textUnderlineOffset: '0.15em',
+});
 
 // Give the scroll writer and browser the same geometry in a single layout, even when
 // reduced motion supplies a nonzero transition duration to every element.

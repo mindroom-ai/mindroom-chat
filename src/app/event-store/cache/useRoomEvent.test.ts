@@ -1,9 +1,10 @@
 import React, { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useRoomEvent } from './useRoomEvent';
+import { observedRoomEvent, SENDER_IGNORED, useRoomEvent } from './useRoomEvent';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { usePinnedThreadEvents } from '../../threads/usePinnedThreadEvents';
 
 const pins = vi.hoisted(() => ({ ids: ['$old', '$reply', '$deleted'] }));
@@ -49,6 +50,7 @@ const flushAsyncWork = async (ticks = 5) => {
 const makeRoom = () =>
   ({
     findEventById: vi.fn(() => undefined),
+    findTimelineEventById: vi.fn(() => undefined),
     getUnfilteredTimelineSet: () => ({ getTimelines: () => [] }),
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -67,22 +69,254 @@ const EventProbe = ({
   getLocally,
   onEvent,
   options,
+  room = makeRoom(),
 }: {
   eventId: string;
   getLocally?: () => MatrixEvent | undefined;
   onEvent: (event: MatrixEvent | undefined | null) => void;
-  options?: { threadId?: string };
+  options?: { threadId?: string; current?: boolean };
+  room?: Room;
 }) => {
-  const event = useRoomEvent(makeRoom(), eventId, getLocally, options);
+  const event = useRoomEvent(room, eventId, getLocally, options);
 
   useEffect(() => {
-    onEvent(event);
+    onEvent(event === SENDER_IGNORED || event === null ? null : observedRoomEvent(event));
   }, [event, onEvent]);
 
   return null;
 };
 
 describe('useRoomEvent', () => {
+  it.each(['detached', 'restored into the SDK timeline'])(
+    'does not display a persisted target (%s) when the server has redacted it',
+    async (placement) => {
+      const room = new Room('!room:example.org', matrixClientMock, '@alice:example.org');
+      const raw = { ...makeRawEvent('$notice'), room_id: room.roomId };
+      useActiveSessionMock.mockReturnValue({ sessionId: 'session' });
+      loadCachedRoomEventMock.mockResolvedValue(raw);
+      if (placement === 'restored into the SDK timeline') {
+        const stale = new MatrixEvent(raw);
+        room.getUnfilteredTimelineSet().addLiveEvent(stale, { addToState: false });
+        expect(room.findTimelineEventById('$notice')).toBe(stale);
+      }
+      fetchRoomEventMock.mockResolvedValue({
+        ...raw,
+        content: {},
+        unsigned: { redacted_because: { event_id: '$deletion' } },
+      });
+      const onEvent = vi.fn<(event: MatrixEvent | undefined | null) => void>();
+      const queryClient = new QueryClient();
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        await act(async () => {
+          renderer = create(
+            React.createElement(
+              QueryClientProvider,
+              { client: queryClient },
+              React.createElement(EventProbe, {
+                eventId: '$notice',
+                onEvent,
+                options: { current: true },
+                room,
+              })
+            )
+          );
+        });
+        await act(async () => {
+          await flushAsyncWork();
+        });
+        expect(loadCachedRoomEventMock).not.toHaveBeenCalled();
+        expect(fetchRoomEventMock).toHaveBeenCalledWith(room.roomId, '$notice', {
+          abortSignal: expect.any(AbortSignal),
+        });
+        expect(onEvent.mock.calls.map(([event]) => event?.getOriginalContent())).toEqual([
+          undefined,
+          {},
+        ]);
+        expect(onEvent.mock.lastCall?.[0]?.isRedacted()).toBe(true);
+      } finally {
+        act(() => renderer?.unmount());
+        queryClient.clear();
+      }
+    }
+  );
+
+  it('refreshes a remounted preview on synced edits, scoped to its room and target', async () => {
+    const alice = '@alice:example.org';
+    const first = new Room('!first:example.org', matrixClientMock, alice);
+    const second = new Room('!second:example.org', matrixClientMock, alice);
+    const edit = (room: Room, target: string, n: number) =>
+      new MatrixEvent({
+        ...makeRawEvent(`$edit-${n}`),
+        room_id: room.roomId,
+        sender: alice,
+        origin_server_ts: 123 + n,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: target },
+          'm.new_content': { body: 'Updated reply' },
+        },
+      });
+    const stop = keepSyncedEdits(matrixClientMock);
+    fetchRoomEventMock.mockImplementation((roomId: string, id: string) =>
+      Promise.resolve({ ...makeRawEvent(id), room_id: roomId, sender: alice })
+    );
+    const queryClient = new QueryClient();
+    const resetQueries = vi.spyOn(queryClient, 'resetQueries');
+    const onEvent = vi.fn();
+    const mount = (room: Room) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(EventProbe, {
+          room,
+          eventId: '$reply',
+          onEvent,
+          options: { current: true },
+        })
+      );
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(mount(first));
+      });
+      await act(() => flushAsyncWork());
+      expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe('body-$reply');
+
+      // Leave the query cached when the reader leaves and returns to the room.
+      onEvent.mockClear();
+      await act(async () => {
+        renderer?.unmount();
+        renderer = create(mount(first));
+      });
+      await act(() => flushAsyncWork());
+      expect(onEvent.mock.calls.map(([event]) => event?.getContent().body)).toEqual([
+        undefined,
+        'body-$reply',
+      ]);
+
+      const firstEdit = edit(first, '$reply', 1);
+      fetchRoomEventMock.mockResolvedValueOnce({
+        ...makeRawEvent('$reply'),
+        sender: alice,
+        unsigned: { 'm.relations': { 'm.replace': firstEdit.event } },
+      });
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, firstEdit);
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(1);
+      expect(fetchRoomEventMock).toHaveBeenCalledTimes(3);
+      expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe('Updated reply');
+      await act(async () => {
+        renderer?.update(mount(second));
+      });
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, edit(first, '$reply', 2));
+        matrixClientMock.emit(ClientEvent.Event, edit(second, '$other', 3));
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, edit(second, '$reply', 4));
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(2);
+      const finalCalls = vi.mocked(matrixClientMock.fetchRoomEvent).mock.calls.slice(-2);
+      expect(finalCalls).toEqual([
+        [second.roomId, '$reply', { abortSignal: expect.any(AbortSignal) }],
+        [second.roomId, '$edit-4', { abortSignal: expect.any(AbortSignal) }],
+      ]);
+      expect(finalCalls[0]?.[2]?.abortSignal).toBe(finalCalls[1]?.[2]?.abortSignal);
+    } finally {
+      act(() => renderer?.unmount());
+      stop();
+      queryClient.clear();
+    }
+  });
+
+  it.each(['$reply', '$edit'])(
+    'refreshes a mounted preview when %s is redacted off the timeline',
+    async (redacts) => {
+      const sender = '@alice:example.org';
+      const room = new Room('!room:example.org', matrixClientMock, sender);
+      const original = { ...makeRawEvent('$reply'), sender, room_id: room.roomId };
+      const edited = {
+        ...original,
+        unsigned: {
+          'm.relations': {
+            'm.replace': {
+              ...makeRawEvent('$edit'),
+              sender,
+              room_id: room.roomId,
+              origin_server_ts: 124,
+              content: {
+                'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+                'm.new_content': { body: 'Edited preview' },
+              },
+            },
+          },
+        },
+      };
+      const redaction = {
+        type: 'm.room.redaction',
+        event_id: '$redaction',
+        sender,
+        content: { redacts },
+      };
+      fetchRoomEventMock.mockResolvedValue(edited);
+      const onEvent = vi.fn<(event: MatrixEvent | undefined | null) => void>();
+      const queryClient = new QueryClient();
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        await act(async () => {
+          renderer = create(
+            React.createElement(
+              QueryClientProvider,
+              { client: queryClient },
+              React.createElement(EventProbe, {
+                eventId: '$reply',
+                onEvent,
+                options: { current: true },
+                room,
+              })
+            )
+          );
+        });
+        await act(() => flushAsyncWork());
+        expect(room.findEventById(redacts)).toBeUndefined();
+        expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe('Edited preview');
+        await act(async () => {
+          matrixClientMock.emit(
+            ClientEvent.Event,
+            new MatrixEvent({ ...redaction, room_id: '!elsewhere:example.org' })
+          );
+          await flushAsyncWork();
+        });
+        expect(fetchRoomEventMock).toHaveBeenCalledTimes(1);
+
+        const event = new MatrixEvent({ ...redaction, room_id: room.roomId });
+        const removesTarget = redacts === '$reply';
+        fetchRoomEventMock.mockResolvedValue(
+          removesTarget
+            ? { ...original, content: {}, unsigned: { redacted_because: event.event } }
+            : original
+        );
+        await act(async () => {
+          matrixClientMock.emit(ClientEvent.Event, event);
+          await flushAsyncWork();
+        });
+        expect(fetchRoomEventMock).toHaveBeenCalledTimes(2);
+        expect(onEvent.mock.lastCall?.[0]?.isRedacted()).toBe(removesTarget);
+        expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe(
+          removesTarget ? undefined : original.content.body
+        );
+      } finally {
+        act(() => renderer?.unmount());
+        queryClient.clear();
+      }
+    }
+  );
+
   it('skips reading a pin from IndexedDB without an active session', async () => {
     pins.ids = ['$old'];
     useActiveSessionMock.mockReturnValue(undefined);

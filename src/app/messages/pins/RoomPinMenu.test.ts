@@ -1,5 +1,6 @@
 import React, { type JSX } from 'react';
 import { act, create as createRenderer, ReactTestRenderer } from 'react-test-renderer';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -299,38 +300,27 @@ describe('RoomPinMenu', () => {
   });
 
   it('uses relation-only edits for encrypted pinned approval events', () => {
-    const relationEditEvent = {
-      getContent: vi.fn(() => ({
+    const relationEditEvent = new MatrixEvent({
+      event_id: '$approval-edit',
+      type: APPROVAL_EVENT_TYPE,
+      sender: '@alice:example.org',
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
         'm.new_content': {
           status: 'denied',
           resolved_at: '2026-04-10T12:05:00Z',
           resolved_by: '@ops:example.org',
           resolution_reason: 'Missing justification',
         },
-      })),
-    };
-    const decryptedApprovalEvent = {
-      getContent: vi.fn(() => ({
-        approval_id: 'approval-1',
-        tool_name: 'web_search',
-        arguments: { query: 'release date' },
-        agent_name: 'research',
-        status: 'pending',
-        requested_at: '2026-04-10T12:00:00Z',
-        expires_at: '2026-04-17T12:00:00Z',
-        resolved_at: null,
-        resolved_by: null,
-        resolution_reason: null,
-      })),
-      getOriginalContent() {
-        return this.getContent();
       },
-      getId: vi.fn(() => '$approval'),
-      getTs: vi.fn(() => 0),
-      getType: vi.fn(() => APPROVAL_EVENT_TYPE),
-      isRedacted: vi.fn(() => false),
-      replacingEvent: vi.fn(() => undefined),
-    };
+    });
+    const decryptedApprovalEvent = new MatrixEvent({
+      event_id: '$approval',
+      type: APPROVAL_EVENT_TYPE,
+      sender: '@alice:example.org',
+      origin_server_ts: 0,
+      content: pinnedEventMock.getContent(),
+    });
     const timelineSet = { relations: {} };
     const eventTimeline = {
       getEvents: vi.fn(() => [decryptedApprovalEvent]),
@@ -416,14 +406,13 @@ describe('RoomPinMenu', () => {
   );
 
   it('passes the decrypted event through encrypted pinned message rendering', () => {
-    const decryptedMessageEvent = {
-      getContent: vi.fn(() => ({ msgtype: 'm.text', body: 'Pinned encrypted request' })),
-      getId: vi.fn(() => '$approval'),
-      getTs: vi.fn(() => 0),
-      getType: vi.fn(() => 'm.room.message'),
-      isRedacted: vi.fn(() => false),
-      replacingEvent: vi.fn(() => undefined),
-    };
+    const decryptedMessageEvent = new MatrixEvent({
+      event_id: '$approval',
+      type: 'm.room.message',
+      sender: '@alice:example.org',
+      origin_server_ts: 0,
+      content: { msgtype: 'm.text', body: 'Pinned encrypted request' },
+    });
     const eventTimeline = {
       getEvents: vi.fn(() => [decryptedMessageEvent]),
       getTimelineSet: vi.fn(() => ({ relations: {} })),

@@ -13,6 +13,7 @@ import {
   useVirtualizer,
   type Range,
   type VirtualItem,
+  type Virtualizer,
 } from '@tanstack/react-virtual';
 import classNames from 'classnames';
 import { Text } from 'folds';
@@ -22,6 +23,7 @@ import type { ColumnViewport } from '../../ui/scrollAnchorMemory';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
 import { focusCompactCardAt, handleCardArrowKey, navigationIn } from './compactCardKeys';
+import { compactFlickBuffer } from './compactFlickBuffer';
 import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactTimeBandId } from './compactTimeBands';
@@ -57,7 +59,27 @@ export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | '
 };
 
 const CARD = '[data-thread-root-id]';
-const OVERSCAN = 5;
+const SHORT_COLUMN_BUFFER_PX = 512;
+const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Element>) => {
+  const height = virtual.scrollRect?.height ?? 0;
+  const first = virtual.measurementsCache[range.startIndex];
+  const last = virtual.measurementsCache[range.endIndex];
+  if (height <= 0 || !first || !last) return defaultRangeExtractor(range);
+
+  // Leave room for a 480px flick in 97ms on short columns. Two screens per side
+  // cost too much across tall columns, so use one full screen once taller than the cap.
+  const buffer = Math.max(height, Math.min(compactFlickBuffer(height), SHORT_COLUMN_BUFFER_PX));
+  // Extend the usual row overscan only where the pixel buffer reaches farther.
+  const start = Math.min(
+    Math.max(0, range.startIndex - range.overscan),
+    virtual.getVirtualItemForOffset(first.start - buffer)?.index ?? 0
+  );
+  const end = Math.max(
+    Math.min(range.count - 1, range.endIndex + range.overscan),
+    virtual.getVirtualItemForOffset(last.end + buffer)?.index ?? range.count - 1
+  );
+  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+};
 const rootRem = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
 /** Transfers native sequential focus to a card that is not mounted yet. */
@@ -122,27 +144,11 @@ export function CompactOpenColumnBody({
   useLayoutEffect(() => {
     mountedCardId.current = cardId;
   }, [cardId]);
-  const rangeExtractor = useCallback(
-    (range: Range) => {
-      const indices = new Set(defaultRangeExtractor(range));
-      const body = bodyRef.current;
-      const focusedKey = mountedCardId.current(
-        tileIndex(body, body?.ownerDocument.activeElement ?? null)
-      );
-      for (const key of [menuProtectedId, gesture.current?.key, focusedKey]) {
-        const index = key === undefined ? undefined : ids.get(key);
-        if (index !== undefined) indices.add(index);
-      }
-      if (hasCleanup) indices.add(0);
-      return [...indices].sort((a, b) => a - b);
-    },
-    [hasCleanup, ids, menuProtectedId]
-  );
-
+  const previousIndices = useRef<number[]>([]);
   const saved = useRef(positions?.get(id));
   const scale = rem / 16;
   const padding = 8 * scale;
-  const virtual = useVirtualizer({
+  const virtual: Virtualizer<HTMLDivElement, Element> = useVirtualizer({
     count: last + 1,
     getScrollElement: () => bodyRef.current,
     getItemKey,
@@ -158,8 +164,27 @@ export function CompactOpenColumnBody({
     paddingEnd: padding,
     scrollPaddingStart: padding,
     scrollPaddingEnd: padding,
-    overscan: OVERSCAN,
-    rangeExtractor,
+    overscan: 5,
+    // Re-extract on renders from measurements, even if the visible indices did not change.
+    rangeExtractor: (range) => {
+      const indices = new Set(columnFlickRange(range, virtual));
+      const body = bodyRef.current;
+      const focusedKey = mountedCardId.current(
+        tileIndex(body, body?.ownerDocument.activeElement ?? null)
+      );
+      for (const key of [menuProtectedId, gesture.current?.key, focusedKey]) {
+        const index = key === undefined ? undefined : ids.get(key);
+        if (index !== undefined) indices.add(index);
+      }
+      if (hasCleanup) indices.add(0);
+      const sorted = [...indices].sort((a, b) => a - b);
+      const previous = previousIndices.current;
+      // Keep the same card-model inputs when measurements leave the window unchanged.
+      if (sorted.length === previous.length && sorted.every((index, i) => index === previous[i]))
+        return previous;
+      previousIndices.current = sorted;
+      return sorted;
+    },
     initialOffset: saved.current?.top ?? 0,
     initialMeasurementsCache: saved.current?.rem === rem ? saved.current.measurements : undefined,
     // Follow the last screen as it is measured, but show new first cards when already at the top.

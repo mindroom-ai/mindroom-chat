@@ -12,7 +12,8 @@ import { Opts as LinkifyOpts } from 'linkifyjs';
 import { renderLatexToHtml, tokenizeTextWithLatex, unescapeLatexDelimiters } from './math';
 import * as css from './matrixMath.css';
 
-type StyledTextRenderer = (text: string, highlightRegex?: RegExp) => (string | JSX.Element)[];
+type StyledText = (string | JSX.Element)[];
+type StyledTextRenderer = (text: string, highlightRegex?: RegExp) => StyledText;
 
 const formatRawLatex = (latex: string, displayMode: boolean): string =>
   displayMode ? `$$${latex}$$` : `$${latex}$`;
@@ -73,9 +74,20 @@ export const renderTextWithMatrixMath = (
     highlightRegex?: RegExp;
     keyPrefix?: string;
     renderStyledText: StyledTextRenderer;
+    renderProse?: (
+      source: string,
+      start: number,
+      end: number,
+      renderText: (text: string) => StyledText
+    ) => StyledText;
   }
 ): React.ReactNode => {
   const segments = tokenizeTextWithLatex(text, params.linkifyOpts);
+  const renderProseText = (part: string) =>
+    params.renderStyledText(unescapeLatexDelimiters(part), params.highlightRegex);
+  const renderProse = (start: number, end: number) =>
+    params.renderProse?.(text, start, end, renderProseText) ??
+    renderProseText(text.slice(start, end));
   const hasEscapedDelimiters = segments.some(
     (segment) =>
       segment.type === 'text' && unescapeLatexDelimiters(segment.content) !== segment.content
@@ -84,14 +96,17 @@ export const renderTextWithMatrixMath = (
   const hasOnlyPlainText = segments.every((segment) => segment.type === 'text');
 
   if (hasOnlyPlainText && !hasEscapedDelimiters && !hasMath) {
-    const jsx = params.renderStyledText(text, params.highlightRegex);
+    const jsx = renderProse(0, text.length);
     if (params.linkify === false) return jsx;
     return <Linkify options={params.linkifyOpts}>{jsx}</Linkify>;
   }
 
+  let offset = 0;
   return segments
     .map((segment, index) => {
       const key = `${params.keyPrefix ?? 'latex'}-${index}`;
+      const start = offset;
+      offset += segment.type === 'math' ? segment.sourceLength : segment.content.length;
 
       if (segment.type === 'math') {
         return (
@@ -105,11 +120,12 @@ export const renderTextWithMatrixMath = (
         );
       }
 
-      const content =
-        segment.type === 'text' ? unescapeLatexDelimiters(segment.content) : segment.content;
-      if (content === '') return null;
+      if (segment.content === '') return null;
 
-      const jsx = params.renderStyledText(content, params.highlightRegex);
+      const jsx =
+        segment.type === 'text'
+          ? renderProse(start, offset)
+          : params.renderStyledText(segment.content, params.highlightRegex);
       if (params.linkify === false || segment.type === 'verbatim') {
         return <React.Fragment key={key}>{jsx}</React.Fragment>;
       }

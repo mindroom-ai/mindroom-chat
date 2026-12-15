@@ -19,9 +19,8 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The composer shows two rows on a desktop: the text box on top, at least two lines tall, and its
-// controls in a row under it, Send at the end; it ends 12 px above the bottom of the room, and
-// the conversation scrolls on beneath that gap. On a phone it shows one row at rest, 8 px above
+// Chronological rooms put the text box and Send on one line at rest on desktop, 12 px above
+// the bottom of the room. The conversation scrolls on beneath that gap. On a phone it shows one row at rest, 8 px above
 // the bottom, and expands to two rows while the user writes; a tap on a control of the expanded
 // composer reaches that control even when the press takes focus from the text, as iOS does.
 // Who has read the latest message shows at the end of the dock's row above the composer. Set
@@ -162,23 +161,23 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-test('two rows on a desktop, one row on a phone that expands while writing', async ({
+test('a slim desktop composer grows with text, while a phone expands on focus', async ({
   browser,
   baseURL,
 }) => {
   test.setTimeout(300_000);
   const world = await seed();
 
-  // Desktop: two rows, low, the conversation beneath, the last message above the composer.
+  // Desktop: one row, low, the conversation beneath, the last message above the composer.
   const desktop = await signIn(browser, baseURL, world, DESKTOP);
   try {
     const { page } = desktop;
     const at = await geometry(page);
     console.log(`desktop: ${JSON.stringify(at)}`);
-    expect(at.layout).toBe('stacked');
-    expect(at.sendBelowText, 'Send sits under the text box').toBe(true);
+    expect(at.layout).toBe('slim');
+    expect(at.sendBelowText, 'Send sits beside the text box').toBe(false);
     expect(at.sendAtEnd, 'Send ends the controls row').toBe(true);
-    expect(at.textHeight, 'the text box is two lines tall').toBeGreaterThanOrEqual(60);
+    expect(at.height, 'the empty composer is one control tall').toBeLessThanOrEqual(44);
     expect(Math.round(at.gapBelow), '12 px under the composer').toBe(12);
     expect(at.underIsConversation, 'the conversation scrolls on beneath the gap').toBe(true);
 
@@ -242,6 +241,7 @@ test('two rows on a desktop, one row on a phone that expands while writing', asy
     await shot(page, 'desktop-empty');
 
     await textBox(page).click();
+    expect((await geometry(page)).height).toBe(at.height);
     await page.keyboard.type('Can you check why the composer feels cramped at the bottom?');
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.type('I think it should extend down into the strip under it,');
@@ -466,6 +466,8 @@ test('the formatting toolbar shares the controls row where the composer is wide 
   const desktop = await signIn(browser, baseURL, world, { viewport: { width: 1600, height: 900 } });
   try {
     const { page } = desktop;
+    // The Compact composer retains its two rows and inline formatting toolbar.
+    await page.locator('[data-room-view-switch]').filter({ visible: true }).click();
     const formatting = button(page, 'Formatting');
     const toolbar = formattingToolbar(page);
 

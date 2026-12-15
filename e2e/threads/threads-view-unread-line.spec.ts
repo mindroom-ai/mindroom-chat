@@ -7,6 +7,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   joinRoom,
   matrixFetch,
@@ -189,6 +190,7 @@ const check = async (browser: Browser, label: string, options: BrowserContextOpt
   );
   const page = await context.newPage();
   try {
+    await seedSettings(page, { hideThreadFilterBar: false });
     await loginWithPassword(page, {
       homeserver: HOMESERVER,
       username: reader.username,
