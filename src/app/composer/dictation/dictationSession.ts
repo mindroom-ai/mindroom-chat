@@ -236,7 +236,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   let requestMode: 'start' | 'resume' | undefined;
   let segmenter: DictationSegmenter | undefined;
   let vadInstance: SileroVadInstance | undefined;
-  let vadLoading = false;
+  let vadState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
   let activeCapture: DictationCaptureHandle | undefined;
   let pendingCaptureStop: Promise<void> | undefined;
   let flushingCapture = false;
@@ -418,7 +418,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       vadInstance = undefined;
       void toRelease.release().catch(() => undefined);
     }
-    vadLoading = false;
+    vadState = 'idle';
     resetRunState();
     snapshot = idleSnapshot(Boolean(activeClient), errorMessage);
     emit();
@@ -637,39 +637,76 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   };
 
   const ensureVadLoading = (activeGen: number) => {
-    if (vadInstance || vadLoading || !sessionAbort) return;
-    vadLoading = true;
-    const signal = sessionAbort.signal;
-    void loadVad(signal).then(
+    if (!sessionAbort || isStale(activeGen)) return;
+    if (vadState === 'ready' && vadInstance) {
+      void segmenter?.attachVad(vadInstance);
+      return;
+    }
+    if (vadState === 'failed') {
+      void segmenter?.markVadFailed();
+      return;
+    }
+    if (vadState === 'loading') return;
+    vadState = 'loading';
+    void loadVad(sessionAbort.signal).then(
       (instance) => {
-        vadLoading = false;
         if (isStale(activeGen)) {
           void instance.release().catch(() => undefined);
           return;
         }
+        vadState = 'ready';
         vadInstance = instance;
         void segmenter?.attachVad(instance);
       },
       () => {
-        vadLoading = false;
-        if (!isStale(activeGen)) void segmenter?.markVadFailed();
+        if (isStale(activeGen)) return;
+        vadState = 'failed';
+        void segmenter?.markVadFailed();
       }
     );
   };
 
-  const flushAndSeal = async (activeGen: number): Promise<boolean> => {
+  const flushAndSeal = async (
+    activeGen: number,
+    options?: { resetVad?: boolean }
+  ): Promise<boolean> => {
+    let settlementPromise: Promise<void> | undefined;
     deferQueuePumpDepth += 1;
     try {
       await flushAndStopActiveCapture();
       if (isStale(activeGen)) return false;
-      await segmenter?.flush();
-      if (isStale(activeGen)) return false;
+      checkpointer.flushTailBuffer();
+      const flushingSegmenter = segmenter;
+      if (!flushingSegmenter) {
+        checkpointer.clearTailState();
+        sealOpenGroup();
+        await checkpointSettlement(true);
+        return !isStale(activeGen);
+      }
+
+      if (flushingSegmenter.hasUnscoredWork()) ensureVadLoading(activeGen);
+      await flushingSegmenter.flush({
+        signal: sessionAbort?.signal,
+        onBoundary: () => {
+          if (isStale(activeGen)) return;
+          if (options?.resetVad) vadInstance?.reset();
+          sealOpenGroup();
+          const boundaryPos = flushingSegmenter.getUnconsumedStartFramePos();
+          const hasFramesAfterBoundary = flushingSegmenter.getPushedFramePos() > boundaryPos;
+          if (hasFramesAfterBoundary) {
+            checkpointer.markConsumedThrough(boundaryPos);
+            checkpointer.flushTailBuffer();
+          } else {
+            checkpointer.clearTailState();
+          }
+          settlementPromise = checkpointSettlement(!hasFramesAfterBoundary);
+        },
+      });
     } finally {
-      deferQueuePumpDepth = Math.max(0, deferQueuePumpDepth - 1);
+      if (!isStale(activeGen)) deferQueuePumpDepth -= 1;
     }
-    checkpointer.clearTailState();
-    sealOpenGroup();
-    await checkpointSettlement(true);
+    if (isStale(activeGen)) return false;
+    await settlementPromise;
     return !isStale(activeGen);
   };
 
@@ -683,8 +720,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       elapsedMs: accumulatedMs,
       interrupted: reason === 'interrupted' ? true : snapshot.interrupted,
     });
-    if (!(await flushAndSeal(activeGen))) return;
-    vadInstance?.reset();
+    if (!(await flushAndSeal(activeGen, { resetVad: true }))) return;
     void pumpQueue(activeGen);
   };
 
@@ -968,7 +1004,13 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       }
     },
     reset: () => {
-      if (snapshot.phase === 'recording') checkpointer.flushTailBuffer();
+      if (
+        snapshot.phase === 'recording' ||
+        snapshot.phase === 'paused' ||
+        snapshot.phase === 'finishing'
+      ) {
+        checkpointer.flushTailBuffer();
+      }
       const toRelease = checkpointer.takeJournal();
       releaseAll();
       toRelease?.release();

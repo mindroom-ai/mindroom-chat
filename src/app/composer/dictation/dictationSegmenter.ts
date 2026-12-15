@@ -52,9 +52,19 @@ export type DictationSegmenterOptions = {
 };
 
 type PendingFrame = {
+  kind: 'frame';
   frame: Float32Array;
   pos: number;
 };
+
+type FlushBarrier = {
+  kind: 'flush';
+  onBoundary?: () => void;
+  resolve: () => void;
+  cancelled?: boolean;
+};
+
+const SCORE_CLEARED = Symbol('score cleared');
 
 type ScoredFrame = {
   frame: Float32Array;
@@ -74,7 +84,7 @@ export const computeFrameRms = (frame: Float32Array): number => {
   return Math.sqrt(sum / frame.length);
 };
 
-/** Energy-based fallback scorer used when Silero VAD fails to load or on early Finish. */
+/** Energy-based fallback scorer used when Silero VAD fails to load or score. */
 const rmsFallbackScorer: VadScorer = {
   score: (frame) => Promise.resolve(computeFrameRms(frame) >= FALLBACK_RMS_THRESHOLD ? 1 : 0),
 };
@@ -167,7 +177,7 @@ export const encodePcm16Wav = (
 /**
  * Segments 16 kHz mono dictation PCM frames into WAV chunks <= 25 s using a single VAD state
  * machine. Buffers frames from t=0 until Silero VAD attaches (or switches to the RMS fallback
- * scorer on load failure / early Finish) so the opening syllable is never clipped.
+ * scorer on failure) so the opening syllable is never clipped.
  */
 export class DictationSegmenter {
   private readonly onSegment: (segment: DictationSegment) => void;
@@ -175,8 +185,9 @@ export class DictationSegmenter {
   private readonly longSilenceFrames: number;
 
   private scorer: VadScorer | null = null;
-  private pendingFrames: PendingFrame[] = [];
+  private pending: (PendingFrame | FlushBarrier)[] = [];
   private drainPromise: Promise<void> | null = null;
+  private resolveCleared?: () => void;
 
   private preSpeechPad: ScoredFrame[] = [];
   private segmentFrames: ScoredFrame[] = [];
@@ -209,10 +220,23 @@ export class DictationSegmenter {
 
     const pos = this.pushedFramePos;
     this.pushedFramePos += 1;
-    this.pendingFrames.push({ frame, pos });
+    this.pending.push({ kind: 'frame', frame, pos });
 
     if (this.scorer) void this.scheduleDrain();
     return pos;
+  }
+
+  getPushedFramePos(): number {
+    return this.pushedFramePos;
+  }
+
+  hasUnscoredWork(): boolean {
+    return (
+      this.pending.length > 0 ||
+      this.speaking ||
+      this.segmentFrames.length > 0 ||
+      this.drainPromise !== null
+    );
   }
 
   /** Earliest pushed frame position still buffered, overlapping, or awaiting scoring. */
@@ -226,7 +250,8 @@ export class DictationSegmenter {
 
   attachVad(scorer: VadScorer): Promise<void> {
     if (this.cleared) return Promise.resolve();
-    this.scorer = scorer;
+    // Reattaching the ready VAD on Resume or Finish must not undo an earlier scoring fallback.
+    this.scorer ??= scorer;
     return this.scheduleDrain();
   }
 
@@ -236,57 +261,105 @@ export class DictationSegmenter {
     return this.scheduleDrain();
   }
 
-  /** Drains buffered frames (using the RMS fallback if VAD is not ready) and emits any tail. */
-  async flush(): Promise<void> {
-    if (this.cleared) return;
-    if (!this.scorer) this.scorer = rmsFallbackScorer;
-    await this.scheduleDrain();
-    if (this.cleared) return;
-
-    if (this.speaking && this.segmentFrames.length > 0) {
-      const frames = this.segmentFrames;
-      const overlapped = this.nextSegmentOverlapped;
-      this.resetState();
-      this.emitSegment(frames, overlapped, 'flush');
-    } else {
-      this.resetState();
+  /** Emits the tail at this position in the queue, after a scorer becomes available. */
+  async flush(options?: { onBoundary?: () => void; signal?: AbortSignal }): Promise<void> {
+    const { onBoundary, signal } = options ?? {};
+    if (this.cleared || signal?.aborted) return;
+    if (!this.hasUnscoredWork()) {
+      this.finishBoundary();
+      onBoundary?.();
+      return;
     }
-    this.resetFlushBoundary();
+
+    await new Promise<void>((resolve) => {
+      const barrier: FlushBarrier = {
+        kind: 'flush',
+        onBoundary,
+        resolve: () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        barrier.cancelled = true;
+        barrier.resolve();
+      };
+      this.pending.push(barrier);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (this.scorer) void this.scheduleDrain();
+    });
   }
 
   clear(): void {
     this.cleared = true;
     this.scorer = null;
-    this.pendingFrames = [];
+    for (const item of this.pending) {
+      if (item.kind === 'flush') item.resolve();
+    }
+    this.pending.length = 0;
+    this.resolveCleared?.();
     this.resetState();
     this.resetFlushBoundary();
   }
 
   private scheduleDrain(): Promise<void> {
     if (this.drainPromise) return this.drainPromise;
-    this.drainPromise = this.drainLoop().finally(() => {
-      this.drainPromise = null;
-    });
+    this.drainPromise = Promise.resolve()
+      .then(() => this.drainLoop())
+      .finally(() => {
+        this.drainPromise = null;
+        if (this.scorer && this.pending.length > 0) return this.scheduleDrain();
+        return undefined;
+      });
     return this.drainPromise;
   }
 
   private async drainLoop(): Promise<void> {
-    while (!this.cleared && this.scorer && this.pendingFrames.length > 0) {
-      const next = this.pendingFrames.shift();
+    while (!this.cleared && this.scorer && this.pending.length > 0) {
+      const next = this.pending.shift();
       if (!next) break;
+      if (next.kind === 'flush') {
+        if (!next.cancelled) {
+          this.finishBoundary();
+          if (!this.cleared && !next.cancelled) next.onBoundary?.();
+          next.resolve();
+        }
+        continue;
+      }
+
       const { frame, pos } = next;
       const rms = computeFrameRms(frame);
       let prob: number;
       try {
-        prob = await this.scorer.score(frame);
+        // Use a sentinel per score so completed frames do not accumulate handlers until clear().
+        const cleared = new Promise<typeof SCORE_CLEARED>((resolve) => {
+          this.resolveCleared = () => resolve(SCORE_CLEARED);
+        });
+        const score = this.scorer.score(frame);
+        void score.catch(() => undefined);
+        const result = await Promise.race([score, cleared]);
+        if (result === SCORE_CLEARED || this.cleared) return;
+        prob = result;
       } catch {
+        if (this.cleared) return;
         this.scorer = rmsFallbackScorer;
         prob = await this.scorer.score(frame);
+      } finally {
+        this.resolveCleared = undefined;
       }
       if (this.cleared) return;
       this.scoredFramePos = pos + 1;
       this.consumeScoredFrame({ frame, prob, rms, pos });
     }
+  }
+
+  private finishBoundary(): void {
+    const { speaking, segmentFrames, nextSegmentOverlapped } = this;
+    this.resetState();
+    if (speaking && segmentFrames.length > 0) {
+      this.emitSegment(segmentFrames, nextSegmentOverlapped, 'flush');
+    }
+    this.resetFlushBoundary();
   }
 
   private resetState(): void {

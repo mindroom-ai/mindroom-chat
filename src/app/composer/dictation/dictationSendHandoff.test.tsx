@@ -23,6 +23,7 @@ import {
   useRoomInputSendSessionController,
   type StartRoomInputSendSessionOptions,
 } from '../useRoomInputSendSessionController';
+import type { DictationJournalHandle } from '../capture/captureJournal';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
 import { useRoomInputAttachments } from '../useRoomInputAttachments';
 import {
@@ -52,11 +53,13 @@ import {
   type CreateVoiceUploadItems,
   type StartDetachedDictationSendInput,
 } from './dictationSendHandoff';
-import type {
-  DictationFinishResult,
-  DictationSession,
-  DictationSnapshot,
-  DictationVoiceAudio,
+import { DICTATION_FRAME_SAMPLES } from './dictationSegmenter';
+import {
+  createDictationSession,
+  type DictationFinishResult,
+  type DictationSession,
+  type DictationSnapshot,
+  type DictationVoiceAudio,
 } from './dictationSession';
 import { useRoomInputDictation, type RoomInputDictationFeature } from './useRoomInputDictation';
 
@@ -614,6 +617,89 @@ describe('dictationAudioCapture immediate mic release', () => {
 });
 
 describe('dictationSendHandoff', () => {
+  it.each(['send', 'cancel'])(
+    'can %s detached Finish & Send during first-use VAD loading',
+    async (action) => {
+      const store = createStore();
+      const vad = {
+        score: vi.fn(async () => 0.9),
+        reset: vi.fn(),
+        release: vi.fn(async () => undefined),
+      };
+      const load = deferred<typeof vad>();
+      const stopped = deferred<void>();
+      const quiet = new Float32Array(DICTATION_FRAME_SAMPLES).fill(0.01);
+      const transcribe = vi.fn(async () => ({ text: 'Quiet speech.', seconds: 0.2 }));
+      const journal: DictationJournalHandle = {
+        id: 'first-use-send',
+        remove: vi.fn(async () => undefined),
+        release: vi.fn(),
+        appendTail: vi.fn(async () => undefined),
+        commitSegment: vi.fn(async () => undefined),
+        updateState: vi.fn(async () => undefined),
+      };
+      const session = createDictationSession({
+        client: { transcribe },
+        journal,
+        loadVad: () => load.promise,
+        captureFactory: async ({ onFrame, onFirstBrowserFrame }) => {
+          onFirstBrowserFrame?.(quiet);
+          return {
+            dispose: vi.fn(),
+            stopAndFlush: async () => {
+              onFrame(quiet);
+              stopped.resolve();
+            },
+          };
+        },
+      });
+      expect(await session.start()).toBe(true);
+      const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) =>
+        opts?.onTextConsumed?.()
+      );
+      const input = makeStartInput({
+        store,
+        session,
+        room: makeRoom(`!first-use-${action}:example.org`),
+        docSnapshot: makeDoc('Draft'),
+      });
+      const entry = startDetachedDictationSend({
+        ...input,
+        sessions: {
+          startSendSession,
+          restoreText: (_ctx, fragment) => restoreTextToDraft(store, input.ownerKey, fragment),
+        },
+      });
+      await stopped.promise;
+      expect(getDetached(store, input.ownerKey)?.status).toBe('sending');
+      expect(startSendSession).not.toHaveBeenCalled();
+      if (action === 'cancel') {
+        await entry.discard();
+        expect(store.get(roomIdToMsgDraftAtomFamily(input.ownerKey))).toEqual(makeDoc('Draft'));
+        expect(session.getSnapshot().phase).toBe('idle');
+        expect(journal.remove).toHaveBeenCalledOnce();
+      }
+      load.resolve(vad);
+      await vi.waitFor(() => expect(vad.release).toHaveBeenCalledOnce());
+      if (action === 'send') {
+        await vi.waitFor(() =>
+          expect(startSendSession).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              textContent: expect.objectContaining({ body: 'Draft Quiet speech.' }),
+            })
+          )
+        );
+        expect(transcribe).toHaveBeenCalledOnce();
+        expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith(journal.id);
+      } else {
+        expect(vad.score).not.toHaveBeenCalled();
+        expect(transcribe).not.toHaveBeenCalled();
+        expect(startSendSession).not.toHaveBeenCalled();
+      }
+      expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    }
+  );
+
   it('merges text + mention pill + pending bold mark + staged file off-DOM and sends after switching threads', async () => {
     const store = createStore();
     const room = makeRoom();
