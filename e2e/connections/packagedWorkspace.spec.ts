@@ -9,7 +9,7 @@ for (const dark of [false, true]) {
     const workspace = page.locator('.mr-connections-root');
     await expect(workspace.getByRole('heading', { name: 'Connections' })).toBeVisible();
     await expect(workspace).toHaveCSS('color-scheme', dark ? 'dark' : 'light');
-    await expect(workspace.getByRole('region', { name: 'Connections' })).toBeVisible();
+    await expect(workspace.getByRole('region', { name: 'Connections', exact: true })).toBeVisible();
     await expect(workspace.getByRole('main')).toHaveCount(0);
     await expect(page.getByText('Outside the workspace')).toBeVisible();
     await expect(page.getByText('Outside the workspace')).toHaveCSS(
