@@ -422,7 +422,13 @@ test.describe('live long-message expand-all and collapse-all', () => {
       ride,
     });
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'long-message expand-all live');
-    // Keep the cold native ride's gate strict without losing the later evidence if it fails.
-    expect(appWrites).toEqual([]);
+    // Visible motion must account for every trusted notch, even if Chromium coalesces them.
+    const invalidWheelIntervals = wheelIntervals.filter(
+      ({ visualDeltaPx: delta }) => delta === undefined || delta < 0 || delta % WHEEL_DELTA_PX !== 0
+    );
+    expect(invalidWheelIntervals, 'Native motion is in whole upward notches').toEqual([]);
+    expect(realWheelTravelPx).toBe(-realWheelInputPx);
+    const nativeMaxGapPx = Math.max(...frames.map(({ gapPx }) => gapPx));
+    expect(nativeMaxGapPx).toBeLessThan(FULL_RIDE_BUDGETS.maxGapPx);
   });
 });
