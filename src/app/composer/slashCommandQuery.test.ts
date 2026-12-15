@@ -50,7 +50,7 @@ describe('readUnknownCommand', () => {
   });
 
   it("knows MindRoom's commands in any case, as MindRoom reads them", () => {
-    ['/Schedule in 5 min do x', '/LIST_SCHEDULES', '/Reload-Plugins', '/E2ee', '/Compact'].forEach(
+    ['/Cancel_schedule abc123', '/LIST_SCHEDULES', '/Reload-Plugins', '/E2ee', '/Compact'].forEach(
       (text) => expect(unknown([line({ text })]), text).toBeUndefined()
     );
   });
@@ -74,7 +74,6 @@ describe('readUnknownCommand', () => {
       '/thread-mode room',
       '/reply-mode',
       '/cancel-schedule 1',
-      '/edit-schedule 1 in 5 min',
       '/cancel-job 1',
       '/list-schedules',
       '/listschedules',
@@ -87,6 +86,14 @@ describe('readUnknownCommand', () => {
     expect(unknown([line({ text: '/inspect_jobs' })])).toBe('inspect_jobs');
     expect(unknown([line({ text: '/auto-approved' })])).toBe('auto-approved');
     expect(unknown([line({ text: '/list-schedule-all' })])).toBe('list-schedule-all');
+  });
+
+  it.each([
+    ['/schedule in 5 min', 'schedule'],
+    ['/edit_schedule 1 tomorrow', 'edit_schedule'],
+    ['/edit-schedule 1 tomorrow', 'edit-schedule'],
+  ])('treats the retired command %s as unknown', (text, name) => {
+    expect(unknown([line({ text })])).toBe(name);
   });
 
   it('uses only the active catalog for MindRoom spellings and aliases', () => {

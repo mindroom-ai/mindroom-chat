@@ -144,10 +144,6 @@ function Fixture() {
           tasks={pendingSchedules}
           onClose={() => setOpen(false)}
           onOpenThread={(id) => setStatusMessage(`Opened ${id}`)}
-          onEditTask={(task) => {
-            setOpen(false);
-            setStatusMessage(`Editing ${task.taskId}`);
-          }}
           onCancelTask={async (task) => {
             setStatusMessage(`Cancelled ${task.taskId}`);
           }}

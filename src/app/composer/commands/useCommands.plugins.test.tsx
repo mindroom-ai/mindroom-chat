@@ -130,12 +130,14 @@ describe('useCommands with plugin commands', () => {
     expect(getCommandSuggestions(Object.values(result.current), 'list_')).toEqual([
       expect.objectContaining({ name: 'list_schedules', syntax: '/list_schedules' }),
     ]);
-    expect(result.current.schedule).toMatchObject({
-      name: 'schedule',
-      syntax: '/schedule <task>',
-      description: 'Schedule a task for later execution.',
+    expect(result.current.cancel_schedule).toMatchObject({
+      name: 'cancel_schedule',
+      syntax: '/cancel_schedule <id|all>',
+      description: 'Cancel one schedule by id or all schedules.',
     });
-    expect(result.current.schedule?.run).toBeUndefined();
+    expect(result.current.cancel_schedule?.run).toBeUndefined();
+    expect(result.current.schedule).toBeUndefined();
+    expect(result.current.edit_schedule).toBeUndefined();
     expect(result.current['reload-plugins']?.syntax).toBe('/reload-plugins');
   });
 

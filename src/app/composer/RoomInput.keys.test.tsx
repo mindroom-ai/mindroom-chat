@@ -730,14 +730,14 @@ describe('composer', () => {
     it('sends a MindRoom command a phone keyboard capitalized, as typed', async () => {
       state.mentionHasSuggestions = false;
       state.commands = {
-        schedule: {
-          name: 'schedule',
+        cancel_schedule: {
+          name: 'cancel_schedule',
           source: 'mindroom',
-          description: 'Schedule a task for later execution.',
+          description: 'Cancel one schedule by id or all schedules.',
         },
       };
-      const typedSchedule = [{ type: 'paragraph', children: [{ text: '/Schedule in 5 min x' }] }];
-      expect(await pressEnterAfterMention(typedSchedule)).toBe(true);
+      const cancel = [{ type: 'paragraph', children: [{ text: '/Cancel_schedule abc123' }] }];
+      expect(await pressEnterAfterMention(cancel)).toBe(true);
       expect(alerts()).toEqual([]);
     });
 
@@ -757,12 +757,12 @@ describe('composer', () => {
 
     it('keeps a /word that is no command unsent, with a notice', async () => {
       withInvite(vi.fn(async () => undefined));
-      for (const text of ['/zz', '/list_jobs']) {
+      for (const text of ['/zz', '/list_jobs', '/schedule in 5 min']) {
         expect(
           await pressEnterAfterMention([{ type: 'paragraph', children: [{ text }] }]),
           text
         ).toBe(false);
-        expect(JSON.stringify(alerts()), text).toContain(`${text} is not a command`);
+        expect(JSON.stringify(alerts()), text).toContain(`${text.split(' ')[0]} is not a command`);
       }
     });
 

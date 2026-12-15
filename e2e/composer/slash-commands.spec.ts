@@ -101,8 +101,12 @@ test('slash commands: the menu, a message command, commands that act, and a refu
     page.getByRole('group', { name: 'This app' }).locator('[data-slash-command="me"]')
   ).toBeVisible();
   await expect(
-    page.getByRole('group', { name: 'MindRoom agents' }).locator('[data-slash-command="schedule"]')
+    page
+      .getByRole('group', { name: 'MindRoom agents' })
+      .locator('[data-slash-command="list_schedules"]')
   ).toBeVisible();
+  await expect(page.locator('[data-slash-command="schedule"]')).toHaveCount(0);
+  await expect(page.locator('[data-slash-command="edit_schedule"]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('slash-menu.png') });
 
   // Typing narrows the list; Tab takes the first command and leaves room for its arguments.
@@ -132,35 +136,32 @@ test('slash commands: the menu, a message command, commands that act, and a refu
 
   // MindRoom's commands are in the menu with their syntax, and go out exactly as typed for the
   // room's agents; a /word that is no command stays unsent.
-  await page.keyboard.type('/s');
-  await expect(page.locator('[data-slash-command="schedule"]')).toContainText('/schedule <task>');
+  await page.keyboard.type('/j');
+  await expect(commands).toHaveCount(2);
+  await expect(page.locator('[data-slash-command="jobs"]')).toContainText('/jobs');
   await page.screenshot({ path: testInfo.outputPath('slash-menu-mindroom.png') });
   // The arrow keys cross the line between the sections and wrap at both ends; Enter picks the
   // active row. Prefix matches come first, even across sections.
-  const schedule = page
+  const jobs = page
     .getByRole('group', { name: 'MindRoom agents' })
-    .locator('[data-slash-command="schedule"]');
-  const startDm = page
-    .getByRole('group', { name: 'This app' })
-    .locator('[data-slash-command="startdm"]');
+    .locator('[data-slash-command="jobs"]');
+  const join = page.getByRole('group', { name: 'This app' }).locator('[data-slash-command="join"]');
   await page.keyboard.press('ArrowDown');
-  await expect(schedule).toBeFocused();
+  await expect(jobs).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(startDm).toBeFocused();
+  await expect(join).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect(schedule).toBeFocused();
+  await expect(jobs).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect(commands.last()).toBeFocused();
+  await expect(join).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(schedule).toBeFocused();
+  await expect(jobs).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(commands).toHaveCount(0);
-  await expect(composer(page)).toContainText('/schedule');
+  await expect(composer(page)).toContainText('/jobs');
   await composer(page).click();
-  await page.keyboard.press('End');
-  await page.keyboard.type('in 5 min do x');
   await page.keyboard.press('Enter');
-  await expect.poll(latestBody, { timeout: 30_000 }).toBe('/schedule in 5 min do x');
+  await expect.poll(latestBody, { timeout: 30_000 }).toBe('/jobs ');
 
   await page.keyboard.type('!go');
   await expect(page.getByText('!goal <task>', { exact: true })).toBeVisible();
@@ -174,6 +175,15 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await page.keyboard.type('review the release notes');
   await page.keyboard.press('Enter');
   await expect.poll(latestBody, { timeout: 30_000 }).toBe('/goal review the release notes');
+
+  const retired = '/schedule in 5 min';
+  await page.keyboard.type(retired);
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByRole('alert').filter({ hasText: '/schedule is not a command' })
+  ).toBeVisible();
+  await expect(composer(page)).toContainText(retired);
+  for (let i = 0; i < retired.length; i++) await page.keyboard.press('Backspace');
 
   // A typo must not be completed to a different command when Enter is pressed.
   await page.keyboard.type('/eave');
