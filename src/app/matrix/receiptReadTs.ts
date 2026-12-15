@@ -232,17 +232,21 @@ const rememberReceipts = (
 const receiptClients = new WeakSet<MatrixClient>();
 let keepsReceiptBatches = false;
 
+// Keep the permanent wrapper out of the client listener scope so it cannot retain a client.
+const installReceiptBatchHook = (): void => {
+  if (keepsReceiptBatches) return;
+  keepsReceiptBatches = true;
+  const sdkAddEphemeralEvents = Room.prototype.addEphemeralEvents;
+  // Prepare proof without changing the order of the SDK's receipt notifications.
+  Room.prototype.addEphemeralEvents = function (this: Room, events: MatrixEvent[]) {
+    if (receiptClients.has(this.client)) prepareReceiptBatch(this, events);
+    sdkAddEphemeralEvents.call(this, events);
+  };
+};
+
 /** Capture before receipt and hydration listeners update their views. */
 export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
-  if (!keepsReceiptBatches) {
-    keepsReceiptBatches = true;
-    const sdkAddEphemeralEvents = Room.prototype.addEphemeralEvents;
-    // Prepare proof without changing the order of the SDK's receipt notifications.
-    Room.prototype.addEphemeralEvents = function (this: Room, events: MatrixEvent[]) {
-      if (receiptClients.has(this.client)) prepareReceiptBatch(this, events);
-      sdkAddEphemeralEvents.call(this, events);
-    };
-  }
+  installReceiptBatchHook();
   receiptClients.add(mx);
   const onReceipt = (event: MatrixEvent, room: Room, synthetic?: boolean) =>
     rememberReceipts(event, room, mx.getUserId(), synthetic === true);
