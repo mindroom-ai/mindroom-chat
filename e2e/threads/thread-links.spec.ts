@@ -287,9 +287,8 @@ test(
   }
 );
 
-test('highlights an older pasted root after its delayed context loads @webkit', async ({
-  page,
-}) => {
+// Chromium reliably holds the Matrix requests during this test's cold-open window.
+test('highlights an older pasted root after its delayed context loads', async ({ page }) => {
   const { trail, launch, anchor, map, send, user } = await seedRooms();
   const title = 'Archived trail survey';
   const coldRoot = await send(map, title);
