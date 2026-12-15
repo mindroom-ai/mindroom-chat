@@ -16,7 +16,6 @@ import {
   customThemeAtom,
   deploymentThemeAtom,
   themeSettingsAtom,
-  useChosenTheme,
   withSystemTheme,
 } from '../../theme/useTheme';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
@@ -146,7 +145,6 @@ function ThemeSection() {
   const { t } = useTranslation();
   const store = useStore();
   const followSystem = useAtomValue(themeSettingsAtom).useSystemTheme;
-  const { id: chosenThemeId } = useChosenTheme();
   const setFollowSystem = (on: boolean) =>
     store.set(
       settingsAtom,
@@ -176,10 +174,7 @@ function ThemeSection() {
         }
       />
       {(followSystem ? SYSTEM_PICKS : FIXED_PICKS).map((pick) => (
-        <ThemePickTile
-          key={pick.key}
-          pick={pick.kind ? pick : { ...pick, fallback: chosenThemeId }}
-        />
+        <ThemePickTile key={pick.key} pick={pick} />
       ))}
     </SettingsSection>
   );

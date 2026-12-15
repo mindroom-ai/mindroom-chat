@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, create } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { applyAppTheme } from '../theme/appliedTheme';
+import { LightTheme, resolveDeploymentThemes } from '../theme/useTheme';
 import { ThreadRootTitle } from './ThreadRootTitle';
 
 afterEach(() => {
@@ -16,11 +18,17 @@ const shown = (renderer: ReturnType<typeof create>) =>
     .map((node) => node.children.join(''))
     .at(-1);
 
-const stubMeasureText = () =>
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-    font: '',
-    measureText: (candidate: string) => ({ width: candidate.length * 10 }),
-  } as unknown as CanvasRenderingContext2D);
+const defaultWidth = (candidate: string) => candidate.length * 10;
+let measureWidth = defaultWidth;
+// The component keeps the canvas context, so let the same stub model each test's font metrics.
+const measuringContext = {
+  font: '',
+  measureText: (candidate: string) => ({ width: measureWidth(candidate) }),
+} as unknown as CanvasRenderingContext2D;
+const stubMeasureText = (width = defaultWidth) => {
+  measureWidth = width;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(measuringContext);
+};
 
 // A title its line cuts at a word, then shown whole on a phone at the same width (a layout switch
 // that leaves the banner as wide as it was): the phone shows every word.
@@ -44,7 +52,7 @@ it('shows the whole title once whole, though its line had cut it at the same wid
   expect(shown(renderer)).toBe(text);
 });
 
-const mountResizable = (initialText: string, initialWidth: number) => {
+const mountResizable = (initialText: string, initialWidth: number, widthOf = defaultWidth) => {
   vi.useFakeTimers();
   let notifyResize: (() => void) | undefined;
   vi.stubGlobal(
@@ -61,7 +69,7 @@ const mountResizable = (initialText: string, initialWidth: number) => {
       }
     }
   );
-  stubMeasureText();
+  stubMeasureText(widthOf);
 
   let text = initialText;
   let rowWidth = initialWidth;
@@ -73,7 +81,7 @@ const mountResizable = (initialText: string, initialWidth: number) => {
     Object.defineProperty(span, 'scrollWidth', {
       get: () => {
         fitReads += 1;
-        return text.length * 10;
+        return widthOf(text);
       },
     });
     Object.defineProperty(span, 'clientWidth', { get: () => rowWidth });
@@ -105,6 +113,34 @@ const mountResizable = (initialText: string, initialWidth: number) => {
     },
   };
 };
+
+it('refits a desktop title when its body font changes at the same row width', () => {
+  const title = 'Notes from the upload review of the second floor';
+  const custom = (body: string) =>
+    resolveDeploymentThemes({ customTheme: { fonts: { body } } }).customTheme;
+  const narrow = custom('Narrow Font');
+  const wide = custom('Wide Font');
+  if (!narrow || !wide) throw new Error('Expected valid custom themes');
+  const widthOf = (candidate: string): number => {
+    const font = document.documentElement.style.getPropertyValue('--font-body');
+    if (font === 'Narrow Font') return candidate.length * 4;
+    if (font === 'Wide Font') return candidate.length * 15;
+    return defaultWidth(candidate);
+  };
+  const { renderer } = mountResizable(title, 200, widthOf);
+  try {
+    expect(shown(renderer)).toBe('Notes from the…');
+    act(() => applyAppTheme(narrow));
+    expect(shown(renderer)).toBe(title);
+    act(() => applyAppTheme(wide));
+    expect(shown(renderer)).toBe('Notes from…');
+    act(() => applyAppTheme(LightTheme));
+    expect(shown(renderer)).toBe('Notes from the…');
+  } finally {
+    act(() => renderer.unmount());
+    applyAppTheme(LightTheme);
+  }
+});
 
 it('coalesces rapid row resizes into one re-fit after settling', () => {
   const host = mountResizable('Notes from the upload review of the second floor', 240);

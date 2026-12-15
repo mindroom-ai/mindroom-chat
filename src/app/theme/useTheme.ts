@@ -12,7 +12,7 @@ import {
 } from '../preferences/themeNames';
 import { pageColors, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
-import { deploymentCustomTheme } from './customTheme';
+import { resolveCustomTheme } from './customTheme';
 import type { ThemePalette } from './themePalette';
 
 /** Whether a theme is a light or a dark one; picks the system default and the code colors. */
@@ -83,7 +83,7 @@ export const resolveDeploymentThemes = (config: ClientConfig | undefined): Deplo
   if (!config) return noDeploymentThemes;
   const cached = checked.get(config);
   if (cached) return cached;
-  const customTheme = deploymentCustomTheme(config);
+  const customTheme = resolveCustomTheme(config, (message) => console.warn(`[theme] ${message}`));
   const name: unknown = config.defaultTheme;
   if (name === CUSTOM_THEME_NAME && !customTheme) {
     console.warn('[theme] defaultTheme is "custom" without a valid customTheme; ignoring it.');
@@ -94,10 +94,6 @@ export const resolveDeploymentThemes = (config: ClientConfig | undefined): Deplo
   checked.set(config, themes);
   return themes;
 };
-
-/** The theme `config.json` names as `defaultTheme`, if there is one. */
-export const deploymentDefaultTheme = (config: ClientConfig | undefined): Theme | undefined =>
-  resolveDeploymentThemes(config).deploymentTheme;
 
 type ThemeSettings = Pick<Settings, 'useSystemTheme' | 'themeId' | 'lightThemeId' | 'darkThemeId'>;
 

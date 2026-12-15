@@ -4,6 +4,8 @@ import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import { applyAppTheme } from '../../theme/appliedTheme';
+import { LightTheme, resolveDeploymentThemes } from '../../theme/useTheme';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
@@ -675,20 +677,25 @@ it('cancels pending measurement while collapsed and catches up on current rows a
 });
 
 it('remeasures offscreen code when the custom mono stack changes without changing the theme ID', () => {
-  const root = document.documentElement;
-  const { view, rerender } = mount();
-  tick(12);
-  const extent = spacerHeight(view);
-  const originalHeight = height('$row60');
-  expect(anchor(view, '$row60')).toBeNull();
+  const custom = (mono: string) =>
+    resolveDeploymentThemes({ customTheme: { fonts: { mono } } }).customTheme;
+  const initial = custom('Consolas');
+  const refreshed = custom('Menlo');
+  if (!initial || !refreshed) throw new Error('Expected valid custom themes');
+  applyAppTheme(initial);
+  const { view, unmount } = mount();
   try {
-    grown.add('$row60');
-    root.style.setProperty('--font-mono', 'Menlo');
-    rerender();
+    tick(12);
+    const extent = spacerHeight(view);
+    const originalHeight = height('$row60');
+    expect(anchor(view, '$row60')).toBeNull();
+    grown.add('$row60'); // The local font changes the height only of this offscreen card.
+    applyAppTheme(refreshed);
     tick(12);
     expect(spacerHeight(view)).toBe(extent + height('$row60') - originalHeight);
   } finally {
-    root.style.removeProperty('--font-mono');
+    unmount();
+    applyAppTheme(LightTheme);
   }
 });
 

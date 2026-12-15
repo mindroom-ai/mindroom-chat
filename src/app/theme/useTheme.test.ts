@@ -11,7 +11,6 @@ import {
   THEMES,
   availableThemesAtom,
   deploymentThemesAtom,
-  deploymentDefaultTheme,
   effectiveThemeSettings,
   resolveChosenTheme,
   resolveDeploymentThemes,
@@ -34,13 +33,17 @@ describe('THEMES', () => {
   });
 });
 
-describe('deploymentDefaultTheme', () => {
+describe('resolveDeploymentThemes', () => {
   it('finds the theme config.json names, and nothing for another value', () => {
-    expect(deploymentDefaultTheme({ defaultTheme: 'green' })).toBe(GreenTheme);
-    expect(deploymentDefaultTheme({ defaultTheme: 'green-theme' })).toBeUndefined();
-    expect(deploymentDefaultTheme({ defaultTheme: 7 } as unknown as ClientConfig)).toBeUndefined();
-    expect(deploymentDefaultTheme({})).toBeUndefined();
-    expect(deploymentDefaultTheme(undefined)).toBeUndefined();
+    expect(resolveDeploymentThemes({ defaultTheme: 'green' }).deploymentTheme).toBe(GreenTheme);
+    expect(
+      resolveDeploymentThemes({ defaultTheme: 'green-theme' }).deploymentTheme
+    ).toBeUndefined();
+    expect(
+      resolveDeploymentThemes({ defaultTheme: 7 } as unknown as ClientConfig).deploymentTheme
+    ).toBeUndefined();
+    expect(resolveDeploymentThemes({}).deploymentTheme).toBeUndefined();
+    expect(resolveDeploymentThemes(undefined).deploymentTheme).toBeUndefined();
   });
 });
 
@@ -154,7 +157,7 @@ describe('the configured theme', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const bad = { defaultTheme: 'custom', customTheme: {} };
-      expect(deploymentDefaultTheme(bad)).toBeUndefined();
+      expect(resolveDeploymentThemes(bad).deploymentTheme).toBeUndefined();
       expect(resolveDeploymentThemes(bad).customTheme).toBeUndefined();
       expect(warn.mock.calls).toEqual([
         ['[theme] customTheme has no valid palette or font overrides; ignoring it.'],

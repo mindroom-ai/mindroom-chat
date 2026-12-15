@@ -7,6 +7,7 @@ import {
   type ThreadPresentationSnapshot,
 } from '../event-store/threads/threadPresentation';
 import { replaceMatrixUserIdsWithDisplayNames } from '../event-store/threads/threadMessagePreview';
+import { subscribeAppliedTheme } from '../theme/appliedThemeListeners';
 import { ownDirectionBlock, ownDirectionLine } from '../ui/directional';
 import * as css from './ThreadContextBanner.css';
 
@@ -62,16 +63,17 @@ const textWidth = (element: HTMLElement): ((candidate: string) => number) | unde
 /**
  * `text` cut at a word so it fits the element's line. The element renders the whole text first,
  * so its width is the room the line has, then the cut; it is cut again when its row changes
- * width. Not `enabled` (the whole title on a phone), it is `text`, whatever an earlier line cut.
+ * width or the app changes its body font. Not `enabled` (the whole title on a phone), it is
+ * `text`, whatever an earlier line cut.
  */
 const useWordFitText = (
   ref: RefObject<HTMLElement | null>,
   text: string,
   enabled: boolean
 ): string => {
-  const [rowWidthChanges, rowWidthChanged] = useReducer((count: number) => count + 1, 0);
-  const [fit, setFit] = useState<{ text: string; rowWidthChanges: number; shown: string }>();
-  const fitted = enabled && fit?.text === text && fit.rowWidthChanges === rowWidthChanges;
+  const [fitRevision, invalidateFit] = useReducer((count: number) => count + 1, 0);
+  const [fit, setFit] = useState<{ text: string; fitRevision: number; shown: string }>();
+  const fitted = enabled && fit?.text === text && fit.fitRevision === fitRevision;
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useLayoutEffect(() => {
@@ -89,10 +91,10 @@ const useWordFitText = (
     const room = element.clientWidth - FIT_SLACK_PX;
     setFit({
       text,
-      rowWidthChanges,
+      fitRevision,
       shown: width ? fitTextAtWord(text, (candidate) => width(candidate) <= room) : text,
     });
-  }, [enabled, fitted, ref, rowWidthChanges, text]);
+  }, [enabled, fitted, ref, fitRevision, text]);
 
   useLayoutEffect(() => {
     // The row is as wide as the banner; the title's own width follows its text.
@@ -106,7 +108,7 @@ const useWordFitText = (
       clearTimeout(resizeTimerRef.current);
       resizeTimerRef.current = setTimeout(() => {
         resizeTimerRef.current = undefined;
-        rowWidthChanged();
+        invalidateFit();
       }, RESIZE_SETTLE_MS);
     });
     observer.observe(row);
@@ -116,6 +118,20 @@ const useWordFitText = (
       resizeTimerRef.current = undefined;
     };
   }, [enabled, ref]);
+
+  useLayoutEffect(() => {
+    if (!enabled) return undefined;
+    const readBodyFont = () => document.documentElement.style.getPropertyValue('--font-body');
+    let bodyFont = readBodyFont();
+    return subscribeAppliedTheme(() => {
+      const nextBodyFont = readBodyFont();
+      if (nextBodyFont === bodyFont) return;
+      bodyFont = nextBodyFont;
+      clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = undefined;
+      invalidateFit();
+    });
+  }, [enabled]);
 
   return fitted ? fit.shown : text;
 };

@@ -85,7 +85,7 @@ export const resolveInitialTheme = (
   );
 };
 
-const appliedOverrides = new WeakMap<HTMLElement, NonNullable<Theme['paletteOverrides']>>();
+let appliedOverrideKeys: string[] = [];
 
 export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   if (typeof document === 'undefined') return;
@@ -103,12 +103,11 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   html.classList.add(theme.id);
   html.dataset.themeKind = theme.kind;
 
-  for (const [key] of appliedOverrides.get(body) ?? []) body.style.removeProperty(key);
-  if (theme.paletteOverrides) {
-    for (const [key, value] of theme.paletteOverrides) body.style.setProperty(key, value);
-    appliedOverrides.set(body, theme.paletteOverrides);
-  } else {
-    appliedOverrides.delete(body);
+  for (const key of appliedOverrideKeys) body.style.removeProperty(key);
+  appliedOverrideKeys = [];
+  for (const [key, value] of theme.paletteOverrides ?? []) {
+    body.style.setProperty(key, value);
+    appliedOverrideKeys.push(key);
   }
 
   const setInlineVar = (key: string, value?: string) => {

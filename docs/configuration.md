@@ -113,7 +113,7 @@ config:
 - Dark: `dark`, `midnight`, `butter`, `green`, `orange`, `black`, `ocean`, `wine`, `synthwave`, `catppuccinMocha`, `dracula`, `gruvboxDark`, `nord`, `rosePine`, `solarizedDark`, `tokyoNight`.
 - `custom`, if `customTheme` supplies at least one valid color or font override.
 
-People keep their own valid picks. The deployment default fills an unpicked fixed theme or the unpicked system theme of its own kind. Turning System Theme on keeps it as that kind's pick. With no valid default, the app follows the system using Light and Dark unless the person has picked another theme. The first screens use the configuration cached from the last start; on a browser's first start, the theme changes after `config.json` loads.
+People keep their own valid picks. The deployment default fills an unpicked fixed theme or the unpicked system theme of its own kind. Turning System Theme on keeps it as that kind's pick. With no valid default or personal picks, System Theme uses Light and Dark. Turning it off without a fixed pick uses Light. The first screens use the configuration cached from the last start; on a browser's first start, the theme changes after `config.json` loads.
 
 A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Its `dark` flag defaults to `false`; it selects the light or dark base palette and the matching UI chrome. Set only the palette tokens you want to change:
 
@@ -125,9 +125,9 @@ A valid `customTheme` appears as **Custom** in Settings > Appearance and in the 
 
 Colors must be opaque `#RGB` or `#RRGGBB`, except the `Other` group also accepts `#RGBA`, `#RRGGBBAA`, `rgb(...)` and `rgba(...)`. RGB functions accept comma or space/slash syntax, integer channels from 0 to 255, and optional alpha from 0 to 1 or 0% to 100%. Check text, control, and state contrast against both your overrides and the colors inherited from the base palette.
 
-`fonts.body` and `fonts.mono` are optional comma-separated local or system font-family stacks, each up to 240 characters. Quote family names where needed. No remote font URLs or `@font-face` rules are loaded. A fonts-only theme is valid.
+`fonts.body` and `fonts.mono` are optional comma-separated local or system font-family stacks, each up to 240 characters. Quoted family names may contain only letters, digits, spaces, underscores (`_`), periods (`.`), and hyphens (`-`). No remote font URLs or `@font-face` rules are loaded. A fonts-only theme is valid.
 
-Invalid fields are ignored individually, with a console warning per issue per loaded configuration. If no valid overrides remain, Custom is unavailable. Removing `customTheme` or changing its kind makes any saved pick that is no longer available for its slot count as unset, without erasing the saved preference.
+Invalid fields are ignored individually, with a console warning per issue per loaded configuration. If no valid overrides remain, Custom is unavailable. If Custom is removed and there is no valid `defaultTheme`, someone who picked it as their fixed theme falls back to following the system. If Custom is removed or changes kind, a saved pick that no longer fits its light or dark system slot counts as unset. Neither fallback erases the saved preference.
 
 ```json
 {

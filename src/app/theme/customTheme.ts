@@ -173,15 +173,3 @@ export const resolveCustomTheme = (
     fonts,
   };
 };
-
-const checked = new WeakMap<ClientConfig, Theme | null>();
-
-/** Validate and warn once per loaded configuration. */
-export const deploymentCustomTheme = (config: ClientConfig | undefined): Theme | undefined => {
-  if (!config) return undefined;
-  const cached = checked.get(config);
-  if (cached !== undefined) return cached ?? undefined;
-  const theme = resolveCustomTheme(config, (message) => console.warn(`[theme] ${message}`));
-  checked.set(config, theme ?? null);
-  return theme;
-};

@@ -25,7 +25,6 @@ import { ALL_THEME_NAMES } from '../app/preferences/themeNames';
 import { PluginSidePanel } from '../app/room/PluginSidePanel';
 import { applyAppTheme } from '../app/theme/appliedTheme';
 import { pageColors, primaryColors, themePalettes } from '../app/theme/colors.css';
-import { deploymentCustomTheme } from '../app/theme/customTheme';
 import {
   PINCH_CHROME_ATTRIBUTE as APP_PINCH_CHROME_ATTRIBUTE,
   PINCH_SURFACE_ATTRIBUTE as APP_PINCH_SURFACE_ATTRIBUTE,
@@ -37,6 +36,7 @@ import {
   LightTheme,
   MidnightTheme,
   SilverTheme,
+  resolveDeploymentThemes,
 } from '../app/theme/useTheme';
 import {
   Chip,
@@ -640,12 +640,12 @@ describe('useThemePalette', () => {
 
   it('updates the palette across same-ID custom changes, with a built-in name for compatibility', () => {
     const make = (accent: string) =>
-      deploymentCustomTheme({
+      resolveDeploymentThemes({
         customTheme: {
           dark: true,
           palette: { Primary: { Main: accent } },
         },
-      });
+      }).customTheme;
     const first = make('#abc');
     const next = make('#bcd');
     if (!first || !next) throw new Error('Expected valid custom themes');
