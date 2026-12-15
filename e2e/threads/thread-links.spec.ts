@@ -93,7 +93,7 @@ test(
     const wire = await matrixFetch<{ chunk: { type: string; content: Record<string, unknown> }[] }>(
       HS,
       `/rooms/${encodeURIComponent(map)}/relations/${encodeURIComponent(printing)}/m.reference`,
-      { accessToken: user.accessToken }
+      { apiVersion: 'v1', accessToken: user.accessToken }
     );
     expect(wire.chunk).toHaveLength(1);
     expect(wire.chunk[0]).toMatchObject({
