@@ -109,17 +109,18 @@ type OpenThread = AllThreadsListProps['onOpenThread'];
 
 const makeRoomResolver = (rooms: RoomsById) => (id: string) => rooms.get(id)?.room;
 
-function makeEntryReaders(entries: EntryByKey, rooms: RoomsById) {
+function makeEntryReaders(entries: EntryByKey) {
   return {
     getRecord: (id: string) => entries.get(id)?.threadRecord,
     // The layout uses this reader's identity to invalidate its time bands.
     getActivityTs: (id: string) => entries.get(id)?.lastActivityTs,
-    hasCard: (id: string) => {
-      const entry = entries.get(id);
-      return !!entry && rooms.has(entry.roomId);
-    },
   };
 }
+
+const makeCardChecker = (entries: EntryByKey, rooms: RoomsById) => (id: string) => {
+  const entry = entries.get(id);
+  return !!entry && rooms.has(entry.roomId);
+};
 
 const makeFindOpener = (entries: EntryByKey, open: OpenThread) => (id: string) => {
   const entry = entries.get(id);
@@ -248,10 +249,8 @@ export function AllThreadsList({
   const { permissionsByRoom, resolvingKeys, pinningRoomIds, pinError, runThreadTask, handlePin } =
     useAllThreadsRoomActions(mx, roomsById, metaVersion);
   const resolveRoom = useMemo(() => makeRoomResolver(roomsById), [roomsById]);
-  const { getRecord, getActivityTs, hasCard } = useMemo(
-    () => makeEntryReaders(entryByKey, roomsById),
-    [entryByKey, roomsById]
-  );
+  const { getRecord, getActivityTs } = useMemo(() => makeEntryReaders(entryByKey), [entryByKey]);
+  const hasCard = useMemo(() => makeCardChecker(entryByKey, roomsById), [entryByKey, roomsById]);
   const emptyMessage =
     emptyKey &&
     (appWide && emptyKey === 'no-rooms'

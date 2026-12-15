@@ -11,30 +11,20 @@ import {
   getPendingThreadOriginFromHistoryState,
   getRoomThreadExitTargetFromHistoryState,
 } from '../../routes/roomNavigateState';
-import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
-import type { ScopeRuleId, ScopeRuleMode } from '../../event-store/threads/threadFilterScope';
-import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
+import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
-import {
-  isNeedsYouEmptyFiltered,
-  type CompactThreadSectionId,
-} from '../overview/compactThreadSections';
+import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
 import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
-import {
-  getScopeRuleLabel,
-  SCOPE_GROUP_LABELS,
-  toggleScopeRule,
-  type RoomScopeGroups,
-} from './roomScopeGroups';
+import { getScopeRuleLabel, SCOPE_GROUP_LABELS, type RoomScopeGroups } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
@@ -44,41 +34,6 @@ type Controller = ReturnType<typeof useAllThreadsController>;
 
 const makeScopeLabel = (options: RoomScopeGroups['options'], t: TFunction) => (id: ScopeRuleId) =>
   getScopeRuleLabel(id, options, (group) => t(SCOPE_GROUP_LABELS[group]));
-
-function makeToolbarActions(
-  updateFilter: Controller['updateFilter'],
-  applyView: Controller['applyView'],
-  updateCompactSections: Controller['updateCompactSections'],
-  setThreadSortFreezeState: Controller['setThreadSortFreezeState']
-) {
-  return {
-    onToggleScope: (id: ScopeRuleId, mode: ScopeRuleMode) =>
-      updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) })),
-    // Natural timeline order is room-only.
-    onApplyView: (state: Parameters<Controller['applyView']>[0]) =>
-      applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
-    onTogglePerson: (userId: string) =>
-      updateFilter((prev) => ({ ...prev, people: toggleThreadPerson(prev.people, userId) })),
-    onSortDirectionChange: () => {
-      setThreadSortFreezeState(null);
-      updateFilter((prev) => ({
-        ...prev,
-        sortBy: 'lastReply',
-        sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
-      }));
-    },
-    onToggleForMe: () => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe })),
-    onAddTag: (tag: string) => updateFilter((prev) => addTagFilter(prev, tag)),
-    onRemoveTag: (tag: string) => updateFilter((prev) => removeTagFilter(prev, tag)),
-    onSelectLayout: (layout: CompactThreadLayout) =>
-      updateCompactSections({ type: 'SET_LAYOUT', layout }),
-    onShowIgnored: () => updateFilter((prev) => ({ ...prev, ignored: 'any' })),
-    onToggleSectionFold: (id: CompactThreadSectionId) =>
-      updateCompactSections({ type: 'TOGGLE_FOLD', id }),
-    onReorderSections: (order: CompactThreadSectionId[]) =>
-      updateCompactSections({ type: 'REORDER_SECTIONS', order }),
-  };
-}
 
 const makeSortFreezeToggle =
   (
@@ -138,9 +93,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     sortControlSignature,
     setThreadSortFreezeState,
     updateFilter,
-    updateCompactSections,
+    toolbarActions: actions,
     resetFilters,
-    applyView,
     getCurrentViewState,
     search,
     flushSearch,
@@ -179,12 +133,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
       ? 'group'
       : 'list';
   const labelOf = makeScopeLabel(scopeGroups.options, t);
-  const actions = makeToolbarActions(
-    updateFilter,
-    applyView,
-    updateCompactSections,
-    setThreadSortFreezeState
-  );
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {

@@ -308,24 +308,10 @@ function useCompactBlockLifecycle(
   return freezeDiscovery ? undefined : scrollRef.current?.scrollTop;
 }
 
-type MeasurementInputs = Pick<Options, 'records' | 'indexPending'> &
-  Pick<BlockOrder, 'index' | 'order'> & {
-    projectedIds: string[];
-    spacers: Map<string, string[]>;
-    firstUnknownId?: string;
-    backSlotKnown: boolean;
-    follows: boolean;
-    back: boolean;
-    placeReady: boolean;
-    awaitingPeekWrite: boolean;
-    reader: number[];
-    needsProbe: boolean;
-  };
-
 function useCompactBlockMeasurement(
   state: BlockState,
   { scrollRef, contentRef, getRowId, freezeDiscovery, render }: LayoutControls,
-  inputs: MeasurementInputs
+  inputs: ReturnType<ReturnType<typeof prepareCompactBlocks>['project']>['measurement']
 ) {
   const { geometry, saved } = state;
   const { heights, fresh } = geometry;
@@ -540,20 +526,16 @@ function blockActions(state: BlockState, render: () => void, canEnd: boolean, ba
   return { prepareEnd, retireBack };
 }
 
-export function useCompactBlocks(options: Options) {
-  const { groups, scrollRef, contentRef, memory, roomId } = options;
-  const { peekTarget, protectedId, records, indexPending, getRowId = defaultRowId } = options;
-  const paused = usePanePaused();
-  const target = peekTarget ?? options.target;
-  const state = useMemo(() => createBlockState(memory, roomId), [memory, roomId]);
-  if (!state.placed) {
-    const latestSaved = memory.get(roomId);
-    if (latestSaved) state.saved = latestSaved;
-  }
+// Compute readiness before the hook reads layout, then project rows from that snapshot.
+function prepareCompactBlocks(
+  state: BlockState,
+  { groups, records, indexPending, deferRestore, peekTarget, target, protectedId }: Options,
+  { blocks, spans, index, order }: BlockOrder,
+  paused: boolean
+) {
   const { geometry, saved } = state;
   const { heights, fresh, gap } = geometry;
-  const [, render] = useReducer(nextRevision, 0);
-  const { blocks, spans, index, order } = useCompactBlockOrder(groups);
+  const targetId = peekTarget ?? target;
   // A card that drew nothing (no view model) has no height to wait for until its record comes or
   // goes: then it is measured like a new card, so it takes its space wherever the reader is.
   const undiscovered = (id: string) =>
@@ -580,13 +562,13 @@ export function useCompactBlocks(options: Options) {
   const reached = state.reachable === order;
   const firstUnknownId = backSlot === undefined ? blocks[missing]?.find(undiscovered) : undefined;
   const placeReady =
-    !(back && options.deferRestore) &&
+    !(back && deferRestore) &&
     (!follows ||
       warm ||
       (backSlot === undefined
         ? !back || (!arriving && (extentComplete || reached))
         : backSlotKnown && (!indexPending || savedKeys.length > 1 || reached)));
-  const targetSlot = target === undefined ? undefined : index.get(target);
+  const targetSlot = targetId === undefined ? undefined : index.get(targetId);
   const targetReady = slotIsKnown(targetSlot, extentComplete, missing);
   // A room Back peek with an explicit target needs its prefix and a placeable window, not the
   // rest of the extent. A warm peek or forward push can use the geometry it already has.
@@ -594,97 +576,128 @@ export function useCompactBlocks(options: Options) {
   const previewNeedsLayout = indexedPreview && (!targetReady || !placeReady);
   const awaitingPeekWrite = paused && indexedPreview && back && !warm;
   const freezeDiscovery = paused && !previewNeedsLayout && !awaitingPeekWrite;
-  const controls = { scrollRef, contentRef, getRowId, freezeDiscovery, render };
-  const liveScrollTop = useCompactBlockLifecycle(state, memory, roomId, controls);
-  // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
-  // `here`, by the heights there are. The cards that were in view stay mounted wherever they
-  // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
-  const moved = state.order !== order;
-  const seen = moved && !freezeDiscovery ? [] : slotsForIds(index, geometry.visible);
-  const offset = (back && placeReady ? saved?.scrollTop : liveScrollTop) ?? 0;
-  let here = 0;
-  for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
-    for (const id of blocks[here]!) end += (heights.get(id) ?? 0) + gap;
-    if (end > offset) break;
-  }
-  let reader = seen.length ? seen : [here];
-  if (freezeDiscovery && moved && !reader.includes(here))
-    reader = [here, ...reader].sort((a, b) => a - b);
-  const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
-  // Beside them stay the target's block and, for End, the blocks that fill the last screen.
-  const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
-  const screen = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
-  for (let slot = blocks.length - 1, room = screen; slot >= 0 && room > 0; slot -= 1) {
-    wanted.push(slot);
-    for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
-  }
-  const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
-  // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
-  // Refresh occupied heights at the top, or measure the shells as they enter the window.
-  let probe = -1;
-  if (!paused || previewNeedsLayout) {
-    probe =
-      missing >= 0 || reader[0]! > 0
-        ? missing
-        : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
-  }
-  const active = contentRef.current?.ownerDocument?.activeElement;
-  const focused =
-    active && contentRef.current?.contains(active) ? cardId(active, getRowId) : undefined;
-  const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
-  const projectedIds: string[] = [];
-  const spacers = new Map<string, string[]>();
-  const projectedGroups = groups.map((group, i) => {
-    const { start, end } = spans[i]!;
-    const rows: CompactBlockRow[] = [];
-    for (let slot = start; slot < end; slot += 1) {
-      // A band's cards mount with or without a height: only cards outside wait for the probe.
-      const inBand = small || near(slot) || (state.allowProbe && slot === probe);
-      for (const id of blocks[slot]!) {
-        const height = heights.get(id);
-        if (inBand || retained.has(id)) {
-          projectedIds.push(id);
-          rows.push(id);
-        } else if (height) {
-          const tail = rows.at(-1);
-          if (tail && typeof tail !== 'string') {
-            tail.ids.push(id);
-            tail.height += height + gap;
-          } else {
-            // Keyed by the card before it: React then moves no mounted card around a spacer,
-            // which would drop the card's focus and, with it, the place in the list.
-            const spacer = { key: `${group.key}:${tail ?? ''}`, height, ids: [id] };
-            spacers.set(spacer.key, spacer.ids);
-            rows.push(spacer);
+  const project = (liveScrollTop: number | undefined, endHeight: number, focused?: string) => {
+    // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
+    // `here`, by the heights there are. The cards that were in view stay mounted wherever they
+    // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
+    const moved = state.order !== order;
+    const seen = moved && !freezeDiscovery ? [] : slotsForIds(index, geometry.visible);
+    const offset = (back && placeReady ? saved?.scrollTop : liveScrollTop) ?? 0;
+    let here = 0;
+    for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
+      for (const id of blocks[here]!) end += (heights.get(id) ?? 0) + gap;
+      if (end > offset) break;
+    }
+    let reader = seen.length ? seen : [here];
+    if (freezeDiscovery && moved && !reader.includes(here))
+      reader = [here, ...reader].sort((a, b) => a - b);
+    const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
+    // Beside them stay the target's block and, for End, the blocks that fill the last screen.
+    const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
+    for (let slot = blocks.length - 1, room = endHeight; slot >= 0 && room > 0; slot -= 1) {
+      wanted.push(slot);
+      for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
+    }
+    const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
+    // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
+    // Refresh occupied heights at the top, or measure the shells as they enter the window.
+    let probe = -1;
+    if (!paused || previewNeedsLayout) {
+      probe =
+        missing >= 0 || reader[0]! > 0
+          ? missing
+          : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+    }
+    const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
+    const projectedIds: string[] = [];
+    const spacers = new Map<string, string[]>();
+    const projectedGroups = groups.map((group, i) => {
+      const { start, end } = spans[i]!;
+      const rows: CompactBlockRow[] = [];
+      for (let slot = start; slot < end; slot += 1) {
+        // A band's cards mount with or without a height: only cards outside wait for the probe.
+        const inBand = small || near(slot) || (state.allowProbe && slot === probe);
+        for (const id of blocks[slot]!) {
+          const height = heights.get(id);
+          if (inBand || retained.has(id)) {
+            projectedIds.push(id);
+            rows.push(id);
+          } else if (height) {
+            const tail = rows.at(-1);
+            if (tail && typeof tail !== 'string') {
+              tail.ids.push(id);
+              tail.height += height + gap;
+            } else {
+              // Keyed by the card before it: React then moves no mounted card around a spacer,
+              // which would drop the card's focus and, with it, the place in the list.
+              const spacer = { key: `${group.key}:${tail ?? ''}`, height, ids: [id] };
+              spacers.set(spacer.key, spacer.ids);
+              rows.push(spacer);
+            }
           }
         }
       }
-    }
-    return { group, rows };
-  });
-  const liveIds = useCompactBlockMeasurement(state, controls, {
-    projectedIds,
-    records,
-    indexPending,
-    index,
-    order,
-    spacers,
-    firstUnknownId,
-    backSlotKnown,
-    follows,
-    back,
+      return { group, rows };
+    });
+    return {
+      groups: projectedGroups,
+      measurement: {
+        records,
+        indexPending,
+        index,
+        order,
+        firstUnknownId,
+        backSlotKnown,
+        follows,
+        back,
+        placeReady,
+        awaitingPeekWrite,
+        projectedIds,
+        spacers,
+        reader,
+        needsProbe: !small && probe >= 0,
+      },
+    };
+  };
+  return {
+    project,
+    freezeDiscovery,
+    extentComplete,
+    targetReady,
     placeReady,
-    awaitingPeekWrite,
-    reader,
-    needsProbe: !small && probe >= 0,
-  });
+    back,
+    canEnd: !small && !paused,
+  };
+}
+
+export function useCompactBlocks(options: Options) {
+  const { groups, scrollRef, contentRef, memory, roomId } = options;
+  const { getRowId = defaultRowId } = options;
+  const paused = usePanePaused();
+  const state = useMemo(() => createBlockState(memory, roomId), [memory, roomId]);
+  if (!state.placed) {
+    const latestSaved = memory.get(roomId);
+    if (latestSaved) state.saved = latestSaved;
+  }
+  const [, render] = useReducer(nextRevision, 0);
+  const order = useCompactBlockOrder(groups);
+  const { project, freezeDiscovery, extentComplete, targetReady, placeReady, back, canEnd } =
+    prepareCompactBlocks(state, options, order, paused);
+  const controls = { scrollRef, contentRef, getRowId, freezeDiscovery, render };
+  const liveScrollTop = useCompactBlockLifecycle(state, memory, roomId, controls);
+  const active = contentRef.current?.ownerDocument?.activeElement;
+  const focused =
+    active && contentRef.current?.contains(active) ? cardId(active, getRowId) : undefined;
+  const endHeight = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
+  const { groups: projectedGroups, measurement } = project(liveScrollTop, endHeight, focused);
+  const liveIds = useCompactBlockMeasurement(state, controls, measurement);
   return {
     groups: projectedGroups,
     liveIds,
     extentComplete,
     placeReady,
     targetReady,
-    ...blockActions(state, render, !small && !paused, back),
+    ...blockActions(state, render, canEnd, back),
     progress: state,
   };
 }

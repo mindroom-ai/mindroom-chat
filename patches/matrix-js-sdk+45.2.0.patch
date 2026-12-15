@@ -1791,7 +1791,7 @@ index 3dfd2fa39..87f69c682 100644
       * Remove an event from the timeline
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.js b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
-index 18c3f4590..2a6a5982e 100644
+index 18c3f4590..9df3076fb 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 @@ -57,12 +57,14 @@ export class EventTimeline {
@@ -8236,7 +8236,7 @@ index 47291e4..91ebd0a 100644
  
          // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline.ts b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
-index 20b7016cc..5533ce261 100644
+index 20b7016cc..b5a76baf7 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 @@ -75,13 +75,15 @@ export class EventTimeline {

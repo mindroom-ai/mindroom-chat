@@ -200,7 +200,22 @@ function useOrderHold({
   return { orderHeld, pins, pointerHandlers, bypassIds };
 }
 
-function useHeldOrder(filterScopeKey: string, orderHeld: boolean, scopeKey: string) {
+function useShownOrder(
+  {
+    expandDone,
+    filterScopeKey = '',
+    foldedSections,
+    itemIds,
+    restorePending = false,
+    scopeKey,
+    sectionOrder,
+    sections,
+    variant,
+  }: CompactThreadListShellProps,
+  orderHeld: boolean,
+  pins: ReadonlySet<string>,
+  bypassIds: ReadonlySet<string> | undefined
+) {
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -208,13 +223,72 @@ function useHeldOrder(filterScopeKey: string, orderHeld: boolean, scopeKey: stri
       ? shown
       : undefined;
   }, [filterScopeKey, orderHeld, scopeKey]);
-  return { shownRef, getHeldOrder };
-}
-
-function useCommitShownOrder(shownRef: RefObject<ShownOrder | undefined>, order: ShownOrder) {
+  const held = getHeldOrder();
+  // Defer discoveries until release, even if the catalogue finishes during this hold.
+  const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
+  const heldSections = useMemo(() => {
+    const shown = getHeldOrder()?.sections;
+    if (!shown || !sections?.length) return sections;
+    let live = [...sections];
+    if (deferArrivals) {
+      const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
+      live = live.flatMap(({ id, rootIds }) => {
+        const kept = rootIds.filter((rootId) => known.has(rootId));
+        return kept.length ? [{ id, rootIds: kept }] : [];
+      });
+    }
+    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
+  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
+  const doneForcedOpen = Boolean(heldSections && expandDone);
+  const folded = useMemo(
+    () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
+    [doneForcedOpen, foldedSections]
+  );
+  const listedRows = useMemo(
+    () =>
+      heldSections?.flatMap(({ id, rootIds }) => [
+        sectionRowKey(id),
+        ...(folded.includes(id) ? [] : rootIds),
+      ]) ?? itemIds,
+    [folded, heldSections, itemIds]
+  );
+  const flat = !heldSections;
+  const { rows: shownRows, tiers } = useMemo(() => {
+    if (!flat) return { rows: listedRows };
+    const held = getHeldOrder();
+    if (variant === 'room') {
+      const live = compactListTiers(listedRows, pins);
+      const displayed = held
+        ? step(
+            // On leaving Sections, only visible rows survive and there was no separate tier.
+            held.tiers ?? compactListTiers(held.rows, pins),
+            live,
+            true,
+            COMPACT_LIST_TIER_ORDER,
+            bypassIds,
+            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
+            NO_BYPASS
+          )
+        : live;
+      return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
+    }
+    if (held && deferArrivals) {
+      const live = new Set(listedRows);
+      return { rows: held.rows.filter((id) => live.has(id)) };
+    }
+    return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
+  }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
   useLayoutEffect(() => {
-    shownRef.current = order;
-  }, [order, shownRef]);
+    shownRef.current = {
+      scopeKey,
+      filterScopeKey,
+      sections: heldSections,
+      rows: shownRows,
+      provisional: deferArrivals || (restorePending && shownRows.length > 0),
+      tiers,
+    };
+  }, [deferArrivals, filterScopeKey, heldSections, restorePending, scopeKey, shownRows, tiers]);
+  return { deferArrivals, heldSections, doneForcedOpen, folded, listedRows, shownRows, tiers };
 }
 
 function makeFlatGroups(
@@ -294,9 +368,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     itemIds,
     sections,
     sectionOrder,
-    foldedSections,
     filterScopeKey = '',
-    restorePending = false,
     pinnedIds = NO_PINS,
     passive = false,
     resolveRoom,
@@ -331,70 +403,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     roomId,
     scopeKey,
   });
-  const { shownRef, getHeldOrder } = useHeldOrder(filterScopeKey, orderHeld, scopeKey);
-  const held = getHeldOrder();
-  // Defer discoveries until release, even if the catalogue finishes during this hold.
-  const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
-  const heldSections = useMemo(() => {
-    const shown = getHeldOrder()?.sections;
-    if (!shown || !sections?.length) return sections;
-    let live = [...sections];
-    if (deferArrivals) {
-      const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
-      live = live.flatMap(({ id, rootIds }) => {
-        const kept = rootIds.filter((rootId) => known.has(rootId));
-        return kept.length ? [{ id, rootIds: kept }] : [];
-      });
-    }
-    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
-  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
-  const doneForcedOpen = Boolean(heldSections && props.expandDone);
-  const folded = useMemo(
-    () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
-    [doneForcedOpen, foldedSections]
-  );
-  const listedRows = useMemo(
-    () =>
-      heldSections?.flatMap(({ id, rootIds }) => [
-        sectionRowKey(id),
-        ...(folded.includes(id) ? [] : rootIds),
-      ]) ?? itemIds,
-    [folded, heldSections, itemIds]
-  );
-  const flat = !heldSections;
-  const { rows: shownRows, tiers } = useMemo(() => {
-    if (!flat) return { rows: listedRows };
-    const held = getHeldOrder();
-    if (variant === 'room') {
-      const live = compactListTiers(listedRows, pins);
-      const displayed = held
-        ? step(
-            // On leaving Sections, only visible rows survive and there was no separate tier.
-            held.tiers ?? compactListTiers(held.rows, pins),
-            live,
-            true,
-            COMPACT_LIST_TIER_ORDER,
-            bypassIds,
-            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
-            NO_BYPASS
-          )
-        : live;
-      return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
-    }
-    if (held && deferArrivals) {
-      const live = new Set(listedRows);
-      return { rows: held.rows.filter((id) => live.has(id)) };
-    }
-    return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
-  }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
-  useCommitShownOrder(shownRef, {
-    scopeKey,
-    filterScopeKey,
-    sections: heldSections,
-    rows: shownRows,
-    provisional: deferArrivals || (restorePending && shownRows.length > 0),
-    tiers,
-  });
+  const { deferArrivals, heldSections, doneForcedOpen, folded, listedRows, shownRows, tiers } =
+    useShownOrder(props, orderHeld, pins, bypassIds);
 
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0

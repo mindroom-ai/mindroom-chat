@@ -5,18 +5,25 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
+  addTagFilter,
   applyFrozenThreadOrder,
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
   effectiveIgnoredFilter,
   hasActiveThreadFilters,
   needsEncryptedThreadEvidence,
+  removeTagFilter,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import { hasThreadScopeRules } from '../../event-store/threads/threadFilterScope';
+import {
+  hasThreadScopeRules,
+  type ScopeRuleId,
+  type ScopeRuleMode,
+} from '../../event-store/threads/threadFilterScope';
+import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
@@ -35,7 +42,12 @@ import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
 import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
-import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
+import {
+  getCompactRoomSectionsAtom,
+  type CompactRoomSectionsAction,
+  type CompactThreadLayout,
+} from '../../threads/overview/compactRoomSections';
+import type { CompactThreadSectionId } from '../overview/compactThreadSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
 import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
@@ -45,7 +57,7 @@ import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
+import { buildRoomScopeGroups, resolveScopeRoomIds, toggleScopeRule } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
@@ -98,6 +110,7 @@ function useAllThreadsActions({
   effectiveFilterState,
   setFilterState,
   setThreadSortFreezeState,
+  updateCompactSections,
 }: {
   mx: MatrixClient;
   outsideView: boolean;
@@ -106,6 +119,7 @@ function useAllThreadsActions({
   effectiveFilterState: ThreadFilterState;
   setFilterState: Dispatch<SetStateAction<ThreadFilterState | null>>;
   setThreadSortFreezeState: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
+  updateCompactSections: (action: CompactRoomSectionsAction) => void;
 }) {
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const commitFilter = useCallback(
@@ -132,7 +146,8 @@ function useAllThreadsActions({
     if (outsideView) return;
     clearPendingSearch();
     setThreadSortFreezeState(null);
-    setFilterState(state);
+    // Natural timeline order is room-only.
+    setFilterState(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state);
     setSearchResetKey((key) => key + 1);
   };
   const resetFilters = () => applyView(createDefaultThreadFilterState());
@@ -156,7 +171,31 @@ function useAllThreadsActions({
   return {
     updateFilter,
     resetFilters,
-    applyView,
+    toolbarActions: {
+      onToggleScope: (id: ScopeRuleId, mode: ScopeRuleMode) =>
+        updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) })),
+      onApplyView: applyView,
+      onTogglePerson: (userId: string) =>
+        updateFilter((prev) => ({ ...prev, people: toggleThreadPerson(prev.people, userId) })),
+      onSortDirectionChange: () => {
+        setThreadSortFreezeState(null);
+        updateFilter((prev) => ({
+          ...prev,
+          sortBy: 'lastReply',
+          sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
+        }));
+      },
+      onToggleForMe: () => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe })),
+      onAddTag: (tag: string) => updateFilter((prev) => addTagFilter(prev, tag)),
+      onRemoveTag: (tag: string) => updateFilter((prev) => removeTagFilter(prev, tag)),
+      onSelectLayout: (layout: CompactThreadLayout) =>
+        updateCompactSections({ type: 'SET_LAYOUT', layout }),
+      onShowIgnored: () => updateFilter((prev) => ({ ...prev, ignored: 'any' })),
+      onToggleSectionFold: (id: CompactThreadSectionId) =>
+        updateCompactSections({ type: 'TOGGLE_FOLD', id }),
+      onReorderSections: (order: CompactThreadSectionId[]) =>
+        updateCompactSections({ type: 'REORDER_SECTIONS', order }),
+    },
     getCurrentViewState,
     search,
     flushSearch,
@@ -491,6 +530,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     effectiveFilterState: result.effectiveFilterState,
     setFilterState,
     setThreadSortFreezeState,
+    updateCompactSections,
   });
 
   const countPending = !checkpoint.ready || (!!space && !standalonesReady);
@@ -554,7 +594,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,
-    updateCompactSections,
     ...actions,
     scrollMemory,
     checkpoint,

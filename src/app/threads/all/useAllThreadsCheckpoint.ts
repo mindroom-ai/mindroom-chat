@@ -67,21 +67,16 @@ type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 type CheckpointVisit = ReturnType<typeof openCheckpointVisit>;
 type RoomsById = ReadonlyMap<string, Room>;
 
-function makeCheckpointSubscription(sessionId: string | undefined) {
-  return (notify: () => void) =>
-    sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {};
-}
-
 function useCheckpointInvalidation(sessionId: string | undefined, roomById: RoomsById) {
-  const subscribe = useMemo(() => makeCheckpointSubscription(sessionId), [sessionId]);
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
+    [sessionId]
+  );
   return useSyncExternalStore(
     subscribe,
     () => sessionId && getAllThreadsRevision(sessionId, roomById.keys())
   );
-}
-
-function useLoadMore(more: RefObject<(() => Promise<void>) | undefined>) {
-  return useCallback(async () => more.current?.(), [more]);
 }
 
 type CheckpointLifecycleOptions = {
@@ -110,13 +105,13 @@ function useReadCheckpointWindow({
   scrollMemory: ScrollAnchorMemory;
   space?: Room;
 }) {
-  const { visit } = opened;
   // The first read belongs to this opening, not to the retained catalogue.
   const [firstRead, finishFirstRead] = useState<typeof opened>();
   // Re-read even on warm reentry: other views may have learned more in our absence.
   const more = useRef<() => Promise<void>>(undefined);
   const onSearch = useRef<() => void>(undefined);
   useEffect(() => {
+    const { visit } = opened;
     const { engine, locationLease } = visit;
     if (!sessionId || paused || !roomById.size || !engine || !locationLease) return undefined;
     let work = new AbortController();
@@ -244,24 +239,23 @@ function useReadCheckpointWindow({
       more.current = undefined;
     };
   }, [
+    global,
     mx,
     opened,
     paused,
+    refreshWindow,
     roomById,
     scopeKey,
     scrollMemory,
     sessionId,
-    visit,
-    global,
     space,
-    refreshWindow,
   ]);
 
   return {
-    more,
+    loadMore: useCallback(async () => more.current?.(), []),
     onSearch,
     firstReadPending:
-      !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
+      !!(space && opened.visit.locationLease && roomById.size) && !paused && firstRead !== opened,
   };
 }
 
@@ -407,7 +401,7 @@ export function useAllThreadsCheckpoint({
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const invalidation = useCheckpointInvalidation(sessionId, roomById);
-  const { more, onSearch, firstReadPending } = useReadCheckpointWindow({
+  const { loadMore, onSearch, firstReadPending } = useReadCheckpointWindow({
     mx,
     opened,
     paused,
@@ -419,7 +413,6 @@ export function useAllThreadsCheckpoint({
     global,
     space,
   });
-  const loadMore = useLoadMore(more);
   const merged = useMemo(() => {
     // These notifications ask us to check the inputs below, not to discard sibling rows.
     void [invalidation, memberVersion, metadata, pinnedByRoom, roomReads, windowVersion];
