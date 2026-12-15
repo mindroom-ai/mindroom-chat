@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObjec
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { MatrixEventEvent, RelationType, type MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
@@ -42,6 +42,7 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
+  const answerThreadId = threadId ?? mEvent.threadRootId;
   const relations =
     room && eventId ? getEventReactions(room.getUnfilteredTimelineSet(), eventId) : undefined;
   useEffect(() => {
@@ -236,7 +237,7 @@ export function QuestionCard({
     if (!room || !eventId) return;
     setPending(true);
     setFailed(false);
-    answerQuestion(mx, room, threadId ?? mEvent.threadRootId, { ...question, eventId }, key)
+    answerQuestion(mx, room, answerThreadId, { ...question, eventId }, key)
       .catch(() => setFailed(true))
       .finally(() => setPending(false));
   };
@@ -287,9 +288,7 @@ export function QuestionCard({
       data-question-card={answer ? 'answered' : 'waiting'}
       data-question-answerable={canAnswer && !answer ? askedAt : undefined}
       data-question-room={roomId}
-      data-question-thread={
-        mEvent.isRelation(RelationType.Thread) ? mEvent.threadRootId : undefined
-      }
+      data-question-thread={answerThreadId === eventId ? undefined : answerThreadId}
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">

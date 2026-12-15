@@ -53,15 +53,20 @@ function render(ui: ReactNode, fetchFn = vi.fn<typeof fetch>()) {
 
 function Pane({
   covered,
+  threadId,
   children,
   timelineChildren,
 }: {
   covered?: boolean;
+  threadId?: string;
   children?: ReactNode;
   timelineChildren: ReactNode;
 }) {
   return (
-    <div data-conversation-pane={covered ? 'inactive' : 'active'}>
+    <div
+      data-conversation-pane={covered ? 'inactive' : 'active'}
+      data-conversation-thread={threadId}
+    >
       <div>
         <div data-message-scrollport="" tabIndex={-1}>
           {timelineChildren}
@@ -116,13 +121,14 @@ function mockReadingLayout() {
   };
 }
 
-it.each(['room', 'thread'])(
+it.each(['room', 'thread', 'thread root', 'room root'])(
   'does not answer a %s question by shortcut after a typed reply',
   async (scope) => {
     const fetchFn = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ event_id: '$reaction' }));
-    const threadId = scope === 'thread' ? '$root' : undefined;
+    const threadId = scope.startsWith('thread') ? '$root' : undefined;
+    const questionIsRoot = scope.endsWith('root');
     const text = (id: string, sender: string, body: string, ts: number, rootId?: string) =>
       new MatrixEvent({
         event_id: id,
@@ -137,12 +143,19 @@ it.each(['room', 'thread'])(
         },
       });
     const root = text('$root', VIEWER, 'Export the report', 1);
-    const question = text('$question', AGENT, 'Which file format?', 2, threadId);
+    const question = text(
+      questionIsRoot ? '$root' : '$question',
+      AGENT,
+      'Which file format?',
+      2,
+      questionIsRoot ? undefined : threadId
+    );
     const { hit, restore } = mockReadingLayout();
     const { room } = render(
       <>
         <ShortcutRoot />
         <Pane
+          threadId={threadId}
           timelineChildren={
             <QuestionCard
               question={{
@@ -155,7 +168,7 @@ it.each(['room', 'thread'])(
               }}
               mEvent={question}
               roomId={ROOM}
-              threadId={threadId}
+              threadId={questionIsRoot ? '$root' : threadId}
               showText
             />
           }
@@ -168,7 +181,10 @@ it.each(['room', 'thread'])(
       fetchFn
     );
     try {
-      await room.addLiveEvents([root, question], { addToState: false });
+      await room.addLiveEvents(questionIsRoot ? [question] : [root, question], {
+        addToState: false,
+      });
+      if (questionIsRoot) room.createThread('$root', question, [], false);
       // Sending "1" creates a local echo before sync, then clears the composer. No reaction arrives.
       const answer = text('~answer', VIEWER, '1', 3, threadId);
       answer.setStatus(EventStatus.SENDING);

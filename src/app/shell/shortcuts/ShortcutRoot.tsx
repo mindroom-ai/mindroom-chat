@@ -37,11 +37,17 @@ import { hasShortcutHandler, runShortcut, useShortcut } from '../../shortcuts/us
 import { instructionMicAtom, liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
 
-const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): boolean => {
+const isCurrentRecommendation = (
+  mx: MatrixClient | undefined,
+  card: Element,
+  pane: Element
+): boolean => {
   const roomId = card.getAttribute('data-question-room');
   const room = roomId && mx?.getRoom(roomId);
   if (!room) return false;
-  const threadId = card.getAttribute('data-question-thread');
+  // A thread root is also a room message. The open pane, not its SDK thread link, owns it.
+  const threadId =
+    pane.getAttribute('data-conversation-thread') ?? card.getAttribute('data-question-thread');
   const timeline = threadId ? room.getThread(threadId)?.liveTimeline : room.getLiveTimeline();
   const askedAt = Number(card.getAttribute('data-question-answerable'));
   // Human text may have answered the question. Its local echo counts before sync, but only
@@ -142,8 +148,8 @@ export function ShortcutRoot() {
           !hasOpenOverlay() &&
           !store.get(liveCaptureAtom) &&
           !store.get(instructionMicAtom) &&
-          answerVisibleRecommendation(lastInteraction.current, (card) =>
-            isCurrentRecommendation(mx, card)
+          answerVisibleRecommendation(lastInteraction.current, (card, pane) =>
+            isCurrentRecommendation(mx, card, pane)
           )
         )
           event.preventDefault();

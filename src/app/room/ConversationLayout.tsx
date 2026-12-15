@@ -406,6 +406,7 @@ export function ConversationLayout({
             data-conversation-pane={
               keyboardActive && !paneCollapsed && !panePassive ? 'active' : 'inactive'
             }
+            data-conversation-thread={threadId}
           >
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
               {keepTimelineMounted && (
