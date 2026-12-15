@@ -311,6 +311,11 @@ const estimateToolWorkPx = (
   return controls(runs) + (cleaned ? plainPx(cleaned) : 0);
 };
 
+type AttachmentMember = {
+  event: MatrixEvent;
+  timelineSet?: MessageRowEstimateOptions['timelineSet'];
+};
+
 export type MessageRowEstimateOptions = {
   compact: boolean;
   readingLayout?: boolean;
@@ -321,6 +326,7 @@ export type MessageRowEstimateOptions = {
   manualExpanded?: boolean;
   foldedBodyPx?: number;
   hasInlinePastes?: boolean;
+  attachmentCaption?: AttachmentMember & { file?: AttachmentMember };
   timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
   longTextCacheOwner?: object;
   urlPreviewCacheOwner?: object;
@@ -706,7 +712,18 @@ export const estimateThreadRowHeight = (
   const entry = resolveRowEstimate(event, opts);
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
-  const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
+  let bodyPx = entry.px;
+  const caption = opts.attachmentCaption;
+  if (caption) {
+    const memberPx = ({ event, timelineSet }: AttachmentMember) =>
+      resolveRowEstimate(event, { ...opts, timelineSet }).px;
+    // Only the anchor owns the row chrome. The caption price already includes the row base.
+    const { file } = caption;
+    const base = opts.compact ? ROW.compact : ROW.base;
+    const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
+    bodyPx = memberPx(caption) + filePx;
+  }
+  if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
   const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0;
   if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
     return bodyPx + dayPx;
