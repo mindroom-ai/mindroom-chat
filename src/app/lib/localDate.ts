@@ -9,11 +9,13 @@ export const localDate = (year: number, month: number, day: number): Date => {
 export const sameMonth = (a: Date, b: Date): boolean =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
 
+const pad2 = (value: number) => String(value).padStart(2, '0');
+
 export const isoDay = (date: Date): string =>
   [
     String(date.getFullYear()).padStart(4, '0'),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
+    pad2(date.getMonth() + 1),
+    pad2(date.getDate()),
   ].join('-');
 
 const localValuePattern =
@@ -57,11 +59,9 @@ export const lastCalendarDay = localDate(9999, 11, 31);
 export const clampDay = (day: Date, earliest: Date, latest: Date): Date =>
   day < earliest ? earliest : day > latest ? latest : day;
 
-const padTime = (value: number) => String(value).padStart(2, '0');
-
 /** A local wall time to the minute. This value does not identify a UTC offset in an overlap. */
 export const formatDateTimeLocalValue = (date: Date): string =>
-  `${isoDay(date)}T${padTime(date.getHours())}:${padTime(date.getMinutes())}`;
+  `${isoDay(date)}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 
 /** Resolve wall time in the local zone, rejecting skipped times. An overlap uses the first instant. */
 export function parseDateTimeLocalValue(value: string): Date | undefined {

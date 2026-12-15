@@ -87,10 +87,8 @@ function DateTimeDraft({
         earliest={firstCalendarDay}
         latest={lastCalendarDay}
         onChoose={(date) => {
-          const picked = parseLocalValue(date, 'date')?.date;
-          if (!picked) return;
-          setDay(picked);
-          setMonth(picked);
+          setDay(date);
+          setMonth(date);
           setShowError(false);
         }}
       />

@@ -7,6 +7,7 @@ import {
   clampDay,
   firstCalendarDay,
   formatLocalValue,
+  isoDay,
   lastCalendarDay,
   parseLocalValue,
 } from '../../lib/localDate';
@@ -215,7 +216,8 @@ function DatePopover({
             selected={selected?.date}
             earliest={earliest}
             latest={latest}
-            onChoose={(isoDate) => {
+            onChoose={(day) => {
+              const isoDate = isoDay(day);
               if (mode === 'datetime') changeDraft(`${isoDate}T${selected?.time || '09:00'}`);
               else apply(isoDate);
             }}

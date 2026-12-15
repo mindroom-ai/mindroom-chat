@@ -1,4 +1,6 @@
-const relativeMinutes = { inTwentyMinutes: 20, inOneHour: 60, inThreeHours: 180 } as const;
+import { dateTimePresetTime, isRelativeDateTimePreset } from '../../lib/dateTimePresets';
+import { minutesToMs } from '../../lib/time';
+
 export const PRESET_IDS = [
   'inTwentyMinutes',
   'inOneHour',
@@ -8,15 +10,13 @@ export const PRESET_IDS = [
 ] as const;
 export type ReminderPresetId = (typeof PRESET_IDS)[number];
 
-export const isRelativePreset = (id: ReminderPresetId): id is keyof typeof relativeMinutes =>
-  id in relativeMinutes;
+export const isRelativePreset = (id: ReminderPresetId): boolean =>
+  id === 'inTwentyMinutes' || isRelativeDateTimePreset(id);
 
-export function reminderPresetTime(id: ReminderPresetId, now: Date): Date {
-  if (isRelativePreset(id)) return new Date(now.getTime() + relativeMinutes[id] * 60_000);
-  // Calendar days, not 24-hour increments: both presets stay at 09:00 across DST.
-  const days = id === 'tomorrow' ? 1 : (1 - now.getDay() + 7) % 7 || 7;
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9);
-}
+export const reminderPresetTime = (id: ReminderPresetId, now: Date): Date =>
+  id === 'inTwentyMinutes'
+    ? new Date(now.getTime() + minutesToMs(20))
+    : dateTimePresetTime(id, now);
 
 export const formatReminderTime = (date: Date, locale?: string) =>
   new Intl.DateTimeFormat(locale, {

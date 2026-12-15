@@ -7,6 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { localDateTimeOnPage } from '../helpers/localDateTime';
 import { setAccountData } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 
@@ -202,14 +203,7 @@ test('opens Agent actions from the bell without provider usage, filters pages an
 
   const until = auditView.getByRole('button', { name: 'Until', exact: true });
   const untilPicker = page.getByRole('dialog', { name: 'Until', exact: true });
-  const day = await page.evaluate(() => {
-    const now = new Date();
-    now.setHours(23, 59, 0, 0);
-    return {
-      label: new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(now),
-      iso: now.toISOString(),
-    };
-  });
+  const day = await localDateTimeOnPage(page, 0, 23, 59);
   await until.click();
   await untilPicker.getByRole('button', { name: 'Next month' }).click();
   await page.keyboard.press('Escape');

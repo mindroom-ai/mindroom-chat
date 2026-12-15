@@ -11,6 +11,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { localDateTimeOnPage } from '../helpers/localDateTime';
 import { joinRoom, sendRoomMessage, sendThreadInRoom } from '../helpers/matrix';
 import { openMessageMenu } from '../helpers/messageMenu';
 
@@ -178,17 +179,6 @@ async function expectJump(page: Page, id: string, param: string, value: string) 
   await expect(rowFor(page, id)).toBeVisible();
 }
 
-const customTime = async (page: Page, days: number) =>
-  page.evaluate((daysAhead) => {
-    const date = new Date();
-    date.setDate(date.getDate() + daysAhead);
-    date.setHours(10, 15, 0, 0);
-    return {
-      day: new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(date),
-      iso: date.toISOString(),
-    };
-  }, days);
-
 const setReminderTime = async (dialog: Locator, day: string) => {
   await dialog.getByRole('button', { name: 'Reminder time' }).click();
   const picker = dialog.getByRole('dialog', { name: 'Reminder time' });
@@ -222,7 +212,7 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
 
   await page.goto(pathFor(room, replyId, rootId));
   const custom = await openReminder(page, replyId, REPLY);
-  const time = await customTime(page, 2);
+  const time = await localDateTimeOnPage(page, 2, 10, 15);
   const trigger = custom.getByRole('button', { name: 'Reminder time' });
   const picker = custom.getByRole('dialog', { name: 'Reminder time' });
   for (const outside of [false, true]) {
@@ -235,7 +225,7 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
     await expect(custom).toBeVisible();
     await expect(trigger).toBeFocused();
   }
-  await setReminderTime(custom, time.day);
+  await setReminderTime(custom, time.label);
   expect(backend.writes).toHaveLength(1);
   await custom.getByRole('textbox', { name: 'Note (optional)' }).fill('Bring the totals');
   await custom.getByRole('button', { name: 'Save reminder' }).click();
@@ -262,8 +252,8 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   const edit = page.getByRole('dialog', { name: 'Edit reminder' });
   await expect(edit.getByRole('button', { name: 'Save reminder' })).toBeDisabled();
   await edit.getByRole('textbox', { name: 'Note (optional)' }).fill('');
-  const rescheduled = await customTime(page, 3);
-  await setReminderTime(edit, rescheduled.day);
+  const rescheduled = await localDateTimeOnPage(page, 3, 10, 15);
+  await setReminderTime(edit, rescheduled.label);
   await edit.getByRole('button', { name: 'Save reminder' }).click();
   await expect(edit.getByRole('status')).toHaveText('Reminder updated.');
   expect(backend.writes[2]).toEqual({ note: null, due_at: rescheduled.iso });

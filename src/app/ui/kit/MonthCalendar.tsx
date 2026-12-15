@@ -75,7 +75,7 @@ export function MonthCalendar({
   selected?: Date;
   earliest: Date;
   latest: Date;
-  onChoose: (isoDate: string) => void;
+  onChoose: (date: Date) => void;
 }) {
   const { t, i18n } = useTranslation();
   const year = month.getFullYear();
@@ -185,7 +185,7 @@ export function MonthCalendar({
               disabled={disabled}
               onFocus={() => setActiveDay(isoDate)}
               onKeyDown={(event) => moveDayFocus(event, date)}
-              onClick={() => onChoose(isoDate)}
+              onClick={() => onChoose(date)}
             >
               {dayNumber.format(date.getDate())}
             </button>
