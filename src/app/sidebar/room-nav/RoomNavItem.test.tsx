@@ -4,6 +4,7 @@ import { act as domAct, cleanup, fireEvent, render } from '@testing-library/reac
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { EventEmitter } from 'node:events';
 import { Provider, createStore } from 'jotai';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { JoinRule, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../../composer/roomInputDrafts';
 import { BlockType } from '../../editor/types';
@@ -16,6 +17,17 @@ import { QuietHighlightDot, QuietUnreadDot } from '../space/SpaceSectionHeader.c
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
+import { ShortcutRoot } from '../../shell/shortcuts/ShortcutRoot';
+import { usesCommandKey } from '../../shortcuts/shortcuts';
+import { useRoomListShortcuts } from '../useRoomListShortcuts';
+import { SortableRoomList, SortableRoomRow } from './SortableRoomList';
+
+vi.mock('../../shell/shortcuts/ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
+vi.mock('../../shell/shortcuts/ShortcutHints', () => ({
+  ShortcutHints: () => null,
+  useShortcutHintHold: () => false,
+}));
+vi.mock('../../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
 
 const testState = vi.hoisted(() => ({
   avatarMxc: undefined as string | undefined,
@@ -593,6 +605,68 @@ describe('RoomNavItem disclosure', () => {
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(disclosure);
     expect(disclosure.querySelector('[data-branch-unread]')).toBeNull();
+  });
+
+  it('steps rooms and unread rooms with a sortable disclosure still focused after toggling', () => {
+    const store = createStore();
+    const nextRoomId = '!next:example.org';
+    const unreadRoomId = '!unread:example.org';
+    const roomIds = [room.roomId, nextRoomId, unreadRoomId];
+    store.set(roomToUnreadAtom, {
+      type: 'RESET',
+      unreadInfos: [{ roomId: unreadRoomId, total: 1, highlight: 0 }],
+    });
+    const onReorder = vi.fn();
+    const Probe = () => {
+      const [closed, setClosed] = React.useState(false);
+      const selectedRoomId = useLocation().pathname.slice(1);
+      useRoomListShortcuts(roomIds, selectedRoomId, (id) => `/${id}`);
+      return (
+        <SortableRoomList listId="home" roomIds={roomIds} onReorder={onReorder}>
+          <output aria-label="Opened room">{selectedRoomId}</output>
+          <SortableRoomRow
+            room={room}
+            selected={selectedRoomId === room.roomId}
+            linkPath={`/${room.roomId}`}
+            branch={{
+              categoryId: 'subrooms|!room:example.org',
+              closed,
+              onToggle: () => setClosed((value) => !value),
+              hiddenDescendantRoomIds: [],
+            }}
+          />
+        </SortableRoomList>
+      );
+    };
+    const view = render(
+      <Provider store={store}>
+        <MemoryRouter initialEntries={[`/${room.roomId}`]}>
+          <ShortcutRoot />
+          <Probe />
+        </MemoryRouter>
+      </Provider>
+    );
+    const disclosure = view.container.querySelector<HTMLButtonElement>(`button.${RoomDisclosure}`)!;
+    domAct(() => disclosure.focus());
+    fireEvent.click(disclosure, { detail: 0 }); // The native click produced by keyboard activation.
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(disclosure);
+
+    fireEvent.keyDown(disclosure, { key: 'ArrowDown', altKey: true });
+    const openedRoom = view.getByRole('status', { name: 'Opened room' });
+    expect(openedRoom.textContent).toBe(nextRoomId);
+    fireEvent.keyDown(disclosure, { key: 'ArrowUp', altKey: true, shiftKey: true });
+    expect(openedRoom.textContent).toBe(unreadRoomId);
+    expect(document.activeElement).toBe(disclosure);
+
+    const apple = usesCommandKey();
+    fireEvent.keyDown(disclosure, {
+      key: 'ArrowDown',
+      shiftKey: true,
+      metaKey: apple,
+      ctrlKey: !apple,
+    });
+    expect(onReorder).not.toHaveBeenCalled();
   });
 });
 

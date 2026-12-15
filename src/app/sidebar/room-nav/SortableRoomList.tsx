@@ -471,10 +471,10 @@ export function SortableRoomRow(props: SortableRoomRowProps) {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (drag.reorderDisabled) return;
     const step = moveStep(event.nativeEvent);
-    // Keys typed in the row's menu or dialogs (portals that pass their events through) move nothing.
-    if (!step || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) {
-      return;
-    }
+    if (!step) return;
+    // Only the room link reorders. Disclosures and portaled menus can pass their own keys through.
+    const link = event.target instanceof Element && event.target.closest('a[href]');
+    if (!link || !event.currentTarget.contains(link)) return;
     event.preventDefault();
     drag.moveBy(roomId, step);
   };

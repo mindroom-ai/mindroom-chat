@@ -35,9 +35,8 @@ export function RoomNavOptions({
   const anchorToButton = (event: React.MouseEvent<HTMLButtonElement>) =>
     onAnchorChange(event.currentTarget.getBoundingClientRect());
 
-  // The button keeps focus while a pointer opened its menu, and a row that can be dragged keeps its
-  // buttons' keys from the page, where the menu's focus trap listens for Escape: Escape on the
-  // button is heard here first.
+  // Pointer activation can leave focus on the trigger. Handle Escape there even before a menu
+  // item has focus.
   const buttonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const button = buttonRef.current;
