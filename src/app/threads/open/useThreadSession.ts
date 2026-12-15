@@ -613,7 +613,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
           showDetachedTarget: (event) =>
-            publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
+            publish((current) => ({
+              ...current,
+              detachedTarget: event && { route: openRoute, event },
+            })),
         });
 
         // Storage can stall independently of the homeserver. Start server loading now;
@@ -637,6 +640,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               onBootstrap: (observation) => {
                 if (!isCurrentThreadOpen()) return;
                 if (observation.kind === 'load-error') {
+                  if (observation.offline) targetSession.showOfflineRoot();
                   networkLoadError = true;
                   const thread = room.getThread(threadId);
                   const failedBackward = cacheCompleteForWindow()

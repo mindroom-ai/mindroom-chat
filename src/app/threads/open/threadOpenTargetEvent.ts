@@ -2,12 +2,14 @@ import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'ma
 import to from 'await-to-js';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
 import {
   getThreadRootCandidate,
   isVisibleThreadReplyEvent,
 } from '../../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
+import { isClientClosed } from '../../matrix/client/closeClient';
 import { isRecord } from '../../lib/isRecord';
 import type { ThreadTargetCommands } from './threadSessionTypes';
 
@@ -30,13 +32,14 @@ export const createThreadOpenTargetSession = ({
   notifyEventsChanged: () => void;
   onThreadLoadError?: (threadId: string) => void;
   room: Room;
-  showDetachedTarget: (event: MatrixEvent) => void;
+  showDetachedTarget: (event: MatrixEvent | undefined) => void;
   targets: Pick<ThreadTargetCommands, 'queue'>;
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
   const queue = (id: string) => targets.queue({ threadId, eventId: id, highlight: true });
   let ownedTarget: MatrixEvent | undefined;
+  let stopOfflineRoot: (() => void) | undefined;
 
   const canShowDetached = (id: string) => {
     if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
@@ -78,6 +81,23 @@ export const createThreadOpenTargetSession = ({
   };
 
   return {
+    showOfflineRoot() {
+      if (eventId !== threadId || !canShowDetached(threadId) || isClientClosed(mx)) return;
+      const index = threadLinkIndex(mx);
+      const endpoint = { roomId: room.roomId, threadId };
+      if (!index.locate(room.roomId, threadId, threadId)) return;
+      const root = index.root(endpoint);
+      if (!root) return;
+      // A point-read anchor may render for this visit but never joins SDK or cache history.
+      stopOfflineRoot?.();
+      stopOfflineRoot = index.subscribe(() => {
+        if (!isCurrentThreadOpen() || (index.root(endpoint) === root && !isClientClosed(mx)))
+          return;
+        stopOfflineRoot?.();
+        showDetachedTarget(undefined);
+      });
+      showDetachedTarget(root);
+    },
     onHistoryUnavailable: async (reportMissing: boolean) => {
       const shown = targetId && (await showVerifiedTarget(targetId));
       if (!isCurrentThreadOpen()) return;
@@ -96,6 +116,7 @@ export const createThreadOpenTargetSession = ({
       if (isCurrentThreadOpen()) queue(targetId);
     },
     cleanup: () => {
+      stopOfflineRoot?.();
       if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)
         room.forgetKnownEvent(targetId);
     },

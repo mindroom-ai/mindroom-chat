@@ -1,4 +1,5 @@
 import {
+  ConnectionError,
   Direction,
   type EventTimeline,
   type IEvent,
@@ -42,7 +43,7 @@ import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
-  | { kind: 'load-error'; retryableCursor?: boolean }
+  | { kind: 'load-error'; retryableCursor?: boolean; offline?: boolean }
   | { kind: 'backward-boundary'; confirmedBackwardStart: EventTimeline | null }
   | { kind: 'no-model-cursor' };
 type RunThreadOpenSdkBootstrapOptions = {
@@ -131,7 +132,7 @@ export const runThreadOpenSdkBootstrap = async ({
 
   const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {
     logTimelineDebug(debugTraceId, `thread-sdk-bootstrap-${phase}-error`, { threadId });
-    onBootstrap({ kind: 'load-error' });
+    onBootstrap({ kind: 'load-error', offline: error instanceof ConnectionError });
     if (isThreadHistoryUnavailable(error)) {
       await onHistoryUnavailable?.(isThreadNotFoundError(error));
     }

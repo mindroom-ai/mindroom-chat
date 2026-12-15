@@ -32,6 +32,7 @@ import {
 } from '../event-store/threads/threadRenderUtils';
 import {
   eventBelongsToThread,
+  getThreadRootCandidate,
   isVisibleThreadReplyEvent,
 } from '../event-store/threads/threadUtils';
 import { logTimelineDebug } from '../diagnostics/timelineDebug';
@@ -40,6 +41,7 @@ import { getPendingThreadEvents } from '../event-store/cache/pendingThreadEvents
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { isJoinedRoom } from '../navigation/routeVisibility';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
@@ -441,7 +443,13 @@ export const useThreadRenderState = ({
   const trustVersion = useAgentTrustVersion(); // A silent wake can belong to a fork's parent room.
   // Live redaction mutates the SDK event in place, so check visibility before memoizing the rows.
   const targetRow =
-    !forkAt && detachedTarget && isVisibleThreadReplyEvent(detachedTarget, room)
+    !forkAt &&
+    detachedTarget &&
+    (detachedTarget.getId() === threadId
+      ? isJoinedRoom(room) &&
+        !detachedTarget.isRedacted() &&
+        !getThreadRootCandidate(room, threadId)
+      : isVisibleThreadReplyEvent(detachedTarget, room))
       ? detachedTarget
       : undefined;
   const {
