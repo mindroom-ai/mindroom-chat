@@ -75,13 +75,23 @@ test('Settings opens on Appearance with its pages under group headings', async (
   // General is gone; Appearance opens first and says where its settings apply.
   await expect(menuButton(dialog, 'General')).toHaveCount(0);
   await expect(menuButton(dialog, 'Appearance')).toHaveAttribute('aria-pressed', 'true');
-  const scope = setting(dialog, 'systemTheme').locator('[data-setting-scope="device"]');
-  await expect(scope).toHaveText('This device');
-  const inline = await scope.evaluate((label) => {
-    const description = [...label.previousElementSibling!.getClientRects()].at(-1)!;
-    return label.getBoundingClientRect().top < description.bottom;
-  });
-  expect(inline).toBe(true);
+  const appearance = dialog.getByRole('group', { name: 'Appearance', exact: true });
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Appearance');
+  await expect(appearance).toHaveAccessibleDescription('This device');
+  const scope = appearance.locator('[data-setting-scope="device"]');
+  await expect(scope).toHaveCount(1);
+  await expect(scope).toBeVisible();
+
+  const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
+  if (await systemTheme.isChecked()) await systemTheme.click();
+  await expect(setting(dialog, 'theme').getByRole('button')).toBeVisible();
+  await systemTheme.click();
+  await expect(setting(dialog, 'lightTheme').getByRole('button')).toBeVisible();
+  await expect(setting(dialog, 'darkTheme').getByRole('button')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(setting(dialog, 'messageSpacing').getByRole('button')).toBeVisible();
+  await expect(scope).toHaveCount(1);
+  await expect(appearance.locator('[data-setting-id] [data-setting-scope]')).toHaveCount(0);
 
   await menuButton(dialog, 'Sidebar').click();
   await expect(setting(dialog, 'sidebarThreads')).toContainText('Your account (all devices)');
@@ -187,13 +197,14 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'settings_phone');
   await openSettings(page);
-  // The dialog takes the name of the first heading in it, which a page covers on a phone.
-  const dialog = page.getByRole('dialog');
+  const dialog = dialogOf(page);
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
   await expect(menuButton(dialog, 'Chats')).toBeVisible();
   await expect(setting(dialog, 'systemTheme')).toHaveCount(0);
 
   await menuButton(dialog, 'Chats').click();
   await expect(setting(dialog, 'enterForNewline')).toBeVisible();
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Chats');
   await expect(dialog.getByRole('navigation', { name: 'Settings' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(menuButton(dialog, 'Chats')).toBeVisible();
@@ -258,6 +269,40 @@ test('a desktop notification heading and its scope share one line', async ({ pag
   expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(
     3
   );
+});
+
+test.describe('Appearance on a narrow touch phone', () => {
+  test.use({ ...phone, viewport: { width: 320, height: 720 } });
+
+  test('can change Page Zoom and still reach the Advanced controls', async ({ page }) => {
+    await signIn(page, 'settings_zoom_phone');
+    const dialog = await openSettings(page);
+    const nav = dialog.getByRole('navigation');
+    const about = menuButton(dialog, 'About');
+    await about.scrollIntoViewIfNeeded();
+    await expect(about).toBeInViewport({ ratio: 1 });
+    const logout = nav.getByRole('button', { name: 'Logout', exact: true });
+    const row = (await about.boundingBox())!;
+    expect(row.y + row.height).toBeLessThan((await logout.boundingBox())!.y);
+    expect(row.height).toBeGreaterThanOrEqual(44);
+    await menuButton(dialog, 'Appearance').click();
+
+    const zoom = setting(dialog, 'pageZoom');
+    await zoom.getByRole('button').click();
+    await page.getByRole('menuitemradio', { name: '125%' }).click();
+    await expect(zoom.getByRole('button')).toHaveText('125%');
+    const group = dialog.getByRole('group', { name: 'Appearance', exact: true });
+    await expect(group).toHaveAccessibleDescription('This device');
+    await dialog.getByRole('button', { name: 'Advanced', exact: true }).click();
+    const spacing = setting(dialog, 'messageSpacing');
+    const picker = spacing.getByRole('button');
+    await picker.scrollIntoViewIfNeeded();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    expect((await textLayout(tileTitle(spacing))).overlaps).toBe(false);
+    expect((await textLayout(tileTitle(spacing))).spill).toBeLessThanOrEqual(1);
+    await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
+  });
 });
 
 const checkPhoneNotifications = async (page: Page, prefix: string, german = false) => {

@@ -21,6 +21,7 @@ import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/Set
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
+import { AppearanceChoice } from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
   [MessageLayout.Modern, 'options.messageLayout.modern'],
@@ -97,12 +98,15 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
   return (
     <SettingTile
       focusId={pick.focusId}
+      showScope={false}
+      wrapAfter
       title={title}
       description={
         pick.kind === undefined ? t('settings.general.appearance.themeDescription') : undefined
       }
       after={
         <ChoiceButton
+          className={AppearanceChoice}
           label={title}
           value={picked ?? pick.fallback}
           choices={offered.map((theme) => ({
@@ -131,6 +135,7 @@ function ThemeSection() {
     <SettingsSection title={t('settings.general.appearance.theme')}>
       <SettingTile
         focusId="systemTheme"
+        showScope={false}
         title={systemTitle}
         description={t('settings.general.appearance.systemThemeDescription')}
         after={
@@ -161,9 +166,12 @@ function PageZoomTile() {
   return (
     <SettingTile
       focusId="pageZoom"
+      showScope={false}
+      wrapAfter
       title={label}
       after={
         <ChoiceButton
+          className={AppearanceChoice}
           label={label}
           value={pageZoom ?? PAGE_ZOOM_DEFAULT}
           choices={steps.map((step) => ({ value: step, label: `${step}%` }))}
@@ -182,9 +190,12 @@ function MessageLayoutTile() {
   return (
     <SettingTile
       focusId="messageLayout"
+      showScope={false}
+      wrapAfter
       title={label}
       after={
         <ChoiceButton
+          className={AppearanceChoice}
           label={label}
           value={layout}
           choices={LAYOUT_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
@@ -203,9 +214,12 @@ function MessageSpacingTile() {
   return (
     <SettingTile
       focusId="messageSpacing"
+      showScope={false}
+      wrapAfter
       title={label}
       after={
         <ChoiceButton
+          className={AppearanceChoice}
           label={label}
           value={spacing}
           choices={SPACING_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
@@ -224,6 +238,7 @@ export function Appearance({ requestClose }: SettingsPageProps) {
     <SettingsPageFrame
       title={t('settings.general.appearance.sectionTitle')}
       requestClose={requestClose}
+      scopeId="systemTheme"
     >
       <ThemeSection />
       <SettingsSection title={t('featureUi.settings.sections.display')}>

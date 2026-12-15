@@ -9,14 +9,8 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The Settings dialog over a busy room: its menu column is inset evenly (the search field, the
-// group headings, the rows and Logout leave as much space at the dialog's edge as at the column's
-// end beside the page, with no vertical divider between them), the search field keeps at least that
-// much space from the dialog's top edge, in line with the page's title bar beside it, and its
-// surface is nearly opaque, so the room behind it shows only as a faint blur and the menu's names
-// keep their contrast. Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names
-// Playwright's WebKit, in WebKit. Set
-// SETTINGS_SURFACE_SHOTS=<directory> to also save the dialog and the other large dialogs.
+// Global Settings separates the tinted menu from the page with a hairline. Over a busy room its
+// dense glass still keeps text readable. SETTINGS_SURFACE_SHOTS also saves the related dialogs.
 const PASSWORD = 'settings-surface-spec-password';
 const SHOTS = process.env.SETTINGS_SURFACE_SHOTS;
 const DESKTOP = { width: 1440, height: 900 };
@@ -111,7 +105,7 @@ const menuInsets = (dialog: Locator) =>
     // Inside the dialog's 1 px border.
     const start = element.getBoundingClientRect().left + element.clientLeft;
     const navBox = nav.getBoundingClientRect();
-    const end = Math.min(navBox.right, start + element.clientWidth);
+    const end = Math.min(navBox.left + nav.clientWidth, start + element.clientWidth);
     const field = nav.querySelector('[role="combobox"]')!.parentElement!;
     const headings = [...nav.querySelectorAll('[role="group"] > :first-child')];
     const rows = [...nav.querySelectorAll('button:not([aria-label])')];
@@ -125,80 +119,12 @@ const menuInsets = (dialog: Locator) =>
     });
   });
 
-/** Whether a thin vertical divider sits directly after the menu column. */
-const hasNavDivider = (dialog: Locator) =>
-  dialog.evaluate((element): boolean => {
-    let next = element.querySelector('nav')?.nextElementSibling ?? null;
-    while (next && getComputedStyle(next).display === 'contents') next = next.firstElementChild;
-    return next !== null && next.getBoundingClientRect().width <= 2;
-  });
-
-const expectEvenInsets = (insets: Inset[]) => {
+const expectEvenInsets = (insets: Inset[], inset: number) => {
   expect(insets.length).toBeGreaterThan(10);
   for (const { part, start, end } of insets) {
     expect.soft(Math.abs(start - end), `${part}: ${start} vs ${end}`).toBeLessThanOrEqual(1);
-    expect.soft(start, part).toBeCloseTo(12, 0);
+    expect.soft(start, part).toBeCloseTo(inset, 0);
   }
-};
-
-type HeaderLine = {
-  /** The search field's distance from the dialog's top edge and from its start edge. */
-  topGap: number;
-  sideInset: number;
-  /** From the field's bottom to the first group heading of the menu. */
-  belowGap: number;
-  /** Vertical centers of the field, the page's title and its close button. */
-  field: number;
-  title: number;
-  close: number;
-  /** Heights of the search field's header and of the page's title bar. */
-  searchBar: number;
-  titleBar: number;
-};
-
-/**
- * Where the search field sits on top of the menu, beside the open page's title bar, in CSS pixels
- * (wide screens, where the page and the menu are side by side).
- */
-const headerLine = (dialog: Locator) =>
-  dialog.evaluate((element): HeaderLine => {
-    const dialogBox = element.getBoundingClientRect();
-    // Inside the dialog's 1 px border.
-    const top = dialogBox.top + element.clientTop;
-    const start = dialogBox.left + element.clientLeft;
-    const input = element.querySelector('[role="combobox"]')!;
-    const field = input.parentElement!.getBoundingClientRect();
-    const searchBar = input.closest('header')!.getBoundingClientRect();
-    const heading = element
-      .querySelector('nav [role="group"] > :first-child')!
-      .getBoundingClientRect();
-    const title = element.querySelector('[data-dialog-title]')!;
-    const titleBar = title.closest('header')!;
-    const close = titleBar.querySelector('button')!.getBoundingClientRect();
-    const center = (box: DOMRect) => box.top + box.height / 2;
-    return {
-      topGap: field.top - top,
-      sideInset: field.left - start,
-      belowGap: heading.top - field.bottom,
-      field: center(field),
-      title: center(title.getBoundingClientRect()),
-      close: center(close),
-      searchBar: searchBar.height,
-      titleBar: titleBar.getBoundingClientRect().height,
-    };
-  });
-
-const expectHeaderLine = (line: HeaderLine, theme: string) => {
-  expect
-    .soft(line.topGap, `${theme}: gap above the search field`)
-    .toBeGreaterThanOrEqual(line.sideInset - 0.5);
-  expect.soft(Math.abs(line.searchBar - line.titleBar), `${theme}: header heights`).toBeLessThan(1);
-  expect
-    .soft(Math.abs(line.field - line.title), `${theme}: field and title`)
-    .toBeLessThanOrEqual(1);
-  expect
-    .soft(Math.abs(line.field - line.close), `${theme}: field and close`)
-    .toBeLessThanOrEqual(1);
 };
 
 /**
@@ -262,8 +188,15 @@ const checkSurface = async (
       await page.waitForTimeout(400);
       /* eslint-disable no-await-in-loop -- one theme after the other on one page. */
       const insets = await menuInsets(dialog);
-      const divider = await hasNavDivider(dialog);
-      const line = await headerLine(dialog);
+      const nav = dialog.getByRole('navigation', { name: 'Settings' });
+      await expect(nav).toHaveCSS('border-inline-end-width', '1px');
+      await expect(nav).toHaveCSS('border-inline-end-style', 'solid');
+      await expect(nav).toHaveCSS('background-image', /linear-gradient/);
+      const title = nav.getByText('Settings', { exact: true });
+      const search = nav.getByRole('combobox', { name: 'Search settings' });
+      expect((await title.boundingBox())!.y + (await title.boundingBox())!.height).toBeLessThan(
+        (await search.boundingBox())!.y
+      );
       const surface = await surfaceOf(dialog);
       const backdrop = await menuBackdrop(dialog, account);
       if (SHOTS) {
@@ -274,10 +207,8 @@ const checkSurface = async (
         });
       }
       /* eslint-enable no-await-in-loop */
-      measured[theme] = { insets, divider, line, surface, backdrop };
-      expectEvenInsets(insets);
-      expect.soft(divider, `${theme}: no vertical divider after menu`).toBe(false);
-      expectHeaderLine(line, theme);
+      measured[theme] = { insets, surface, backdrop };
+      expectEvenInsets(insets, 16);
       // A blur, or the liquid glass filter where the browser draws it.
       expect.soft(surface.filter, theme).toMatch(/blur\(|url\(/);
       expect.soft(surface.alpha, theme).toBeGreaterThanOrEqual(0.9);
@@ -288,7 +219,8 @@ const checkSurface = async (
     const { dialog } = await openAccount(page, roomId, 'dark-theme', PHONE);
     const phoneInsets = await menuInsets(dialog);
     measured.phone = phoneInsets;
-    expectEvenInsets(phoneInsets);
+    expectEvenInsets(phoneInsets, 12);
+    await expect(dialog.getByRole('navigation')).toHaveCSS('border-inline-end-width', '0px');
   } finally {
     await attach(JSON.stringify(measured, null, 2));
   }
@@ -330,6 +262,21 @@ test('the Settings menu is inset evenly and its surface hides the room behind it
   } finally {
     await browser.close();
   }
+});
+
+test('reduced transparency keeps the global Settings surfaces opaque', async ({ page }) => {
+  await signIn(page, 'settings_opaque');
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
+  });
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await chooseFromAccountMenu(page, 'Settings');
+  await expect(dialog).toBeVisible();
+  const surface = await surfaceOf(dialog);
+  expect(surface.alpha).toBe(1);
+  expect(surface.filter).not.toMatch(/blur\(|url\(/);
+  await expect(dialog.getByRole('navigation')).toHaveCSS('background-image', 'none');
 });
 
 const settle = async (page: Page) => {

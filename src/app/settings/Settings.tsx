@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text, config } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../ui/ModalLayer';
@@ -52,8 +52,11 @@ import {
   SettingsMenuFooter,
   SettingsMenuGroup,
   SettingsMenuGroupLabel,
+  SettingsMenuHeading,
   SettingsMenuRow,
   SettingsMenuTitle,
+  SettingsNav,
+  SettingsNavRow,
 } from '../ui/settings/frame.css';
 
 type SettingsProps = {
@@ -124,10 +127,6 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
   }
 }
 
-const MENU_TITLE_STYLE = { flexGrow: 1 };
-
-// A group heading is as tall as its text and sits right on its rows; SettingsMenuGroup parts the
-// groups, so the whole menu fits a 700 px dialog.
 const GROUP_HEADING_STYLE = { minHeight: 0 };
 
 type SettingsMenuListProps = {
@@ -136,10 +135,7 @@ type SettingsMenuListProps = {
   onSelect: (page: SettingsPageId) => void;
 };
 
-/**
- * The pages under their quiet group headings (You, App, MindRoom, System), each a
- * 32 px row with its line icon, 4 px apart; the open page's row is filled.
- */
+/** The pages under their group headings, with the current page marked. */
 function SettingsMenuList({ items, activePage, onSelect }: SettingsMenuListProps) {
   const { t } = useTranslation();
   const groups = SETTINGS_GROUPS.map((group) => ({
@@ -163,26 +159,24 @@ function SettingsMenuList({ items, activePage, onSelect }: SettingsMenuListProps
               size="T200"
               priority="400"
               className={SettingsMenuGroupLabel}
-              truncate
             >
               {t(group.labelKey)}
             </Text>
           </NavCategoryHeader>
           {group.items.map(({ page, name, icon }) => {
             const current = page === activePage;
-            const labelStyle = current ? { fontWeight: config.fontWeight.W500 } : undefined;
             return (
               <MenuItem
                 key={page}
                 size="300"
                 radii="400"
                 variant="Background"
-                className={SettingsMenuRow}
+                className={`${SettingsMenuRow} ${SettingsNavRow}`}
                 before={<Icon size="100" src={icon} />}
                 aria-pressed={current}
                 onClick={() => onSelect(page)}
               >
-                <Text size="T300" style={labelStyle} truncate>
+                <Text as="span" size="T300">
                   {name}
                 </Text>
               </MenuItem>
@@ -206,11 +200,11 @@ function LogoutButton() {
         size="300"
         radii="400"
         variant="Critical"
-        className={SettingsMenuRow}
+        className={`${SettingsMenuRow} ${SettingsNavRow}`}
         before={<Icon size="100" src={Icons.Power} />}
         onClick={() => setConfirming(true)}
       >
-        <Text size="T300" truncate>
+        <Text as="span" size="T300">
           {t('settings.logout')}
         </Text>
       </MenuItem>
@@ -223,8 +217,7 @@ function LogoutButton() {
 
 /**
  * The settings dialog: the page menu under its search field, grouped as settingsRegistry.ts says,
- * beside the selected page, whose title bar reads "Settings / <page>"; on phones the menu and a
- * page take turns, and the menu carries the dialog's title.
+ * beside the selected page. On phones the menu and the page take turns.
  */
 export function Settings({
   initialPage,
@@ -319,23 +312,30 @@ export function Settings({
     return registerSettingsStepBack(() => setActivePage(undefined));
   }, [activePage, isMobile]);
 
-  // The dialog is named by its title: in each page's title bar on wider screens, and on a phone
-  // in the menu's own title bar, which also holds the close button over the search field. Pages
-  // come and go, so the title keeps one ID for the dialog's label to point at.
+  // The sidebar title names the dialog. On phones its id follows the title into the page header.
   const titleId = useId();
-  const dialogTitle = useMemo(() => ({ label: t('settings.title'), id: titleId }), [t, titleId]);
-  const closeLabel = t('featureUi.settings.emojisStickers.globalPacks.close');
-  const menuTitle = isMobile && (
-    <PageNavHeader outlined={false} className={SettingsMenuTitle}>
-      <Text as="h2" id={titleId} size="H4" truncate style={MENU_TITLE_STYLE}>
+  const dialogTitle = useMemo(() => ({ id: titleId, label: t('settings.title') }), [t, titleId]);
+  const menuTitle = (
+    <PageNavHeader className={SettingsMenuTitle}>
+      <Text
+        as={isMobile ? 'h1' : 'span'}
+        id={titleId}
+        data-dialog-title=""
+        className={SettingsMenuHeading}
+      >
         {dialogTitle.label}
       </Text>
-      <DialogCloseButton label={closeLabel} onClick={requestClose} />
+      {isMobile && (
+        <DialogCloseButton
+          label={t('featureUi.settings.emojisStickers.globalPacks.close')}
+          onClick={requestClose}
+        />
+      )}
     </PageNavHeader>
   );
   // The menu scrolls beneath the search field; Logout stays below the list.
   const nav = (
-    <PageNav size="300" label={t('settings.title')}>
+    <PageNav size="300" label={dialogTitle.label} className={SettingsNav}>
       <Box grow="Yes" direction="Column" style={{ minHeight: 0 }}>
         <SettingsSearch
           query={query}

@@ -9,16 +9,9 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// The Settings dialog keeps one inset. Every box of the menu column (the search field, the rows,
-// the search results and Logout) stays that far from the menu column's edges, and the close button
-// stays that far from the top and the end edge. The icons and the group headings
-// start one step further in, the same distance from the column's edge, and the page's breadcrumb
-// starts where the page's text does. The field, the breadcrumb and the close button share one
-// line. On wider screens the dialog is tall enough for the whole menu, Local MindRoom included,
-// and a room's settings dialog has the same title bars. Every page and the search results are
-// checked at 1280x800, 1440x900 and 390x844, in dark and light themes, left to right and in Arabic.
-// SETTINGS_SPACING_OUT=<directory> also writes every measurement as JSON and screenshots of the
-// dialog there.
+// Global Settings has a compact menu with pinned chrome and a wider content column. Check their
+// internal alignment in both directions, the last row's clearance above Logout, and that Room
+// Settings keeps its original bars. SETTINGS_SPACING_OUT saves measurements and screenshots.
 const PASSWORD = 'settings-spacing-spec-password';
 const OUT = process.env.SETTINGS_SPACING_OUT;
 const ROOM_COUNT = 26;
@@ -27,8 +20,8 @@ const INSET = 12;
 /** Menu headings use the folds `T200` line height. */
 const MENU_HEADING_LINE_HEIGHT = 18;
 /** The tallest the desktop dialog grows, and its margin to the window's edges. */
-const DIALOG_HEIGHT = 740;
-const DIALOG_MARGIN = 16;
+const DIALOG_HEIGHT = 844;
+const DIALOG_MARGIN = 20;
 /** Both title bars on wider screens: the 32 px search field and the inset above and below it. */
 const BAR = 56;
 const THEMES = ['dark-theme', 'light-theme'] as const;
@@ -119,9 +112,6 @@ type MenuMeasures = {
   aboveLogout: number;
   /** How far the menu list scrolls: 0 when every row fits. */
   menuOverflow: number;
-  /** The height of the search field's bar on wider screens, and the field's vertical center. */
-  searchBar: number | null;
-  fieldCenter: number;
 };
 
 /** A title bar: its text and its one button (close on wider screens, back or close on phones). */
@@ -225,9 +215,10 @@ const measure = (dialog: Locator) =>
     const fieldBox = input?.parentElement?.getBoundingClientRect();
     if (nav && input && fieldBox) {
       const column = nav.getBoundingClientRect();
+      const columnStart = column.left + nav.clientLeft;
       const edges = {
-        left: Math.max(column.left, frame.left),
-        right: Math.min(column.right, frame.right),
+        left: Math.max(columnStart, frame.left),
+        right: Math.min(columnStart + nav.clientWidth, frame.right),
       };
       const listbox = nav.querySelector('[role="listbox"]');
       const rowElements = listbox
@@ -291,10 +282,6 @@ const measure = (dialog: Locator) =>
         groupGaps: listbox ? [] : groupGaps,
         aboveLogout: lastRow ? round(logoutBox.top - lastRow.bottom) : -1,
         menuOverflow: round(overflow),
-        searchBar: input.closest('header')
-          ? round(input.closest('header')!.getBoundingClientRect().height)
-          : null,
-        fieldCenter: center(fieldBox),
       };
     }
 
@@ -321,7 +308,7 @@ const measure = (dialog: Locator) =>
             : null,
       };
     };
-    const menuTitle = nav?.querySelector('header h2');
+    const menuTitle = nav?.querySelector('header h1');
     if (menuTitle) result.menuTitle = barOf(menuTitle.closest('header')!, menuTitle);
 
     // The page's title bar is the header outside the menu; its text, the breadcrumb.
@@ -385,6 +372,7 @@ const measure = (dialog: Locator) =>
             });
           }
         }
+        const globalDesktop = !!input && content.getAttribute('data-settings-page') === 'global';
         result.page = {
           top: firstText ? round(firstText.top - bar.bottom) : -1,
           headings: headings.map((heading) => start(textBox(heading), cardOf(heading))),
@@ -396,7 +384,12 @@ const measure = (dialog: Locator) =>
               : null,
           bottom,
           scrolls,
-          textEdge: headings[0] ? start(textBox(headings[0]), bar) : rowTextEdge,
+          textEdge:
+            globalDesktop && firstCard
+              ? start(firstCard, bar)
+              : headings[0]
+                ? start(textBox(headings[0]), bar)
+                : rowTextEdge,
         };
       }
     }
@@ -438,8 +431,7 @@ const openSettings = async (page: Page, viewport: Viewport, theme: string, langu
 };
 
 const menuRows = (dialog: Locator) => dialog.locator('nav [role="group"] button');
-const pageName = (dialog: Locator) =>
-  dialog.locator('header:has([data-dialog-title]) [data-dialog-title] ~ span').last();
+const pageName = (dialog: Locator) => dialog.locator('header [data-settings-page-name]');
 
 type Record_ = { state: string; measures: Measures };
 
@@ -457,12 +449,13 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
     near(measures.height, height, `${state}: dialog height`);
   }
   if (menu) {
-    near(menu.fieldStart, INSET, `${state}: search field from the start edge`);
-    near(menu.fieldEnd, INSET, `${state}: search field from the end edge`);
-    if (!phone) near(menu.fieldTop, INSET, `${state}: search field from the top edge`);
+    const inset = phone ? INSET : 16;
+    near(menu.fieldStart, inset, `${state}: search field from the start edge`);
+    near(menu.fieldEnd, inset, `${state}: search field from the end edge`);
+    if (!phone) expect(menu.fieldTop, `${state}: title above search`).toBeGreaterThan(inset);
     for (const row of menu.rows) {
-      near(row.start, INSET, `${state}: ${row.name} from the start edge`);
-      near(row.end, INSET, `${state}: ${row.name} from the end edge`);
+      near(row.start, inset, `${state}: ${row.name} from the start edge`);
+      near(row.end, inset, `${state}: ${row.name} from the end edge`);
       if (row.icon !== null) near(row.icon, menu.searchIcon, `${state}: ${row.name} icon`);
     }
     for (const heading of menu.headings) {
@@ -472,8 +465,8 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
       near(heading.height, heading.lineHeight, `${label} box height`);
       near(heading.textCenter, heading.boxCenter, `${label} text vertically centered`);
     }
-    near(menu.logout.start, INSET, `${state}: Logout from the start edge`);
-    near(menu.logout.end, INSET, `${state}: Logout from the end edge`);
+    near(menu.logout.start, inset, `${state}: Logout from the start edge`);
+    near(menu.logout.end, inset, `${state}: Logout from the end edge`);
     near(menu.logout.bottom, INSET, `${state}: Logout from the bottom edge`);
     near(menu.logout.icon, menu.searchIcon, `${state}: Logout icon`);
     if (menu.belowField !== null) near(menu.belowField, INSET, `${state}: field to first heading`);
@@ -482,8 +475,8 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
       expect
         .soft(menu.aboveLogout, `${state}: last row to Logout`)
         .toBeGreaterThanOrEqual(INSET - 1);
-    // Wider screens show the whole menu, Local MindRoom included.
-    if (!phone && menu.belowField !== null)
+    // At the taller size, the stock menu (including Local MindRoom) fits without scrolling.
+    if (!phone && viewport.height >= 900 && menu.belowField !== null)
       expect.soft(menu.menuOverflow, `${state}: the menu scrolls`).toBeLessThanOrEqual(1);
   }
   if (menu && measures.menuTitle?.button) {
@@ -497,23 +490,21 @@ const checkMeasures = ({ state, measures }: Record_, viewport: Viewport) => {
   if (header?.button && phone)
     near(header.button.center, header.textCenter, `${state}: back and title line`);
   if (header?.button && menu && !phone) {
-    if (menu.searchBar !== null) near(header.height, menu.searchBar, `${state}: bar heights`);
-    near(header.button.top, INSET, `${state}: close button from the top edge`);
-    near(header.button.end, INSET, `${state}: close button from the end edge`);
+    near(header.button.end, header.text, `${state}: symmetric breadcrumb and close insets`);
     if (page && page.textEdge >= 0)
-      near(header.text, page.textEdge, `${state}: breadcrumb on the page's text edge`);
-    near(header.button.iconEnd, menu.searchIcon, `${state}: close icon from the end edge`);
-    near(header.textCenter, menu.fieldCenter, `${state}: breadcrumb and field line`);
-    near(header.button.center, menu.fieldCenter, `${state}: close and field line`);
+      near(header.text, page.textEdge, `${state}: breadcrumb on the card edge`);
+    near(header.button.center, header.textCenter, `${state}: breadcrumb and close line`);
   }
   if (page) {
     const text = page.cardText[0];
     if (text !== undefined) {
-      for (const heading of page.headings) near(heading, text, `${state}: section heading`);
+      for (const heading of page.headings)
+        near(heading, phone ? text : 0, `${state}: section heading`);
       for (const row of page.cardText) near(row, text, `${state}: card row`);
       for (const { indent, items } of page.cardLists)
         for (const item of items) near(item, text + indent, `${state}: card list item`);
-      if (page.advanced !== null) near(page.advanced, text, `${state}: Advanced chevron`);
+      if (page.advanced !== null)
+        near(page.advanced, phone ? text : 0, `${state}: Advanced chevron`);
     }
     if (page.scrolls)
       expect.soft(page.bottom, `${state}: space under the page`).toBeGreaterThanOrEqual(INSET - 1);
@@ -557,7 +548,7 @@ const walkSettings = async (
       out.push({ state: `${tag} ${name}`, measures: await measure(dialog) });
       if (index === 3 || index === 0) await shot(`page-${index}`);
       if (phone) {
-        await dialog.locator('header:has([data-dialog-title]) button').first().click();
+        await dialog.locator('header:has([data-settings-page-name]) button').first().click();
         await expect(menuRows(dialog).first()).toBeVisible();
       }
     }
@@ -648,7 +639,7 @@ test.beforeEach(async () => {
 
 for (const size of Object.keys(SIZES)) {
   for (const language of ['en', 'ar']) {
-    test(`the Settings dialog keeps one inset: ${size}, ${language}`, async ({
+    test(`the Settings dialog aligns its menu and content: ${size}, ${language}`, async ({
       page,
     }, testInfo) => {
       test.setTimeout(240_000);
@@ -676,7 +667,7 @@ for (const size of ['desktop-1280', 'desktop-1440']) {
   });
 }
 
-test('the Settings dialog keeps one inset in WebKit: desktop-1440, en', async ({
+test('the Settings dialog aligns its menu and content in WebKit: desktop-1440, en', async ({
   baseURL,
 }, testInfo) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
