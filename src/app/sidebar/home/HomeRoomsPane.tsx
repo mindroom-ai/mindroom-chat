@@ -59,6 +59,7 @@ export function HomeRoomsPane({
     roomOrder,
     sections,
     spaceGroups,
+    closedCategories,
     onCategoryClick,
     onReorder,
   } = rooms;
@@ -196,6 +197,7 @@ export function HomeRoomsPane({
               roomOrder={roomOrder}
               virtualizer={virtualizer}
               addRoomsMenu={addRoomsMenu}
+              closedCategories={closedCategories}
               onCategoryClick={onCategoryClick}
               roomPath={homeRoomPath}
             />
@@ -242,6 +244,7 @@ export function HomeRoomsPane({
                         spaceId={node.section.spaceId}
                         spaceIdOrAlias={node.section.spaceId}
                         selectedRoomId={selectedRoomId}
+                        closedCategories={closedCategories}
                         onCategoryClick={onCategoryClick}
                         onReorder={onReorder}
                         roomPath={getHomeRoomPath}

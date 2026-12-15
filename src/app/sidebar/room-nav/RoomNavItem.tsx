@@ -23,6 +23,8 @@ import {
 } from './DirectRoomRowExtras';
 import { RoomActivityTime } from './RoomActivityTime';
 import { RoomNavItemAvatar } from './RoomNavItemAvatar';
+import { RoomNavCategoryButton } from './RoomNavCategoryButton';
+import { CollapsedBranchUnread, type RoomBranchControl } from './SubRoomRows';
 import { RoomNavOptions } from './RoomNavOptions';
 import * as css from './RoomNavItem.css';
 
@@ -53,6 +55,9 @@ type RoomNavItemProps = {
   dragging: boolean;
   /** The row sits under the room it is a sub-room of: its hash is framed. */
   subRoom: boolean;
+  /** Use branch identity chrome instead of the standalone sub-room icon. */
+  inBranch: boolean;
+  branch: RoomBranchControl;
   /** Compact relative activity timestamp shown on quiet rows when activity times are enabled. */
   activityTimestamp: number;
 }>;
@@ -174,6 +179,7 @@ type RoomNavLinkProps = {
   /** Pointer handlers that show the cut-off name in full. */
   pointerProps: React.HTMLAttributes<HTMLElement>;
   subRoom: boolean;
+  inBranch: boolean;
 };
 
 /** The link of a room row: avatar, name (stronger with unread messages), job clock, draft mark, and status. */
@@ -194,6 +200,7 @@ function RoomNavLink({
   nameRef,
   pointerProps,
   subRoom,
+  inBranch,
 }: RoomNavLinkProps) {
   const { t } = useTranslation();
   const inCall = useInCall(room.roomId);
@@ -228,6 +235,7 @@ function RoomNavLink({
             selected={selected}
             quiet={!hasUnread}
             nested={subRoom}
+            inBranch={inBranch}
           />
           <span className={css.NameRow}>
             <Text
@@ -266,6 +274,10 @@ const pressableRow: React.CSSProperties = {
   WebkitTouchCallout: 'none',
 };
 
+/** Do not treat controls or events bubbling out of portals as room presses. */
+const pressedOnRoom = ({ currentTarget, target }: React.SyntheticEvent) =>
+  target instanceof Element && currentTarget.contains(target) && !target.closest('button');
+
 /** The menu opens where the pointer was right-clicked, like a context menu. */
 const pointerAnchor = (event: React.MouseEvent): RectCords => ({
   x: event.clientX,
@@ -293,6 +305,8 @@ export function RoomNavItem({
   removeFromSpaceId,
   dragging,
   subRoom = false,
+  inBranch = false,
+  branch,
   activityTimestamp,
 }: RoomNavItemProps) {
   const { t } = useTranslation();
@@ -306,6 +320,8 @@ export function RoomNavItem({
   const directMemberCount = useDirectMemberCount(room, Boolean(direct));
   const rowRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLSpanElement>(null);
+  const branchUnreadId = useId();
+  const branchUnread = branch?.closed && branch.hiddenDescendantRoomIds.length > 0;
   const [nameAnchor, namePointerProps] = useCutOffNameTooltip(rowRef, nameRef);
 
   const personAvatar = Boolean(direct && showAvatar);
@@ -335,14 +351,13 @@ export function RoomNavItem({
     const rowElement = rowRef.current;
     if (rowElement) setOptionsAnchor(rowElement.getBoundingClientRect());
   };
-  const longPress = useLongPress(openAtRow, (evt) =>
-    evt.currentTarget.contains(evt.target as Node)
-  );
+  const longPress = useLongPress(openAtRow, pressedOnRoom);
   useEffect(() => {
     if (dragging) setOptionsAnchor(undefined);
   }, [dragging]);
 
   const openContextMenu = (event: React.MouseEvent) => {
+    if (!pressedOnRoom(event)) return;
     event.preventDefault();
     // Android fires contextmenu for the same long press: the menu stays at the row.
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') openAtRow();
@@ -363,6 +378,27 @@ export function RoomNavItem({
       variant="Background"
       radii="400"
     >
+      {branch && (
+        <RoomNavCategoryButton
+          className={css.RoomDisclosure}
+          closed={branch.closed}
+          data-category-id={branch.categoryId}
+          aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name })}
+          aria-describedby={branchUnread ? branchUnreadId : undefined}
+          // Pointer activation must not hold the row's options open. Tab focus stays native.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={branch.onToggle}
+          after={
+            branchUnread && (
+              <CollapsedBranchUnread
+                roomIds={branch.hiddenDescendantRoomIds}
+                descriptionId={branchUnreadId}
+                name={name}
+              />
+            )
+          }
+        />
+      )}
       <RoomNavLink
         to={linkPath}
         room={room}
@@ -380,6 +416,7 @@ export function RoomNavItem({
         nameRef={nameRef}
         pointerProps={namePointerProps}
         subRoom={subRoom}
+        inBranch={inBranch}
       />
       {/* Mounted while hidden too, so the button can leave as smoothly as it came. */}
       <RoomNavOptions

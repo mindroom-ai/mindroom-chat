@@ -1,6 +1,6 @@
 import React from 'react';
-import { Avatar, Text, config } from 'folds';
-import { RoomType, type Room } from 'matrix-js-sdk';
+import { Avatar, Icon, Icons, Text, config } from 'folds';
+import { JoinRule, RoomType, type Room } from 'matrix-js-sdk';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { nameInitials } from '../../lib/common';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -12,6 +12,12 @@ import { GroupCountAvatar } from './DirectRoomRowExtras';
 import * as css from './RoomNavItem.css';
 
 const AVATAR_SIZE = 96;
+
+export const getBranchAccessIcon = (joinRule?: string) => {
+  if (joinRule === JoinRule.Public) return Icons.Globe;
+  if (joinRule === JoinRule.Invite || joinRule === JoinRule.Knock) return Icons.Lock;
+  return undefined;
+};
 
 export type RoomNavItemAvatarProps = {
   room: Room;
@@ -27,6 +33,7 @@ export type RoomNavItemAvatarProps = {
   quiet: boolean;
   /** The row sits under a room: its hash is framed. */
   nested: boolean;
+  inBranch?: boolean;
 };
 
 /** Leading avatar or privacy icon for a sidebar room row, with group-DM count and corner badge support. */
@@ -41,6 +48,7 @@ export function RoomNavItemAvatar({
   selected,
   quiet,
   nested,
+  inBranch,
 }: RoomNavItemAvatarProps) {
   const mx = useMatrixClient();
   const useAuthentication = useMediaAuthentication();
@@ -71,6 +79,9 @@ export function RoomNavItemAvatar({
   // A partner without an avatar shows the room's own, which is only looked up then.
   if (!src && personAvatar) src = getRoomAvatarUrl(mx, room, AVATAR_SIZE, useAuthentication);
 
+  const joinRule = room.getJoinRule();
+  const branchGlyph = inBranch && !isSpace;
+  const access = branchGlyph ? getBranchAccessIcon(joinRule) : undefined;
   const renderFallback = () => {
     if (personAvatar) {
       return (
@@ -79,7 +90,7 @@ export function RoomNavItemAvatar({
         </Text>
       );
     }
-    const joinRule = room.getJoinRule();
+    if (branchGlyph) return access ? <Icon size="50" src={access} aria-hidden /> : null;
     return (
       <RoomIcon size="100" filled={selected} joinRule={joinRule} space={isSpace} subRoom={nested} />
     );
@@ -87,6 +98,7 @@ export function RoomNavItemAvatar({
 
   // A room without a picture shows the bare privacy icon, with no tinted tile behind it.
   if (!src && !personAvatar) {
+    if (branchGlyph && !access) return null;
     return wrap(
       <Avatar
         size="200"

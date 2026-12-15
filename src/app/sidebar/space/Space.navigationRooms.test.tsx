@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RelationType, type Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { Space } from './Space';
 import { SpaceHeaderLoneAction, SpaceHeaderPairedAction } from './SpaceHeader.css';
@@ -292,16 +292,14 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({
 // The rows under a room read its state, which these rooms do not have; how Space draws them is kept.
 vi.mock('../room-nav/SubRoomRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../room-nav/SubRoomRows')>()),
-  SubRoomRows: ({
-    renderRoom,
+  RoomBranch: ({
+    parent,
+    renderRow,
     previewPath,
-  }: {
-    renderRoom: (room: unknown) => React.ReactNode;
-    previewPath: (roomId: string) => string;
-  }) => {
-    subRooms.renderRoom = renderRoom;
+  }: React.ComponentProps<typeof import('../room-nav/SubRoomRows').RoomBranch>) => {
+    subRooms.renderRoom = (room) => renderRow(room as Room, true);
     subRooms.previewPath = previewPath;
-    return null;
+    return renderRow(parent, false);
   },
 }));
 vi.mock('../useRoomListShortcuts', () => ({
@@ -1675,6 +1673,7 @@ describe('Space navigation', () => {
       tree: { top: [roomId], children: new Map() },
       orderedTop: [roomId],
       shownRoomIds: [roomId],
+      visibleRoomIds: [roomId],
       listedRoomIds: [roomId],
       mode: 'name',
       showTimes: false,
@@ -1699,6 +1698,7 @@ describe('Space navigation', () => {
               spaceId={space}
               spaceIdOrAlias={space}
               selectedRoomId={undefined}
+              closedCategories={new Set()}
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}
@@ -1710,6 +1710,7 @@ describe('Space navigation', () => {
               spaceId={design}
               spaceIdOrAlias={design}
               selectedRoomId={undefined}
+              closedCategories={new Set()}
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}
@@ -1816,6 +1817,7 @@ describe('Space navigation', () => {
       orderedTop: [joined],
       shownRoomIds: [joined],
       listedRoomIds: [],
+      visibleRoomIds: [],
       mode: 'name',
       showTimes: false,
       inheritFrom: undefined,
@@ -1831,6 +1833,7 @@ describe('Space navigation', () => {
               spaceId={space}
               spaceIdOrAlias={space}
               selectedRoomId={undefined}
+              closedCategories={new Set()}
               onCategoryClick={vi.fn()}
               onReorder={vi.fn()}
               roomPath={getHomeRoomPath}

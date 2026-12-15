@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { act as domAct, cleanup, fireEvent, render } from '@testing-library/react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { EventEmitter } from 'node:events';
 import { Provider, createStore } from 'jotai';
@@ -10,6 +11,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { activeCallAtom, type ActiveCall } from '../../calls/callStore';
 import type { CallState } from '../../calls/RoomCall';
 import { RoomNavItem } from './RoomNavItem';
+import { RoomDisclosure } from './RoomNavItem.css';
+import { QuietHighlightDot, QuietUnreadDot } from '../space/SpaceSectionHeader.css';
+import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
+import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
 
 const testState = vi.hoisted(() => ({
@@ -48,7 +53,11 @@ vi.mock('folds', async (importOriginal) => {
       reactModule.createElement('button', props, children),
     Icons: {
       ArrowGoLeft: 'ArrowGoLeft',
+      ChevronRight: 'ChevronRight',
+      ChevronBottom: 'ChevronBottom',
       Clock: 'Clock',
+      Globe: 'Globe',
+      Lock: 'Lock',
       Link: 'Link',
       Message: 'Message',
       Pencil: 'Pencil',
@@ -73,20 +82,19 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
-vi.mock('react-aria', () => ({
-  useFocusWithin: ({
-    onFocusWithinChange,
-  }: {
-    onFocusWithinChange: (focused: boolean) => void;
-  }) => {
-    testState.setFocusWithin = onFocusWithinChange;
-    return { focusWithinProps: {} };
-  },
-  useHover: ({ onHoverChange }: { onHoverChange: (hovering: boolean) => void }) => {
-    testState.setHover = onHoverChange;
-    return { hoverProps: {} };
-  },
-}));
+vi.mock('react-aria', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-aria')>();
+  return {
+    useFocusWithin: (props: Parameters<typeof actual.useFocusWithin>[0]) => {
+      testState.setFocusWithin = props.onFocusWithinChange;
+      return actual.useFocusWithin(props);
+    },
+    useHover: ({ onHoverChange }: { onHoverChange: (hovering: boolean) => void }) => {
+      testState.setHover = onHoverChange;
+      return { hoverProps: {} };
+    },
+  };
+});
 
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,
@@ -248,6 +256,7 @@ const renderRoomNavItem = (
     fallbackAvatarMxc?: string;
     avatarBadge?: React.ComponentProps<typeof RoomNavItem>['avatarBadge'];
     subRoom?: boolean;
+    inBranch?: boolean;
     activityTimestamp?: number;
     notificationMode?: RoomNotificationMode;
   } = {},
@@ -354,6 +363,38 @@ describe('RoomNavItem avatar', () => {
     expect(findByTestId(renderRoomNavItem({ subRoom: true }), 'room-icon')[0]!.props.subRoom).toBe(
       true
     );
+  });
+
+  it('omits the boxed hash only in a branch and keeps compact access cues', () => {
+    const restricted = { ...room, getJoinRule: () => JoinRule.Restricted } as Room;
+    expect(
+      findByTestId(renderRoomNavItem({ room: restricted, subRoom: true }), 'room-icon')
+    ).toHaveLength(1);
+    expect(
+      findByTestId(renderRoomNavItem({ room: restricted, inBranch: true }), 'room-icon')
+    ).toHaveLength(0);
+    for (const [rule, icon] of [
+      [JoinRule.Public, 'Globe'],
+      [JoinRule.Invite, 'Lock'],
+      [JoinRule.Knock, 'Lock'],
+    ] as const) {
+      const withRule = { ...room, getJoinRule: () => rule } as Room;
+      const row = renderRoomNavItem({ room: withRule, inBranch: true });
+      expect(row.root.findAllByType('i').map((node) => node.props.src)).toContain(icon);
+      expect(findByTestId(row, 'room-icon')).toHaveLength(0);
+    }
+  });
+
+  it('keeps a picture in a branch but does not restore the boxed hash on image failure', () => {
+    testState.avatarMxc = 'mxc://example.org/avatar';
+    const restricted = { ...room, getJoinRule: () => JoinRule.Restricted } as Room;
+    const row = renderRoomNavItem({ room: restricted, subRoom: true, inBranch: true });
+    const [image] = findByTestId(row, 'room-avatar-image');
+    expect(image?.props.src).toBe('https://media.example.org/avatar');
+    act(() => {
+      image!.props.onError();
+    });
+    expect(findByTestId(row, 'room-icon')).toHaveLength(0);
   });
 
   it('upgrades the privacy icon to the room avatar when avatar state appears', () => {
@@ -477,6 +518,81 @@ describe('RoomNavItem avatar', () => {
       'https://media.example.org/room-avatar'
     );
     expect(findByTestId(renderer, 'room-icon')).toHaveLength(0);
+  });
+});
+
+describe('RoomNavItem disclosure', () => {
+  afterEach(() => {
+    cleanup();
+    testState.unread = undefined;
+    vi.useRealTimers();
+  });
+
+  it('is a sibling control that toggles without taking pointer focus or opening room options', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    const hiddenRoomId = '!hidden:example.org';
+    store.set(roomToUnreadAtom, {
+      type: 'RESET',
+      unreadInfos: [{ roomId: hiddenRoomId, total: 1, highlight: 0 }],
+    });
+    testState.unread = { total: 7, highlight: 0 };
+    const Probe = () => {
+      const [closed, setClosed] = React.useState(false);
+      return (
+        <RoomNavItem
+          room={room}
+          selected={false}
+          linkPath="/room"
+          branch={{
+            categoryId: 'subrooms|!room:example.org',
+            closed,
+            onToggle: () => setClosed((value) => !value),
+            hiddenDescendantRoomIds: [hiddenRoomId],
+          }}
+        />
+      );
+    };
+    const view = render(
+      <Provider store={store}>
+        <Probe />
+      </Provider>
+    );
+    const disclosure = view.container.querySelector<HTMLButtonElement>(`button.${RoomDisclosure}`)!;
+    const link = view.getByRole('link');
+    expect(disclosure.nextElementSibling).toBe(link);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(fireEvent.mouseDown(disclosure)).toBe(false); // No default pointer focus.
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(view.getByTestId('unread-badge')).toBeTruthy(); // The room's own unread stays separate.
+    expect(disclosure.querySelector(`.${QuietUnreadDot}`)).not.toBeNull();
+    const descriptionId = disclosure.getAttribute('aria-describedby')!;
+    expect(document.getElementById(descriptionId)?.textContent).toBeTruthy();
+
+    domAct(() =>
+      store.set(roomToUnreadAtom, {
+        type: 'PUT',
+        unreadInfo: { roomId: hiddenRoomId, total: 1, highlight: 1 },
+      })
+    );
+    expect(disclosure.querySelector(`.${QuietHighlightDot}`)).not.toBeNull();
+    fireEvent.touchStart(disclosure, { touches: [{ clientX: 0, clientY: 0 }] });
+    domAct(() => {
+      vi.advanceTimersByTime(LONG_PRESS_MS);
+    });
+    fireEvent.touchEnd(disclosure);
+    expect(fireEvent.contextMenu(disclosure)).toBe(true);
+    expect(disclosure.closest('[data-menu-open]')).toBeNull();
+    expect(disclosure.querySelector('[data-branch-unread]')).not.toBeNull();
+
+    domAct(() => disclosure.focus());
+    expect(view.queryByTestId('unread-badge')).toBeNull();
+    expect(disclosure.querySelector('[data-branch-unread]')).not.toBeNull();
+    fireEvent.click(disclosure, { detail: 0 });
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(disclosure);
+    expect(disclosure.querySelector('[data-branch-unread]')).toBeNull();
   });
 });
 

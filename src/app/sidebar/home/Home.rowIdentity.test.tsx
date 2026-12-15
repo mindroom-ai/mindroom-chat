@@ -73,9 +73,12 @@ vi.mock('../room-nav/RoomNavCategoryButton', () => ({ RoomNavCategoryButton: pas
 // The rows under a room read its state, which these rooms do not have; how Home draws them is kept.
 vi.mock('../room-nav/SubRoomRows', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../room-nav/SubRoomRows')>()),
-  SubRoomRows: ({ renderRoom }: { renderRoom: (room: unknown) => React.ReactNode }) => {
-    subRooms.renderRoom = renderRoom;
-    return null;
+  RoomBranch: ({
+    parent,
+    renderRow,
+  }: React.ComponentProps<typeof import('../room-nav/SubRoomRows').RoomBranch>) => {
+    subRooms.renderRoom = (room) => renderRow(room as Room, true);
+    return renderRow(parent, false);
   },
 }));
 vi.mock('../room-nav/SortableRoomList', () => ({
@@ -263,7 +266,7 @@ describe('Home room rows', () => {
     expect([0, 1].map((index) => virtualizerKeys.keyOf?.(index))).toEqual(['!bees', '!compost']);
   });
 
-  it('frame the hash of the rows under a room, not of the rows on their own', () => {
+  it('uses branch chrome only on the rows rendered under another room', () => {
     const store = makeStore(['!bees']);
     act(() => {
       renderer = createHome(
@@ -275,7 +278,7 @@ describe('Home room rows', () => {
 
     expect(rows(renderer!).map((row) => row.subRoom)).toEqual([undefined]);
     const under = subRooms.renderRoom?.({ roomId: '!bees-hives' });
-    expect(React.isValidElement<{ subRoom?: boolean }>(under) && under.props.subRoom).toBe(true);
+    expect(React.isValidElement<{ inBranch?: boolean }>(under) && under.props.inBranch).toBe(true);
   });
 
   it('keeps browsing in memory for the same client only', () => {

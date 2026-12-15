@@ -27,6 +27,7 @@ export type RenderedSpaceRoomSection = SpaceRoomSectionData & {
   orderedTop: string[];
   shownRoomIds: string[];
   listedRoomIds: string[];
+  visibleRoomIds: string[];
   mode: RoomSortMode;
   showTimes: boolean;
   inheritFrom: readonly string[] | undefined;
@@ -256,7 +257,8 @@ export const buildRenderedSpaceSections = ({
           tree
         ),
       closed,
-      selectedRoomId
+      selectedRoomId,
+      closedCategories
     );
     const sort: SubspaceSortOptions | undefined = section.isRoot
       ? undefined

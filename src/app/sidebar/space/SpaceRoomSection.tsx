@@ -1,4 +1,4 @@
-import { Fragment, type MouseEventHandler, useMemo, useReducer, useRef } from 'react';
+import { type MouseEventHandler, useMemo, useReducer, useRef } from 'react';
 import classNames from 'classnames';
 import { useAtom, useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -13,7 +13,7 @@ import {
   useRoomSectionDrop,
 } from '../room-nav/SortableRoomList';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
-import { SubRoomRows } from '../room-nav/SubRoomRows';
+import { RoomBranch } from '../room-nav/SubRoomRows';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useVisibleRooms } from '../../matrix/state/archivedRooms';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -223,6 +223,7 @@ export function useSpaceRoomSections(
     sectionTree,
     shortcutRoomIds,
     sort,
+    closedCategories,
     onCategoryClick,
     onReorder: roomOrders.save,
     canMoveRoom,
@@ -234,13 +235,14 @@ export type SpaceRoomSectionProps = {
   section: RenderedSpaceRoomSection;
   /** Nested descendant sub-space tree nodes under this section. */
   childNodes?: readonly SpaceSectionTreeNode<RenderedSpaceRoomSection>[];
-  /** Deduplicated visible rooms across this section and all descendants (for collapsed unread roll-up). */
+  /** Deduplicated room membership across this section and all descendants (for collapsed unread roll-up). */
   subtreeShownRoomIds?: readonly string[];
   /** Nesting depth (0 for top-level Home spaces and direct Space sub-spaces). */
   depth?: number;
   spaceId: string;
   spaceIdOrAlias: string;
   selectedRoomId: string | undefined;
+  closedCategories: ReadonlySet<string>;
   onCategoryClick: MouseEventHandler<HTMLElement>;
   onReorder: (spaceId: string, order: string[]) => void;
   /** Custom path builder (e.g. `getHomeRoomPath` on Home); keeps room actions in that view. */
@@ -264,6 +266,7 @@ export function SpaceRoomSection({
   spaceId,
   spaceIdOrAlias,
   selectedRoomId,
+  closedCategories,
   onCategoryClick,
   onReorder,
   roomPath,
@@ -298,8 +301,6 @@ export function SpaceRoomSection({
   const visibleChildren = section.closed ? EMPTY_CHILD_NODES : childNodes;
   const unreadShownRoomIds = subtreeShownRoomIds ?? section.shownRoomIds;
 
-  const renderSubRoom = (room: Room) => <RoomNavItem {...spaceRoomProps(room)} subRoom />;
-
   // A retained active room from a collapsed descendant renders as a plain non-draggable row so
   // releasing a drag inside this collapsed parent cannot drop it onto the parent space.
   const roomRows =
@@ -320,18 +321,33 @@ export function SpaceRoomSection({
         {section.listedRoomIds.map((roomId) => {
           const room = client.getRoom(roomId);
           if (!room) return null;
-          return (
-            <Fragment key={roomId}>
-              <SortableRoomRow {...spaceRoomProps(room)} removeFromSpaceId={section.spaceId} />
-              {!section.closed && (
-                <SubRoomRows
-                  parent={room}
-                  tree={section.tree}
-                  renderRoom={renderSubRoom}
-                  previewPath={previewPath}
-                />
-              )}
-            </Fragment>
+          return section.closed ? (
+            <SortableRoomRow
+              key={roomId}
+              {...spaceRoomProps(room)}
+              removeFromSpaceId={section.spaceId}
+            />
+          ) : (
+            <RoomBranch
+              key={roomId}
+              parent={room}
+              tree={section.tree}
+              selectedRoomId={selectedRoomId}
+              closedCategories={closedCategories}
+              onCategoryClick={onCategoryClick}
+              previewPath={previewPath}
+              renderRow={(child, inBranch, branch) =>
+                inBranch ? (
+                  <RoomNavItem {...spaceRoomProps(child)} subRoom inBranch branch={branch} />
+                ) : (
+                  <SortableRoomRow
+                    {...spaceRoomProps(child)}
+                    branch={branch}
+                    removeFromSpaceId={section.spaceId}
+                  />
+                )
+              }
+            />
           );
         })}
       </SortableRoomList>
@@ -378,6 +394,7 @@ export function SpaceRoomSection({
                   spaceId={roomPath ? child.section.spaceId : spaceId}
                   spaceIdOrAlias={roomPath ? child.section.spaceId : spaceIdOrAlias}
                   selectedRoomId={selectedRoomId}
+                  closedCategories={closedCategories}
                   onCategoryClick={onCategoryClick}
                   onReorder={onReorder}
                   roomPath={roomPath}

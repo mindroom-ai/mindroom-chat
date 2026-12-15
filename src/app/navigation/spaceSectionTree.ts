@@ -71,7 +71,7 @@ export type SpaceSectionTreeNode<T extends SpaceSectionTreeInput> = {
 /**
  * Arranges flat rendered space sections into a cycle-safe forest: each non-root section attaches
  * under its nearest present non-root ancestor, and each node carries the deduplicated ordered
- * union of visible rooms across its subtree.
+ * union of room membership across its subtree.
  */
 export const buildSpaceSectionTree = <T extends SpaceSectionTreeInput>(
   sections: readonly T[]
@@ -92,7 +92,7 @@ export const buildSpaceSectionTree = <T extends SpaceSectionTreeInput>(
 };
 
 /**
- * Finds the first descendant section in `childNodes` whose own visible room scope contains
+ * Finds the first descendant section in `childNodes` whose own room scope contains
  * `selectedRoomId`, so a collapsed parent can keep that active room row visible without rendering
  * nested collapsed sub-space headers.
  */
@@ -114,6 +114,7 @@ export type ShortcutRoomSection = {
   closed: boolean;
   listedRoomIds: readonly string[];
   shownRoomIds: readonly string[];
+  visibleRoomIds?: readonly string[];
 };
 
 export type ShortcutRoomEntry =
@@ -161,7 +162,7 @@ export const collectShortcutRoomIds = (
       }
       return;
     }
-    section.shownRoomIds.forEach(push);
+    (section.visibleRoomIds ?? section.shownRoomIds).forEach(push);
     if (isShortcutTreeEntry(entry)) {
       entry.children.forEach(visit);
     }

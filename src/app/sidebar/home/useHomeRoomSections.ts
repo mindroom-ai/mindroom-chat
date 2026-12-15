@@ -131,7 +131,8 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
           tree
         ),
       roomsClosed,
-      selectedRoomId
+      selectedRoomId,
+      closedCategories
     );
   }, [
     activityVersion,
@@ -143,6 +144,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     roomOrders,
     roomsClosed,
     selectedRoomId,
+    closedCategories,
   ]);
 
   const roomOrder = useMemo<RoomOrder>(
@@ -273,6 +275,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
             closed: roomsClosed,
             listedRoomIds: unspacedList.listedRoomIds,
             shownRoomIds: unspacedList.shownRoomIds,
+            visibleRoomIds: unspacedList.visibleRoomIds,
           },
           ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) =>
             !closed
@@ -306,6 +309,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     sectionTree,
     spaceGroups,
     shortcutRoomIds,
+    closedCategories,
     onCategoryClick,
     onReorder: roomOrders.save,
     canMoveRoom,

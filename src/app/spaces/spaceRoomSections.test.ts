@@ -500,6 +500,21 @@ describe('buildSpaceSectionTree', () => {
 });
 
 describe('collectShortcutRoomIds', () => {
+  it('uses the branch projection for shortcuts without trimming the section tree membership', () => {
+    const section = {
+      spaceId: '!space',
+      isRoot: true,
+      ancestorSpaceIds: [],
+      closed: false,
+      listedRoomIds: ['!parent'],
+      shownRoomIds: ['!parent', '!child', '!active'],
+      visibleRoomIds: ['!parent', '!active'],
+    };
+    const tree = buildSpaceSectionTree([section]);
+    expect(collectShortcutRoomIds(tree, '!active')).toEqual(['!parent', '!active']);
+    expect(tree[0]?.subtreeShownRoomIds).toEqual(['!parent', '!child', '!active']);
+  });
+
   it('collects visible rooms across sections in rendered order, deduplicated', () => {
     expect(
       collectShortcutRoomIds([

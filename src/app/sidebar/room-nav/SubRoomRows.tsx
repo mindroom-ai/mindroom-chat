@@ -1,7 +1,9 @@
-import { Fragment, type ReactNode } from 'react';
-import { Avatar, Box, Text, config } from 'folds';
+import { type MouseEventHandler, type ReactNode, useMemo } from 'react';
+import { atom, useAtomValue } from 'jotai';
+import { Avatar, Box, Icon, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KnownMembership, RoomType, type Room } from 'matrix-js-sdk';
+import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { RoomIcon } from '../../avatars/RoomAvatar';
@@ -12,7 +14,14 @@ import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import { isRoomId } from '../../matrix/matrix';
 import { StateEvent, type RoomToParents } from '../../matrix/types/room';
 import { withSearchParam } from '../../routes/pathUtils';
-import { RoomContent, RoomGlyph, RoomRow, SubRoomBranch } from './RoomNavItem.css';
+import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
+import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
+import { QuietHighlightDot, QuietUnreadDot } from '../space/SpaceSectionHeader.css';
+import { RoomContent, RoomGlyph, RoomRow } from './RoomNavItem.css';
+import { getBranchAccessIcon } from './RoomNavItemAvatar';
+import { BranchUnread, SubRoomBranch, SubRoomItem } from './SubRoomRows.css';
+
+export const makeSubRoomCategoryId = (roomId: string) => makeNavCategoryId('subrooms', roomId);
 
 /** A section's rooms: the ones it shows on their own, and the sub-rooms under each room. */
 export type SubRoomTree = { top: string[]; children: ReadonlyMap<string, string[]> };
@@ -67,13 +76,35 @@ export const nestSubRooms = (
 };
 
 /** `roomIds` with the sub-rooms of each after it, in the order the section shows them. */
-const withSubRooms = (roomIds: string[], tree: SubRoomTree): string[] =>
+const withSubRooms = (roomIds: readonly string[], tree: SubRoomTree): string[] =>
   roomIds.flatMap((roomId) => [roomId, ...withSubRooms(tree.children.get(roomId) ?? [], tree)]);
+
+/** Joined room traversal in rendered order, retaining only the selection below a fold. */
+export const collectVisibleSubRoomIds = (
+  orderedTop: readonly string[],
+  tree: SubRoomTree,
+  closedCategories: ReadonlySet<string>,
+  selectedRoomId: string | undefined
+): string[] => {
+  const visible: string[] = [];
+  const visit = (roomId: string) => {
+    visible.push(roomId);
+    const children = tree.children.get(roomId);
+    if (!children) return;
+    if (closedCategories.has(makeSubRoomCategoryId(roomId))) {
+      if (selectedRoomId !== undefined && withSubRooms(children, tree).includes(selectedRoomId)) {
+        visible.push(selectedRoomId);
+      }
+    } else children.forEach(visit);
+  };
+  orderedTop.forEach(visit);
+  return visible;
+};
 
 /**
  * Computes a section's room tree and rendered lists without hooks: `shownRoomIds` has all rooms
  * in expanded rendered order (ordered top rooms with their nested sub-rooms after each), and
- * `listedRoomIds` holds the top-level rows rendered (only the lone selected room while collapsed).
+ * `visibleRoomIds` accounts for branch folds, while `listedRoomIds` holds the top-level rows rendered (only the lone selected room while collapsed).
  */
 export const buildSubRoomList = (
   topRoomIds: string[],
@@ -82,15 +113,19 @@ export const buildSubRoomList = (
   chatRooms: ReadonlySet<string>,
   orderTop: (top: readonly string[], tree: SubRoomTree) => string[],
   closed: boolean,
-  selectedRoomId: string | undefined
-): { tree: SubRoomTree; orderedTop: string[]; shownRoomIds: string[]; listedRoomIds: string[] } => {
+  selectedRoomId: string | undefined,
+  closedCategories: ReadonlySet<string>
+) => {
   const tree = nestSubRooms(topRoomIds, roomIds, roomToParents, chatRooms);
   const orderedTop = orderTop(tree.top, tree);
   const shownRoomIds = withSubRooms(orderedTop, tree);
   const listedRoomIds = closed
     ? shownRoomIds.filter((roomId) => roomId === selectedRoomId)
     : orderedTop;
-  return { tree, orderedTop, shownRoomIds, listedRoomIds };
+  const visibleRoomIds = closed
+    ? listedRoomIds
+    : collectVisibleSubRoomIds(orderedTop, tree, closedCategories, selectedRoomId);
+  return { tree, orderedTop, shownRoomIds, listedRoomIds, visibleRoomIds };
 };
 
 const viaOf = (content: Record<string, unknown>): string[] => {
@@ -100,46 +135,49 @@ const viaOf = (content: Record<string, unknown>): string[] => {
     : [];
 };
 
-type RoomToJoinRowProps = {
-  roomId: string;
-  viaServers: string[];
-  to: string;
-};
+type PreviewChild = { roomId: string; viaServers: string[] };
+type RoomToJoinRowProps = PreviewChild & { to: string; selected: boolean };
 
 /**
  * A room listed under a room the user is in, but not joined: its name from the room's summary,
  * linking to its preview, which joins it.
  */
-function RoomToJoinRow({ roomId, viaServers, to }: RoomToJoinRowProps) {
+function RoomToJoinRow({ roomId, viaServers, to, selected }: RoomToJoinRowProps) {
   const { t } = useTranslation();
   return (
     <RoomSummaryLoader roomIdOrAlias={roomId} viaServers={viaServers}>
       {(state) => {
         const summary = state.status === AsyncStatus.Success ? state.data : undefined;
         const name = revealDirectionControls(summary?.name ?? roomId);
+        const space = summary?.room_type === RoomType.Space;
+        const access = getBranchAccessIcon(summary?.join_rule);
+        const glyph = space ? (
+          <RoomIcon joinRule={summary?.join_rule} space />
+        ) : (
+          access && <Icon size="50" src={access} aria-hidden />
+        );
         return (
           <NavItem
             variant="Background"
             radii="400"
             className={RoomRow}
+            aria-selected={selected}
+            data-selected={selected ? 'true' : undefined}
             data-sub-room-to-join={roomId}
           >
             <NavLink to={to}>
               <NavItemContent className={RoomContent}>
                 <Box as="span" grow="Yes" alignItems="Center" gap="200">
-                  <Avatar
-                    size="200"
-                    radii="400"
-                    className={RoomGlyph}
-                    style={{ opacity: config.opacity.P300 }}
-                  >
-                    <RoomIcon
-                      size="100"
-                      joinRule={summary?.join_rule}
-                      space={summary?.room_type === RoomType.Space}
-                      subRoom
-                    />
-                  </Avatar>
+                  {glyph && (
+                    <Avatar
+                      size="200"
+                      radii="400"
+                      className={RoomGlyph}
+                      style={{ opacity: config.opacity.P300 }}
+                    >
+                      {glyph}
+                    </Avatar>
+                  )}
                   <Box as="span" grow="Yes">
                     <Text as="span" size="Inherit" priority="300" truncate {...ownDirectionLine}>
                       {name}
@@ -158,56 +196,144 @@ function RoomToJoinRow({ roomId, viaServers, to }: RoomToJoinRowProps) {
   );
 }
 
-type SubRoomRowsProps = {
-  parent: Room;
+export type RoomBranchControl = {
+  categoryId: string;
+  closed: boolean;
+  onToggle: MouseEventHandler<HTMLElement>;
+  hiddenDescendantRoomIds: readonly string[];
+};
+
+/** The only subscriber to hidden descendants' unread state, mounted while they are folded. */
+export function CollapsedBranchUnread({
+  roomIds,
+  descriptionId,
+  name,
+}: {
+  roomIds: readonly string[];
+  descriptionId: string;
+  name: string;
+}) {
+  const { t } = useTranslation();
+  const unreadAtom = useMemo(
+    () =>
+      atom((get) =>
+        getCollapsedSectionUnread(true, roomIds, undefined, get(navigationRoomToUnreadAtom))
+      ),
+    [roomIds]
+  );
+  const unread = useAtomValue(unreadAtom);
+  return (
+    <>
+      <span id={descriptionId} hidden>
+        {unread && t('featureUi.spaceNav.subspaceUnread', { name })}
+      </span>
+      {unread && (
+        <span className={BranchUnread} aria-hidden="true" data-branch-unread>
+          <span className={unread.highlight ? QuietHighlightDot : QuietUnreadDot} />
+        </span>
+      )}
+    </>
+  );
+}
+
+type BranchScope = {
   tree: SubRoomTree;
-  /** Draws a joined sub-room's row, as the section draws its rooms. */
-  renderRoom: (room: Room) => ReactNode;
-  /** Where a listed room the user has not joined opens: its preview. */
+  selectedRoomId: string | undefined;
+  closedCategories: ReadonlySet<string>;
+  onCategoryClick: MouseEventHandler<HTMLElement>;
+  renderRow: (room: Room, inBranch: boolean, branch?: RoomBranchControl) => ReactNode;
   previewPath: (roomId: string) => string;
 };
 
-/**
- * The sub-rooms under `parent`, indented: the joined ones the section nests there, each with its
- * own sub-rooms, then the rooms `parent` lists that the user has not joined, to join from their
- * preview. The user's own state of a room they have not joined cannot show whether that room
- * names `parent` back, so the listing alone shows it here.
- */
-export function SubRoomRows({ parent, tree, renderRoom, previewPath }: SubRoomRowsProps) {
+/** Owns one room's listing, including unjoined previews that cannot name their parent back. */
+export function RoomBranch({
+  parent,
+  inBranch = false,
+  ...scope
+}: BranchScope & { parent: Room; inBranch?: boolean }) {
   const client = useMatrixClient();
   const listed = useStateEvents(parent, StateEvent.SpaceChild);
-  const joined = (tree.children.get(parent.roomId) ?? []).flatMap(
-    (roomId) => client.getRoom(roomId) ?? []
-  );
+  const { tree, selectedRoomId, closedCategories, onCategoryClick, renderRow } = scope;
+  const childIds = tree.children.get(parent.roomId);
+  const joined = (childIds ?? []).flatMap((roomId) => client.getRoom(roomId) ?? []);
   const toJoin = listed.flatMap((event) => {
     const roomId = event.getStateKey() ?? '';
     const viaServers = viaOf(event.getContent());
+    if (!isRoomId(roomId) || viaServers.length === 0) return [];
     const room = client.getRoom(roomId);
-    const known = room?.getMyMembership() === KnownMembership.Join || room?.isSpaceRoom();
-    return isRoomId(roomId) && viaServers.length > 0 && !known ? [{ roomId, viaServers }] : [];
+    return room?.getMyMembership() === KnownMembership.Join || room?.isSpaceRoom()
+      ? []
+      : [{ roomId, viaServers }];
   });
-  if (joined.length === 0 && toJoin.length === 0) return null;
+  const hasChildren = joined.length > 0 || toJoin.length > 0;
+  const categoryId = makeSubRoomCategoryId(parent.roomId);
+  const closed = closedCategories.has(categoryId);
+  const { retainedId, hiddenDescendantRoomIds } = useMemo(() => {
+    const descendants = closed && childIds ? withSubRooms(childIds, tree) : [];
+    const active =
+      selectedRoomId !== undefined && descendants.includes(selectedRoomId)
+        ? selectedRoomId
+        : undefined;
+    return {
+      retainedId: active,
+      hiddenDescendantRoomIds: descendants.filter((id) => id !== active),
+    };
+  }, [childIds, closed, selectedRoomId, tree]);
+  const retained = retainedId ? client.getRoom(retainedId) : undefined;
+  const branch = hasChildren
+    ? {
+        categoryId,
+        closed,
+        onToggle: onCategoryClick,
+        hiddenDescendantRoomIds,
+      }
+    : undefined;
 
   return (
-    <div data-sub-rooms-of={parent.roomId} className={SubRoomBranch}>
+    <>
+      {renderRow(parent, inBranch, branch)}
+      <SubRoomRows
+        parentId={parent.roomId}
+        scope={scope}
+        closed={closed}
+        joined={closed ? (retained ? [retained] : []) : joined}
+        toJoin={closed ? toJoin.filter(({ roomId }) => roomId === selectedRoomId) : toJoin}
+      />
+    </>
+  );
+}
+
+/** The joined trees, followed by previews; a folded branch can show only its active row. */
+function SubRoomRows({
+  parentId,
+  scope,
+  closed,
+  joined,
+  toJoin,
+}: {
+  parentId: string;
+  scope: BranchScope;
+  closed: boolean;
+  joined: Room[];
+  toJoin: PreviewChild[];
+}) {
+  if (joined.length === 0 && toJoin.length === 0) return null;
+  return (
+    <div data-sub-rooms-of={parentId} className={SubRoomBranch}>
       {joined.map((room) => (
-        <Fragment key={room.roomId}>
-          {renderRoom(room)}
-          <SubRoomRows
-            parent={room}
-            tree={tree}
-            renderRoom={renderRoom}
-            previewPath={previewPath}
-          />
-        </Fragment>
+        <div key={room.roomId} className={SubRoomItem}>
+          {closed ? scope.renderRow(room, true) : <RoomBranch parent={room} inBranch {...scope} />}
+        </div>
       ))}
       {toJoin.map(({ roomId, viaServers }) => (
-        <RoomToJoinRow
-          key={roomId}
-          roomId={roomId}
-          viaServers={viaServers}
-          to={withSearchParam(previewPath(roomId), { viaServers: viaServers.join(',') })}
-        />
+        <div key={roomId} className={SubRoomItem}>
+          <RoomToJoinRow
+            roomId={roomId}
+            viaServers={viaServers}
+            to={withSearchParam(scope.previewPath(roomId), { viaServers: viaServers.join(',') })}
+            selected={roomId === scope.selectedRoomId}
+          />
+        </div>
       ))}
     </div>
   );

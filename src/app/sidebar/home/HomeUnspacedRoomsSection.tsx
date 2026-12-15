@@ -22,7 +22,7 @@ import {
   SortableRoomRow,
   useRoomSectionDrop,
 } from '../room-nav/SortableRoomList';
-import { SubRoomRows, type SubRoomTree } from '../room-nav/SubRoomRows';
+import { RoomBranch, type SubRoomTree } from '../room-nav/SubRoomRows';
 import * as spaceSectionCss from '../space/SpaceRoomSection.css';
 import { type HomeAddRoomsMenu, HomeSectionHeader } from './HomeSectionChrome';
 
@@ -36,6 +36,7 @@ type HomeUnspacedRoomsSectionProps = {
   roomOrder: Omit<RoomOrder, 'setShowTimes'>;
   virtualizer: ReturnType<typeof useNavVirtualizer<HTMLDivElement, Element>>;
   addRoomsMenu: HomeAddRoomsMenu;
+  closedCategories: ReadonlySet<string>;
   onCategoryClick: MouseEventHandler<HTMLElement>;
   roomPath: (roomId: string) => string;
 };
@@ -51,6 +52,7 @@ export function HomeUnspacedRoomsSection({
   roomOrder,
   virtualizer,
   addRoomsMenu,
+  closedCategories,
   onCategoryClick,
   roomPath,
 }: HomeUnspacedRoomsSectionProps) {
@@ -76,7 +78,6 @@ export function HomeUnspacedRoomsSection({
       ? getRoomActivityTimestamp(room) || undefined
       : undefined,
   });
-  const renderSubRoom = (room: Room) => <RoomNavItem {...rowProps(room)} subRoom />;
 
   return (
     <NavCategory
@@ -149,13 +150,23 @@ export function HomeUnspacedRoomsSection({
                 virtualItem={item}
                 ref={virtualizer.measureElement}
               >
-                <SortableRoomRow {...rowProps(room)} />
-                {!roomsClosed && (
-                  <SubRoomRows
+                {roomsClosed ? (
+                  <SortableRoomRow {...rowProps(room)} />
+                ) : (
+                  <RoomBranch
                     parent={room}
                     tree={tree}
-                    renderRoom={renderSubRoom}
+                    selectedRoomId={selectedRoomId}
+                    closedCategories={closedCategories}
+                    onCategoryClick={onCategoryClick}
                     previewPath={getHomeRoomPath}
+                    renderRow={(child, inBranch, branch) =>
+                      inBranch ? (
+                        <RoomNavItem {...rowProps(child)} subRoom inBranch branch={branch} />
+                      ) : (
+                        <SortableRoomRow {...rowProps(child)} branch={branch} />
+                      )
+                    }
                   />
                 )}
               </VirtualTile>
