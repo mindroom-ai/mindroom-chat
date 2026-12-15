@@ -216,7 +216,7 @@ for (const scope of ['global', 'space'] as const) {
       await expect(row(side(page), reply)).toBeInViewport();
       await expect(jump).toBeHidden();
       await expect(side(page)).toHaveCount(1);
-      await row(side(page), reply).hover();
+      await side(page).hover();
       await page.mouse.wheel(0, -700);
       await expect(jump).toBeVisible();
     } else {
