@@ -7,6 +7,7 @@ import {
   registerDisposableUser,
   type DisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 import { createPrivateRoom, joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 
 // The Activity bell: an agent's mention and its pending tool approval in the person's thread show
@@ -137,6 +138,42 @@ let fixture: Fixture;
 test.beforeAll(async ({ browserName }) => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   fixture = await seed(browserName);
+});
+
+test.describe('phone approval', () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+
+  test('the Activity approval toggle and row actions have separate touch targets @webkit', async ({
+    page,
+  }) => {
+    await signIn(page, fixture.person);
+    await page
+      .locator('[data-phone-top-bar]')
+      .getByRole('button', { name: /^Activity/ })
+      .tap();
+    const row = page
+      .getByRole('dialog', { name: 'Activity' })
+      .locator('[data-activity-row="approval"]');
+    const toggle = row.locator('[data-approval-arguments] button[aria-expanded]');
+    const buttons = row.getByRole('button');
+    const checkHits = async () => {
+      await row.scrollIntoViewIfNeeded();
+      await expectNoCompetingHits(buttons);
+      expect(await measureHitAreas(page, buttons)).toEqual({ checked: 5, misses: [] });
+    };
+
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 60_000 });
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await checkHits();
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await checkHits();
+  });
 });
 
 test('the bell lists what waits and what is new, and answers an approval in place', async ({
