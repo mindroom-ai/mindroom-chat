@@ -87,6 +87,7 @@ import {
 } from '../event-store/threads/threadRouteUtils';
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
+import { getRoomThreadMode } from '../matrix/protocol/roomThreadMode';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
@@ -176,8 +177,7 @@ export const useRoomViewThreadState = ({
   const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
     useRoomNavigate();
 
-  const { viewMode } = useRoomViewMode(roomId, { viewOverride });
-  const effectiveViewMode = viewOverride ?? viewMode;
+  const { viewMode: effectiveViewMode } = useRoomViewMode(roomId, { viewOverride });
   const threadFilterAtom = useMemo(
     () => roomThreadFilterAtomFamily(userId, roomId),
     [roomId, userId]
@@ -657,12 +657,13 @@ export const useRoomViewThreadState = ({
   const handleRoomMessageSent = useCallback(
     (sentEventId: string): boolean => {
       if (effectiveViewMode !== 'compact' || threadId || effectiveThreadId) return false;
+      if (getRoomThreadMode(room) === 'room') return false;
       if (!isConfirmedMatrixEventId(sentEventId) && !isLocalEchoEventId(sentEventId)) return false;
 
       navigateRoomThread(roomId, sentEventId);
       return true;
     },
-    [effectiveThreadId, effectiveViewMode, navigateRoomThread, roomId, threadId]
+    [effectiveThreadId, effectiveViewMode, navigateRoomThread, room, roomId, threadId]
   );
 
   useEffect(() => {

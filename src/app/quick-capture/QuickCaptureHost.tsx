@@ -102,7 +102,7 @@ const openThread = (
   roomId: string,
   threadId: string
 ): void => {
-  if (isRoomInClassicView(mx, roomId, store.get(mDirectAtom).has(roomId), store)) {
+  if (isRoomInClassicView(mx, roomId, store.get(mDirectAtom).has(roomId))) {
     navigation.navigateRoom(roomId, threadId);
   } else navigation.navigateRoomThreadDirect(roomId, threadId);
 };

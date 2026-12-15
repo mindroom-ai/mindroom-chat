@@ -8,7 +8,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { createSessionId } from '../matrix/session/sessions';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
-import { getRoomViewModeStorageKey } from '../navigation/roomViewMode';
+import { getRoomViewModeStorageKey, roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { markThreadAsRead } from '../notifications/readReceipts';
 import {
   clearQuickCaptureRoomStore,
@@ -466,6 +466,21 @@ describe('QuickCaptureHost', () => {
     expect(await request(send)).toEqual({ ok: true, threadId: '$new' });
     expect(mocks.navigation.navigateRoom).toHaveBeenLastCalledWith('!c', '$new');
     expect(mocks.navigation.navigateRoomThreadDirect).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the saved view at click time after an unmounted room changed in another tab', async () => {
+    const sessionId = createSessionId(HOMESERVER, USER_ID);
+    const { hello, request, store } = setup();
+    const roomId = '!c';
+    const key = getRoomViewModeStorageKey(sessionId, roomId);
+    const view = roomViewModeAtomFamily(sessionId, roomId);
+    store.set(view, 'classic');
+    hello();
+    localStorage.removeItem(key);
+
+    expect(await request({ kind: 'open', roomId, threadId: '$t3' })).toEqual({ ok: true });
+    expect(mocks.navigation.navigateRoomThreadDirect).toHaveBeenCalledWith(roomId, '$t3');
+    expect(mocks.navigation.navigateRoom).not.toHaveBeenCalled();
   });
 
   it.each([

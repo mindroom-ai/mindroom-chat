@@ -2335,6 +2335,28 @@ describe('RoomView', { timeout: 30_000 }, () => {
     expect(navigateRoomThreadMock).toHaveBeenCalledWith(room.roomId, '$sent');
   });
 
+  it('keeps Compact sends in the room when its replies are chronological', async () => {
+    const { useRoomViewThreadState } = await import('../useRoomViewThreadState');
+    const ThreadStateHarness = createThreadStateHarness(useRoomViewThreadState);
+    const room = Object.assign(makeRoom(nextRoomId('room-a')), {
+      currentState: { getStateEvents: () => ({ getContent: () => ({ mode: 'room' }) }) },
+    });
+    let threadState: import('../useRoomViewThreadState').RoomViewThreadState | undefined;
+    await act(async () => {
+      create(
+        React.createElement(ThreadStateHarness, {
+          onState: (state) => {
+            threadState = state;
+          },
+          room,
+        })
+      );
+    });
+    expect(threadState?.viewMode).toBe('compact');
+    expect(threadState?.handleRoomMessageSent('$sent')).toBe(false);
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+  });
+
   it('does not open successful sends as new threads outside the compact room overview', async () => {
     const { useRoomViewThreadState } = await import('../useRoomViewThreadState');
     const ThreadStateHarness = createThreadStateHarness(useRoomViewThreadState);

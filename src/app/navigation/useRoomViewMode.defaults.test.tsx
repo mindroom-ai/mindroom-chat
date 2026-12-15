@@ -11,6 +11,7 @@ import {
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { createSessionId } from '../matrix/session/sessions';
 import { getRoomViewModeStorageKey } from './roomViewMode';
@@ -18,6 +19,7 @@ import { useRoomViewMode } from './useRoomViewMode';
 
 const ME = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
+const CUSTOM_AGENT = '@helper:example.org';
 const ROUTER = '@mindroom_router:example.org';
 const THREAD_MODE = 'io.mindroom.thread_mode';
 const DEFAULT_VIEW = 'io.mindroom.default_view_mode';
@@ -39,6 +41,7 @@ const event = (type: string, stateKey = '') =>
   }) as unknown as MatrixEvent;
 let membersLoaded = true;
 let finishLoadingMembers: (() => void) | undefined;
+let failLoadingMembers: (() => void) | undefined;
 let syncState = SyncState.Syncing;
 const roomObjects = new Map<string, object>();
 const client = Object.assign(new EventEmitter(), {
@@ -94,6 +97,7 @@ const join = (userId: string) => changeMember(userId, 'join');
 beforeEach(() => {
   membersLoaded = true;
   finishLoadingMembers = undefined;
+  failLoadingMembers = undefined;
   syncState = SyncState.Syncing;
   rooms += 1;
   ROOM = `!room-${rooms}:example.org`;
@@ -103,8 +107,9 @@ beforeEach(() => {
     myUserId: ME,
     membersLoaded: () => membersLoaded,
     loadMembersIfNeeded: () =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         finishLoadingMembers = resolve;
+        failLoadingMembers = () => reject(new Error('Member load failed'));
       }),
     getMembers: () => members.get(ROOM) ?? [],
     getMember: (id: string) => members.get(ROOM)?.find((member) => member.userId === id),
@@ -131,6 +136,7 @@ afterEach(() => {
   renderer = undefined;
   result = undefined;
   storage.clear();
+  setKnownMindroomAgents(ME, new Set());
   members.clear();
   roomObjects.clear();
   state.clear();
@@ -177,6 +183,74 @@ describe('a room without a chosen view', () => {
     expect(result?.viewMode).toBe('compact');
     revisit();
     expect(result?.viewMode).toBe('threaded');
+  });
+
+  it.each([false, true])(
+    'recognizes a participant discovered after startup (direct: %s)',
+    (direct) => {
+      join(CUSTOM_AGENT);
+      if (direct) store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([ROOM]) });
+      render();
+      expect(result?.viewMode).toBe('threaded');
+      act(() => setKnownMindroomAgents(ME, new Set([CUSTOM_AGENT])));
+      expect(result?.viewMode).toBe('compact');
+      expect(result?.availableViewModes).toContain('compact');
+      changeMember(CUSTOM_AGENT, 'leave');
+      expect(result?.viewMode).toBe('compact');
+      revisit();
+      expect(result?.viewMode).toBe('threaded');
+    }
+  );
+
+  it('keeps a direct room personal choice when its responder leaves until reset', () => {
+    join(AGENT);
+    store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([ROOM]) });
+    storage.set(getRoomViewModeStorageKey(session, ROOM), '"compact"');
+    render();
+    expect(result?.viewMode).toBe('compact');
+    changeMember(AGENT, 'leave');
+    expect(result?.viewMode).toBe('compact');
+    act(() => result?.setViewMode(undefined));
+    expect(result?.viewMode).toBe('threaded');
+    expect(result?.availableViewModes).toEqual([]);
+  });
+
+  it('does not re-read the trust roster on render or a reply-mode change', () => {
+    const room = client.getRoom(ROOM) as { currentState: { getStateEvents: () => unknown } };
+    const read = vi.spyOn(room.currentState, 'getStateEvents');
+    join(CUSTOM_AGENT);
+    render();
+    expect(result?.viewMode).toBe('threaded');
+    read.mockClear();
+
+    visit(ROOM);
+    publish(THREAD_MODE, { mode: 'room' });
+    publish(THREAD_MODE, { mode: 'thread' });
+    expect(read.mock.calls.every((call: unknown[]) => call[0] === THREAD_MODE)).toBe(true);
+
+    act(() => setKnownMindroomAgents(ME, new Set([CUSTOM_AGENT])));
+    expect(result?.viewMode).toBe('compact');
+  });
+
+  it('does not treat discovery of someone who joined during the visit as initial hydration', () => {
+    render();
+    join(CUSTOM_AGENT);
+    act(() => setKnownMindroomAgents(ME, new Set([CUSTOM_AGENT])));
+    expect(result?.viewMode).toBe('threaded');
+    revisit();
+    expect(result?.viewMode).toBe('compact');
+  });
+
+  it('does not pin failed lazy hydration before the SDK supplies members', async () => {
+    membersLoaded = false;
+    render();
+    await act(async () => failLoadingMembers?.());
+    expect(result?.viewMode).toBe('threaded');
+    membersLoaded = true;
+    join(AGENT);
+    expect(result?.viewMode).toBe('compact');
+    changeMember(AGENT, 'leave');
+    expect(result?.viewMode).toBe('compact');
   });
 
   it('remembers choosing the view already shown by default', () => {
@@ -235,25 +309,28 @@ describe("a room's io.mindroom.default_view_mode", () => {
     expect(result?.viewMode).toBe('compact');
   });
 
-  it('uses the first caught-up room state on a cached start, then pins that layout', () => {
-    syncState = SyncState.Prepared;
-    state.set(DEFAULT_VIEW, { mode: 'threaded' });
-    render();
-    expect(result?.viewMode).toBe('threaded');
+  it.each([SyncState.Prepared, SyncState.Error, SyncState.Reconnecting])(
+    'uses the first caught-up room state after %s, then samples the visit',
+    (initialSyncState) => {
+      syncState = initialSyncState;
+      state.set(DEFAULT_VIEW, { mode: 'threaded' });
+      render();
+      expect(result?.viewMode).toBe('threaded');
 
-    act(() => {
-      state.set(DEFAULT_VIEW, { mode: 'compact' });
-      client.emit(RoomStateEvent.Events, event(DEFAULT_VIEW), {}, null);
-      syncState = SyncState.Syncing;
-      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, {});
-    });
-    expect(result?.viewMode).toBe('compact');
+      act(() => {
+        state.set(DEFAULT_VIEW, { mode: 'compact' });
+        client.emit(RoomStateEvent.Events, event(DEFAULT_VIEW), {}, null);
+        syncState = SyncState.Syncing;
+        client.emit(ClientEvent.Sync, SyncState.Syncing, initialSyncState, {});
+      });
+      expect(result?.viewMode).toBe('compact');
 
-    publish(DEFAULT_VIEW, { mode: 'threaded' });
-    expect(result?.viewMode).toBe('compact');
-    revisit();
-    expect(result?.viewMode).toBe('threaded');
-  });
+      publish(DEFAULT_VIEW, { mode: 'threaded' });
+      expect(result?.viewMode).toBe('compact');
+      revisit();
+      expect(result?.viewMode).toBe('threaded');
+    }
+  );
 
   it.each(['compact', 'classic'])('keeps a personal %s choice until reset', (chosen) => {
     const key = getRoomViewModeStorageKey(session, ROOM);
@@ -281,14 +358,20 @@ describe("a room's io.mindroom.default_view_mode", () => {
 });
 
 describe("a room's io.mindroom.thread_mode", () => {
-  it('takes the latest Automatic mode on entry without flipping the open room', () => {
+  it('follows live reply semantics in Automatic, but not with a personal choice', () => {
     join(AGENT);
     state.set(THREAD_MODE, { mode: 'room' });
     render();
     expect(result?.viewMode).toBe('threaded');
     publish(THREAD_MODE, { mode: 'thread' });
-    expect(result?.viewMode).toBe('threaded');
-    revisit();
     expect(result?.viewMode).toBe('compact');
+    publish(THREAD_MODE, { mode: 'room' });
+    expect(result?.viewMode).toBe('threaded');
+    act(() => result?.setViewMode('compact'));
+    publish(THREAD_MODE, { mode: 'mixed' });
+    publish(THREAD_MODE, { mode: 'room' });
+    expect(result?.viewMode).toBe('compact');
+    act(() => result?.setViewMode(undefined));
+    expect(result?.viewMode).toBe('threaded');
   });
 });

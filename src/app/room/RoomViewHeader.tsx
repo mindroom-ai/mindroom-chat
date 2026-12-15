@@ -91,7 +91,8 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
-  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'> &
+    Partial<Pick<ReturnType<typeof useRoomViewMode>, 'availableViewModes' | 'storedViewMode'>>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -203,9 +204,13 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
  * it the switch goes to Compact.
  */
 const useViewSwitch = (room: Room, viewOverride: RoomViewHeaderProps['viewOverride']) => {
-  const stored = useRoomViewMode(room.roomId, { viewOverride: viewOverride?.viewMode });
-  const { availableViewModes } = stored;
-  const { viewMode, setViewMode } = viewOverride ?? stored;
+  const supplied = viewOverride?.availableViewModes !== undefined;
+  const fallback = useRoomViewMode(room.roomId, {
+    viewOverride: supplied ? viewOverride.viewMode : undefined,
+  });
+  const availableViewModes = viewOverride?.availableViewModes ?? fallback.availableViewModes;
+  const storedViewMode = supplied ? viewOverride.storedViewMode : fallback.storedViewMode;
+  const { viewMode, setViewMode } = viewOverride ?? fallback;
   const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
     ? 'threaded'
     : availableViewModes.find((mode) => mode !== 'compact');
@@ -216,7 +221,7 @@ const useViewSwitch = (room: Room, viewOverride: RoomViewHeaderProps['viewOverri
   return {
     viewMode,
     viewSwitch: { compact, toggle: () => setViewMode(compact ? fullMode : 'compact') },
-    resetView: stored.storedViewMode === undefined ? undefined : () => setViewMode(undefined),
+    resetView: storedViewMode === undefined ? undefined : () => setViewMode(undefined),
   };
 };
 

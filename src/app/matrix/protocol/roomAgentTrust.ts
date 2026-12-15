@@ -1,4 +1,4 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room, RoomMember } from 'matrix-js-sdk';
 import { getMxIdServer, isUserId } from '../../lib/matrixIds';
 import { StateEvent } from '../types/room';
 import { isMindroomAgentUserIdForViewer, isMindroomOwnerUserId } from './agentIdentity';
@@ -10,7 +10,9 @@ import {
   trustedRouterUserId,
 } from './routerBinding';
 
-export type TrustRoom = Pick<Room, 'roomId' | 'myUserId' | 'getMember' | 'currentState'>;
+export type TrustRoom = Pick<Room, 'roomId' | 'myUserId' | 'currentState'> & {
+  getMember(userId: string): Pick<RoomMember, 'membership'> | null;
+};
 
 const stateEvent = (room: TrustRoom, type: string, key: string): MatrixEvent | undefined =>
   room.currentState

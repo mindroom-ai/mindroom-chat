@@ -306,6 +306,7 @@ function RoomContent() {
     viewMode: chosenViewMode,
     setViewMode,
     availableViewModes,
+    storedViewMode,
   } = useRoomViewMode(roomId, { active: true });
   const rawCrossRoomFork = useMemo(
     () =>
@@ -1383,6 +1384,8 @@ function RoomContent() {
   const headerPanels: RoomViewHeaderProps = {
     viewOverride: {
       viewMode,
+      availableViewModes,
+      storedViewMode,
       setViewMode: roomTimelineFocus
         ? (mode) => {
             if (mode !== chosenViewMode) setViewMode(mode);
