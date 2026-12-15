@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text } from 'folds';
+import { markOverlayDismissed } from '../lib/overlayFocus';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { revealDirectionControls } from '../ui/directional';
@@ -52,6 +53,11 @@ export function AgentActionDetailModal({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const jump = useAgentActionJump(isTargetRedacted);
+  const closer = useRef<HTMLButtonElement>(null);
+  const dismiss = () => {
+    markOverlayDismissed(closer.current);
+    close();
+  };
   const record = detail ?? action;
   const room = useJoinedRoom(mx, visibleActionRoomId(record) ?? undefined);
   const identifier = (value: string | null) =>
@@ -79,12 +85,12 @@ export function AgentActionDetailModal({
     [t('featureUi.agentAudit.timeline.eventId'), identifier(record.event_id)],
   ];
   return (
-    <Modal500 requestClose={close} opener={opener} fillPhoneScreen>
+    <Modal500 requestClose={dismiss} opener={opener} fillPhoneScreen>
       <PageHeader className={SheetTitleBar}>
         <Text as="h2" size="H4" className={css.DetailTitle}>
           {t('featureUi.agentAudit.detail')}
         </Text>
-        <DialogCloseButton label={t('featureUi.agentAudit.close')} onClick={close} />
+        <DialogCloseButton ref={closer} label={t('featureUi.agentAudit.close')} onClick={dismiss} />
       </PageHeader>
       <SheetScrollArea tabIndex={0}>
         <div className={css.Detail}>

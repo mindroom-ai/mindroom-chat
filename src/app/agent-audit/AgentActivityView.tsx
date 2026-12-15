@@ -1,7 +1,8 @@
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
+import { setOverlayOpenerFallback } from '../lib/overlayFocus';
 import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
@@ -42,6 +43,7 @@ export function AgentActivityView() {
 
 function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAuditOrigin> }) {
   const { t } = useTranslation();
+  const feedEl = useRef<HTMLElement>(null);
   const rooms = useAuditRooms();
   const roomOptions = useMemo(
     () =>
@@ -100,7 +102,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           ? t('featureUi.agentAudit.empty')
           : undefined;
   return (
-    <section className={css.Activity}>
+    <section ref={feedEl} tabIndex={-1} aria-label={t('agentAudit.title')} className={css.Activity}>
       <AgentActivityFilters
         origins={origin.origins}
         origin={origin.selectedOrigin}
@@ -126,7 +128,10 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           items={feed.items}
           everyCall={everyCall}
           {...context}
-          openDetail={(action, opener) => setSelected({ action, opener })}
+          openDetail={(action, opener) => {
+            setOverlayOpenerFallback(opener, () => feedEl.current ?? false);
+            setSelected({ action, opener });
+          }}
         />
       )}
       {notice && (
