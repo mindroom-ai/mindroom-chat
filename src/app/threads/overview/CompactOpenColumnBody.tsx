@@ -18,6 +18,7 @@ import classNames from 'classnames';
 import { Text } from 'folds';
 import { tabbablesOf } from '../../lib/overlayFocus';
 import { VirtualTile } from '../../ui/VirtualTile';
+import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
 import { focusCompactCardAt, handleCardArrowKey, navigationIn } from './compactCardKeys';
@@ -28,7 +29,12 @@ import type { CompactThreadSection, CompactThreadSectionId } from './compactThre
 import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCards';
 import * as css from './CompactThreadColumns.css';
 
-export type CompactColumnPosition = { top: number; measurements?: VirtualItem[]; rem?: number };
+export type CompactColumnPosition = {
+  top: number;
+  measurements?: VirtualItem[];
+  rem?: number;
+  anchors?: ScrollAnchorSnapshot['anchors'];
+};
 type ColumnCardRequest = {
   key: string;
   complete: (card: HTMLElement) => void;
@@ -162,10 +168,6 @@ export function CompactOpenColumnBody({
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
-  useLayoutEffect(() => {
-    // Like navScrollMemory, use the saved measurements only for the first layout.
-    saved.current = undefined;
-  }, []);
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
@@ -279,6 +281,21 @@ export function CompactOpenColumnBody({
   );
   useLayoutEffect(() => onWindowLayout?.(), [items, onWindowLayout, rootIds]);
   useLayoutEffect(completeRequest);
+  useLayoutEffect(() => {
+    const snapshot = saved.current;
+    // Like navScrollMemory, use the saved position only for the first layout.
+    saved.current = undefined;
+    // A raw pixel offset into cold estimates may land dozens of cards from the saved row.
+    const anchor = snapshot?.top && snapshot.anchors?.find(({ key }) => ids.has(key));
+    if (!anchor) return;
+    requestCard(anchor.key, (card) => {
+      const body = bodyRef.current;
+      if (!body) return;
+      const row = card.closest('[data-scroll-anchor]') ?? card;
+      body.scrollTop +=
+        row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset;
+    });
+  }, [ids, requestCard]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);

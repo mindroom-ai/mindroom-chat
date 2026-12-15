@@ -224,10 +224,16 @@ export function useAllThreadsCheckpoint({
           window === location &&
           priority.some((id) => visit.rooms.get(id)?.read().size)
         ) {
+          const snapshot = scrollSnapshot(location, roomById);
           if (location.columns)
-            coldPosition = seedCompactColumnsPosition(scrollMemory, scopeKey, location.columns);
+            coldPosition = seedCompactColumnsPosition(
+              scrollMemory,
+              scopeKey,
+              location.columns,
+              snapshot.anchors
+            );
           else {
-            scrollMemory.set(scopeKey, scrollSnapshot(location, roomById));
+            scrollMemory.set(scopeKey, snapshot);
             coldPosition = location.scrollTop > 0;
           }
         }

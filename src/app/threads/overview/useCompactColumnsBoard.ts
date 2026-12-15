@@ -48,7 +48,8 @@ const getScopeColumnsMemory = (
 export const seedCompactColumnsPosition = (
   memory: ScrollAnchorMemory,
   scopeKey: string,
-  position: ColumnViewport
+  position: ColumnViewport,
+  anchors?: ScrollAnchorSnapshot['anchors']
 ) => {
   const scope = getScopeColumnsMemory(memory, scopeKey);
   if (scope.scrollLeft !== undefined || scope.positions.size) return false;
@@ -56,7 +57,7 @@ export const seedCompactColumnsPosition = (
   for (const panel of position.panels) {
     const { id } = panel;
     if (!isCompactThreadSectionId(id)) continue;
-    scope.positions.set(id, { top: panel.top });
+    scope.positions.set(id, { top: panel.top, anchors });
   }
   return true;
 };
