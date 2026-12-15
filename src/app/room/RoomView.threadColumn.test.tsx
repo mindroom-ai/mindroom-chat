@@ -87,6 +87,7 @@ const state = vi.hoisted(() => ({
   enterLiveRoomPeek: undefined as
     ((peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null) | undefined,
   enterLiveForwardPeek: undefined as ((threadId: string) => LiveThreadBackUnder | null) | undefined,
+  focusedRoomExit: undefined as LiveRoomPeekFocus | undefined,
   onTimelineDisconnect: undefined as (() => void) | undefined,
   onThreadViewUnmount: undefined as (() => void) | undefined,
   timelineMounts: 0,
@@ -122,13 +123,15 @@ vi.mock('./useRoomViewThreadState', () => ({
     enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
     enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
     threadBodySwipeWithin?: RefObject<Element | null>;
+    viewOverride?: RoomTimelineProps['viewMode'];
   }) => {
     state.threadBodySwipeWithin = opts.threadBodySwipeWithin;
     state.enterLiveRoomPeek = opts.enterLiveRoomPeek;
     state.enterLiveForwardPeek = opts.enterLiveForwardPeek;
     return {
-      viewMode: state.viewMode,
+      viewMode: opts.viewOverride ?? state.viewMode,
       threadColumns: state.threadColumns,
+      getFocusedRoomExit: () => state.focusedRoomExit,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
       handleExitThread: noop,
@@ -157,6 +160,7 @@ vi.mock('./RoomViewHeader', () => ({
       <div
         data-testid="room-header"
         data-passive={props.passive ? 'true' : 'false'}
+        data-view-mode={props.viewOverride?.viewMode ?? state.viewMode}
         data-open-thread-id={props.openThreadId ?? ''}
         data-thread-id={props.threadId ?? ''}
       >
@@ -405,6 +409,7 @@ beforeEach(() => {
   state.cards = undefined;
   state.enterLiveRoomPeek = undefined;
   state.enterLiveForwardPeek = undefined;
+  state.focusedRoomExit = undefined;
   state.onTimelineDisconnect = undefined;
   state.onThreadViewUnmount = undefined;
   state.timelineMounts = 0;
@@ -1404,6 +1409,21 @@ it('live room peek forwards direct-exit and unsaved focused-entry targets while 
     savedCompactScroll
   );
 
+  const review = { eventId: '$approval', focusRoomTimeline: true };
+  act(() => {
+    live = state.enterLiveRoomPeek?.(review) ?? null;
+  });
+  expect(state.main).toMatchObject({
+    eventId: '$approval',
+    focusEventInRoom: true,
+    viewMode: 'threaded',
+  });
+  expect(within(live!.under).getByTestId('room-header').dataset).toMatchObject({
+    passive: 'true',
+    viewMode: 'threaded',
+  });
+  act(() => live!.exit(false));
+
   // 2. Focused room entry with saved compact scroll (onlyIfUnsaved): omits focus override.
   act(() => {
     live = state.enterLiveRoomPeek?.({ eventId: '$older', onlyIfUnsaved: true }) ?? null;
@@ -1494,24 +1514,33 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
     y: 0,
     toJSON: () => ({}),
   });
+  const phoneTree = (props: Partial<RoomViewProps> = {}) => (
+    <div {...{ [PHONE_STAGE]: '' }}>{tree(props, ScreenSize.Mobile)}</div>
+  );
 
   try {
     // 1. Initial mount directly on a thread does NOT start a forward slide.
     state.thread = '$thread';
-    const initial = render(<div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>);
+    const initial = render(phoneTree());
     expect(isLiveSlideActive()).toBe(false);
     expect(screen.queryByTestId('messages')).toBeNull();
     initial.unmount();
 
-    // 2. Room -> Thread transition on phone keeps ConversationLayout uncollapsed as live under-layer
-    //    during the 280 ms forward slide, then collapses ConversationLayout on settle.
+    // 2. Review -> Thread keeps the approval timeline visible under the moving thread.
     state.thread = undefined;
-    const rendered = render(<div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>);
+    const rendered = render(
+      phoneTree({
+        eventId: '$approval',
+        focusEventInRoom: true,
+        viewOverride: { viewMode: 'threaded', setViewMode: noop },
+      })
+    );
     expect(state.timelineMounts).toBe(1);
     expect(screen.getByTestId('messages')).toBeDefined();
 
     state.thread = '$thread';
-    rendered.rerender(<div {...{ [PHONE_STAGE]: '' }}>{tree({}, ScreenSize.Mobile)}</div>);
+    state.focusedRoomExit = { eventId: '$approval', focusRoomTimeline: true };
+    rendered.rerender(phoneTree());
     expect(isLiveSlideActive()).toBe(true);
     // ConversationLayout stayed continuously mounted (no collapse/remount during forward push).
     expect(state.timelineMounts).toBe(1);
@@ -1524,6 +1553,15 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
       vi.advanceTimersToNextFrame();
     });
     expect(screen.getByTestId('thread-column').style.transition).toContain('translate');
+    const under = screen.getByTestId('messages').closest<HTMLElement>(`[${SWIPE_UNDER_THREAD}]`);
+    expect(under).not.toBeNull();
+    expect({
+      timeline: state.main,
+      header: within(under!).getByTestId('room-header').dataset,
+    }).toMatchObject({
+      timeline: { eventId: '$approval', focusEventInRoom: true, viewMode: 'threaded' },
+      header: { passive: 'true', viewMode: 'threaded' },
+    });
 
     await act(async () => {
       finishSwipeTransitions();
@@ -1533,6 +1571,7 @@ it('plays live 2-layer forward push on Room -> Thread on phone and skips when an
     expect(isLiveSlideActive()).toBe(false);
     expect(screen.getByTestId('messages').parentElement?.style.display).toBe('none');
     rendered.unmount();
+    state.focusedRoomExit = undefined;
 
     // 3. Either overview owner suppresses RoomView's forward slide.
     const spaceOwning: SpaceUnderLayerContextValue = {

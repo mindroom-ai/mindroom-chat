@@ -91,6 +91,7 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -199,11 +200,14 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
  * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
  * it the switch goes to Compact.
  */
-const useViewSwitch = (room: Room, hasMindroomAgents: boolean | undefined) => {
-  const { viewMode, setViewMode, availableViewModes } = useRoomViewMode(
-    room.roomId,
-    hasMindroomAgents
-  );
+const useViewSwitch = (
+  room: Room,
+  hasMindroomAgents: boolean | undefined,
+  viewOverride: RoomViewHeaderProps['viewOverride']
+) => {
+  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
+  const { availableViewModes } = stored;
+  const { viewMode, setViewMode } = viewOverride ?? stored;
   const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
     ? 'threaded'
     : availableViewModes.find((mode) => mode !== 'compact');
@@ -226,6 +230,7 @@ const useViewSwitch = (room: Room, hasMindroomAgents: boolean | undefined) => {
  */
 export function RoomViewHeader({
   hasMindroomAgents,
+  viewOverride,
   joinRequestCount = 0,
   threadId,
   openThreadId = threadId,
@@ -260,7 +265,7 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
+  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
   const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
   const hasFilterBar =

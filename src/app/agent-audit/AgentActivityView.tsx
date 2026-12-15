@@ -1,57 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Badge, Button, Spinner, Text } from 'folds';
-import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { useForceUpdate } from '../lib/hooks/useForceUpdate';
+import { setOverlayOpenerFallback } from '../lib/overlayFocus';
+import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isJoinedRoom } from '../navigation/routeVisibility';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
-import { AgentActionStatusBadge } from './AgentActionStatusBadge';
+import { AgentActionTimeline } from './AgentActionTimeline';
+import { useAgentActionContext, useAuditRooms } from './useAgentActionContext';
 import { AgentActivityFilters } from './AgentActivityFilters';
 import { agentAuditErrorKey } from './agentAuditApi';
-import type { AgentAction, AgentActionFilters } from './agentAuditTypes';
-import { useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
+import { isRedactedAction, type AgentAction, type AgentActionFilters } from './agentAuditTypes';
+import { useAgentActionDetail, useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
 import * as css from './agentAudit.css';
 
 const TEXT_DEBOUNCE_MS = 300;
-
-const useRoomOptions = () => {
-  const mx = useMatrixClient();
-  const [version, update] = useForceUpdate();
-  useEffect(() => {
-    mx.on(ClientEvent.Room, update);
-    mx.on(ClientEvent.DeleteRoom, update);
-    mx.on(RoomEvent.MyMembership, update);
-    mx.on(RoomEvent.Name, update);
-    return () => {
-      mx.removeListener(ClientEvent.Room, update);
-      mx.removeListener(ClientEvent.DeleteRoom, update);
-      mx.removeListener(RoomEvent.MyMembership, update);
-      mx.removeListener(RoomEvent.Name, update);
-    };
-  }, [mx, update]);
-  return useMemo(() => {
-    void version;
-    return mx
-      .getRooms()
-      .filter((room) => isJoinedRoom(room) && !room.isSpaceRoom())
-      .map((room) => ({ value: room.roomId, label: room.name || room.roomId }))
-      .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
-  }, [mx, version]);
-};
-
-function ActionBadges({ action }: { action: AgentAction }) {
-  const { t } = useTranslation();
-  return (
-    <span className={css.Inline}>
-      <AgentActionStatusBadge status={action.status} />
-      <Badge variant="Secondary" fill="Soft" radii="300">
-        <Text size="L400">{t(`featureUi.agentAudit.categories.${action.category}`)}</Text>
-      </Badge>
-    </span>
-  );
-}
 
 const originNotice = {
   pending: 'featureUi.agentAudit.discovering',
@@ -62,6 +25,7 @@ const originNotice = {
 export function AgentActivityView() {
   const { t } = useTranslation();
   const origin = useAgentAuditOrigin();
+  const mx = useMatrixClient();
   if (origin.status !== 'ready')
     return (
       <p role="status" className={css.State}>
@@ -71,25 +35,33 @@ export function AgentActivityView() {
   // Never carry filters or pending text to another account or backend.
   return (
     <AgentActivityFeed
-      key={JSON.stringify([origin.userId, origin.selectedOrigin])}
+      key={JSON.stringify([mx.getHomeserverUrl(), origin.userId, origin.selectedOrigin])}
       origin={origin}
     />
   );
 }
 
 function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAuditOrigin> }) {
-  const mx = useMatrixClient();
   const { t } = useTranslation();
-  const rooms = useRoomOptions();
+  const feedEl = useRef<HTMLElement>(null);
+  const rooms = useAuditRooms();
+  const roomOptions = useMemo(
+    () =>
+      Array.from(rooms, ([value, room]) => ({ value, label: room.name || value })).sort(
+        (a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value)
+      ),
+    [rooms]
+  );
+  const [everyCall, setEveryCall] = useState(false);
   const language = useAppLanguageCode();
   const dateTime = useMemo(
-    () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
+    () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }),
     [language]
   );
   const formatTime = (timestamp: string) => dateTime.format(new Date(timestamp));
   const [filterDraft, setDraft] = useState<AgentActionFilters>({});
   const draft =
-    filterDraft.room_id && !rooms.some(({ value }) => value === filterDraft.room_id)
+    filterDraft.room_id && !rooms.has(filterDraft.room_id)
       ? { ...filterDraft, room_id: undefined }
       : filterDraft;
   if (draft !== filterDraft) setDraft(draft);
@@ -110,6 +82,26 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
     agent_name: text.agent_name,
     q: text.q,
   });
+  const detail = useAgentActionDetail(transport, userId, selected?.action.action_id ?? '');
+  const resetStaleFeed = useEffectEvent((actionId: string) => {
+    if (feed.items.some((item) => item.action_id === actionId && !isRedactedAction(item)))
+      void feed.refresh();
+  });
+  const maskedId = detail.data && isRedactedAction(detail.data) ? detail.data.action_id : undefined;
+  useEffect(() => {
+    if (maskedId) resetStaleFeed(maskedId);
+  }, [maskedId]);
+  const listedMask =
+    selected &&
+    !isRedactedAction(selected.action) &&
+    feed.items.find(
+      (item) => item.action_id === selected.action.action_id && isRedactedAction(item)
+    );
+  // Keep a newer mask in the open selection even if the list changes again.
+  if (selected && listedMask) setSelected({ ...selected, action: listedMask });
+  const detailData =
+    selected && isRedactedAction(selected.action) && !maskedId ? undefined : detail.data;
+  const context = useAgentActionContext(feed.items, rooms, detailData ?? selected?.action);
   const notice = feed.error
     ? t(agentAuditErrorKey(feed.error))
     : feed.isPaused
@@ -120,12 +112,14 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           ? t('featureUi.agentAudit.empty')
           : undefined;
   return (
-    <section className={css.Activity}>
+    <section ref={feedEl} tabIndex={-1} aria-label={t('agentAudit.title')} className={css.Activity}>
       <AgentActivityFilters
         origins={origin.origins}
         origin={origin.selectedOrigin}
         selectOrigin={origin.selectOrigin}
-        rooms={rooms}
+        rooms={roomOptions}
+        everyCall={everyCall}
+        setEveryCall={setEveryCall}
         draft={draft}
         update={(patch) => setDraft((previous) => ({ ...previous, ...patch }))}
         applyText={() => setText({ agent_name: agentName, q })}
@@ -140,34 +134,15 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
         refreshDisabled={!feed.canRefresh || feed.isFetching}
       />
       {feed.items.length > 0 && (
-        // Keep list semantics in Safari VoiceOver when list-style is none.
-        // eslint-disable-next-line jsx-a11y/no-redundant-roles
-        <ul role="list" aria-label={t('agentAudit.title')} className={css.List}>
-          {feed.items.map((action) => (
-            <li key={action.action_id}>
-              <button
-                type="button"
-                className={css.ActionRow}
-                onClick={(event) => setSelected({ action, opener: event.currentTarget })}
-              >
-                <span className={css.ActionText}>
-                  <strong>{action.summary}</strong>
-                  <span className={css.Inline}>
-                    <span>{action.agent_name}</span>
-                    {action.room_id && (
-                      <span>{mx.getRoom(action.room_id)?.name || action.room_id}</span>
-                    )}
-                    {action.tool_name && <span>{action.tool_name}</span>}
-                  </span>
-                </span>
-                <span className={css.ActionMeta}>
-                  <ActionBadges action={action} />
-                  <time dateTime={action.timestamp}>{formatTime(action.timestamp)}</time>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <AgentActionTimeline
+          items={feed.items}
+          everyCall={everyCall}
+          {...context}
+          openDetail={(action, opener) => {
+            setOverlayOpenerFallback(opener, () => feedEl.current ?? false);
+            setSelected({ action, opener });
+          }}
+        />
       )}
       {notice && (
         <div role="status" className={css.State}>
@@ -177,18 +152,14 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
       )}
       {feed.hasNextPage && (
         <div className={css.Inline}>
-          <Button
-            type="button"
-            variant="Secondary"
-            fill="Soft"
-            radii="300"
+          <KitButton
             disabled={feed.isFetching}
             onClick={() => {
               void feed.fetchNextPage();
             }}
           >
-            <Text size="B400">{t('featureUi.agentAudit.loadMore')}</Text>
-          </Button>
+            {t('featureUi.agentAudit.loadMore')}
+          </KitButton>
           {feed.isFetchingNextPage && (
             <Text size="T300" role="status">
               {t('featureUi.agentAudit.loadingMore')}
@@ -202,8 +173,8 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           action={selected.action}
           opener={selected.opener}
           close={() => setSelected(undefined)}
-          transport={transport}
-          userId={userId}
+          query={{ ...detail, data: detailData }}
+          isTargetRedacted={context.isTargetRedacted}
           formatTime={formatTime}
         />
       )}
