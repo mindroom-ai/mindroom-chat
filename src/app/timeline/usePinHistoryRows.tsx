@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import {
   addedPinIds,
   historicalPinsByRow,
-  includeRedactedPinAnchors,
+  includeHiddenPinAnchors,
   isPinnedState,
 } from '../event-store/timeline/roomPinHistory';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
@@ -84,10 +84,10 @@ export function usePinHistoryRows({
   const byRow = useMemo(() => {
     if (!history?.pins.length) return undefined;
     const canUseHiddenAnchor = (event: MatrixEvent) =>
-      event.isRedacted() && !ignored.has(event.getSender() ?? '') && !isHiddenByThreadIgnore(event);
+      (event.isRedacted() || ignored.has(event.getSender() ?? '')) && !isHiddenByThreadIgnore(event);
     return historicalPinsByRow(
       room.roomId,
-      includeRedactedPinAnchors(
+      includeHiddenPinAnchors(
         linkedTimelines,
         entries,
         new Set(history.pins.map((pin) => pin.after)),

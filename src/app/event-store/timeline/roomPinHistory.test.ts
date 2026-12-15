@@ -1,6 +1,6 @@
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { addedPinIds, historicalPinsByRow, includeRedactedPinAnchors } from './roomPinHistory';
+import { addedPinIds, historicalPinsByRow, includeHiddenPinAnchors } from './roomPinHistory';
 import { isImportSetup, readImportHistory } from '../../matrix/protocol/importHistory';
 
 const roomId = '!garden:example.org';
@@ -166,7 +166,7 @@ describe('import history', () => {
       const visible = [{ event: next, absoluteIndex: 1 }];
       const canUseHiddenAnchor = (event: MatrixEvent) => event.isRedacted();
       const place = (showHidden: boolean) => {
-        const events = includeRedactedPinAnchors(
+        const events = includeHiddenPinAnchors(
           [timelineSet.getLiveTimeline()],
           showHidden ? [{ event: original, absoluteIndex: 0 }, ...visible] : visible,
           new Set(['$original']),

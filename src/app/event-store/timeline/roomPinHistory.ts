@@ -45,8 +45,8 @@ export const isPinMessage = (event: MatrixEvent): boolean =>
   !reactionOrEditEvent(event) &&
   PIN_TYPES.has(event.getType());
 
-/** Insert missing, loaded tombstones for pin placement only, never into the timeline rows. */
-export const includeRedactedPinAnchors = (
+/** Insert loaded hidden anchors for pin placement only, never into the timeline rows. */
+export const includeHiddenPinAnchors = (
   linkedTimelines: readonly EventTimeline[],
   rows: readonly TimelineEventEntry[],
   anchors: ReadonlySet<string>,
@@ -62,8 +62,7 @@ export const includeRedactedPinAnchors = (
       const index = absoluteIndex;
       absoluteIndex += 1;
       const id = event.getId();
-      if (!id || !anchors.has(id) || present.has(id) || !event.isRedacted() || !include(event))
-        continue;
+      if (!id || !anchors.has(id) || present.has(id) || !include(event)) continue;
       present.add(id);
       while (position < merged.length && merged[position]!.absoluteIndex < index) position += 1;
       // Classic replies in this gap were merged around visible roots, not this hidden root.

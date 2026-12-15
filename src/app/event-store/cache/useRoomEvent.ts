@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ClientEvent,
   MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
@@ -142,20 +143,24 @@ export const useRoomEvent = (
       // Discard the observation, including any in-flight older response, before re-reading it.
       void queryClient.resetQueries({ queryKey, exact: true });
     };
-    const onTimeline = (event: MatrixEvent) => {
-      if (!event.isRedaction()) return;
-      const redacts = event.getAssociatedId();
+    const onRedaction = (event: MatrixEvent) => {
+      if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
+      const redacts: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+      if (typeof redacts !== 'string') return;
       const shown = queryClient.getQueryData<MatrixEvent>(queryKey);
-      if (redacts && (redacts === eventId || redacts === shown?.replacingEventId())) refresh();
+      if (redacts === eventId || redacts === shown?.replacingEventId()) refresh();
     };
     const stopEdits = onSyncedEdit((client, edit, targetId) => {
       // Edits to unopened replies need not have a Timeline event or update the detached original.
       if (client === mx && edit.getRoomId() === room.roomId && targetId === eventId) refresh();
     });
-    room.on(RoomEvent.Timeline, onTimeline);
+    room.on(RoomEvent.Timeline, onRedaction);
+    // Sync also announces redactions the SDK did not insert on a timeline.
+    mx.on(ClientEvent.Event, onRedaction);
     return () => {
       stopEdits();
-      room.removeListener(RoomEvent.Timeline, onTimeline);
+      room.removeListener(RoomEvent.Timeline, onRedaction);
+      mx.removeListener(ClientEvent.Event, onRedaction);
     };
   }, [current, eventId, mx, queryClient, queryKey, room]);
 

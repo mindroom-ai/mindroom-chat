@@ -57,6 +57,8 @@ for (const view of ['threaded', 'classic'] as const) {
       msgtype: 'm.text',
       body: 'An ordinary message cannot be hidden by a setup hint.',
     });
+    const ignoredOriginal = await say(fern, roomId, 'The spare jars are by the door.');
+    const afterIgnoredOriginal = await say(river, roomId, 'Bring a bag for the seed packets.');
     type MemberChange = {
       event_id: string;
       origin_server_ts: number;
@@ -82,6 +84,7 @@ for (const view of ['threaded', 'classic'] as const) {
     expect(leave.unsigned?.prev_content?.membership).toBe('join');
     const at = chunk.find((event) => event.event_id === reply)!.origin_server_ts + 1;
     const originalTs = chunk.find((event) => event.event_id === original)!.origin_server_ts;
+    const ignoredTs = chunk.find((event) => event.event_id === ignoredOriginal)!.origin_server_ts;
     const initialName = initial.find(({ type }) => type === 'm.room.name')!.event_id;
     await loginWithPassword(page, { homeserver: HS, username: river.username, password: PASSWORD });
     // A thread permalink switches Classic to Threads. Seed the desired view on each fresh visit.
@@ -104,6 +107,13 @@ for (const view of ['threaded', 'classic'] as const) {
       pins: [
         { id: 'notice-1', at, actor: null, target: original, after: earlier },
         { id: 'notice-2', at: originalTs, actor: fern.userId, target: original, after: original },
+        {
+          id: 'notice-3',
+          at: ignoredTs,
+          actor: iris.userId,
+          target: ignoredOriginal,
+          after: ignoredOriginal,
+        },
       ],
       pin_batches: [batch, unchangedBatch],
       setup: [ordinary, initialName, ...irisEvents.map(({ event_id }) => event_id)],
@@ -113,7 +123,7 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(row(leave.event_id)).toHaveCount(0);
     await expect(row(initialName)).toHaveCount(0);
     await expect(row(unchangedBatch)).toHaveCount(0);
-    await expect(card).toHaveCount(2);
+    await expect(card).toHaveCount(3);
     const atOriginal = page.getByRole('button', { name: /^Fern pinned a message/ });
     await expect(
       row(original).locator('xpath=following::button[@data-pin-history-card][1]')
@@ -153,7 +163,7 @@ for (const view of ['threaded', 'classic'] as const) {
 
     // Leave the thread unopened while a remote edit to its pinned reply arrives.
     const updated = 'The labels are on the top shelf.';
-    await sendRoomMessage(HS, fern.token, roomId, {
+    const edit = await sendRoomMessage(HS, fern.token, roomId, {
       msgtype: 'm.text',
       body: `* ${updated}`,
       'm.new_content': { msgtype: 'm.text', body: updated },
@@ -162,7 +172,10 @@ for (const view of ['threaded', 'classic'] as const) {
     const editedPin = card.filter({ hasText: 'River pinned a message' });
     await expect(editedPin).toContainText(updated);
     await expect(editedPin).not.toContainText('I put labels on the shelves.');
-    await editedPin.click();
+    await redactEvent(HS, fern.token, roomId, edit);
+    await expect(editedPin).toContainText('I put labels on the shelves.');
+    await expect(editedPin).not.toContainText(updated);
+    await replyPin.click();
     await expect(page).toHaveURL(
       (url) =>
         decodeURIComponent(url.pathname).endsWith(`/${reply}`) &&
@@ -205,5 +218,28 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(row(unchangedBatch)).toContainText('Pinned messages updated');
     await expect(row(unchangedBatch).locator('[data-pin-history-card]')).toHaveCount(0);
     await expect(atOriginal).toContainText('This message has been deleted');
+
+    // Keep the anchor's page loaded while its author is ignored. The unrelated pinner's
+    // notice should stay at the same position, but no longer show or open the message.
+    const ignoredPin = card.filter({ hasText: 'Iris pinned a message' });
+    await expect(row(ignoredOriginal)).toBeVisible();
+    await expect(ignoredPin).toContainText('The spare jars are by the door.');
+    await matrixFetch(
+      HS,
+      `/user/${encodeURIComponent(river.userId)}/account_data/m.ignored_user_list`,
+      {
+        method: 'PUT',
+        accessToken: river.token,
+        body: JSON.stringify({ ignored_users: { [fern.userId]: {} } }),
+      }
+    );
+    await expect(row(ignoredOriginal)).toHaveCount(0);
+    await expect(ignoredPin).toContainText('Message unavailable');
+    await expect(ignoredPin).not.toContainText('The spare jars are by the door.');
+    await expect(ignoredPin.and(page.getByRole('button'))).toHaveCount(0);
+    await expect(
+      row(ordinary).locator('xpath=following::*[@data-pin-history-card][1]')
+    ).toContainText('Iris pinned a message');
+    await expect(row(afterIgnoredOriginal)).toBeVisible();
   });
 }

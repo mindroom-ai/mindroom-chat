@@ -30,7 +30,10 @@ export function PinHistoryCard({
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
   const preview = getPinPreview(room, event, ignored);
-  const canOpen = event === null || preview.kind === 'message' || preview.kind === 'deleted';
+  // A failed fetch should not offer a jump to a known ignored message.
+  const canOpenUnavailable =
+    event === null && !ignored.has(room.findTimelineEventById(target)?.getSender() ?? '');
+  const canOpen = canOpenUnavailable || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
     ? t('mindroomUi.messages.pinHistory.pinnedBy', { name: actorName })
