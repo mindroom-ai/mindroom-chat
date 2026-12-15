@@ -6,9 +6,9 @@ import {
   DARK_THEME_NAMES,
   type ThemeName,
 } from '../preferences/themeNames';
-import { palettesByName, themeClasses } from './colors.css';
+import { themeClasses, themePalettes } from './colors.css';
 import { roundedRadii } from './config.css';
-import { type Palette, toThemePalette } from './themePalette';
+import { themePaletteField, type ThemePalette } from './themePalette';
 import type { Theme } from './useTheme';
 
 type Warn = (message: string) => void;
@@ -55,10 +55,10 @@ const isFontFamily = (family: string): boolean => {
   if (quotedFamily.test(family)) return true;
   const words = family.split(/ +/);
   return words.every(
-    (word) =>
+    (word, index) =>
       familyIdent.test(word) &&
       !reservedFamily.test(word) &&
-      (words.length === 1 || !genericFamily.test(word))
+      (words.length === 1 || index > 0 || !genericFamily.test(word))
   );
 };
 
@@ -100,7 +100,7 @@ const resolveFonts = (input: unknown, warn: Warn): NonNullable<Theme['fonts']> =
 };
 
 const mergePalette = (
-  merged: Palette,
+  projected: Record<keyof ThemePalette, string>,
   input: unknown,
   overrides: Array<readonly [string, string]>,
   warn: Warn
@@ -113,17 +113,16 @@ const mergePalette = (
   let hasColor = false;
   for (const [groupName, tokens] of Object.entries(input)) {
     const key = `customTheme.palette.${groupName}`;
-    if (!Object.hasOwn(merged, groupName) || !isRecord(tokens)) {
+    if (!color || !Object.hasOwn(color, groupName) || !isRecord(tokens)) {
       warn(`${key} must be a known palette group with an object value; ignoring it.`);
       continue;
     }
-    const group = groupName as keyof Palette;
-    const target: Record<string, string> = merged[group];
-    const references: Record<string, string> | undefined = color?.[group];
+    const group = groupName as keyof typeof color;
+    const references: Record<string, string> = color[group];
     for (const [token, inputColor] of Object.entries(tokens)) {
       const text = typeof inputColor === 'string' ? inputColor.trim() : '';
       const value =
-        Object.hasOwn(target, token) && text.length <= 300
+        Object.hasOwn(references, token) && text.length <= 300
           ? (hexColor(text) ?? (group === 'Other' ? translucentColor(text) : undefined))
           : undefined;
       if (!value) {
@@ -131,8 +130,9 @@ const mergePalette = (
         continue;
       }
       hasColor = true;
-      target[token] = value;
-      const variable = /^var\((--[\w-]+)/.exec(references?.[token] ?? '')?.[1];
+      const field = themePaletteField(group, token);
+      if (field) projected[field] = value;
+      const variable = /^var\((--[\w-]+)/.exec(references[token] ?? '')?.[1];
       if (variable) overrides.push([variable, value]);
     }
   }
@@ -157,7 +157,7 @@ export const resolveCustomTheme = (
   const base = own(input, 'base');
   const dark = own(input, 'dark');
   let baseName: ThemeName = dark === true ? 'dark' : 'light';
-  if (typeof base === 'string' && Object.hasOwn(palettesByName, base)) {
+  if (typeof base === 'string' && Object.hasOwn(themeClasses, base)) {
     baseName = base as ThemeName;
   } else if (base !== undefined) {
     warn(`customTheme.base must name a built-in theme; using "${baseName}" instead.`);
@@ -179,9 +179,9 @@ export const resolveCustomTheme = (
   if (rawLabel !== undefined && label === undefined) {
     warn('customTheme.label must be non-empty text without control characters; ignoring it.');
   }
-  const merged = structuredClone(palettesByName[baseName]);
+  const themePalette = { ...themePalettes[baseName] };
   const paletteOverrides: Array<readonly [string, string]> = [];
-  const hasColor = mergePalette(merged, own(input, 'palette'), paletteOverrides, warn);
+  const hasColor = mergePalette(themePalette, own(input, 'palette'), paletteOverrides, warn);
   const fonts = resolveFonts(own(input, 'fonts'), warn);
   if (!hasColor && !fonts.body && !fonts.mono) {
     warn('customTheme has no valid palette or font overrides; ignoring it.');
@@ -192,10 +192,10 @@ export const resolveCustomTheme = (
     label,
     id: CUSTOM_THEME_ID,
     kind,
-    pageColor: merged.Background.Container,
+    pageColor: themePalette.background,
     classNames: [CUSTOM_THEME_ID, themeClasses[baseName], `prism-${kind}`, roundedRadii],
     paletteOverrides,
-    themePalette: toThemePalette(merged),
+    themePalette: Object.freeze(themePalette),
     fonts,
   };
 };

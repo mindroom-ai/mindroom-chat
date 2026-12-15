@@ -1,7 +1,7 @@
 import { color } from 'folds';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
-import { palettesByName, themeClasses, themePalettes } from './colors.css';
+import { themeClasses, themePalettes } from './colors.css';
 import { roundedRadii } from './config.css';
 import { resolveCustomTheme } from './customTheme';
 
@@ -12,18 +12,6 @@ const invalidFields = (warn: ReturnType<typeof vi.fn<(message: string) => void>>
   warn.mock.calls.map(([message]) => /customTheme[.\w]*/.exec(message)?.[0]);
 
 describe('resolveCustomTheme', () => {
-  it.each(['light', 'dark'] as const)(
-    'matches every Folds token in the %s base palette',
-    (kind) => {
-      const base = palettesByName[kind];
-      const groups = Object.keys(color) as (keyof typeof color)[];
-      expect(Object.keys(base).sort()).toEqual([...groups].sort());
-      for (const group of groups) {
-        expect(Object.keys(base[group]).sort()).toEqual(Object.keys(color[group]).sort());
-      }
-    }
-  );
-
   it('can override all 68 Folds tokens', () => {
     const groups = Object.entries(color);
     const palette = Object.fromEntries(
@@ -36,7 +24,12 @@ describe('resolveCustomTheme', () => {
       Object.values<string>(tokens).map((ref) => [ref.slice(4, -1), '#112233'] as const)
     );
     expect(expected).toHaveLength(68);
-    expect(new Map(resolve({ palette })?.paletteOverrides)).toEqual(new Map(expected));
+    const theme = resolve({ palette });
+    expect(new Map(theme?.paletteOverrides)).toEqual(new Map(expected));
+    expect(theme?.themePalette).toEqual(
+      Object.fromEntries(Object.keys(themePalettes.light).map((key) => [key, '#112233']))
+    );
+    expect(theme?.pageColor).toBe('#112233');
   });
 
   it('merges only valid fields onto the selected base and snapshots its SDK colors', () => {
@@ -63,7 +56,6 @@ describe('resolveCustomTheme', () => {
     });
     expect(Object.isFrozen(theme?.themePalette)).toBe(true);
     expect(theme?.paletteOverrides).toHaveLength(2);
-    expect(palettesByName.dark.Primary.Main).toBe(themePalettes.dark.primary);
     expect(invalidFields(warn)).toEqual(['customTheme.palette.Primary.OnMain']);
   });
 
@@ -74,7 +66,7 @@ describe('resolveCustomTheme', () => {
     ).toMatchObject({
       kind: 'dark',
       label: 'Polar Night',
-      pageColor: palettesByName.nord.Background.Container,
+      pageColor: themePalettes.nord.background,
       classNames: ['custom-theme', themeClasses.nord, 'prism-dark', roundedRadii],
       themePalette: themePalettes.nord,
     });
@@ -206,6 +198,9 @@ describe('resolveCustomTheme', () => {
     "'3270', monospace",
     '-apple-system, BlinkMacSystemFont, sans-serif',
     'Segoe UI, sans-serif',
+    'Noto Serif, serif',
+    'Apple Color Emoji',
+    'Segoe UI Emoji',
     'ui-monospace, SFMono-Regular, Menlo, monospace',
     '-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
   ])('accepts valid CSS family identifiers or quoted names: %s', (body) => {

@@ -1246,7 +1246,7 @@ const tokyoNightPalette: Palette = {
   },
 };
 
-export const palettesByName: Record<ThemeName, Palette> = {
+const palettesByName: Record<ThemeName, Palette> = {
   light: lightPalette,
   silver: silverPalette,
   sakura: sakuraPalette,
