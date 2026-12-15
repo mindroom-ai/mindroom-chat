@@ -30,7 +30,7 @@ import {
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
-import { forgetThreadLinkPointers, loadThreadLinkPointers, rememberThreadLinkPointers } from './threadLinkPointers';
+import { boundThreadLinkPointers, forgetThreadLinkPointers, loadThreadLinkPointers, rememberThreadLinkPointers } from './threadLinkPointers';
 
 /** Detached reads are bounded by callers. Observe each copy directly until its visit ends. */
 export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, signal: AbortSignal) {
@@ -94,7 +94,8 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   const lastPointers = new Map<string, string>();
   let stopped = false;
   const stopPointers = sessionId && index.subscribePointers((byRoom) => {
-    for (const [roomId, pointers] of byRoom) {
+    for (const [roomId, observed] of byRoom) {
+      const pointers = boundThreadLinkPointers(observed);
       const revision = JSON.stringify(pointers);
       if (lastPointers.get(roomId) === revision) continue;
       lastPointers.set(roomId, revision);

@@ -13,13 +13,13 @@ const uniqueTail = (ids: readonly string[] | undefined, limit: number) =>
     ? [...new Set(ids.filter((id: unknown): id is string => isEventId(id) && id.length <= 255))].slice(-limit)
     : [];
 
-const bounded = (pointers?: ThreadLinkPointers): ThreadLinkPointers => ({
+export const boundThreadLinkPointers = (pointers?: ThreadLinkPointers): ThreadLinkPointers => ({
   events: uniqueTail(pointers?.events, MAX_EVENTS),
   manualRoots: uniqueTail(pointers?.manualRoots, MAX_MANUAL_ROOTS),
 });
 
 export const loadThreadLinkPointers = async (sessionId: string, roomId: string) =>
-  bounded((await readMetaRecord(sessionId, roomId, SCOPE))?.threadLinkPointers);
+  boundThreadLinkPointers((await readMetaRecord(sessionId, roomId, SCOPE))?.threadLinkPointers);
 
 /** Keep local event IDs, never pair tokens, endpoints, or decrypted contents. The pointers are
  * discovery hints, not proof: even an existing cache row may predate an edit or unlink. */
@@ -33,12 +33,12 @@ export function rememberThreadLinkPointers(
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
   return updateMetaRecord(sessionId, roomId, SCOPE, (previous, store) => {
     if (!active()) return;
-    const old = bounded(previous?.threadLinkPointers);
+    const old = boundThreadLinkPointers(previous?.threadLinkPointers);
     const merge = (older: string[], newer: string[]) => [
       ...older.filter((id) => !newer.includes(id)),
       ...newer,
     ];
-    const threadLinkPointers = bounded({
+    const threadLinkPointers = boundThreadLinkPointers({
       events: merge(old.events, observed.events),
       manualRoots: merge(old.manualRoots, observed.manualRoots),
     });
