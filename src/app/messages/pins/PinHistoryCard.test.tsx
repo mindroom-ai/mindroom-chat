@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ClientEvent, createClient, EventTimelineSet, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  EventTimelineSet,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -192,7 +199,11 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
     ...raw(),
     unsigned: {
       'm.relations': {
-        'm.replace': { ...edit, type: 'm.room.encrypted', content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'sealed' } },
+        'm.replace': {
+          ...edit,
+          type: 'm.room.encrypted',
+          content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'sealed' },
+        },
       },
     },
   });
@@ -206,7 +217,9 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
   expect(screen.queryByText(STALE, { exact: false })).toBeNull();
   const [applied] = decryptEvent.mock.calls[0]!;
   await act(async () => {
-    await applied.attemptDecryption(crypto as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]);
+    await applied.attemptDecryption(
+      crypto as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]
+    );
   });
   await screen.findByText(/Use the new tray/);
 });
@@ -216,14 +229,25 @@ it('drops an in-flight response bundling an edit redacted before the response ar
   const edit = replacement('Withdrawn edit');
   const stale = { ...raw(), unsigned: { 'm.relations': { 'm.replace': edit } } };
   let finish!: (event: typeof stale) => void;
-  const response = new Promise<typeof stale>((resolve) => { finish = resolve; });
-  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValueOnce(response).mockResolvedValue(raw());
+  const response = new Promise<typeof stale>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockReturnValueOnce(response)
+    .mockResolvedValue(raw());
   mount(room);
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   await act(async () => {
-    mx.emit(ClientEvent.Event, new MatrixEvent({
-      type: 'm.room.redaction', event_id: '$remove-edit', room_id: ROOM, redacts: '$edit',
-    }));
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        type: 'm.room.redaction',
+        event_id: '$remove-edit',
+        room_id: ROOM,
+        redacts: '$edit',
+      })
+    );
     finish(stale);
   });
   await screen.findByText(/Bring the old seed tray/);

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
@@ -18,16 +18,14 @@ import {
 } from '../matrix/protocol/importHistory';
 import { PinHistoryCard } from '../messages/pins/PinHistoryCard';
 import { Time } from '../messages/Time';
+import { settingsAtom } from '../preferences/settings';
+import { useSetting } from '../preferences/useSetting';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
 type History = ReturnType<typeof useImportHistory>;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
-export const useImportHistory = (
-  room: Room,
-  enabled: boolean,
-  ignored: ReadonlySet<string>
-) => {
+export const useImportHistory = (room: Room, enabled: boolean, ignored: ReadonlySet<string>) => {
   const stateKey = enabled ? '' : null;
   const event = useStateEvent(room, IMPORT_HISTORY_EVENT, stateKey);
   const create = useStateEvent(room, 'm.room.create', stateKey);
@@ -80,6 +78,24 @@ const mayBeLegacyBatch = (roomId: string, event: MatrixEvent, history: History, 
     ids.every((id) => history.historicalTargets.has(id))
   );
 };
+
+function LegacyPinBatch({ at, children }: { at: number; children: ReactNode }) {
+  const { t } = useTranslation();
+  const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
+  const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary style={{ cursor: 'pointer' }}>
+        <Text as="span" size="T200" priority="300">
+          {t('mindroomUi.messages.pinHistory.pinListUpdated')}
+        </Text>{' '}
+        <Time ts={at} hour24Clock={hour24Clock} dateFormatString={dateFormatString || undefined} />
+      </summary>
+      {open && children}
+    </details>
+  );
+}
 
 export function usePinHistoryRows({
   room,
@@ -188,17 +204,7 @@ export function usePinHistoryRows({
       ));
       return (
         <div data-message-id={eventId} data-message-item={row.index}>
-          {legacy ? (
-            <details>
-              <summary>
-                <Text as="span" size="T200" priority="300">
-                  {t('mindroomUi.messages.pinHistory.pinListUpdated')}
-                </Text>{' '}
-                <Time ts={event.getTs()} />
-              </summary>
-              {cards}
-            </details>
-          ) : cards}
+          {legacy ? <LegacyPinBatch at={event.getTs()}>{cards}</LegacyPinBatch> : cards}
         </div>
       );
     },
@@ -207,7 +213,8 @@ export function usePinHistoryRows({
   const extraHeight = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
-      const targets = isPinnedState(event) && !history?.pin_batches.has(id) ? addedPinIds(event) : [];
+      const targets =
+        isPinnedState(event) && !history?.pin_batches.has(id) ? addedPinIds(event) : [];
       const rendered = mayBeLegacyBatch(room.roomId, event, history, targets) ? 0 : targets.length;
       return PIN_HEIGHT * ((byRow?.get(id)?.length ?? 0) + rendered);
     },

@@ -256,7 +256,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           }),
         ]);
       }
-      const room = makeRoom({ liveEvents: [...targets.map((id, i) => makeEvent(id, { ts: i + 1 })), pinState] });
+      const room = makeRoom({
+        liveEvents: [...targets.map((id, i) => makeEvent(id, { ts: i + 1 })), pinState],
+      });
       const rendered = await renderThreadedView(false, undefined, { room });
       try {
         const row = rendered.root.findAllByProps({ 'data-message-id': '$pin-state' }).at(-1)!;
@@ -266,15 +268,27 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         if (scenario === 'legacy') {
           const [disclosure] = details;
           expect(disclosure!.props.open).toBeUndefined();
-          expect(disclosure!.findByType('summary').findAll(
-            (node) => node.props.children === 'Pinned messages updated'
-          ).length).toBeGreaterThan(0);
-          expect(disclosure!.findAll((node) => typeof node.props['data-pin-target'] === 'string')
-            .map((node) => node.props['data-pin-target'])).toEqual(targets);
+          expect(
+            disclosure!
+              .findByType('summary')
+              .findAll((node) => node.props.children === 'Pinned messages updated').length
+          ).toBeGreaterThan(0);
+          const previews = () =>
+            disclosure!
+              .findAll((node) => typeof node.props['data-pin-target'] === 'string')
+              .map((node) => node.props['data-pin-target']);
+          const toggle = disclosure!.props.onToggle as (event: {
+            currentTarget: { open: boolean };
+          }) => void;
+          expect(previews()).toEqual([]);
+          act(() => toggle({ currentTarget: { open: true } }));
+          expect(previews()).toEqual(targets);
+          act(() => toggle({ currentTarget: { open: false } }));
+          expect(previews()).toEqual([]);
         } else {
-          expect(row.findAll((node) => typeof node.props['data-pin-target'] === 'string')).toHaveLength(
-            scenario === 'mixed' ? 7 : 6
-          );
+          expect(
+            row.findAll((node) => typeof node.props['data-pin-target'] === 'string')
+          ).toHaveLength(scenario === 'mixed' ? 7 : 6);
         }
       } finally {
         act(() => rendered.unmount());
