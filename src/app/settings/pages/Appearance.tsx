@@ -1,5 +1,5 @@
 import { Switch } from 'folds';
-import { useAtomValue, useStore } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
@@ -11,11 +11,10 @@ import {
   settingsAtom,
 } from '../../preferences/settings';
 import {
-  THEMES,
   ThemeKind,
-  deploymentThemeAtom,
+  availableThemesAtom,
+  setUseSystemThemeAtom,
   themeSettingsAtom,
-  withSystemTheme,
 } from '../../theme/useTheme';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
@@ -119,7 +118,9 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       ...(pick.kind === undefined ? { useSystemTheme: false } : {}),
     });
   const title = t(pick.titleKey);
-  const offered = THEMES.filter((theme) => pick.kind === undefined || theme.kind === pick.kind);
+  const offered = useAtomValue(availableThemesAtom).filter(
+    (theme) => pick.kind === undefined || theme.kind === pick.kind
+  );
 
   return (
     <AppearanceChoiceTile
@@ -131,7 +132,7 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       value={picked ?? pick.fallback}
       choices={offered.map((theme) => ({
         value: theme.id,
-        label: t(`options.themeName.${theme.name}`),
+        label: theme.label ?? t(`options.themeName.${theme.name}`),
       }))}
       onChoose={setPicked}
     />
@@ -140,13 +141,8 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
 
 function ThemeSection() {
   const { t } = useTranslation();
-  const store = useStore();
   const followSystem = useAtomValue(themeSettingsAtom).useSystemTheme;
-  const setFollowSystem = (on: boolean) =>
-    store.set(
-      settingsAtom,
-      withSystemTheme(store.get(settingsAtom), store.get(deploymentThemeAtom), on)
-    );
+  const setFollowSystem = useSetAtom(setUseSystemThemeAtom);
   const systemTitle = t('settings.general.appearance.systemTheme');
 
   return (

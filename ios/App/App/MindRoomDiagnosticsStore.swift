@@ -73,9 +73,13 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var osLogStatus: MindRoomDiagnosticOSLogStatus?
     var webkitTerminationReason: MindRoomWebKitTerminationReason?
     var gpuProcessExited: Bool?
+    var gpuProcessExitReason: MindRoomWebKitTerminationReason?
+    var gpuProcessExitDeltaMs: Int?
     var networkProcessExited: Bool?
     var invalidMessage: Bool?
     var rbsInvalidationReason: Int?
+    var webContentExitDomain: String?
+    var webContentExitCode: Int?
     var webContentFootprintMb: Int?
     var webContentJsHeapMb: Int?
     var webContentFootprintAgeMs: Int?
@@ -86,7 +90,9 @@ struct MindRoomDiagnosticState: Codable, Equatable {
             emptyBounds == nil && errorDomain == nil && errorCode == nil &&
             terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil &&
             osLogStatus == nil && webkitTerminationReason == nil && gpuProcessExited == nil &&
+            gpuProcessExitReason == nil && gpuProcessExitDeltaMs == nil &&
             networkProcessExited == nil && invalidMessage == nil && rbsInvalidationReason == nil &&
+            webContentExitDomain == nil && webContentExitCode == nil &&
             webContentFootprintMb == nil && webContentJsHeapMb == nil && webContentFootprintAgeMs == nil
     }
 
@@ -95,25 +101,38 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         case "memory", "cpu", "client", "crash", "shared_process_crash_limit":
             return true
         default:
-            guard value.hasPrefix("unknown("), value.hasSuffix(")") else {
-                return false
-            }
-            var inner = value.dropFirst("unknown(".count).dropLast()
-            if inner.first == "-" {
-                inner = inner.dropFirst()
-            }
-            return (1...19).contains(inner.count) && inner.allSatisfy { $0.isASCII && $0.isNumber }
+            return isUnknownNumber(value, allowNegative: true)
         }
     }
 
+    static let webContentExitDomains: Set<String> = [
+        "jetsam", "signal", "runningboard", "guard", "codesigning", "dyld", "libxpc",
+        "springboard", "watchdog", "none", "other"
+    ]
+
+    static func isValidWebContentExitDomain(_ value: String) -> Bool {
+        webContentExitDomains.contains(value) || isUnknownNumber(value, allowNegative: false)
+    }
+
+    private static func isUnknownNumber(_ value: String, allowNegative: Bool) -> Bool {
+        guard value.hasPrefix("unknown("), value.hasSuffix(")") else { return false }
+        var digits = value.dropFirst("unknown(".count).dropLast()
+        if allowNegative && digits.first == "-" { digits = digits.dropFirst() }
+        return (1...19).contains(digits.count) && digits.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     var isValid: Bool {
-        let safeRange = 0...MindRoomDiagnosticsStore.maximumSafeInteger
+        let limit = MindRoomDiagnosticsStore.maximumSafeInteger
+        let safeRange = 0...limit
         return (progress?.isFinite ?? true) &&
             (terminationReason.map(Self.isValidTerminationReason) ?? true) &&
             (availableMemoryBytes.map(safeRange.contains) ?? true) &&
             (msSinceMemoryWarning.map(safeRange.contains) ?? true) &&
             gpuProcessExited != false && networkProcessExited != false && invalidMessage != false &&
+            (gpuProcessExitDeltaMs.map { (-limit...limit).contains($0) } ?? true) &&
             (rbsInvalidationReason.map(safeRange.contains) ?? true) &&
+            (webContentExitDomain.map(Self.isValidWebContentExitDomain) ?? true) &&
+            (webContentExitCode.map(safeRange.contains) ?? true) &&
             (webContentFootprintMb.map(safeRange.contains) ?? true) &&
             (webContentJsHeapMb.map(safeRange.contains) ?? true) &&
             (webContentFootprintAgeMs.map(safeRange.contains) ?? true)

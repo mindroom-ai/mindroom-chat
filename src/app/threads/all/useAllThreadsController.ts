@@ -59,6 +59,7 @@ import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
+const NO_OUTSIDE_THREADS: ReturnType<typeof useLiveThreadWorkflow>['outsideNeedsYou'] = [];
 // Remember visits for the life of the SDK Space, without retaining thread lists.
 const visitedSpaces = new WeakSet<Room>();
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
@@ -100,10 +101,12 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
-  const { outsideNeedsYou } = useLiveThreadWorkflow(needsYouOutside, {
+  const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflow(needsYouOutside, {
     enabled: outsideView,
     watch: !paused,
   });
+  // Space graph updates can repartition the disabled workflow's empty result.
+  const outsideNeedsYou = outsideView ? outsideThreads : NO_OUTSIDE_THREADS;
 
   const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(
     null

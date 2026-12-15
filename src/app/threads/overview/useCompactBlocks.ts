@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject
 import { flushSync } from 'react-dom';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
 import { scrollAnchorPaddingDelta, type ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactBlockGroup } from './compactBlockGroups';
 
@@ -320,6 +321,7 @@ export function useCompactBlocks(options: Options) {
       schedule();
     };
     fonts?.addEventListener('loadingdone', fontsChanged);
+    const unsubscribeTheme = subscribeAppliedTheme(fontsChanged);
     const track = (event: Event) => {
       const { type, target } = event;
       if (/down|wheel/.test(type)) state.input += 1; // What the reader scrolls with.
@@ -344,6 +346,7 @@ export function useCompactBlocks(options: Options) {
       observer?.disconnect();
       HEARD.forEach((event) => window.removeEventListener(event, track, true));
       fonts?.removeEventListener('loadingdone', fontsChanged);
+      unsubscribeTheme();
       cancelAnimationFrame(frame);
       view.removeEventListener('scroll', scroll);
     };
@@ -394,7 +397,7 @@ export function useCompactBlocks(options: Options) {
     let snapshot: LayoutSnapshot | undefined;
     let savedAnchorTop: number | undefined;
     let firstUnknownTop: number | undefined;
-    const scanLayout = (inputs: string, styleKey: string, width: number, fontRevision: number) => {
+    const scanLayout = (inputs: string, styleKey: string, width: number, fontKey: string) => {
       let styleCache = geometry.styleCache;
       if (!styleCache || styleCache.key !== styleKey) {
         const style = getComputedStyle(content);
@@ -407,7 +410,7 @@ export function useCompactBlocks(options: Options) {
         geometry.styleCache = styleCache;
       }
       const measuredGap = styleCache.gap;
-      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontRevision}`;
+      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontKey}`;
       let changed = metrics !== geometry.metrics;
       if (changed) fresh.clear();
       const { top } = view.getBoundingClientRect();
@@ -498,9 +501,11 @@ export function useCompactBlocks(options: Options) {
         const { width, height } = content.getBoundingClientRect();
         const clientHeight = view.clientHeight;
         const fontRevision = readFontRevision();
-        const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
+        const inputs = `${width}|${height}|${clientHeight}`;
         const root = document.documentElement;
-        const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+        // Mono can change a code block's wrap without changing the list's computed family.
+        const fontKey = `${fontRevision}|${root.style.getPropertyValue('--font-body')}|${root.style.getPropertyValue('--font-mono')}`;
+        const styleKey = `${fontKey}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
         const valid = snapshot?.inputs === inputs && snapshot.styleKey === styleKey;
         // ResizeObserver also reports size changes the commit just measured, including probes.
         if (reason === 'check' && valid) return false;
@@ -511,7 +516,7 @@ export function useCompactBlocks(options: Options) {
         }
         let discovered = false;
         if (reason === 'scroll' && valid) measuredTop = view.scrollTop;
-        else discovered = scanLayout(inputs, styleKey, width, fontRevision);
+        else discovered = scanLayout(inputs, styleKey, width, fontKey);
         const changed = layout(clientHeight, discovered);
         pending ||= changed;
         return changed;

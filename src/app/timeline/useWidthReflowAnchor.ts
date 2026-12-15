@@ -39,7 +39,7 @@ export type WidthReflowControl = {
   isActive?: () => boolean;
   ownsHeldOffset?: () => boolean;
   reset?: () => void;
-  onWidthChange?: () => boolean | undefined;
+  onViewportResize?: (rewrapped: boolean, topGrowth: number) => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
   noteThreadOpeningPin?: () => void;
   readWasNearBottom?: () => boolean;
@@ -60,6 +60,28 @@ type Options = {
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
+
+const needsHeldReflowAdjustment = (
+  scroll: HTMLElement,
+  scrollTop: number,
+  delta: number,
+  distanceToEnd: number,
+  held: number,
+  clampReadback = 0
+) => {
+  const distance = Math.abs(delta);
+  if (distance <= 0.01) return false;
+  const renderedGap = bottomOffset(scroll) - scrollTop;
+  // Before there is a bank to reconcile, actual forward room may be small but reachable.
+  if (held === 0 && delta > 0 && renderedGap > 0) return true;
+  // An interior anchor still earns subpixel corrections. Yield at the end only if the
+  // previous hold would already have reached that target without the backward clamp.
+  if (distanceToEnd > 0 && !(delta > 0 && delta <= clampReadback + 0.01)) return true;
+  // Banking an end residual moves the sizer and clamp together. The two integer CSSOM
+  // dimensions can round by one CSS px combined, and scrollTop can snap by a physical px.
+  const edgeResolution = 1 + 1 / (scroll.ownerDocument.defaultView?.devicePixelRatio ?? 1);
+  return Math.max(distance, distanceToEnd, Math.abs(renderedGap)) > edgeResolution;
+};
 
 const clampedBelow = (scroll: HTMLElement, previousTop: number) => {
   if (scroll.scrollTop >= previousTop) return false;
@@ -155,12 +177,14 @@ export const useWidthReflowAnchor = ({
       options: {
         viewTop?: number;
         commitOnHoldAdjustment: boolean;
+        previousScrollTop?: number;
         onClampedWrite?: OnClampedWrite;
       }
     ) => {
       const measurements = readVirtualizerMeasurements(v);
       const held = readVirtualizerHoldOffset(v);
-      const logicalTop = scrollEl.scrollTop + held;
+      const scrollTop = scrollEl.scrollTop;
+      const logicalTop = scrollTop + held;
       const pinnedTop = pinsTop(session, latestAtTopRef.current);
       const writable = canWriteScroll(v);
       const layout =
@@ -194,9 +218,19 @@ export const useWidthReflowAnchor = ({
           // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
           v.scrollOffset = logicalTop;
           if (layout) {
-            const delta = Math.min(layout.maxScroll, target) - logicalTop;
+            const clampedTarget = Math.min(layout.maxScroll, target);
+            const delta = clampedTarget - logicalTop;
+            const clampReadback =
+              held === 0 ? 0 : (options.previousScrollTop ?? scrollTop) - scrollTop;
             if (
-              Math.abs(delta) > 0.01 &&
+              needsHeldReflowAdjustment(
+                scrollEl,
+                scrollTop,
+                delta,
+                layout.maxScroll - clampedTarget,
+                held,
+                clampReadback
+              ) &&
               applyVirtualizerScrollAdjustment(v, delta) &&
               options.commitOnHoldAdjustment
             ) {
@@ -359,7 +393,9 @@ export const useWidthReflowAnchor = ({
           const inner = virtualInnerRef.current;
           if (canWriteScroll(v) || !inner) return bottomOffset(scroll) - scroll.scrollTop > 1;
           const { maxScroll: target } = measureUnshiftedListLayout(v, scroll, inner);
-          return Math.abs(target - (scroll.scrollTop + readVirtualizerHoldOffset(v))) > 0.01;
+          const top = scroll.scrollTop;
+          const held = readVirtualizerHoldOffset(v);
+          return needsHeldReflowAdjustment(scroll, top, target - (top + held), 0, held);
         };
         if (
           evicted > 0 ||
@@ -481,6 +517,12 @@ export const useWidthReflowAnchor = ({
     applySessionAnchor(v, scroll, inner, session, {
       viewTop: view?.top ?? 0,
       commitOnHoldAdjustment: true,
+      previousScrollTop:
+        previous?.scroll === scroll &&
+        previous.viewWidth === view?.width &&
+        previous.clientHeight === clientHeight
+          ? previous.scrollTop
+          : undefined,
     });
     if (session.settled) finish(scroll);
   };
@@ -496,10 +538,23 @@ export const useWidthReflowAnchor = ({
         return readVirtualizerHoldOffset(v) !== 0 || (!!sessionRef.current && !canWriteScroll(v));
       };
       control.reset = reset;
-      control.onWidthChange = () => {
-        ensure(scroll);
+      control.onViewportResize = (rewrapped, topGrowth) => {
+        if (rewrapped) ensure(scroll);
         const session = sessionRef.current;
-        return session && session.kind === 'live-end' && !latestAtTopRef.current;
+        if (latestAtTopRef.current || (session && session.kind !== 'live-end')) return false;
+        const v = virtualizerRef.current;
+        if (topGrowth > 0 && !canWriteScroll(v)) {
+          if (!session && !control.readWasNearBottom?.()) return false;
+          const inner = virtualInnerRef.current;
+          // Price the live end through core even before a hold has banked its first delta.
+          if (inner)
+            applySessionAnchor(v, scroll, inner, session ?? { kind: 'live-end', settled: false }, {
+              commitOnHoldAdjustment: !session,
+            });
+          // Only request a deferred pin if the session or core owns a hold to release.
+          return control.ownsHeldOffset?.() ?? false;
+        }
+        return session ? true : undefined;
       };
       control.noteWrite = noteWrite;
       control.noteThreadOpeningPin = () => {
@@ -583,7 +638,7 @@ export const useWidthReflowAnchor = ({
         control.isActive = undefined;
         control.ownsHeldOffset = undefined;
         control.reset = undefined;
-        control.onWidthChange = undefined;
+        control.onViewportResize = undefined;
         control.noteWrite = undefined;
         control.noteThreadOpeningPin = undefined;
       }
@@ -591,6 +646,7 @@ export const useWidthReflowAnchor = ({
       clearBlock();
     };
   }, [
+    applySessionAnchor,
     clearBlock,
     clearClick,
     control,

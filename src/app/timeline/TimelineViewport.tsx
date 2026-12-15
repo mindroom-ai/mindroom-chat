@@ -325,6 +325,7 @@ export const useTimelineScrollSetup = ({
 } = {}) => {
   const scroll = useTimelineScrollElement(externalScrollRef);
   const footerProbeRef = useRef<HTMLDivElement>(null);
+  const [topSpacer, attachTopSpacer] = useState<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const atBottomAnchorRef = useRef<HTMLElement | null>(null);
   const internalScrollToBottomRef = useRef<ScrollToBottomState>({ count: 0, smooth: false });
@@ -348,10 +349,12 @@ export const useTimelineScrollSetup = ({
     followLatestRows,
     widthReflowRef,
     bottomFollow,
-    latestAtTop
+    latestAtTop,
+    topSpacer
   );
   return {
     ...scroll,
+    attachTopSpacer,
     bottomFollow,
     footerProbeRef,
     contentRef,
@@ -738,7 +741,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
         {/* Keep the sticky containing block spanning the held-end spacer, not just contentRef. */}
         {hasStickyTop && (
           <>
-            <div aria-hidden style={{ height: overlay.topInset, flexShrink: 0 }} />
+            <div
+              ref={scroll.attachTopSpacer}
+              aria-hidden
+              style={{ height: overlay.topInset, flexShrink: 0 }}
+            />
             {p.stickyTop}
           </>
         )}

@@ -5,10 +5,13 @@ import {
   type RefObject,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import classNames from 'classnames';
+import { atom } from 'jotai';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
@@ -331,6 +334,10 @@ export function ConversationLayout({
     collapsed && keepTimelineMounted
   );
 
+  const loadedRows = useMemo(
+    () => (threadId && !readOnly ? atom<LoadedThreadRows | undefined>(undefined) : undefined),
+    [threadId, readOnly]
+  );
   const timelineWithDock = (
     <ThreadApprovalProvider
       room={room}
@@ -390,7 +397,11 @@ export function ConversationLayout({
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
           <div ref={conversationRef} style={CONVERSATION_STYLE}>
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
-              {keepTimelineMounted ? timelineWithDock : null}
+              {keepTimelineMounted && (
+                <LoadedThreadRowsContext.Provider value={loadedRows}>
+                  {timelineWithDock}
+                </LoadedThreadRowsContext.Provider>
+              )}
             </Activity>
             {(!collapsed || keepComposerMounted) && (
               <>

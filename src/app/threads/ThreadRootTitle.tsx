@@ -7,6 +7,7 @@ import {
   type ThreadPresentationSnapshot,
 } from '../event-store/threads/threadPresentation';
 import { replaceMatrixUserIdsWithDisplayNames } from '../event-store/threads/threadMessagePreview';
+import { subscribeAppliedTheme } from '../theme/appliedThemeListeners';
 import { ownDirectionBlock, ownDirectionLine } from '../ui/directional';
 import * as css from './ThreadContextBanner.css';
 
@@ -59,20 +60,27 @@ const textWidth = (element: HTMLElement): ((candidate: string) => number) | unde
   return (candidate) => context.measureText(candidate).width;
 };
 
+type ResizeTimer = ReturnType<typeof setTimeout>;
+const clearResizeTimer = (timer: RefObject<ResizeTimer | undefined>): void => {
+  clearTimeout(timer.current);
+  timer.current = undefined;
+};
+
 /**
  * `text` cut at a word so it fits the element's line. The element renders the whole text first,
  * so its width is the room the line has, then the cut; it is cut again when its row changes
- * width. Not `enabled` (the whole title on a phone), it is `text`, whatever an earlier line cut.
+ * width or the app changes or finishes loading its body font. Not `enabled` (the whole title on a phone), it is
+ * `text`, whatever an earlier line cut.
  */
 const useWordFitText = (
   ref: RefObject<HTMLElement | null>,
   text: string,
   enabled: boolean
 ): string => {
-  const [rowWidthChanges, rowWidthChanged] = useReducer((count: number) => count + 1, 0);
-  const [fit, setFit] = useState<{ text: string; rowWidthChanges: number; shown: string }>();
-  const fitted = enabled && fit?.text === text && fit.rowWidthChanges === rowWidthChanges;
-  const resizeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [fitRevision, invalidateFit] = useReducer((count: number) => count + 1, 0);
+  const [fit, setFit] = useState<{ text: string; fitRevision: number; shown: string }>();
+  const fitted = enabled && fit?.text === text && fit.fitRevision === fitRevision;
+  const resizeTimerRef = useRef<ResizeTimer>(undefined);
 
   useLayoutEffect(() => {
     if (!enabled) {
@@ -81,18 +89,17 @@ const useWordFitText = (
     }
     const element = ref.current;
     if (fitted || !element) return;
-    clearTimeout(resizeTimerRef.current);
-    resizeTimerRef.current = undefined;
+    clearResizeTimer(resizeTimerRef);
     // Text the line holds whole stays whole; only an overflowing line is cut.
     const overflows = element.scrollWidth > element.clientWidth;
     const width = overflows ? textWidth(element) : undefined;
     const room = element.clientWidth - FIT_SLACK_PX;
     setFit({
       text,
-      rowWidthChanges,
+      fitRevision,
       shown: width ? fitTextAtWord(text, (candidate) => width(candidate) <= room) : text,
     });
-  }, [enabled, fitted, ref, rowWidthChanges, text]);
+  }, [enabled, fitted, ref, fitRevision, text]);
 
   useLayoutEffect(() => {
     // The row is as wide as the banner; the title's own width follows its text.
@@ -103,17 +110,40 @@ const useWordFitText = (
       const nextWidth = row.clientWidth;
       if (nextWidth === rowWidth) return;
       rowWidth = nextWidth;
-      clearTimeout(resizeTimerRef.current);
+      clearResizeTimer(resizeTimerRef);
       resizeTimerRef.current = setTimeout(() => {
         resizeTimerRef.current = undefined;
-        rowWidthChanged();
+        invalidateFit();
       }, RESIZE_SETTLE_MS);
     });
     observer.observe(row);
     return () => {
       observer.disconnect();
-      clearTimeout(resizeTimerRef.current);
-      resizeTimerRef.current = undefined;
+      clearResizeTimer(resizeTimerRef);
+    };
+  }, [enabled, ref]);
+
+  useLayoutEffect(() => {
+    const ownerDocument = ref.current?.ownerDocument;
+    const style = ownerDocument?.documentElement.style;
+    if (!enabled || !style) return undefined;
+    const readBodyFont = () => style.getPropertyValue('--font-body');
+    let bodyFont = readBodyFont();
+    const refit = () => {
+      clearResizeTimer(resizeTimerRef);
+      invalidateFit();
+    };
+    const unsubscribe = subscribeAppliedTheme(() => {
+      const nextBodyFont = readBodyFont();
+      if (nextBodyFont === bodyFont) return;
+      bodyFont = nextBodyFont;
+      refit();
+    });
+    const fonts = ownerDocument?.fonts;
+    fonts?.addEventListener?.('loadingdone', refit);
+    return () => {
+      unsubscribe();
+      fonts?.removeEventListener?.('loadingdone', refit);
     };
   }, [enabled, ref]);
 

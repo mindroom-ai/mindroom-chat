@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Diseño de hilos",
     "list": "Lista",
@@ -2321,6 +2326,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reanudado",
+      "jobAge": "Edad de la tarea",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Servicio en ejecución",
       "serviceRunningFor": "Servicio en ejecución: {{tool}}",
       "serviceCount_one": "{{count}} servicio",
@@ -3448,7 +3458,6 @@
     "collapseColumn": "Contraer {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Plegar",
-    "showMoreInColumn": "Mostrar {{count}} más",
     "live": {
       "title": "Hilos activos",
       "resize": "Cambiar el tamaño de Hilos activos",

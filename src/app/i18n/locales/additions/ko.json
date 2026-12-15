@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "사용자 지정"
+    }
+  },
   "threadFilter": {
     "layout": "스레드 레이아웃",
     "list": "목록",
@@ -2205,6 +2210,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "재개됨",
+      "jobAge": "작업 경과",
+      "turnElapsed": "이번 차례",
+      "previousModel": "앞서 확인된 모델: {{model}}",
+      "requestedModel": "처음 요청한 모델: {{model}}",
       "serviceRunning": "서비스 실행 중",
       "serviceRunningFor": "서비스 실행 중: {{tool}}",
       "serviceCount_other": "서비스 {{count}}개",
@@ -3226,7 +3236,6 @@
     "collapseColumn": "{{section}} 접기 ({{count}})",
     "expandColumn": "{{section}} 펼치기 ({{count}})",
     "foldColumn": "접기",
-    "showMoreInColumn": "{{count}}개 더 보기",
     "live": {
       "title": "활성 스레드",
       "resize": "활성 스레드 크기 조절",
