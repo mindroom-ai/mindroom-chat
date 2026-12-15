@@ -517,7 +517,10 @@ describe('CompactThreadColumns', () => {
     await waitFor(() =>
       expect(onViewport).toHaveBeenCalledWith(
         expect.objectContaining({
-          columns: { left: -48, panels: [{ id: 'needsYou', top: 90_000 }] },
+          columns: {
+            left: -48,
+            panels: [{ id: 'needsYou', top: 90_000, row: { index: 999, offset: -82 } }],
+          },
           anchors: expect.arrayContaining([{ key: '$item-1001', offset: 98 }]),
         }),
         false

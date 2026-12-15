@@ -8,6 +8,7 @@ import {
   type ScrollAnchorSnapshot,
 } from '../../ui/scrollAnchorMemory';
 import { compactCardNavigation, focusCompactCardAt } from './compactCardKeys';
+import { CardTile } from './CompactThreadColumns.css';
 import type {
   CompactColumnPlacers,
   CompactColumnPosition,
@@ -48,8 +49,7 @@ const getScopeColumnsMemory = (
 export const seedCompactColumnsPosition = (
   memory: ScrollAnchorMemory,
   scopeKey: string,
-  position: ColumnViewport,
-  anchors?: ScrollAnchorSnapshot['anchors']
+  position: ColumnViewport
 ) => {
   const scope = getScopeColumnsMemory(memory, scopeKey);
   if (scope.scrollLeft !== undefined || scope.positions.size) return false;
@@ -57,9 +57,21 @@ export const seedCompactColumnsPosition = (
   for (const panel of position.panels) {
     const { id } = panel;
     if (!isCompactThreadSectionId(id)) continue;
-    scope.positions.set(id, { top: panel.top, anchors });
+    scope.positions.set(id, { top: panel.top, row: panel.row });
   }
   return true;
+};
+
+const firstVisibleColumnRow = (body: HTMLElement, viewport: DOMRect) => {
+  const first = Number(body.dataset.firstCardIndex);
+  for (const tile of body.querySelectorAll<HTMLElement>(`.${CardTile}`)) {
+    const index = Number(tile.dataset.index) - first;
+    if (index < 0) continue;
+    const { top, bottom } = tile.getBoundingClientRect();
+    if (top >= viewport.bottom) break;
+    if (bottom > viewport.top) return { index, offset: top - viewport.top };
+  }
+  return undefined;
 };
 
 export type UseCompactColumnsBoardOptions = {
@@ -151,8 +163,9 @@ export const useCompactColumnsBoard = ({
       for (const body of board.querySelectorAll<HTMLElement>('[data-compact-column-body]')) {
         const { compactColumnBody: id } = body.dataset;
         if (!isCompactThreadSectionId(id)) continue;
-        panels.push({ id, top: body.scrollTop });
         const rect = body.getBoundingClientRect();
+        const top = body.scrollTop;
+        panels.push({ id, top, row: top > 0 ? firstVisibleColumnRow(body, rect) : undefined });
         if (rect.right > left && rect.left < right)
           anchors.push(...captureScrollAnchors(body, getRowId).anchors);
       }

@@ -18,7 +18,7 @@ import classNames from 'classnames';
 import { Text } from 'folds';
 import { tabbablesOf } from '../../lib/overlayFocus';
 import { VirtualTile } from '../../ui/VirtualTile';
-import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
+import type { ColumnViewport } from '../../ui/scrollAnchorMemory';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
 import { focusCompactCardAt, handleCardArrowKey, navigationIn } from './compactCardKeys';
@@ -33,7 +33,7 @@ export type CompactColumnPosition = {
   top: number;
   measurements?: VirtualItem[];
   rem?: number;
-  anchors?: ScrollAnchorSnapshot['anchors'];
+  row?: ColumnViewport['panels'][number]['row'];
 };
 type ColumnCardRequest = {
   key: string;
@@ -285,24 +285,16 @@ export function CompactOpenColumnBody({
     const snapshot = saved.current;
     // Like navScrollMemory, use the saved position only for the first layout.
     saved.current = undefined;
-    // A raw pixel offset into cold estimates may land dozens of cards from the saved row.
-    const anchor = snapshot?.top && snapshot.anchors?.find(({ key }) => ids.has(key));
-    if (!anchor) return;
-    requestCard(anchor.key, (card) => {
-      const body = bodyRef.current;
-      if (!body) return;
-      const row = card.closest('[data-scroll-anchor]') ?? card;
-      const tile = cardTile(body, card);
-      const item = virtual.getVirtualItems().find(({ index }) => index === ids.get(anchor.key));
-      const rowTop = row.getBoundingClientRect().top;
-      // Neighbours measured in this commit can shift the tile before its DOM top is updated.
-      const start =
-        item && tile
-          ? item.start + rowTop - tile.getBoundingClientRect().top
-          : body.scrollTop + rowTop - body.getBoundingClientRect().top;
-      body.scrollTop = start - anchor.offset;
+    const row = snapshot?.row;
+    const index = row && first + row.index;
+    const key = index === undefined ? undefined : cardId(index);
+    if (!row || !key) return;
+    requestCard(key, () => {
+      // Use the model: neighbours can be measured before their DOM tops update.
+      const item = virtual.getVirtualItems().find((item) => item.index === index);
+      if (item && bodyRef.current) bodyRef.current.scrollTop = item.start - row.offset;
     });
-  }, [ids, requestCard, virtual]);
+  }, [cardId, first, requestCard, virtual]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
@@ -368,6 +360,7 @@ export function CompactOpenColumnBody({
       className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
       data-allow-body-swipe={touchSwipeEnabled ? '' : undefined}
       data-compact-column-body={id}
+      data-first-card-index={first}
       onKeyDown={onKeyDown}
       onPointerDownCapture={(event) => {
         if (!event.isPrimary) return;

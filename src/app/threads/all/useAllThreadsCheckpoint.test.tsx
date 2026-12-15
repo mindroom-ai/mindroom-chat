@@ -4421,27 +4421,37 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
-it('cold-opens All threads Columns on the saved card in a mixed-height catalogue', async () => {
+it('cold-opens mixed-height Columns at the saved panel ordinal after cards move', async () => {
   const count = 600;
   const index = 400;
   const height = (i: number) => (i % 2 === 0 ? 84 : 116);
-  const start = (i: number) => 8 + Math.floor(i / 2) * 208 + (i % 2) * 88;
-  const rootId = `$row-${index}`;
   const offset = -17;
   const saved = {
     scrollTop: 0,
-    anchors: [{ roomId: ORCHARD, rootId, offset }],
-    columns: { left: 0, panels: [{ id: 'needsYou', top: start(index) - offset, limit: count }] },
+    anchors: [
+      { roomId: ORCHARD, rootId: '$mover', offset: 8 },
+      { roomId: ORCHARD, rootId: '$row-400', offset },
+    ],
+    columns: {
+      left: 0,
+      panels: [
+        { id: 'needsYou', top: 0 },
+        { id: 'quiet', top: 41_625, row: { index, offset } },
+      ],
+    },
   };
-  const now = Date.now();
-  await seedFacts(
-    captureAllThreadsWriteLease(SESSION, ORCHARD),
-    Array.from({ length: count }, (_, i) => ({
-      ...fact(`$row-${i}`, `Row ${i}`),
-      activity: now - i * 1000,
-      unread: true,
-    }))
-  );
+  const stale = Date.now() - 7 * 86_400_000;
+  const quiet = (id: string, activity: number) => {
+    const row = fact(id, `Thread ${id}`);
+    return { ...row, activity, presentation: { ...row.presentation, mentionsViewer: false } };
+  };
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    // While closed, the Needs You anchor aged into Quiet and Quiet's anchor moved up.
+    quiet('$mover', stale + 2_000),
+    ...Array.from({ length: count }, (_, i) =>
+      quiet(`$row-${i}`, stale + (i === index ? 1_000 : -i * 1_000))
+    ),
+  ]);
   expect(await saveLocation(saved)).toBe(true);
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(saved);
 
@@ -4456,6 +4466,7 @@ it('cold-opens All threads Columns on the saved card in a mixed-height catalogue
     }),
   ]);
   store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
   onTestFinished(stubColumnLayout());
   stubResizeObserver();
@@ -4466,22 +4477,26 @@ it('cold-opens All threads Columns on the saved card in a mixed-height catalogue
     const tile = this.closest<HTMLElement>('[data-index]');
     const row = tile?.querySelector('[data-scroll-anchor]') ?? this;
     const id = row.getAttribute('data-scroll-anchor');
-    if (!body || !id?.startsWith('$row-')) return new DOMRect(0, 0, 320, 500);
+    if (!body || !tile || !id) return new DOMRect(0, 0, 320, 500);
     const i = Number(id.slice(5));
-    const top = tile ? Number.parseFloat(tile.style.top) : start(i);
+    const top = Number.parseFloat(tile.style.top);
     return new DOMRect(0, top - body.scrollTop, 320, height(i));
   });
 
   const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
-  const body = () => container.querySelector<HTMLElement>('[data-compact-column-body="needsYou"]')!;
+  const body = () => container.querySelector<HTMLElement>('[data-compact-column-body="quiet"]')!;
   await waitFor(() => expect(body()?.querySelector('[data-scroll-anchor]')).toBeTruthy());
   fireEvent.scroll(body());
   const firstVisible = () =>
     [...body().querySelectorAll('[data-scroll-anchor]')].find(
       (row) => row.getBoundingClientRect().bottom > 0
     );
-  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe(rootId);
+  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe('$row-398');
   expect(firstVisible()?.getBoundingClientRect().top).toBeCloseTo(offset, 0);
+
+  body().scrollTop = 0;
+  fireEvent.scroll(body());
+  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe('$mover');
 });
 
 it('restores older scoped facts without paging and never drops live roots', async () => {
