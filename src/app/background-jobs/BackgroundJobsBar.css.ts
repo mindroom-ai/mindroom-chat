@@ -1,4 +1,10 @@
-import { createVar, globalStyle, style, styleVariants } from '@vanilla-extract/css';
+import {
+  createVar,
+  globalStyle,
+  style,
+  styleVariants,
+  type CSSProperties,
+} from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import * as approvals from '../approvals/ThreadApprovals.css';
 import { logoRing as rowBackground, logoSize } from '../subagents/RunLogo.css';
@@ -332,6 +338,8 @@ const truncate = {
   minWidth: 0,
 } as const;
 
+export const Resumed = style({ flex: 'none' });
+
 // The task (or the tool's name) is the row's one bold text; it gives way after nothing else.
 export const Task = style({
   ...truncate,
@@ -373,7 +381,10 @@ export const Name = style({
   '@container': { [panel]: { maxWidth: '7rem' } },
 });
 
-export const Model = style([{ flex: 'none', opacity: config.opacity.P300 }, hiddenOnPhone]);
+export const Model = style([
+  { ...truncate, flex: '0 1 auto', opacity: config.opacity.P300 },
+  hiddenOnPhone,
+]);
 
 // What it does now: the tool's name, then its arguments, muted, in the app's code font.
 export const Activity = style({ ...truncate, flex: '1 1 0' });
@@ -581,7 +592,16 @@ export const Elapsed = style({
   textAlign: 'end',
   whiteSpace: 'nowrap',
   opacity: config.opacity.P300,
+  selectors: {
+    '[data-job-annotated-time] > &': {
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+      lineHeight: 1.15,
+    },
+  },
 });
+
+export const ElapsedCaption = style({ display: 'block', fontSize: '0.6875rem' });
 
 // Long names give way to the title and the approval warning, not to the right-hand controls.
 globalStyle(`${Status} > ${InlineTyping}:not([data-typing-count])`, {
@@ -726,8 +746,14 @@ globalStyle(inlineFolded, {
 globalStyle(`${Folded}:has(> ${InlineTyping}[data-typing-count])`, {
   '@container': { [compactJumpArea]: { vars: { [typing]: 'max-content' } } },
 });
-globalStyle(`${inlineFolded} > ${Elapsed}`, {
+globalStyle(`${inlineFolded}:not([data-job-annotated-time]) > ${Elapsed}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
+});
+// Keep both the caption and its duration when typing shares a resumed job's line.
+globalStyle(`${inlineFolded}[data-job-annotated-time]`, {
+  '@container': {
+    [compactJumpArea]: { gridTemplateColumns: `${typing} ${foldedColumns} ${time} auto` },
+  },
 });
 globalStyle(`${inlineFolded} ${Headline}`, {
   '@container': { [compactJumpArea]: { minWidth: 0, overflow: 'hidden', gap: config.space.S100 } },
@@ -806,6 +832,41 @@ globalStyle(`${Bar}:has(> ${Folded}${threeActions})`, {
 globalStyle(`${tightFolded} > [data-job-logo], ${tightFolded} ${Chevron}`, {
   '@container': { [tightRoom]: { display: 'none' } },
 });
+
+// Let the controls flow onto a second line rather than take the space needed by the title.
+// Within its own lane the title and approval get priority, and the resume badge can wrap.
+const foldedResume = `${Folded}[data-job-annotated-time]`;
+const titleFloor = '7ch';
+const atPhoneWidth = (rule: CSSProperties) => ({
+  '@container': { [phone]: rule },
+});
+globalStyle(foldedResume, atPhoneWidth({ display: 'flex', flexWrap: 'wrap', gap }));
+globalStyle(
+  `${foldedResume} > ${FoldedText}`,
+  atPhoneWidth({
+    // Leave enough width for some title text, the approval icon and their gap.
+    flex: `1 0 calc(${titleFloor} + ${config.lineHeight.T200} + ${config.space.S200})`,
+  })
+);
+globalStyle(`${foldedResume} ${Headline}`, atPhoneWidth({ flexWrap: 'wrap' }));
+globalStyle(
+  `${foldedResume} ${Task}`,
+  atPhoneWidth({
+    flex: `1 1 ${titleFloor}`,
+    minInlineSize: `min(${titleFloor}, 100%)`,
+  })
+);
+globalStyle(
+  `${foldedResume} ${Resumed}`,
+  atPhoneWidth({
+    order: 1,
+    maxInlineSize: '100%',
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+  })
+);
+globalStyle(`${foldedResume} > ${Elapsed}`, atPhoneWidth({ flex: `0 0 ${time}` }));
+globalStyle(`${foldedResume} > ${FoldedActions}`, atPhoneWidth({ marginInlineStart: 'auto' }));
 
 // Hovering the pill button highlights only the pill, not the row or folded toggle underneath.
 globalStyle(

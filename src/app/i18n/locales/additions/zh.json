@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "自定义"
+    }
+  },
   "threadFilter": {
     "layout": "话题布局",
     "list": "列表",
@@ -2205,6 +2210,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已继续",
+      "jobAge": "任务时长",
+      "turnElapsed": "本轮",
+      "previousModel": "此前出现过的模型：{{model}}",
+      "requestedModel": "最初请求的模型：{{model}}",
       "serviceRunning": "服务运行中",
       "serviceRunningFor": "服务运行中：{{tool}}",
       "serviceCount_other": "{{count}} 个服务",
@@ -3226,7 +3236,6 @@
     "collapseColumn": "折叠{{section}} ({{count}})",
     "expandColumn": "展开{{section}} ({{count}})",
     "foldColumn": "折叠",
-    "showMoreInColumn": "再显示 {{count}} 项",
     "live": {
       "title": "活跃话题",
       "resize": "调整活跃话题面板大小",

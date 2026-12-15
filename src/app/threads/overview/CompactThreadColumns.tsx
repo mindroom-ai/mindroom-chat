@@ -1,14 +1,10 @@
 import {
-  Fragment,
   type ComponentPropsWithoutRef,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type Ref,
-  type RefObject,
   type TouchEvent as ReactTouchEvent,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,10 +34,8 @@ import { useTranslation } from 'react-i18next';
 import { animateSortableLayoutDuringDrag } from '../../lib/sortableDrag';
 import { motionAllowed } from '../../ui/listMotion';
 import { ThreadStreamingDot } from '../ThreadStreamingDot';
-import { useCompactCardSwipeList } from './CompactCardSwipe';
-import { SwipeList } from './CompactCardSwipe.css';
-import { handleCardArrowKey } from './compactCardKeys';
-import { COMPACT_COLUMN_INITIAL_CARDS, mergeVisibleSectionOrder } from './compactColumnsLayout';
+import { CompactOpenColumnBody, type CompactOpenColumnBodyProps } from './CompactOpenColumnBody';
+import { mergeVisibleSectionOrder } from './compactColumnsLayout';
 import { useCompactColumnDrag } from './useCompactColumnDrag';
 import { useCompactColumnMotion } from './useCompactColumnMotion';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
@@ -50,9 +44,6 @@ import {
   WorkflowBucketIcon,
   type WorkflowBucketMotion,
 } from './WorkflowBucketChrome';
-import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
-import { CompactTimeBandDivider } from './CompactTimeBandDivider';
-import type { CompactTimeBandId } from './compactTimeBands';
 import * as css from './CompactThreadColumns.css';
 
 const DRAG_ACTIVATION_DISTANCE_PX = 6;
@@ -92,28 +83,22 @@ export const getCompactColumnSignal = (
   return undefined;
 };
 
-export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
-  sections: readonly CompactThreadSection[];
-  emptyNeedsYouLabel?: string;
-  folded: readonly CompactThreadSectionId[];
-  /** Full persisted section order, used to preserve relative positions of hidden empty buckets. */
-  fullOrder?: readonly CompactThreadSectionId[];
-  /** Controlled per-column progressive card limits owned by `useCompactColumnsBoard`. */
-  columnLimits?: ReadonlyMap<CompactThreadSectionId, number>;
-  onShowMore?: (id: CompactThreadSectionId) => void;
-  scrollTops?: Map<CompactThreadSectionId, number>;
-  quietStaleAction?: StaleCleanupAction;
-  getCount?: (section: CompactThreadSection) => number;
-  countPending?: boolean | undefined;
-  bucketMotion?: WorkflowBucketMotion;
-  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
-  getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
-  fixedDone?: boolean;
-  onToggleFold: (id: CompactThreadSectionId) => void;
-  onReorder: (order: CompactThreadSectionId[]) => void;
-  renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
-  boardRef?: Ref<HTMLDivElement>;
-};
+export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'children'> &
+  Omit<CompactOpenColumnBodyProps, 'section' | 'count' | 'touchSwipeEnabled'> & {
+    sections: readonly CompactThreadSection[];
+    folded: readonly CompactThreadSectionId[];
+    /** Full persisted section order, used to preserve relative positions of hidden empty buckets. */
+    fullOrder?: readonly CompactThreadSectionId[];
+    scopeKey?: string;
+    getCount?: (section: CompactThreadSection) => number;
+    countPending?: boolean | undefined;
+    bucketMotion?: WorkflowBucketMotion;
+    getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
+    fixedDone?: boolean;
+    onToggleFold: (id: CompactThreadSectionId) => void;
+    onReorder: (order: CompactThreadSectionId[]) => void;
+    boardRef?: Ref<HTMLDivElement>;
+  };
 
 /** Subtle 6-dot drag handle on column headers and collapsed rails. */
 function ColumnDragGrip() {
@@ -152,141 +137,16 @@ function ColumnSignalDot({
   return null;
 }
 
-function CompactOpenColumnBody({
-  section,
-  count,
-  countPending,
-  emptyNeedsYouLabel,
-  limit,
-  bandBeforeId,
-  touchSwipeEnabled,
-  onShowMore,
-  scrollTops,
-  quietStaleAction,
-  renderCard,
-}: {
-  section: CompactThreadSection;
-  count: number;
-  countPending?: boolean | undefined;
-  emptyNeedsYouLabel?: string;
-  limit: number;
-  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
-  touchSwipeEnabled: boolean;
-  onShowMore?: (id: CompactThreadSectionId) => void;
-  scrollTops?: Map<CompactThreadSectionId, number>;
-  quietStaleAction?: StaleCleanupAction;
-  renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
-}) {
-  const { t } = useTranslation();
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLButtonElement>(null);
-  useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
-
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-    if (!body || !scrollTops) return undefined;
-    body.scrollTop = scrollTops.get(section.id) ?? 0;
-    const onScroll = () => {
-      scrollTops.set(section.id, body.scrollTop);
-    };
-    body.addEventListener('scroll', onScroll, { passive: true });
-    return () => body.removeEventListener('scroll', onScroll);
-  }, [scrollTops, section.id]);
-
-  const visibleIds = section.rootIds.slice(0, limit);
-  const remaining = Math.max(0, section.rootIds.length - visibleIds.length);
-
-  useEffect(() => {
-    if (remaining <= 0 || !onShowMore || typeof IntersectionObserver === 'undefined') {
-      return undefined;
-    }
-    const root = bodyRef.current;
-    const target = sentinelRef.current;
-    if (!root || !target) return undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          onShowMore(section.id);
-        }
-      },
-      { root, rootMargin: '200px' }
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [onShowMore, remaining, section.id]);
-
-  return (
-    <div
-      ref={bodyRef}
-      className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
-      data-allow-body-swipe={touchSwipeEnabled ? '' : undefined}
-      data-compact-column-body={section.id}
-      onKeyDown={handleCardArrowKey}
-    >
-      {section.id === 'needsYou' &&
-        section.rootIds.length === 0 &&
-        count === 0 &&
-        emptyNeedsYouLabel && (
-          <Text
-            as="p"
-            size="T200"
-            priority="300"
-            className={css.EmptyColumnMessage}
-            data-compact-column-empty="needsYou"
-          >
-            {emptyNeedsYouLabel}
-          </Text>
-        )}
-      {section.id === 'quiet' && quietStaleAction && quietStaleAction.count > 0 && (
-        <CompactStaleCleanupButton action={quietStaleAction} trigger="quiet-column" />
-      )}
-      {visibleIds.map((id) => {
-        const band = bandBeforeId?.get(id);
-        return (
-          <Fragment key={id}>
-            {band && <CompactTimeBandDivider band={band} />}
-            {renderCard(id, bodyRef)}
-          </Fragment>
-        );
-      })}
-      {remaining > 0 && onShowMore && (
-        <button
-          ref={sentinelRef}
-          type="button"
-          className={css.ShowMoreButton}
-          data-compact-column-show-more={section.id}
-          onClick={() => onShowMore(section.id)}
-        >
-          <Text size="T200">
-            {countPending
-              ? t('threadsPage.showMore')
-              : t('threadNav.showMoreInColumn', { count: remaining })}
-          </Text>
-        </button>
-      )}
-    </div>
-  );
-}
-
-type SortableCompactColumnProps = {
-  section: CompactThreadSection;
+type SortableCompactColumnProps = CompactOpenColumnBodyProps & {
+  scopeKey?: string;
   closed: boolean;
-  count: number;
   countPending?: boolean | undefined;
-  emptyNeedsYouLabel?: string;
   bucketMotion?: WorkflowBucketMotion;
-  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   signal?: CompactColumnSignal;
-  limit: number;
   dragDisabled: boolean;
-  touchSwipeEnabled: boolean;
-  onShowMore?: (id: CompactThreadSectionId) => void;
-  scrollTops?: Map<CompactThreadSectionId, number>;
-  quietStaleAction?: StaleCleanupAction;
   setColumnRef: (node: HTMLElement | null) => void;
   onClick?: () => void;
   onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
-  renderCard: (id: string, scrollRootRef: RefObject<HTMLDivElement | null>) => ReactNode;
 };
 
 function SortableCompactColumn({
@@ -294,20 +154,14 @@ function SortableCompactColumn({
   closed,
   count,
   countPending,
-  emptyNeedsYouLabel,
   bucketMotion,
-  bandBeforeId,
   signal,
-  limit,
   dragDisabled,
-  touchSwipeEnabled,
-  onShowMore,
-  scrollTops,
-  quietStaleAction,
+  scopeKey,
   setColumnRef,
   onClick,
   onKeyDown,
-  renderCard,
+  ...bodyProps
 }: SortableCompactColumnProps) {
   const { t } = useTranslation();
   const { id } = section;
@@ -385,19 +239,7 @@ function SortableCompactColumn({
         )}
       </Header>
       {!closed && (
-        <CompactOpenColumnBody
-          section={section}
-          count={count}
-          countPending={countPending}
-          emptyNeedsYouLabel={emptyNeedsYouLabel}
-          limit={limit}
-          bandBeforeId={bandBeforeId}
-          touchSwipeEnabled={touchSwipeEnabled}
-          onShowMore={onShowMore}
-          scrollTops={scrollTops}
-          quietStaleAction={quietStaleAction}
-          renderCard={renderCard}
-        />
+        <CompactOpenColumnBody key={scopeKey} section={section} count={count} {...bodyProps} />
       )}
     </section>
   );
@@ -413,9 +255,11 @@ export function CompactThreadColumns({
   emptyNeedsYouLabel,
   folded,
   fullOrder,
-  columnLimits,
-  onShowMore,
-  scrollTops,
+  scopeKey,
+  positions,
+  placers,
+  onWindowLayout,
+  menuProtectedId,
   quietStaleAction,
   getCount,
   countPending,
@@ -426,6 +270,7 @@ export function CompactThreadColumns({
   onToggleFold,
   onReorder,
   renderCard,
+  singleRoom,
   boardRef,
   className,
   ...rest
@@ -552,16 +397,19 @@ export function CompactThreadColumns({
                 bucketMotion={bucketMotion}
                 bandBeforeId={id === 'needsYou' ? bandBeforeId : undefined}
                 signal={getSignal?.(section)}
-                limit={columnLimits?.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS}
                 dragDisabled={dragDisabled}
                 touchSwipeEnabled={!boardScrollsX}
-                onShowMore={onShowMore}
-                scrollTops={scrollTops}
+                scopeKey={scopeKey}
+                positions={positions}
+                placers={placers}
+                onWindowLayout={onWindowLayout}
+                menuProtectedId={menuProtectedId}
                 quietStaleAction={quietStaleAction}
                 setColumnRef={setColumnRef(id)}
                 onClick={fixedDone && id === 'done' ? undefined : handleHeaderClick(id)}
                 onKeyDown={handleHeaderKeyDown(id)}
                 renderCard={renderCard}
+                singleRoom={singleRoom}
               />
             );
           })}

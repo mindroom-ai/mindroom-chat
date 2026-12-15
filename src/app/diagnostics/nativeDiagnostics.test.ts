@@ -245,9 +245,13 @@ describe('native diagnostics reader', () => {
       osLogStatus: 'available',
       webkitTerminationReason: 'invalid_message_to_ui_process',
       gpuProcessExited: true,
+      gpuProcessExitReason: 'crash',
+      gpuProcessExitDeltaMs: -Number.MAX_SAFE_INTEGER,
       networkProcessExited: true,
       invalidMessage: true,
       rbsInvalidationReason: Number.MAX_SAFE_INTEGER,
+      webContentExitDomain: 'signal',
+      webContentExitCode: Number.MAX_SAFE_INTEGER,
       webContentFootprintMb: 42,
       webContentJsHeapMb: 12,
       webContentFootprintAgeMs: 0,
@@ -260,13 +264,38 @@ describe('native diagnostics reader', () => {
     expect(snapshot.events[0]?.data).toEqual(data);
   });
 
+  it('preserves a benign GPU exit without an abnormal flag and an unknown numeric exit domain', async () => {
+    const data = {
+      gpuProcessExitReason: 'idle_exit',
+      gpuProcessExitDeltaMs: 1200,
+      webContentExitDomain: 'unknown(1234567890123456789)',
+      webContentExitCode: 0,
+    };
+    mockTerminationDetails(data);
+
+    const snapshot = await readDiagnostics();
+    expect(snapshot.status).toBe('available');
+    expect(snapshot.events[0]?.data).toEqual(data);
+  });
+
   it.each([
     { osLogStatus: 'corrupt' },
     { webkitTerminationReason: 'ExceededCPULimit' },
     { gpuProcessExited: false },
+    { gpuProcessExitReason: 'IdleExit' },
+    { gpuProcessExitDeltaMs: 0.5 },
+    { gpuProcessExitDeltaMs: Number.MAX_SAFE_INTEGER + 1 },
+    { gpuProcessExitDeltaMs: -Number.MAX_SAFE_INTEGER - 1 },
     { networkProcessExited: 1 },
     { invalidMessage: 'true' },
     { rbsInvalidationReason: -1 },
+    { webContentExitDomain: 'signal(2)' },
+    { webContentExitDomain: 'unknown(-1)' },
+    { webContentExitDomain: 'unknown(12345678901234567890)' },
+    { webContentExitDomain: 'signal\n' },
+    { webContentExitCode: -1 },
+    { webContentExitCode: 1.5 },
+    { webContentExitCode: Number.MAX_SAFE_INTEGER + 1 },
     { webContentFootprintMb: 2.5 },
     { webContentJsHeapMb: Number.MAX_SAFE_INTEGER + 1 },
     { webContentFootprintAgeMs: -1 },

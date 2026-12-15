@@ -18,12 +18,11 @@ import { useSettingsSearchValues } from '../settings/useSettingsSearchValues';
 import { SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut } from '../shortcuts/useShortcut';
 import {
-  THEMES,
-  deploymentThemeAtom,
+  availableThemesAtom,
+  setUseSystemThemeAtom,
   themePreviewAtom,
   themeSettingsAtom,
   useChosenTheme,
-  withSystemTheme,
 } from '../theme/useTheme';
 import {
   COMMAND_PALETTE_PAGE_ICONS,
@@ -145,10 +144,12 @@ export const useCommandPaletteCommands = ({
     [searchValues, settings, shownSettings, store, t]
   );
 
+  const availableThemes = useAtomValue(availableThemesAtom);
   const themePage = useMemo<CommandPalettePage>(() => {
-    const choices = THEMES.map((theme): Choice => ({
+    const choices = availableThemes.map((theme): Choice => ({
       value: theme.id,
-      title: t(`options.themeName.${theme.name}`),
+      title: theme.label ?? t(`options.themeName.${theme.name}`),
+      ...(theme.label ? { keywords: [t('options.themeName.custom')] } : {}),
       current: theme.id === themeId,
       // As the fixed pick in Settings: the chosen theme, and the system theme off.
       choose: () =>
@@ -172,20 +173,13 @@ export const useCommandPaletteCommands = ({
       keepOpen: true,
       sortRank: choices.length + 1,
       onSelect: () =>
-        store.set(
-          settingsAtom,
-          withSystemTheme(
-            store.get(settingsAtom),
-            store.get(deploymentThemeAtom),
-            !store.get(themeSettingsAtom).useSystemTheme
-          )
-        ),
+        store.set(setUseSystemThemeAtom, !store.get(themeSettingsAtom).useSystemTheme),
     };
     return {
       title: t('settings.general.appearance.theme'),
       items: [systemTheme, ...choiceRows('theme', choices)],
     };
-  }, [store, t, themeId, useSystemTheme]);
+  }, [availableThemes, store, t, themeId, useSystemTheme]);
 
   const { messageLayout } = settings;
   const messageLayoutPage = useMemo<CommandPalettePage>(

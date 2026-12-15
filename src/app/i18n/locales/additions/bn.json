@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "কাস্টম"
+    }
+  },
   "threadFilter": {
     "layout": "থ্রেডের বিন্যাস",
     "list": "তালিকা",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "আবার শুরু",
+      "jobAge": "কাজের বয়স",
+      "turnElapsed": "এই পালা",
+      "previousModel": "আগে দেখা মডেল: {{model}}",
+      "requestedModel": "শুরুতে চাওয়া মডেল: {{model}}",
       "serviceRunning": "সার্ভিস চলছে",
       "serviceRunningFor": "সার্ভিস চলছে: {{tool}}",
       "serviceCount_one": "{{count}}টি সার্ভিস",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "{{section}} গুটিয়ে নিন ({{count}})",
     "expandColumn": "{{section}} প্রসারিত করুন ({{count}})",
     "foldColumn": "গুটিয়ে নিন",
-    "showMoreInColumn": "আরও {{count}}টি দেখান",
     "live": {
       "title": "সক্রিয় থ্রেড",
       "resize": "সক্রিয় থ্রেড প্যানেলের আকার বদলান",

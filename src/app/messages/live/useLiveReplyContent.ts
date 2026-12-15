@@ -76,6 +76,27 @@ export const getLatestReplyContent = (room: Room, reply: MatrixEvent): IContent 
   return getLatestMessageContent(reply, getEditedEvent(replyId, reply, timelineSet));
 };
 
+const durableToolCalls = (
+  room: Room,
+  reply: MatrixEvent,
+  content: IContent,
+  mx?: Pick<MatrixClient, 'getUserId'>
+): ToolTraceEvent[] => {
+  const trustedSidecar =
+    !!mx && isTrustedMindroomAgent(reply.getSender(), mx.getUserId() ?? undefined, room);
+  const source = trustedSidecar ? getLongTextSource(content) : undefined;
+  const hydrated = source && mx ? getCachedLongTextContent(source, mx) : undefined;
+  return getContentToolTraceEvents(hydrated ?? content) ?? [];
+};
+
+/** A reply's durable trace, using an already-hydrated sidecar when present. Never reads frames. */
+export const getLoadedReplyToolCalls = (
+  room: Room,
+  reply: MatrixEvent,
+  mx: Pick<MatrixClient, 'getUserId'>
+): ToolTraceEvent[] =>
+  reply.isRedacted() ? [] : durableToolCalls(room, reply, getLatestReplyContent(room, reply), mx);
+
 /**
  * The tool calls a reply shows, as its row renders them: its frames' while they show over it, else
  * its hydrated long-text sidecar's or latest edit's trace. A redacted reply shows none.
@@ -94,11 +115,7 @@ export const getShownToolCalls = (
     ? store.get(room.roomId, replyId)
     : undefined;
   if (live && getLiveVerdict(reply, content, live, now) === 'show') return live.docs.tools;
-  const trustedSidecar =
-    !!mx && isTrustedMindroomAgent(reply.getSender(), mx.getUserId() ?? undefined, room);
-  const source = trustedSidecar ? getLongTextSource(content) : undefined;
-  const hydrated = source && mx ? getCachedLongTextContent(source, mx) : undefined;
-  return getContentToolTraceEvents(hydrated ?? content) ?? [];
+  return durableToolCalls(room, reply, content, mx);
 };
 
 /** Live documents over an optional durable reply. A sub-agent run has no durable reply. */
