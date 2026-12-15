@@ -24,12 +24,12 @@ import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { SettingsSearchResult } from './settingsSearchIndex';
 import {
   SettingsMenuList,
-  SettingsMenuRow,
+  SettingsSearchClear,
   SettingsSearchField,
   SettingsSearchHeader,
   SettingsSearchKey,
-  SettingsSearchLocation,
   SettingsSearchResults,
+  SettingsSearchRow,
 } from '../ui/settings/frame.css';
 
 /** How far ↑ and ↓ move through the results. */
@@ -145,15 +145,13 @@ export function SettingsSearch({
             aria-selected={index === shownActive}
             radii="400"
             variant="Background"
-            className={SettingsMenuRow}
+            className={SettingsSearchRow}
             onMouseMove={() => setActive(index)}
             onClick={() => onChoose(result)}
           >
-            <Box direction="Column" style={{ minWidth: 0, paddingBlock: config.space.S100 }}>
-              <Text size="T300" truncate>
-                {result.label}
-              </Text>
-              <Text size="T200" priority="300" className={SettingsSearchLocation} truncate>
+            <Box direction="Column" style={{ minInlineSize: 0, paddingBlock: config.space.S100 }}>
+              <Text size="T300">{result.label}</Text>
+              <Text size="T200" priority="300">
                 {result.location.join(' › ')}
               </Text>
             </Box>
@@ -164,7 +162,7 @@ export function SettingsSearch({
   }
 
   // The key that focuses the field, while the field is empty and a keyboard is likely.
-  const keyCap = keyHint && query === '' && (
+  const keyCap = keyHint && (
     <kbd className={SettingsSearchKey} aria-hidden="true">
       {formatShortcut('settingsSearch')}
     </kbd>
@@ -193,7 +191,23 @@ export function SettingsSearch({
         size="300"
         radii="400"
         before={<Icon size="50" src={Icons.Search} />}
-        after={keyCap}
+        after={
+          query !== '' ? (
+            <button
+              type="button"
+              className={SettingsSearchClear}
+              aria-label={t('commandPalette.clearSearch')}
+              onClick={() => {
+                onQueryChange('');
+                fieldRef.current?.focus();
+              }}
+            >
+              <Icon size="50" src={Icons.Cross} aria-hidden />
+            </button>
+          ) : (
+            keyCap
+          )
+        }
         className={SettingsSearchField}
       />
     </PageNavHeader>

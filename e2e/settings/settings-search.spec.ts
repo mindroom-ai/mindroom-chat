@@ -84,7 +84,15 @@ test('Settings opens on Appearance with its pages under group headings', async (
 
   const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
   if (await systemTheme.isChecked()) await systemTheme.click();
-  await expect(setting(dialog, 'theme').getByRole('button')).toBeVisible();
+  const theme = setting(dialog, 'theme').getByRole('button');
+  await theme.click();
+  await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha', exact: true }).click();
+  const themeLabel = theme.getByText('Catppuccin Mocha', { exact: true });
+  await expect(themeLabel).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(
+    await themeLabel.evaluate((label) => label.scrollWidth - label.clientWidth)
+  ).toBeLessThanOrEqual(1);
   await systemTheme.click();
   await expect(setting(dialog, 'lightTheme').getByRole('button')).toBeVisible();
   await expect(setting(dialog, 'darkTheme').getByRole('button')).toBeVisible();
@@ -131,6 +139,50 @@ test('searching "24-hour" lands on Language & region with the setting highlighte
   await expect(menuButton(dialog, 'Account')).toBeVisible();
   await field.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('at 150% Page Zoom search results fit and can be cleared by clicking', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await signIn(page, 'settings_zoom_search');
+  const dialog = await openSettings(page);
+  const zoom = setting(dialog, 'pageZoom').getByRole('button');
+  await zoom.click();
+  await page.getByRole('menuitemradio', { name: '150%', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const field = searchField(dialog);
+  const checkResultText = async (name: string) => {
+    const text = dialog.getByRole('option').getByText(name, { exact: true });
+    await expect(text).toBeVisible();
+    expect(
+      await text.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const row = element.closest('[role="option"]')!.getBoundingClientRect();
+        return [...range.getClientRects()].every(
+          ({ left, right, top, bottom }) =>
+            left >= row.left - 1 &&
+            right <= row.right + 1 &&
+            top >= row.top - 1 &&
+            bottom <= row.bottom + 1
+        );
+      }),
+      name
+    ).toBe(true);
+  };
+  await field.fill('compress large files');
+  await checkResultText('Compress large files (.zip)');
+  await field.fill('message spacing');
+  await checkResultText('Appearance › Display › Advanced');
+
+  const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
+  await clear.click();
+  await expect(field).toHaveValue('');
+  await expect(field).toBeFocused();
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  await expect(menuButton(dialog, 'Account')).toBeVisible();
+  await expect(clear).toHaveCount(0);
 });
 
 test('a search result in an Advanced fold opens the fold; arrow keys move through results', async ({
@@ -302,6 +354,13 @@ test.describe('Appearance on a narrow touch phone', () => {
     expect((await textLayout(tileTitle(spacing))).spill).toBeLessThanOrEqual(1);
     await dialog.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
+    const field = searchField(dialog);
+    await field.fill('message spacing');
+    const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
+    await clear.tap();
+    await expect(field).toHaveValue('');
+    await expect(field).toBeFocused();
+    await expect(menuButton(dialog, 'Appearance')).toBeVisible();
   });
 });
 

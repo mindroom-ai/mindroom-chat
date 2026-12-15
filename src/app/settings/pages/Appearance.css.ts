@@ -11,17 +11,17 @@ export const AppearanceChoice = style([
       // Keep the button's outline, including on opaque glass, without drawing a second rim.
       '&&::before': { display: 'none' },
       '&&': {
-        inlineSize: toRem(160),
         maxInlineSize: '100%',
         minBlockSize: toRem(36),
         borderRadius: config.radii.R400,
         justifyContent: 'space-between',
         color: color.SurfaceVariant.OnContainer,
-        fontWeight: config.fontWeight.W600,
       },
     },
     '@media': {
-      [COMPACT_SETTINGS]: { selectors: { '&&': { inlineSize: 'auto' } } },
+      [`not all and ${COMPACT_SETTINGS}`]: {
+        selectors: { '&&': { minInlineSize: `min(${toRem(160)}, 100%)` } },
+      },
     },
   },
 ]);

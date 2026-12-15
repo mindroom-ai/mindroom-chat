@@ -2,6 +2,7 @@ import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-
 import { color, config, toRem } from 'folds';
 import { InsetField, SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
+import { ClearButton } from '../kit/Fields.css';
 import { surfaceContainer } from '../styles/Glass.css';
 import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
 import { SequenceCardStyle } from './styles.css';
@@ -228,6 +229,15 @@ globalStyle(`${SettingsSearchField} input::placeholder`, {
   opacity: 1,
 });
 
+export const SettingsSearchClear = style([
+  ClearButton,
+  {
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { inlineSize: '44px', blockSize: '100%' } } },
+    },
+  },
+]);
+
 /** The `/` key cap at the end of the empty search field. */
 export const SettingsSearchKey = style({
   direction: 'ltr',
@@ -255,10 +265,18 @@ globalStyle(`${SettingsSearchResults} > [aria-selected="true"]`, {
   backgroundColor: color.Background.ContainerActive,
 });
 
-/** The page (and group) a search result lives on, under its label. */
-export const SettingsSearchLocation = style({
-  display: 'block',
-});
+/** The result grows to fit both its label and location, including at large Page Zoom. */
+export const SettingsSearchRow = style([
+  SettingsMenuRow,
+  {
+    selectors: { '&&': { blockSize: 'auto', minBlockSize: toRem(32), whiteSpace: 'normal' } },
+    textAlign: 'start',
+    overflowWrap: 'anywhere',
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: '44px' } } },
+    },
+  },
+]);
 
 export const SettingsMenuFooter = style([
   SheetFooter,
