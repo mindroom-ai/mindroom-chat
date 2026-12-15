@@ -106,15 +106,9 @@ export class MeetingCaptureManager {
 
   configure(next: MeetingWatcherConfig): MeetingCaptureStatus {
     if (this.reason) return this.status();
-    const wasEnabled = this.config.enabled;
     if (next.destinations.length === 0) {
       this.releaseHelper('user-stop');
       return this.status();
-    }
-    if (wasEnabled && !next.enabled) {
-      const sessionId = this.active?.sessionId;
-      this.clear();
-      if (sessionId) this.io.emit({ type: 'session-ended', sessionId, reason: 'user-stop' });
     }
     this.config = next;
     if (!this.helper && next.enabled) this.start();

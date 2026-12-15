@@ -519,6 +519,19 @@ describe('CallRow', () => {
     expect(store.get(settings()).transcript).toBe(true);
   });
 
+  it('keeps the selected external transcript when opening the floating call transcript', () => {
+    const store = inCall();
+    store.set(settings(), { mode: 'floating' });
+    renderExternal(store);
+    press(button('Transcript'));
+    expect(store.get(transcriptPanelAtom)?.externalCallId).toBe(EXTERNAL_ROW.callId);
+
+    renderBesideWindow(store, { width: 400, height: 480 });
+    press(container.querySelector<HTMLButtonElement>('button[aria-label="Live transcript"]'));
+    expect(store.get(settings()).transcript).toBe(true);
+    expect(store.get(transcriptPanelAtom)?.externalCallId).toBe(EXTERNAL_ROW.callId);
+  });
+
   it("moves the focus from its Transcript into the window's transcript, which says what it is", () => {
     const store = inCall();
     renderBesideWindow(store, { width: 400, height: 480 });

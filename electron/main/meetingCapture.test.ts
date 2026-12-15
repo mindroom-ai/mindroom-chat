@@ -170,6 +170,27 @@ describe('meeting capture host', () => {
     expect(manager.status().activeSession).toBeNull();
   });
 
+  it('keeps the consented session and its final audio when only the watcher is disabled', () => {
+    const { helper, manager, events } = fixture();
+    manager.configure(config);
+    helper.emitMessage(session);
+
+    expect(manager.configure({ ...config, enabled: false })).toMatchObject({
+      watcherEnabled: false,
+      activeSession: { sessionId: session.sessionId },
+    });
+    expect(helper.commands.at(-1)).toMatchObject({ type: 'configure', watcherEnabled: false });
+    manager.control('stop', session.sessionId);
+    expect(helper.commands.at(-1)).toEqual({ type: 'stop', sessionId: session.sessionId });
+    helper.emitMessage(stretch);
+    helper.emitMessage({
+      type: 'session-ended',
+      sessionId: session.sessionId,
+      reason: 'user-stop',
+    });
+    expect(events.slice(-2).map(({ type }) => type)).toEqual(['audio-stretch', 'session-ended']);
+  });
+
   it.each([true, false])(
     'ends before idle when destinations become empty (watcher=%s)',
     (enabled) => {

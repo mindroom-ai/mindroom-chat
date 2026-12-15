@@ -637,6 +637,42 @@ describe('failed modules', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it('refuses plain reload during native capture, on status failure, or if a drain starts during the read', async () => {
+    const idle = { activeSession: null };
+    let finishStatus!: () => void;
+    const getStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ activeSession: { paused: true } })
+      .mockRejectedValueOnce(new Error('Status unavailable'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof idle>((resolve) => {
+            finishStatus = () => resolve(idle);
+          })
+      )
+      .mockResolvedValue(idle);
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: { getStatus } });
+    const { reloadForNewVersion } = await loadAppUpdate();
+    const reload = vi.fn();
+    const attempt = () => reloadForNewVersion({ reload });
+    await expect(attempt()).rejects.toThrow('Finish meeting transcription');
+    await expect(attempt()).rejects.toThrow('Finish meeting transcription');
+
+    const pending = attempt();
+    await vi.waitFor(() => expect(getStatus).toHaveBeenCalledTimes(3));
+    const veto = (event: Event) => event.preventDefault();
+    window.addEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+    try {
+      finishStatus();
+      await expect(pending).rejects.toThrow('Finish meeting transcription');
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+    }
+    await attempt();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it('refetches failed preloads before a native shell reload without polling', async () => {
     const { reloadForNewVersion, watchForNewVersion } = await loadAppUpdate();
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);

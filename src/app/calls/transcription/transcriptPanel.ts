@@ -122,7 +122,7 @@ export const useCallTranscript = (roomId: string) => {
       const show = toggle ? !store.get(shownAtom) : true;
       store.set(shownAtom, show);
       store.set(callPanelRoomAtom, panelRoomId);
-      if (show) dismissTranscriptPanel(store, panelRoomId);
+      if (show) dismissCallTranscriptPanel(store, panelRoomId);
       if (!toggle) store.set(focusHandOffAtom, { to: 'transcript', from: document.activeElement });
     },
     [floats, inWindow, roomId, store, userId]

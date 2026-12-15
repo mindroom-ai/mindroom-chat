@@ -1,9 +1,24 @@
 import { Capacitor } from '@capacitor/core';
 import type { DesktopBridge } from './desktopBridge';
+import { meetingCapturePending } from './meetingCaptureTypes';
 
 /** The Electron preload bridge on `window.mindroomDesktop`, if running in the desktop app. */
 export const desktopBridge = (): DesktopBridge | undefined =>
   typeof window === 'undefined' ? undefined : window.mindroomDesktop;
+
+/** Non-destructive check for a renderer action that would leave this capture owner. */
+export const runIfMeetingCaptureIdle = (
+  run: () => void,
+  blocked: () => void
+): void | Promise<void> => {
+  if (meetingCapturePending()) return blocked();
+  const host = desktopBridge()?.meetingCapture;
+  if (!host) return run();
+  return host.getStatus().then(
+    ({ activeSession }) => (activeSession || meetingCapturePending() ? blocked() : run()),
+    () => blocked()
+  );
+};
 
 /** Whether the page runs inside the Electron desktop shell. */
 export const isDesktopApp = (): boolean => desktopBridge() !== undefined;

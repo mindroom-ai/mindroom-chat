@@ -372,8 +372,18 @@ describe('SettingsTab', () => {
         findButtonByAriaLabel(renderer, label)!.props.onClick();
       });
     };
-    const page = new EventTarget();
+    const getStatus = vi
+      .fn()
+      .mockResolvedValueOnce({ activeSession: { paused: true } })
+      .mockResolvedValue({ activeSession: null });
+    const releaseMeetingCapture = vi.fn();
+    const page = Object.assign(new EventTarget(), {
+      mindroomDesktop: { meetingCapture: { getStatus }, releaseMeetingCapture },
+    });
     vi.stubGlobal('window', page);
+    await choose();
+    expect(setActiveSession).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
     const meeting = new AbortController();
     page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, (event) => event.preventDefault(), {
       signal: meeting.signal,
@@ -391,6 +401,7 @@ describe('SettingsTab', () => {
     await choose();
     expect(navigate).toHaveBeenCalledExactlyOnceWith(path);
     expect(vi.mocked(setActiveSession).mock.calls).toEqual(sessionId ? [[sessionId]] : []);
+    expect(releaseMeetingCapture).not.toHaveBeenCalled();
   });
 
   it('keeps the account switcher open when the selected account disappeared', async () => {
