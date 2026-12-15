@@ -86,9 +86,13 @@ const openRoom = async (
   alice: DisposableUser,
   roomId: string,
   viewMode: 'compact' | 'classic' | 'threaded' = 'compact',
-  hideThreadFilterBar = false
+  showFilterBar = true
 ) => {
-  await seedSettings(page, { useSystemTheme: false, themeId: 'dark-theme', hideThreadFilterBar });
+  await seedSettings(page, {
+    useSystemTheme: false,
+    themeId: 'dark-theme',
+    ...(showFilterBar && { hideThreadFilterBar: false }),
+  });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...alice });
   await seedRoomOverviewState({ page, roomId, userId: alice.userId, viewMode });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
@@ -459,9 +463,11 @@ test('agent room Threads Find reveals the hidden list toolbar and restores pane 
   const roomId = await privateRoom(alice, 'Launch coordination', agent);
   const root = await say(alice, roomId, 'Acme Q3 Release');
   await say(agent, roomId, `${QUERY} is ready to review.`, root);
-  await openRoom(page, alice, roomId, 'threaded', true);
+  await openRoom(page, alice, roomId, 'threaded', false);
   await expect(row(page, root)).toBeVisible();
   const origin = page.locator('[data-editable-name="RoomInput"]');
+  const filterToggle = page.locator('[data-thread-filter-bar-toggle]');
+  const hiddenDot = page.locator('[data-hidden-filters-dot]');
   await origin.click();
   await expect(toolbarToggle(page)).toHaveCount(0);
   const search = await openToolbarFind(page);
@@ -473,6 +479,20 @@ test('agent room Threads Find reveals the hidden list toolbar and restores pane 
   await expect.poll(() => highlightSize(page, ALL)).toBe(0);
   await expect(toolbarToggle(page)).toHaveCount(0);
   await expect(origin).toBeFocused();
+
+  await (await openToolbarFind(page)).fill('Release');
+  await expect.poll(() => highlightSize(page, ALL)).toBeGreaterThan(0);
+  await expect(filterToggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(hiddenDot).toHaveCount(0);
+  await filterToggle.click();
+  await expect(filterToggle).toBeFocused();
+  await expect(filterToggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(hiddenDot).toBeVisible();
+  await expect(toolbarToggle(page)).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('settings') ?? '')).not.toContain(
+    '"hideThreadFilterBar"'
+  );
+  await expect(await openToolbarFind(page)).toHaveValue('Release');
 });
 
 const seedCards = async () => {

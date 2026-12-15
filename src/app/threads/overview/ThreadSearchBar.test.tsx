@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef, useState } from 'react';
+import { Activity, useImperativeHandle, useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -13,20 +13,26 @@ function Toolbar({
   openPreferred,
   hidden = true,
   loading = false,
+  enabled = true,
+  scopeKey = 'room',
   onOpenAndFocus,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
+  enabled?: boolean;
+  scopeKey?: string;
   onOpenAndFocus?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [revealedScope, setRevealedScope] = useState<string>();
   const find = useThreadListFind({
     containerRef,
-    enabled: true,
+    enabled,
     hidden,
-    scopeKey: 'room',
+    scopeKey,
+    reveal: { revealedScope, setRevealedScope },
     flushSearch,
   });
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
@@ -120,6 +126,28 @@ it('hides the filter bar after an explicit show replaces a temporary Find reveal
   expect(screen.getByRole('textbox')).toBe(input);
   rerender(<Toolbar {...props} hidden />);
   expect(screen.queryByRole('textbox')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
+});
+
+it.each(['disabled', 'other scope', 'parked'])('drops the temporary reveal when %s', (change) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const frame = (away = false) => (
+    <Activity mode={away && change === 'parked' ? 'hidden' : 'visible'}>
+      <Toolbar
+        {...props}
+        enabled={!away || change !== 'disabled'}
+        scopeKey={away && change === 'other scope' ? 'other' : 'room'}
+      />
+    </Activity>
+  );
+  const { container, rerender } = render(frame());
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(screen.getByRole('textbox')).toBe(document.activeElement);
+  rerender(frame(true));
+  rerender(frame());
+  expect(container.querySelector('[data-search-bar]')).toBeNull();
   expect(props.flushSearch).not.toHaveBeenCalled();
 });
 

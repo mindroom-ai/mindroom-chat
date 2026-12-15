@@ -647,7 +647,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     fallbackFocusRef: defaultFindPaneRef,
     enabled: canFind && offersOverview,
     hidden: hiddenToolbar,
-    scopeKey: `${room.roomId}:${props.viewMode}`,
+    scopeKey: props.filterBarReveal?.scopeKey ?? `${room.roomId}:${viewMode}`,
+    reveal: props.filterBarReveal,
     flushSearch: props.onSearchQueryFlush,
     openFallback: (preferred) => {
       const ids = liveFindIds.current;
