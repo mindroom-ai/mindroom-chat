@@ -83,7 +83,55 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       if (raw.event_id === id) await record([markUncheckedLinkEvent(cloneRawEvent(raw))]);
     }
   };
-  return { record, loadExact, options, active, encrypted, relations };
+  const checkMessage = async (
+    id: string,
+    accept: (copies?: readonly MatrixEvent[]) => void
+  ) => {
+    try {
+      const raw = await mx.fetchRoomEvent(roomId, id, options);
+      if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId))
+        return accept();
+      if (raw.unsigned?.redacted_because) {
+        await record([raw], accept);
+        return;
+      }
+      // A point response can carry an old original. A complete replacement page,
+      // not the bundled aggregate or the SDK's copy, supplies its effective content.
+      const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
+      if (page.next_batch) return accept();
+      const unsigned = { ...raw.unsigned };
+      delete unsigned['m.relations'];
+      await record(
+        [
+          ...page.chunk.filter((edit) => edit.sender === raw.sender),
+          { ...cloneRawEvent(raw), unsigned },
+        ],
+        accept
+      );
+    } catch {
+      accept();
+    }
+  };
+  return { record, loadExact, checkMessage, active, encrypted, relations };
+}
+
+/** A thread with recent replies may have obtained its root only from a point lookup. */
+export function confirmOpenThreadLinkRoot(
+  mx: MatrixClient,
+  room: Room,
+  root: MatrixEvent | undefined,
+  signal: AbortSignal
+): void {
+  const id = root?.getId();
+  if (!id || !root || signal.aborted || room.getMyMembership?.() !== 'join') return;
+  const { roomId } = room;
+  const index = threadLinkIndex(mx);
+  if (!index.needsRootCheck(roomId, root)) return;
+  const accept = index.checkReplay(roomId, id, signal);
+  if (!accept) return;
+  signal.addEventListener('abort', () => index.cancelReplay(roomId, signal), { once: true });
+  const reader = createThreadLinkHistoryReader(mx, room, signal);
+  void reader.checkMessage(id, accept);
 }
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {
@@ -264,7 +312,7 @@ async function replayObservedLinks(
     },
     { once: true }
   );
-  const { active, options, record, encrypted, relations } = createThreadLinkHistoryReader(
+  const { active, checkMessage, record, encrypted, relations } = createThreadLinkHistoryReader(
     mx,
     room,
     replaySignal
@@ -303,32 +351,7 @@ async function replayObservedLinks(
     /* eslint-disable no-await-in-loop -- Bound the concurrent point reads and decryption work. */
     for (let start = 0; active() && start < checks.length; start += 4) {
       await Promise.allSettled(
-        checks.slice(start, start + 4).map(async ({ id, accept }) => {
-          try {
-            const raw = await mx.fetchRoomEvent(roomId, id, options);
-            if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId))
-              return accept();
-            if (raw.unsigned?.redacted_because) {
-              await record([raw], accept);
-              return;
-            }
-            // A point response can carry an old original. A complete replacement page,
-            // not the bundled aggregate or the SDK's copy, supplies its effective content.
-            const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
-            if (page.next_batch) return accept();
-            const unsigned = { ...raw.unsigned };
-            delete unsigned['m.relations'];
-            await record(
-              [
-                ...page.chunk.filter((edit) => edit.sender === raw.sender),
-                { ...cloneRawEvent(raw), unsigned },
-              ],
-              accept
-            );
-          } catch {
-            accept();
-          }
-        })
+        checks.slice(start, start + 4).map(({ id, accept }) => checkMessage(id, accept))
       );
     }
     /* eslint-enable no-await-in-loop */

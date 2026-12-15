@@ -8,6 +8,7 @@ import {
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
+import { confirmOpenThreadLinkRoot } from '../../event-store/thread-links/threadLinkHistory';
 import {
   getKnownThreadReplyCount,
   getThreadRootCandidate,
@@ -55,6 +56,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   pinThreadToBottomOnOpen: () => void;
   room: Room;
   setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
+  visitSignal?: AbortSignal;
   onBootstrap: (observation: ThreadBootstrapObservation) => void;
   shouldScrollToLatestOnOpen: boolean;
   threadId: string;
@@ -74,6 +76,7 @@ export const runThreadOpenSdkBootstrap = async ({
   pinThreadToBottomOnOpen,
   room,
   setSupplementalThreadEvents,
+  visitSignal = mx.getBackgroundAbortSignal?.(),
   onBootstrap,
   shouldScrollToLatestOnOpen,
   threadId,
@@ -206,6 +209,7 @@ export const runThreadOpenSdkBootstrap = async ({
     );
     if (!canContinueAfterReset(resetError)) return false;
   }
+  if (visitSignal) confirmOpenThreadLinkRoot(mx, room, threadModel.rootEvent, visitSignal);
   const loadedThreadTimelineSet = threadModel.getUnfilteredTimelineSet();
   // A live /sync slice isn't a first page. Start in the SDK's existing live segment, not
   // in a new context segment, so subsequent live arrivals still extend this window.

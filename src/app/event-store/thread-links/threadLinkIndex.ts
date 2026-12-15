@@ -416,6 +416,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const id = original.getId();
       if (roomId && id && rooms.get(roomId)?.observed.has(original)) update(roomId, id);
     },
+    needsRootCheck(roomId: string, root: MatrixEvent) {
+      const id = root.getId();
+      return (
+        !!id &&
+        !root.status &&
+        !root.isRedacted() &&
+        isUncheckedLinkBody(root) &&
+        !rooms.get(roomId)?.replaying.has(id) &&
+        !effectiveCitation(roomId, root)
+      );
+    },
     checkReplay(roomId: string, id: string, signal: AbortSignal) {
       const held = roomEvents(roomId);
       if (held.redacted.has(id)) return undefined;

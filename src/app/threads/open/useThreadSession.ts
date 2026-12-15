@@ -441,6 +441,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         }
         countCacheProbe('threadOpens');
         let mounted = true;
+        const visit = new AbortController();
         const isCurrentThreadOpen = () =>
           mounted &&
           lifetime.current.alive &&
@@ -639,6 +640,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               room,
               mx,
               threadId,
+              visitSignal: visit.signal,
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               hasCompleteCache: cacheCompleteForWindow,
@@ -783,6 +785,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         return () => {
           logTimelineDebug(debugTraceId, 'thread-open-close');
           mounted = false;
+          visit.abort();
           cancelWork?.();
           warmup.cancel();
           firstPaint.cancel();
