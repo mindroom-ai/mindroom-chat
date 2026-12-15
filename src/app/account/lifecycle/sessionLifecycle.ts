@@ -90,7 +90,7 @@ export class MeetingCaptureInProgress extends Error {}
 
 const requireIdleMeetingCapture = async (): Promise<void> => {
   const release = desktopBridge()?.releaseMeetingCapture;
-  if (meetingCapturePending() || (release && !(await release('if-idle').catch(() => false))))
+  if (release && (meetingCapturePending() || !(await release('if-idle').catch(() => false))))
     throw new MeetingCaptureInProgress();
 };
 
