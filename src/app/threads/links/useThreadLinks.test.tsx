@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { SyncEngineProvider } from '../../event-store/engine/engineContext';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { ThreadLinkIndexFeature, useThreadLinks } from './useThreadLinks';
+import { useThreadLinks } from './useThreadLinks';
 
 it('restarts the mounted thread visit when its engine changes without changing client or session ID', async () => {
   const userId = '@alice:example.org';
@@ -23,7 +23,6 @@ it('restarts the mounted thread visit when its engine changes without changing c
   const tree = (engine: typeof first) => (
     <MatrixClientProvider value={mx}>
       <SyncEngineProvider engine={engine}>
-        <ThreadLinkIndexFeature />
         <Visit />
       </SyncEngineProvider>
     </MatrixClientProvider>

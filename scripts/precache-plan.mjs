@@ -79,9 +79,14 @@ export const startupFiles = (bundle, startupModules, onDemandAssets = []) => {
   });
   const roots = chunks.filter((chunk) => chunk.isEntry);
   startupModules.forEach((modulePath) => {
-    const holder = chunks.find((chunk) =>
-      chunk.moduleIds.some((moduleId) => slashed(moduleId).endsWith(modulePath))
-    );
+    // A dynamic import can name a thin facade that re-exports from the implementation chunk.
+    const holder =
+      chunks.find(
+        (chunk) => chunk.facadeModuleId && slashed(chunk.facadeModuleId).endsWith(modulePath)
+      ) ??
+      chunks.find((chunk) =>
+        chunk.moduleIds.some((moduleId) => slashed(moduleId).endsWith(modulePath))
+      );
     if (!holder) throw new Error(`precache plan: no chunk holds the startup module ${modulePath}`);
     roots.push(holder);
   });

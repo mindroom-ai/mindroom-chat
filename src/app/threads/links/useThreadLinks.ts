@@ -1,21 +1,11 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
-import {
-  primeThreadLinks,
-  recordThreadLinkHistory,
-} from '../../event-store/thread-links/threadLinkHistory';
+import { primeThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-
-export function ThreadLinkIndexFeature() {
-  const mx = useMatrixClient();
-  const engine = useOptionalSyncEngine();
-  useEffect(() => recordThreadLinkHistory(mx, engine), [mx, engine]);
-  return null;
-}
 
 export function useThreadLinks(room: Room, threadId: string | undefined, prime = false) {
   const mx = useMatrixClient();

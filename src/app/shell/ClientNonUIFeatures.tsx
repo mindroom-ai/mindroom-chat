@@ -2,7 +2,6 @@ import { DiscoverableMindroomAgentsFeature } from '../computer/useDiscoverableMi
 import { Suspense, lazy, useEffect } from 'react';
 import { useSetAtom, useStore } from 'jotai';
 import { CanvasIndexFeature } from '../canvas/CanvasIndexFeature';
-import { ThreadLinkIndexFeature } from '../threads/links/useThreadLinks';
 import { CrossRoomThreadIndexFeature } from '../threads/cross-room/CrossRoomThreadIndexFeature';
 import { ActivityRowsFeature } from '../activity/ActivityRowsFeature';
 import { ThreadTitlesFeature } from '../threads/summary/ThreadTitlesFeature';
@@ -178,7 +177,6 @@ export function ClientNonUIFeatures() {
       <MessageNotificationsFeature />
       <UnreadTitleFeature />
       <CanvasIndexFeature />
-      <ThreadLinkIndexFeature />
       <NativeIOSPushFeature />
       <NativeIOSPushOpenFeature />
       <ServerEmojiJoinFeature />

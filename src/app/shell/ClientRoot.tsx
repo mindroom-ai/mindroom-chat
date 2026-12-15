@@ -538,14 +538,27 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
   }, [session.sessionId, attempt]);
 
-  // The effects below are declared in the order they must subscribe: the engine
-  // first, then the startup listeners, and only then the sync loop starts.
+  // The engine and startup listeners subscribe before sync. The recorder also needs to
+  // see the first sync: not every event the SDK emits is kept in a replayable timeline.
   useEffect(() => {
     if (!mx) return undefined;
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
     created.start();
-    setEngine(created);
+    let abandoned = false;
+    let stopRecording: (() => void) | undefined;
+    // Keep the recorder out of the entry bundle; publishing the engine releases the sync gate.
+    import('../event-store/thread-links/threadLinkHistory')
+      .then(({ recordThreadLinkHistory }) => {
+        if (abandoned) return;
+        stopRecording = recordThreadLinkHistory(mx, created);
+        setEngine(created);
+      })
+      .catch((error: unknown) => {
+        if (!abandoned) setStartup({ status: 'error', mx, error });
+      });
     return () => {
+      abandoned = true;
+      stopRecording?.();
       created.stop();
       setEngine((current) => (current === created ? undefined : current));
     };
@@ -587,7 +600,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => observeUserInteraction(), []);
 
   useEffect(() => {
-    if (!mx) return undefined;
+    if (!mx || engine?.mx !== mx) return undefined;
     let abandoned = false;
     startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
@@ -604,7 +617,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     return () => {
       abandoned = true;
     };
-  }, [mx]);
+  }, [mx, engine]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
