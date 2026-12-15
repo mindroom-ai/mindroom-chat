@@ -4,6 +4,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { markClientClosed } from '../matrix/client/closeClient';
 import { putSession } from '../matrix/session/sessions';
 import { deferred } from '../threads/open/test-utils/deferred';
@@ -126,6 +127,7 @@ const fixture = (
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   issueProof.mockClear();
   vi.unstubAllGlobals();
@@ -299,6 +301,36 @@ it('does not replay a mutation even with an explicit Bearer challenge', async ()
   await expect(result.current!.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(401);
   expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
 });
+
+it.each(['headers', 'body'])(
+  'times out stalled OAuth completion %s without replay',
+  async (phase) => {
+    vi.useFakeTimers();
+    const fetch = fixture();
+    const { result } = mount();
+    const transport = result.current!;
+    await transport.request(me, {}, readJson);
+    const path = '/api/connections/oauth/complete';
+    fetch.mockReturnValueOnce(
+      phase === 'headers'
+        ? deferred<Response>().promise
+        : Promise.resolve(new Response(new ReadableStream()))
+    );
+
+    const failure = vi.fn<(cause: unknown) => void>();
+    void transport.request(path, { method: 'POST' }, readJson).catch(failure);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    expect(failure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: expect.stringMatching(
+          /could not confirm.*check connection status before trying again/i
+        ),
+      })
+    );
+    expect(fetch.mock.calls.filter(([url]) => url === `${first}${path}`)).toHaveLength(1);
+  }
+);
 
 it.each(['account', 'server'])(
   'aborts a pending mutation on %s switch and cannot use its old scope',

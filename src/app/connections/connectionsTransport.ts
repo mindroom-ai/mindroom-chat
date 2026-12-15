@@ -143,6 +143,8 @@ export function createConnectionsTransport(
     ): Promise<T> {
       const url = personalApiUrl(origin, path);
       const request = { ...init, headers: new Headers(init.headers) };
+      const isOAuthCompletion =
+        url.pathname === `${API_PATH}/oauth/complete` && request.method?.toUpperCase() === 'POST';
       const { signal: caller, cleanup } = combineAbortSignals(live, init.signal);
       let deadline: ReturnType<typeof abortDeadline> | undefined;
       try {
@@ -151,7 +153,7 @@ export function createConnectionsTransport(
         request.headers.delete('Cookie');
         request.headers.set('X-MindRoom-Connections-User', userId);
         const isRead = isMindroomRead(request.method);
-        if (url.pathname === `${API_PATH}/me` && isRead)
+        if (isOAuthCompletion || (url.pathname === `${API_PATH}/me` && isRead))
           deadline = abortDeadline(DEFAULT_TIMEOUT_MS, caller);
         const signal = deadline?.signal ?? caller;
         const sendWithSession = async (credential: Session) => {
@@ -178,6 +180,15 @@ export function createConnectionsTransport(
         const result = await untilAborted(read(response), signal);
         assertCurrent(signal);
         return result;
+      } catch (error) {
+        if (isOAuthCompletion && deadline?.expired()) {
+          assertCurrent(caller);
+          throw new Error(
+            'Could not confirm whether the account connected. Check connection status before trying again.',
+            { cause: error }
+          );
+        }
+        throw error;
       } finally {
         deadline?.stop();
         cleanup();
