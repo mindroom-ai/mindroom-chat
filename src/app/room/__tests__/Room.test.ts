@@ -513,6 +513,11 @@ describe('Room', { timeout: 30_000 }, () => {
       expect(roomState.setViewMode.mock.calls, search).toEqual(
         search === mixedThreadSearch ? [['threaded']] : []
       );
+      if (search === mixedThreadSearch) {
+        expect(invalidProps?.threadId).toBe('$t');
+        expect(navigateRoomMock).not.toHaveBeenCalled();
+        expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+      }
     }
 
     // Encrypted source room into unencrypted target room is rejected.
