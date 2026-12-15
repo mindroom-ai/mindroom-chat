@@ -852,6 +852,28 @@
       "subspaceOptions": "Opciones de {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transcribir una reunión",
+        "busy": "Ya hay una reunión en curso",
+        "checking": "Verificando esta conversación…",
+        "consent": "Confirma la reunión en el cuadro de diálogo del Mac.",
+        "live": "Transcribiendo",
+        "paused": "Transcripción en pausa",
+        "finishing": "Finalizando la transcripción…",
+        "saved": "Transcripción guardada",
+        "gap": "No se pudo transcribir parte del audio.",
+        "pause": "Pausar transcripción",
+        "resume": "Reanudar transcripción",
+        "stop": "Detener transcripción",
+        "open": "Abrir transcripción",
+        "issue": {
+          "ineligible": "No se pudo verificar esta conversación para transcribirla.",
+          "roomBusy": "Ya hay una llamada en esta conversación.",
+          "permission": "Se denegó el permiso de audio. Revisa los ajustes del sistema antes de volver a intentarlo.",
+          "unconfirmed": "No se ha confirmado la entrega. Busca la transcripción en el hilo de la llamada.",
+          "failed": "No se pudo continuar la transcripción."
+        }
+      },
       "panel": {
         "title": "Llamada",
         "close": "Cerrar la vista de la llamada",

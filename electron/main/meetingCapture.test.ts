@@ -116,6 +116,35 @@ describe('meeting capture host', () => {
     expect(parseMeetingConfig(config)?.defaultDestinationId).toBeNull();
   });
 
+  it('preserves verified audience flags and never defaults a known shared room', () => {
+    const rooms = [
+      { ...destination, personal: false },
+      { id: '!dm:example.org', label: 'Assistant', personal: true },
+    ];
+    expect(
+      parseMeetingConfig({ ...config, destinations: rooms, defaultDestinationId: destination.id })
+    ).toMatchObject({
+      destinations: rooms,
+      defaultDestinationId: null,
+    });
+    expect(
+      parseMeetingConfig({
+        ...config,
+        destinations: rooms,
+        defaultDestinationId: '!dm:example.org',
+      })?.defaultDestinationId
+    ).toBe('!dm:example.org');
+  });
+
+  it('reports native dismissal without establishing a capture session', () => {
+    const { helper, manager, events } = fixture();
+    manager.configure({ ...config, enabled: false });
+    manager.prompt();
+    helper.emitMessage({ type: 'prompt-dismissed' });
+    expect(events.at(-1)).toEqual({ type: 'prompt-dismissed' });
+    expect(manager.status().activeSession).toBeNull();
+  });
+
   it('manual mode only requests a native prompt; helper owns start, pause, resume and end', () => {
     const { helper, manager, spawn, events } = fixture();
     manager.configure({ ...config, enabled: false });
@@ -260,6 +289,7 @@ describe('meeting capture host', () => {
     const destinations = Array.from({ length: 20 }, (_, i) => ({
       id: String(i).padEnd(1024, '\\'),
       label: '🎙'.repeat(80),
+      personal: i === 0,
     }));
     const parsed = parseMeetingConfig({
       ...config,

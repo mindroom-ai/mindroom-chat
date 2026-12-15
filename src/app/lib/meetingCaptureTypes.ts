@@ -18,7 +18,7 @@ export type MeetingCaptureErrorCode =
   | 'HELPER_CRASHED'
   | 'CAPTURE_FAILED';
 
-export type MeetingDestinationOption = { id: string; label: string }; // max 20 items, label <= 80 chars
+export type MeetingDestinationOption = { id: string; label: string; personal?: boolean }; // max 20 items, label <= 80 chars
 
 export type ActiveMeetingSession = {
   sessionId: string;
@@ -47,6 +47,7 @@ export type MeetingWatcherConfig = {
 
 export type MeetingCaptureEvent =
   | { type: 'status'; status: MeetingCaptureStatus }
+  | { type: 'prompt-dismissed'; errorCode?: MeetingCaptureErrorCode }
   | { type: 'session-started'; session: ActiveMeetingSession }
   | { type: 'session-paused'; sessionId: string; paused: boolean }
   | {

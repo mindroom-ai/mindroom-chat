@@ -836,6 +836,28 @@
       "subspaceOptions": "Optionen für {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Besprechung transkribieren",
+        "busy": "Eine Besprechung läuft bereits",
+        "checking": "Unterhaltung wird geprüft…",
+        "consent": "Bestätige die Besprechung im Mac-Dialog.",
+        "live": "Transkription läuft",
+        "paused": "Transkription pausiert",
+        "finishing": "Transkription wird abgeschlossen…",
+        "saved": "Transkript gespeichert",
+        "gap": "Ein Teil der Audiodaten konnte nicht transkribiert werden.",
+        "pause": "Transkription pausieren",
+        "resume": "Transkription fortsetzen",
+        "stop": "Transkription beenden",
+        "open": "Transkript öffnen",
+        "issue": {
+          "ineligible": "Diese Unterhaltung konnte nicht für die Transkription verifiziert werden.",
+          "roomBusy": "In dieser Unterhaltung läuft bereits ein Anruf.",
+          "permission": "Der Audiozugriff wurde verweigert. Prüfe die Systemeinstellungen und versuche es erneut.",
+          "unconfirmed": "Die Zustellung ist noch nicht bestätigt. Sieh im Anruf-Thread nach dem Transkript.",
+          "failed": "Die Transkription konnte nicht fortgesetzt werden."
+        }
+      },
       "panel": {
         "title": "Anruf",
         "close": "Anrufansicht schließen",

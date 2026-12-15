@@ -3,6 +3,13 @@ import Foundation
 struct MeetingDestination: Decodable, Equatable {
     let id: String
     let label: String
+    let personal: Bool?
+
+    init(id: String, label: String, personal: Bool? = nil) {
+        self.id = id
+        self.label = label
+        self.personal = personal
+    }
 }
 
 struct MeetingConfig: Equatable {
@@ -22,9 +29,9 @@ struct MeetingConfig: Equatable {
             guard !destination.id.isEmpty, destination.id.utf8.count <= 1024,
                   destination.id.rangeOfCharacter(from: .controlCharacters) == nil, !label.isEmpty,
                   seen.insert(destination.id).inserted else { return nil }
-            return MeetingDestination(id: destination.id, label: String(label.prefix(80)))
+            return MeetingDestination(id: destination.id, label: String(label.prefix(80)), personal: destination.personal)
         }
-        self.defaultID = self.destinations.first { $0.id == defaultID }?.id
+        self.defaultID = self.destinations.first { $0.id == defaultID && $0.personal == true }?.id
     }
 
     func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }

@@ -836,6 +836,28 @@
       "subspaceOptions": "{{name}} seçenekleri"
     },
     "calls": {
+      "meeting": {
+        "start": "Toplantıyı yazıya dök",
+        "busy": "Zaten devam eden bir toplantı var",
+        "checking": "Sohbet doğrulanıyor…",
+        "consent": "Toplantıyı Mac penceresinde onaylayın.",
+        "live": "Yazıya dökülüyor",
+        "paused": "Yazıya dökme duraklatıldı",
+        "finishing": "Yazıya dökme tamamlanıyor…",
+        "saved": "Döküm kaydedildi",
+        "gap": "Sesin bir bölümü yazıya dökülemedi.",
+        "pause": "Yazıya dökmeyi duraklat",
+        "resume": "Yazıya dökmeyi sürdür",
+        "stop": "Yazıya dökmeyi durdur",
+        "open": "Dökümü aç",
+        "issue": {
+          "ineligible": "Bu sohbetin yazıya dökme için uygunluğu doğrulanamadı.",
+          "roomBusy": "Bu sohbette zaten bir arama var.",
+          "permission": "Ses izni reddedildi. Yeniden denemeden önce Sistem Ayarları’nı kontrol edin.",
+          "unconfirmed": "Teslim doğrulanmadı. Döküm için arama dizisini kontrol edin.",
+          "failed": "Yazıya dökme işlemine devam edilemedi."
+        }
+      },
       "panel": {
         "title": "Arama",
         "close": "Arama görünümünü kapat",

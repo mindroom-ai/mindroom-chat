@@ -56,7 +56,9 @@ final class MeetingPanel {
         let title = label(app.map { "Meeting in \($0.name)" } ?? "Choose a meeting app", title: true)
         let appPicker = picker("Select an app", options: choices.map { "\($0.name) (\($0.pid))" })
         let destination = picker("Choose a destination", options: config.destinations.map { option in
-            config.destinations.filter { $0.label == option.label }.count > 1 ? "\(option.label) (\(option.id))" : option.label
+            let name = config.destinations.filter { $0.label == option.label }.count > 1
+                ? "\(option.label) (\(option.id))" : option.label
+            return (option.personal == true ? "Private · " : "Shared · ") + name
         })
         if let index = config.destinations.firstIndex(where: { $0.id == config.defaultID }) {
             destination.selectItem(at: index + 1)
@@ -67,9 +69,20 @@ final class MeetingPanel {
             guard let target = app ?? (choices.indices.contains(index) ? choices[index] : nil) else { return }
             transcribe(target, config.destinations[destination.indexOfSelectedItem - 1].id)
         }
-        let update: () -> Void = { [weak start, weak appPicker, weak destination] in
+        let audience = label("Choose who will have access to the transcript.")
+        let update: () -> Void = { [weak self, weak start, weak appPicker, weak destination, weak audience] in
+            let index = (destination?.indexOfSelectedItem ?? 0) - 1
+            if config.destinations.indices.contains(index) {
+                audience?.stringValue = config.destinations[index].personal == true
+                    ? "Private conversation. The transcript and any notes go to your personal assistant room."
+                    : "Shared conversation. People with access to this room can read the transcript and any notes."
+            } else {
+                audience?.stringValue = "Choose who will have access to the transcript."
+            }
+
             start?.isEnabled = (app != nil || (appPicker?.indexOfSelectedItem ?? 0) > 0)
                 && (destination?.indexOfSelectedItem ?? 0) > 0
+            self?.place(width: 332, opacity: 1)
         }
         appPicker.changed = update
         destination.changed = update
@@ -87,7 +100,7 @@ final class MeetingPanel {
             body.append(label("When starting manually, use Stop to end transcription. Closing a browser tab may not stop recording."))
         }
         if app == nil { body.append(appPicker) }
-        body += [destination, row([cancel, start])]
+        body += [destination, audience, row([cancel, start])]
         show(body, width: 332)
     }
 

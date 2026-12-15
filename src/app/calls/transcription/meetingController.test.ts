@@ -1,0 +1,320 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  meetingCapturePending,
+  type ActiveMeetingSession,
+  type MeetingCaptureEvent,
+  type MeetingCaptureHost,
+  type MeetingCaptureStatus,
+  type MeetingWatcherConfig,
+} from '../../lib/meetingCaptureTypes';
+import { createMeetingController } from './meetingController';
+
+const shared = { id: '!project:example.org', label: 'Project', isPersonalAssistant: false };
+const personal = { id: '!dm:example.org', label: 'Assistant', isPersonalAssistant: true };
+const teardown: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(teardown.splice(0).map((dispose) => dispose()));
+});
+
+function rig() {
+  let destination: typeof shared | undefined = shared;
+  let sink: ((event: MeetingCaptureEvent) => void) | undefined;
+  let watcherEnabled = false;
+  const getStatus = async (): Promise<MeetingCaptureStatus> => ({
+    supported: true,
+    watcherEnabled,
+    activeSession: null,
+    permissions: { microphone: 'granted', systemAudio: 'granted' },
+  });
+  const emit = (event: MeetingCaptureEvent) => sink?.(event);
+  const host = {
+    getStatus: vi.fn(getStatus),
+    setWatcherConfig: vi.fn(async (next: MeetingWatcherConfig) => {
+      watcherEnabled = next.enabled;
+      return getStatus();
+    }),
+    pause: vi.fn(async () => undefined),
+    resume: vi.fn(async () => undefined),
+    stop: vi.fn(async (sessionId: string) => {
+      emit({ type: 'session-ended', sessionId, reason: 'user-stop' });
+    }),
+    requestManualPrompt: vi.fn(async () => undefined),
+    openPermissionSettings: vi.fn(async () => undefined),
+    notifySaved: vi.fn(async () => undefined),
+    subscribe: vi.fn((listener: (event: MeetingCaptureEvent) => void) => {
+      sink = listener;
+      return () => {
+        sink = undefined;
+      };
+    }),
+  } satisfies MeetingCaptureHost;
+  let roomId: string | undefined;
+  const request = vi.fn(async (path: string, _init?: RequestInit) => {
+    if (path.includes('/destination?')) {
+      const id = new URL(path, 'https://example.org').searchParams.get('roomId');
+      return id === personal.id ? personal : destination;
+    }
+    if (path.endsWith('/call')) roomId = decodeURIComponent(path.split('/').at(-2) ?? '');
+    return {
+      call: { id: 'call-1', roomId, source: 'external', endedAt: null, rowEventId: '$row' },
+    };
+  });
+  const send = vi.fn(async (_path: string, _init?: RequestInit) => Response.json({ line: null }));
+  let report!: (id?: string) => void;
+  const confirmDelivery = vi.fn(
+    (_roomId: string, _receipt: object, signal: AbortSignal) =>
+      new Promise<string | undefined>((resolve) => {
+        report = resolve;
+        signal.addEventListener('abort', () => resolve(undefined), { once: true });
+      })
+  );
+  const controller = createMeetingController({
+    host,
+    http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
+    eligible: () => true,
+    open: vi.fn(),
+    showLive: vi.fn(),
+    confirmDelivery,
+  });
+  teardown.push(controller.dispose);
+  const session: ActiveMeetingSession = {
+    sessionId: 'native-1',
+    destinationId: shared.id,
+    appName: 'Test app',
+    bundleId: 'org.example.app',
+    pid: 7,
+    startedAtMs: Date.now(),
+    paused: false,
+  };
+  const consent = (id = shared.id) =>
+    emit({ type: 'session-started', session: { ...session, destinationId: id } });
+  const speech = (source: 'self' | 'remote') =>
+    emit({
+      type: 'audio-stretch',
+      sessionId: session.sessionId,
+      source,
+      startedAtMs: session.startedAtMs,
+      durationMs: 1,
+      wav: new Uint8Array(76),
+    });
+  const posts = () => request.mock.calls.filter(([, init]) => init?.method === 'POST');
+  return {
+    controller,
+    host,
+    consent,
+    emit,
+    speech,
+    posts,
+    request,
+    send,
+    confirmDelivery,
+    report: (id?: string) => report(id),
+    setDestination: (value?: typeof shared) => {
+      destination = value;
+    },
+  };
+}
+
+it('only reads status on mount and creates nothing when native consent is cancelled', async () => {
+  const x = rig();
+  expect(x.request).not.toHaveBeenCalled();
+  expect(x.host.setWatcherConfig).not.toHaveBeenCalled();
+  expect(x.host.requestManualPrompt).not.toHaveBeenCalled();
+  await x.controller.start(shared.id);
+  expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith({
+    enabled: false,
+    defaultDestinationId: null,
+    destinations: [{ id: shared.id, label: 'Project', personal: false }],
+  });
+  expect(x.posts()).toEqual([]);
+  expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+  x.emit({ type: 'prompt-dismissed' });
+  await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
+  expect(x.posts()).toEqual([]);
+});
+
+it('has one recorder for two observers and keeps the same room through upload drain and delayed delivery', async () => {
+  const x = rig();
+  const first = x.controller.subscribe(vi.fn());
+  const second = x.controller.subscribe(vi.fn());
+  await x.controller.start(shared.id);
+  first();
+  await x.controller.start(personal.id); // New surface/room cannot replace outstanding consent.
+  expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+  expect(x.host.subscribe).toHaveBeenCalledOnce();
+  x.consent();
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  expect(x.posts()).toEqual([
+    [`/api/call-transcripts/v1/rooms/${encodeURIComponent(shared.id)}/call`, expect.anything()],
+  ]);
+  let uploaded!: (response: Response) => void;
+  x.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        uploaded = resolve;
+      })
+  );
+  x.speech('self');
+  x.speech('remote');
+  x.speech('self');
+  x.controller.control('stop');
+  expect(meetingCapturePending()).toBe(true);
+  expect(x.controller.get().finishing).toBe(true);
+  expect(x.posts()).toHaveLength(1);
+  uploaded(Response.json({ line: null }));
+  await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+  expect(
+    x.send.mock.calls.map(([, init]) => (init?.body as FormData).get('source')).sort()
+  ).toEqual(['remote', 'self', 'self']);
+  expect(x.posts().at(-1)?.[0]).toBe('/api/call-transcripts/v1/calls/call-1/leave');
+  expect(meetingCapturePending()).toBe(false);
+  expect(x.controller.get().result).toBeUndefined();
+  expect(x.host.notifySaved).not.toHaveBeenCalled();
+  x.report('$row');
+  await vi.waitFor(() => expect(x.controller.get().result?.eventId).toBe('$row'));
+  expect(x.host.notifySaved).toHaveBeenCalledOnce();
+  second();
+});
+
+it.each([
+  [shared, 'destinationChanged'],
+  [undefined, 'destinationsUnavailable'],
+] as const)(
+  'stops when the authorized destination changes to %j and requires new consent',
+  async (changed, issue) => {
+    const x = rig();
+    const original = { ...shared, isPersonalAssistant: true };
+    x.setDestination(original);
+    await x.controller.start(shared.id);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].defaultDestinationId).toBe(shared.id);
+    x.setDestination(changed);
+    x.consent();
+    x.speech('self');
+    await vi.waitFor(() => expect(x.host.stop).toHaveBeenCalledWith('native-1'));
+    expect(x.posts()).toEqual([]);
+    expect(x.send).not.toHaveBeenCalled();
+    expect(x.controller.get().issue).toBe(issue);
+    await vi.waitFor(() => expect(x.controller.get().pending).toBe(false));
+    x.setDestination(original);
+    await x.controller.start(shared.id);
+    expect(x.host.requestManualPrompt).toHaveBeenCalledTimes(2);
+    expect(x.posts()).toEqual([]);
+  }
+);
+
+it('clears the native configuration and ignores late consent on logout', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  await x.controller.dispose();
+  x.consent();
+  expect(x.posts()).toEqual([]);
+  expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith({
+    enabled: false,
+    destinations: [],
+    defaultDestinationId: null,
+  });
+});
+
+it('only defaults to a verified private room, and disabled detection still allows the suggested chooser', async () => {
+  const x = rig();
+  x.controller.setWatcher({
+    enabled: false,
+    preferred: shared.id,
+    ignored: [],
+    roomIds: [shared.id, personal.id],
+  });
+  await x.controller.start();
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    enabled: false,
+    defaultDestinationId: null,
+    destinations: [
+      expect.objectContaining({ id: shared.id }),
+      expect.objectContaining({ id: personal.id }),
+    ],
+  });
+  expect(x.posts()).toEqual([]);
+  x.consent(personal.id);
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  expect(x.posts()[0]?.[1]?.body).toBe(
+    JSON.stringify({ source: 'external', appName: 'Test app', personalOnly: true })
+  );
+});
+
+it('does not open consent for a mismatched or unverified destination', async () => {
+  const x = rig();
+  x.setDestination({ ...shared, id: '!other:example.org' });
+  await x.controller.start(shared.id);
+  expect(x.host.requestManualPrompt).not.toHaveBeenCalled();
+  expect(x.controller.get().issue).toBe('destinationsUnavailable');
+  expect(x.posts()).toEqual([]);
+});
+
+it('stops unoffered consent, does not upload to it, and lets the person retry the correct room', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent(personal.id);
+  x.speech('self');
+  expect(x.host.stop).toHaveBeenCalledWith('native-1');
+  expect(x.posts()).toEqual([]);
+  expect(x.send).not.toHaveBeenCalled();
+  await x.controller.start(shared.id);
+  expect(x.host.requestManualPrompt).toHaveBeenCalledTimes(2);
+});
+
+it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
+  'handles native %s without treating leave as delivery',
+  async (reason) => {
+    const x = rig();
+    await x.controller.start(shared.id);
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    x.emit({
+      type: 'session-ended',
+      sessionId: 'native-1',
+      reason,
+      ...(reason === 'app-exited' && { errorCode: 'APP_EXITED' }),
+    });
+    if (reason === 'helper-crashed') {
+      expect(x.controller.get().issue).toBe('HELPER_CRASHED');
+      expect(x.posts()).toHaveLength(1);
+    } else {
+      await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+      x.report();
+      await vi.waitFor(() => expect(x.controller.get().issue).toBe('deliveryUnconfirmed'));
+    }
+    expect(x.controller.get().result).toBeUndefined();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+  }
+);
+
+it('retries a failed optional watcher lookup only while opted in and idle', async () => {
+  vi.useFakeTimers();
+  try {
+    const x = rig();
+    x.setDestination();
+    x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.request).toHaveBeenCalledOnce();
+    expect(x.host.setWatcherConfig).not.toHaveBeenCalled();
+    x.setDestination(shared);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true);
+    x.consent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(x.controller.get().recording?.phase).toBe('live');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(x.request.mock.calls.filter(([path]) => path.includes('/destination?'))).toHaveLength(3);
+    x.controller.setWatcher();
+    x.controller.control('stop');
+    await vi.advanceTimersByTimeAsync(0);
+    x.report('$row');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(false);
+    expect(x.request.mock.calls.filter(([path]) => path.includes('/destination?'))).toHaveLength(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

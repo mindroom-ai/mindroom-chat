@@ -42,10 +42,12 @@ import { getCanonicalAliasOrRoomId, isRoomAlias } from '../matrix/matrix';
 import { getMatrixToRoom } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
 import { copyToClipboard } from '../lib/dom';
+import { desktopBridge } from '../lib/nativeShell';
 import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
 import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../routes/pathUtils';
 import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
+import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
 const InviteUserPrompt = lazy(() =>
@@ -360,6 +362,40 @@ function SettingsEntry({ room, close }: RoomActionProps) {
   );
 }
 
+function TranscribeMeetingEntry(props: RoomActionProps) {
+  return desktopBridge()?.meetingCapture ? <DesktopMeetingEntry {...props} /> : null;
+}
+
+function DesktopMeetingEntry({ room, close }: RoomActionProps) {
+  const { t } = useTranslation();
+  const { state, controller } = useMeetingCapture();
+  const encrypted = useStateEvent(room, StateEvent.RoomEncryption);
+  if (
+    !controller ||
+    !state?.status?.supported ||
+    room.isSpaceRoom() ||
+    room.getMyMembership() !== KnownMembership.Join ||
+    encrypted ||
+    room.hasEncryptionStateEvent()
+  )
+    return null;
+  return (
+    <MenuEntry
+      icon={Icons.Mic}
+      label={t('featureUi.calls.meeting.start')}
+      disabledReason={
+        state.pending || state.prompting || state.recording || state.finishing
+          ? t('featureUi.calls.meeting.busy')
+          : undefined
+      }
+      onSelect={() => {
+        close();
+        void controller.start(room.roomId);
+      }}
+    />
+  );
+}
+
 function MindroomSettingsEntry({ room, close }: RoomActionProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
@@ -495,6 +531,7 @@ export const ROOM_ACTIONS: readonly RoomActionGroup[] = [
       { id: 'invite', Entry: InviteEntry },
       { id: 'newSubRoom', Entry: NewSubRoomEntry },
       { id: 'copyLink', Entry: CopyLinkEntry },
+      { id: 'transcribeMeeting', Entry: TranscribeMeetingEntry },
       { id: 'settings', Entry: SettingsEntry },
       { id: 'mindroomSettings', Entry: MindroomSettingsEntry },
     ],

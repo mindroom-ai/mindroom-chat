@@ -64,3 +64,13 @@ export const Link = style({
     },
   },
 });
+
+/** Recorder controls live in the conversation header, not in another destination or window. */
+export const MeetingNotice = style([
+  Row,
+  {
+    marginInline: config.space.S400,
+    marginBlock: config.space.S100,
+    maxWidth: `min(calc(100% - ${toRem(24)}), ${toRem(560)})`,
+  },
+]);

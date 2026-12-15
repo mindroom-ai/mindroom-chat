@@ -125,6 +125,10 @@ export class MeetingCaptureManager {
   prompt(pid?: number): void {
     if (this.reason || this.config.destinations.length === 0) return;
     if (!this.helper) this.start();
+    if (!this.helper) {
+      this.io.emit({ type: 'prompt-dismissed', errorCode: 'HELPER_CRASHED' });
+      return;
+    }
     this.write({ type: 'prompt-manual', pid: pid ?? null });
   }
 
@@ -166,6 +170,8 @@ export class MeetingCaptureManager {
         reason,
         ...(reason === 'helper-crashed' ? { errorCode: 'HELPER_CRASHED' } : {}),
       });
+    if (!sessionId && reason === 'helper-crashed')
+      this.io.emit({ type: 'prompt-dismissed', errorCode: 'HELPER_CRASHED' });
     if (wasLive) this.publishStatus();
   }
 
@@ -255,6 +261,9 @@ export class MeetingCaptureManager {
         }
         return;
       }
+      case 'prompt-dismissed':
+        this.io.emit({ type: 'prompt-dismissed' });
+        return;
       case 'capture-error': {
         const code = captureErrorCode(frame.errorCode);
         if (code === 'MICROPHONE_DENIED')
@@ -262,6 +271,7 @@ export class MeetingCaptureManager {
         else if (code === 'SYSTEM_AUDIO_DENIED')
           this.permissions = { ...this.permissions, systemAudio: 'denied' };
         this.publishStatus();
+        if (code) this.io.emit({ type: 'prompt-dismissed', errorCode: code });
         return;
       }
       case 'session-started': {

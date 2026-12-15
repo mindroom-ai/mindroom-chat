@@ -37,6 +37,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
       !isRecord(value) ||
       !meetingId(value.id) ||
       typeof value.label !== 'string' ||
+      (value.personal !== undefined && typeof value.personal !== 'boolean') ||
       destinations.has(value.id)
     )
       continue;
@@ -48,18 +49,23 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     )
       .slice(0, 80)
       .join('');
-    if (label) destinations.set(value.id, { id: value.id, label });
+    if (label)
+      destinations.set(value.id, {
+        id: value.id,
+        label,
+        ...(value.personal !== undefined && { personal: value.personal }),
+      });
   }
+  const preferred = input.defaultDestinationId
+    ? destinations.get(input.defaultDestinationId)
+    : undefined;
   const ignored = Array.isArray(input.ignoredBundleIds)
     ? (input.ignoredBundleIds as unknown[])
     : [];
   return {
     enabled: input.enabled,
     destinations: [...destinations.values()],
-    defaultDestinationId:
-      input.defaultDestinationId && destinations.has(input.defaultDestinationId)
-        ? input.defaultDestinationId
-        : null,
+    defaultDestinationId: preferred?.personal ? preferred.id : null,
     ignoredBundleIds: [
       ...new Set(
         ignored

@@ -820,6 +820,28 @@
       "subspaceOptions": "{{name}} 选项"
     },
     "calls": {
+      "meeting": {
+        "start": "转写会议",
+        "busy": "已有会议正在进行",
+        "checking": "正在验证此对话…",
+        "consent": "请在 Mac 提示中确认会议。",
+        "live": "正在转写",
+        "paused": "转写已暂停",
+        "finishing": "正在完成转写…",
+        "saved": "转写稿已保存",
+        "gap": "部分音频无法转写。",
+        "pause": "暂停转写",
+        "resume": "继续转写",
+        "stop": "停止转写",
+        "open": "打开转写稿",
+        "issue": {
+          "ineligible": "无法验证此对话是否可以转写。",
+          "roomBusy": "此对话中已有通话。",
+          "permission": "音频权限已被拒绝。请检查系统设置后重试。",
+          "unconfirmed": "尚未确认送达。请在通话讨论串中查看转写稿。",
+          "failed": "无法继续转写。"
+        }
+      },
       "panel": {
         "title": "通话",
         "close": "关闭通话视图",

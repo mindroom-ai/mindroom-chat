@@ -118,8 +118,9 @@ private final class MeetingHelper {
             guard session == nil, prompt == nil, !config.destinations.isEmpty else { return }
             let snapshot = process.snapshot(ignoring: config.ignored)
             let app = pid.flatMap { pid in snapshot.apps.first { $0.pid == pid } }
-            guard pid == nil || app != nil else { return }
-            showPrompt(app, manual: true, snapshot: snapshot)
+            guard pid == nil || app != nil, showPrompt(app, manual: true, snapshot: snapshot) else {
+                emit("prompt-dismissed", [:]); return
+            }
         case .pause(let id): if let session, session.id == id { pause(session, true) }
         case .resume(let id): if let session, session.id == id { pause(session, false) }
         case .stop(let id): if let session, session.id == id { finish(session, reason: "user-stop") }
@@ -132,11 +133,12 @@ private final class MeetingHelper {
         }
     }
 
-    private func showPrompt(_ app: MeetingApp?, manual: Bool, snapshot: MeetingProcesses.Snapshot) {
+    @discardableResult
+    private func showPrompt(_ app: MeetingApp?, manual: Bool, snapshot: MeetingProcesses.Snapshot) -> Bool {
         // Dismiss suppresses the passive episode, not an explicit later manual request.
         let choices = snapshot.apps.filter { manual || !episodes[$0.identity].dismissed }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        guard app.map({ choices.contains($0) }) ?? !choices.isEmpty else { return }
+        guard app.map({ choices.contains($0) }) ?? !choices.isEmpty else { return false }
         let current = Prompt(app: app, manual: manual)
         prompt = current
         panel.prompt(app: app, choices: choices, config: config, manual: manual) { [weak self] chosen, id in
@@ -144,8 +146,15 @@ private final class MeetingHelper {
         } dismiss: { [weak self] chosen in
             guard let self, self.prompt?.token == current.token else { return }
             if let chosen { self.suppress(chosen) }
-            self.dismissPrompt()
+            self.cancelPrompt()
         }
+        return true
+    }
+
+    private func cancelPrompt() {
+        let manual = prompt?.manual == true
+        dismissPrompt()
+        if manual { emit("prompt-dismissed", [:]) }
     }
 
     private func dismissPrompt() { prompt = nil; panel.hide() }
@@ -174,9 +183,9 @@ private final class MeetingHelper {
         guard let prompt, prompt.token == token, config.destination(destination.id) == destination else { return }
         // No fallback to a different process if the selected target disappeared while TCC was open.
         let snapshot = process.snapshot(ignoring: config.ignored)
-        dismissPrompt()
         // The mic trigger can disappear while the system permission sheet is open, before the next tick.
-        guard snapshot.hasConsentTrigger(for: app, manual: prompt.manual) else { return }
+        guard snapshot.hasConsentTrigger(for: app, manual: prompt.manual) else { cancelPrompt(); return }
+        dismissPrompt()
         suppress(app)
         do {
             guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
@@ -242,7 +251,7 @@ private final class MeetingHelper {
 
     func appExited(pid: pid_t) {
         if let active = session, active.app.pid == pid { finish(active, reason: "app-exited", error: .app) }
-        if prompt?.app?.pid == pid { dismissPrompt() }
+        if prompt?.app?.pid == pid { cancelPrompt() }
         episodes.remove(pid: pid)
     }
 
@@ -265,7 +274,7 @@ private final class MeetingHelper {
         }
         if let current = prompt {
             if let app = current.app, !process.alive(app) || !snapshot.hasConsentTrigger(for: app, manual: current.manual) {
-                dismissPrompt()
+                cancelPrompt()
             }
             return
         }

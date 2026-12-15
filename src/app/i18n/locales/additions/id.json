@@ -820,6 +820,28 @@
       "subspaceOptions": "Opsi {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transkripsikan rapat",
+        "busy": "Rapat sudah berlangsung",
+        "checking": "Memeriksa percakapan ini…",
+        "consent": "Konfirmasikan rapat pada dialog Mac.",
+        "live": "Sedang mentranskripsikan",
+        "paused": "Transkripsi dijeda",
+        "finishing": "Menyelesaikan transkripsi…",
+        "saved": "Transkrip tersimpan",
+        "gap": "Sebagian audio tidak dapat ditranskripsikan.",
+        "pause": "Jeda transkripsi",
+        "resume": "Lanjutkan transkripsi",
+        "stop": "Hentikan transkripsi",
+        "open": "Buka transkrip",
+        "issue": {
+          "ineligible": "Percakapan ini tidak dapat diverifikasi untuk transkripsi.",
+          "roomBusy": "Sudah ada panggilan di percakapan ini.",
+          "permission": "Izin audio ditolak. Periksa Pengaturan Sistem sebelum mencoba lagi.",
+          "unconfirmed": "Pengiriman belum dikonfirmasi. Cari transkrip di utas panggilan.",
+          "failed": "Transkripsi tidak dapat dilanjutkan."
+        }
+      },
       "panel": {
         "title": "Panggilan",
         "close": "Tutup tampilan panggilan",

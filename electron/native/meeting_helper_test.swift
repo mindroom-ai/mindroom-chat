@@ -15,7 +15,7 @@ struct MeetingHelperTests {
     }
 
     static func wireAndConsent() {
-        let json = #"{"type":"configure","watcherEnabled":true,"ignoredBundleIds":[],"destinations":[{"id":"!private:test","label":"Personal"},{"id":"!team:test","label":"Team"}],"defaultDestinationId":null}"#
+        let json = #"{"type":"configure","watcherEnabled":true,"ignoredBundleIds":[],"destinations":[{"id":"!private:test","label":"Personal","personal":true},{"id":"!team:test","label":"Team","personal":false}],"defaultDestinationId":null}"#
         guard case let .configure(config)? = MeetingCommand.decode(Data(json.utf8)) else { fatalError("config") }
         precondition(config.destination(nil) == nil)
         precondition(config.destination("!unknown:test") == nil)
@@ -26,6 +26,7 @@ struct MeetingHelperTests {
         let renamed = MeetingConfig(enabled: true, ignored: [], destinations: [.init(id: "!team:test", label: "New label")],
                                     defaultID: "!missing:test")
         precondition(renamed.defaultID == nil && config != renamed)
+        precondition(MeetingConfig(destinations: config.destinations, defaultID: "!team:test").defaultID == nil)
         let untrusted = MeetingConfig(destinations: [.init(id: "!test:value", label: "Line\nBreak")])
         precondition(untrusted.destination("!test:value")?.label == "Line Break")
         precondition(MeetingCommand.decode(Data(#"{"type":"start","pid":101}"#.utf8)) == nil)

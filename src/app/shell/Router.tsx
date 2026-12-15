@@ -244,7 +244,7 @@ function SpaceLobbyRedirect() {
 const SIGNED_IN_ROUTE_ID = 'signed-in';
 type IsSignedInPath = (pathname: string) => boolean;
 
-/** Leaving this branch unmounts the account plugin, including its meeting audio queue. */
+/** Leaving this branch unmounts the account’s meeting capture and its audio queue. */
 function MeetingRouteBlocker({ isSignedInPath }: { isSignedInPath: IsSignedInPath }) {
   const { t } = useTranslation();
   const blocker = useBlocker(

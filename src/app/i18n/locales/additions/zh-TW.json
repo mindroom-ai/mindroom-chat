@@ -820,6 +820,28 @@
       "subspaceOptions": "{{name}} 選項"
     },
     "calls": {
+      "meeting": {
+        "start": "轉錄會議",
+        "busy": "已有會議正在進行",
+        "checking": "正在驗證此對話…",
+        "consent": "請在 Mac 提示中確認會議。",
+        "live": "正在轉錄",
+        "paused": "轉錄已暫停",
+        "finishing": "正在完成轉錄…",
+        "saved": "逐字稿已儲存",
+        "gap": "部分音訊無法轉錄。",
+        "pause": "暫停轉錄",
+        "resume": "繼續轉錄",
+        "stop": "停止轉錄",
+        "open": "開啟逐字稿",
+        "issue": {
+          "ineligible": "無法驗證此對話是否可以轉錄。",
+          "roomBusy": "此對話已有通話。",
+          "permission": "音訊權限已被拒絕。請檢查系統設定後再試一次。",
+          "unconfirmed": "尚未確認送達。請在通話討論串中查看逐字稿。",
+          "failed": "無法繼續轉錄。"
+        }
+      },
       "panel": {
         "title": "通話",
         "close": "關閉通話檢視",
