@@ -29,7 +29,7 @@ import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThr
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
 
-/** Thread-link metadata must not move receipts. Other references, such as RTC rings, can notify. */
+/** Passive reads skip thread-link metadata, not notifying references such as RTC rings. */
 const isThreadLinkMarker = (event: MatrixEvent): boolean => {
   if (event.getType() === MINDROOM_THREAD_LINK) return true;
   if (!event.isEncrypted()) return false;
@@ -41,10 +41,13 @@ const isThreadLinkMarker = (event: MatrixEvent): boolean => {
 
 /** Only events the server has accepted can take a receipt. */
 const isConfirmed = (event: MatrixEvent | undefined): event is MatrixEvent => {
-  if (!event || !isConfirmedMatrixEventId(event.getId()) || isThreadLinkMarker(event)) return false;
+  if (!event || !isConfirmedMatrixEventId(event.getId())) return false;
   const status = event.status;
   return status === null || status === undefined || status === EventStatus.SENT;
 };
+
+const isPassiveReceiptTarget = (event: MatrixEvent | undefined): event is MatrixEvent =>
+  isConfirmed(event) && !isThreadLinkMarker(event);
 
 /** The newer of two events; on equal timestamps, `preferred`. */
 const newer = (
@@ -57,7 +60,7 @@ const newer = (
 };
 
 const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
-  isConfirmed(event) && isVisibleThreadReplyEvent(event, room);
+  isPassiveReceiptTarget(event) && isVisibleThreadReplyEvent(event, room);
 
 /**
  * The edit that finished a reply streamed in a thread. The server counts the finished reply as
@@ -65,7 +68,7 @@ const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
  * belongs to the main timeline.
  */
 const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
-  isConfirmed(event) &&
+  isPassiveReceiptTarget(event) &&
   event.isRelation(RelationType.Replace) &&
   !!event.threadRootId &&
   !inMainTimelineForReceipt(event) &&
@@ -74,7 +77,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
 const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
   const edit = getFinishingEdit(reply, thread);
-  return isConfirmed(edit) ? edit : undefined;
+  return isPassiveReceiptTarget(edit) ? edit : undefined;
 };
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
@@ -169,7 +172,8 @@ const readMainTimeline = async (
     return !!relatedTo && inMainTimelineForReceipt(relatedTo);
   };
   const target = events.findLast(
-    (event) => isConfirmed(event) && inMainTimelineForReceipt(event) && relatesToMain(event)
+    (event) =>
+      isPassiveReceiptTarget(event) && inMainTimelineForReceipt(event) && relatesToMain(event)
   );
   if (!room || !target) return;
   const userId = mx.getUserId();
@@ -328,7 +332,7 @@ export const markThreadFinishAsRead = async (
   loadedTail?: readonly MatrixEvent[]
 ): Promise<void> => {
   const userId = mx.getUserId();
-  if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
+  if (!userId || finish.getSender() === userId || !isPassiveReceiptTarget(finish)) return;
   // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
   await Promise.resolve();
   if (isThreadFinishRead(thread, userId, finish)) return;
@@ -357,7 +361,7 @@ const markThreadRootAsRead = async (
 ): Promise<void> => {
   const userId = mx.getUserId();
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (!userId || !isConfirmed(root)) return;
+  if (!userId || !isPassiveReceiptTarget(root)) return;
   const action = getThreadRootReadAction(mx, room, root);
   if (action === 'seen') {
     rememberSeenThreadRoot(userId, room.roomId, root, getMainTimelineReadTs(room, userId));
@@ -405,7 +409,7 @@ export const markThreadAsRead = async (
   const thread = room.getThread(rootId);
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
   const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
-  const known = newer(tail, isConfirmed(seen) ? seen : undefined);
+  const known = newer(tail, isPassiveReceiptTarget(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
@@ -417,7 +421,7 @@ export const markThreadAsRead = async (
         .getEvents()
         .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
-  if (!target || !targetId || !isConfirmed(target)) return;
+  if (!target || !targetId || !isPassiveReceiptTarget(target)) return;
   const current = shown ? thread : room.getThread(rootId);
   const detached = target === tail && target !== sdkTail ? target : undefined;
   if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target, detached)) return;
@@ -519,27 +523,10 @@ const fetchLatestRoomEvent = async (
 ): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
   try {
-    let from: string | null = null;
-    // Keep the normal head probe cheap; link markers at the head can require looking further back.
-    for (let page = 0; page < 4; page += 1) {
-      // eslint-disable-next-line no-await-in-loop -- Each request uses the previous page's cursor.
-      const response = await mx.createMessagesRequest(
-        roomId,
-        from,
-        from === null ? 1 : 32,
-        Direction.Backward
-      );
-      const map = mx.getEventMapper?.();
-      for (const raw of response.chunk ?? []) {
-        const event = map?.(raw) ?? new MatrixEvent(raw);
-        if (isConfirmed(event)) return { ok: true, event };
-      }
-      if (!response.end) return { ok: true, event: undefined };
-      if (response.end === from) break;
-      from = response.end;
-    }
-    // The bounded probe didn't reach a usable head. Don't optimistically clear the badge.
-    return { ok: false };
+    const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
+    const raw = response.chunk?.[0];
+    const event = raw ? (mx.getEventMapper?.()(raw) ?? new MatrixEvent(raw)) : undefined;
+    return { ok: true, event: isConfirmed(event) ? event : undefined };
   } catch {
     return { ok: false };
   }

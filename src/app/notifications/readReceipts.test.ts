@@ -330,37 +330,45 @@ describe('markRoomAndThreadsAsRead', () => {
     }
   );
 
-  it('reads the unloaded room head behind a hidden thread link marker', async () => {
-    const local = makeMessageEvent('$main', 1);
-    const server = makeMessageEvent('$unloaded', 2);
-    const marker = {
-      ...makeMessageEvent('$marker', 3).event,
-      type: 'io.mindroom.thread.link',
-      content: { 'm.relates_to': { rel_type: RelationType.Reference, event_id: '$main' } },
-    };
-    const room = {
-      ...makeRoom([local]),
-      getUnreadNotificationCount: () => 1,
-      getReadReceiptForUserId: () => ({ eventId: '$main', data: { ts: 1 } }),
-    };
-    const mx = {
-      ...makeClient(room),
-      createMessagesRequest: vi.fn(async (_roomId: string, from: string | null, limit: number) => {
-        const events =
-          from === 'behind-marker'
-            ? [server.event, local.event]
-            : [marker, server.event, local.event];
-        return {
-          chunk: events.slice(0, limit),
-          end: from === null && limit === 1 ? 'behind-marker' : undefined,
-        };
-      }),
-    };
+  it.each([
+    ['live', false],
+    ['live', true],
+    ['server', false],
+    ['server', true],
+  ] as const)(
+    'covers the actual %s head with an unthreaded receipt (private: %s)',
+    async (head, privateReceipt) => {
+      const local = makeMessageEvent('$main', 1);
+      const marker = new MatrixEvent({
+        ...makeMessageEvent('$marker', 3).event,
+        type: head === 'live' ? 'io.mindroom.thread.link' : EventType.RoomMessageEncrypted,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$main' },
+          ...(head === 'server' ? { ciphertext: 'opaque', 'io.mindroom.suppress_push': true } : {}),
+        },
+      });
+      const mx = {
+        ...makeClient(makeRoom(head === 'live' ? [local, marker] : [])),
+        createMessagesRequest: vi.fn().mockResolvedValue({ chunk: [marker.event], end: 'older' }),
+      };
 
-    await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+      await markRoomAndThreadsAsRead(mx as never, ROOM_ID, privateReceipt);
 
-    expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(server, ReceiptType.Read, true);
-  });
+      if (head === 'live') expect(mx.createMessagesRequest).not.toHaveBeenCalled();
+      else
+        expect(mx.createMessagesRequest).toHaveBeenCalledExactlyOnceWith(
+          ROOM_ID,
+          null,
+          1,
+          Direction.Backward
+        );
+      expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(
+        marker,
+        privateReceipt ? ReceiptType.ReadPrivate : ReceiptType.Read,
+        true
+      );
+    }
+  );
 
   it.each(['live', 'server'] as const)(
     'reads a notifying RTC reference at the %s head',
