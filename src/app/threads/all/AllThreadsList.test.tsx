@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindHomeserverReachability,
@@ -18,6 +19,7 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import * as threadTagMutations from '../tags/useMutateThreadTags';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
@@ -89,6 +91,11 @@ const bandAndCardOrder = (container: HTMLElement) =>
 const pendingRestore = { firstReadPending: true, countPending: true, isSettled: false };
 const settledRestore = { firstReadPending: false, countPending: false, isSettled: true };
 
+function RecordHistory() {
+  useHistoryStackRecorder(ME);
+  return null;
+}
+
 let restoreColumns: () => void;
 beforeEach(() => {
   restoreColumns = stubColumnLayout();
@@ -107,6 +114,35 @@ afterEach(() => {
 });
 
 describe('AllThreadsList', () => {
+  it.each([
+    { settled: true, wheel: false, restore: false },
+    { settled: false, wheel: false, restore: true },
+    { settled: false, wheel: true, restore: false },
+  ])('bounds a missing keyboard return (settled: $settled, wheel: $wheel)', async (testCase) => {
+    const { settled, wheel, restore } = testCase;
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, '/threads/', { scopeKey: 'all-threads', id: origin.key });
+    const view = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries: [origin],
+      initialPath: '/threads/',
+      props: { scrollMemoryKey: 'all-threads', entryKeys: [], isSettled: settled },
+    });
+    await act(async () => {});
+    if (wheel) fireEvent.wheel(view.container.querySelector('[data-space-threads-list]')!);
+    view.rerenderProps({ entryKeys: [origin.key], isSettled: true });
+    await act(async () => {});
+    const card = screen.getByRole('button', { name: /^Open thread: Origin card/ });
+    expect(document.activeElement).toBe(restore ? card : document.body);
+  });
+
   it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
     const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
     const { container, rerenderProps } = renderList([done], {
@@ -546,6 +582,9 @@ describe('AllThreadsList', () => {
     const [a, b] = shells.map((shell) =>
       shell.querySelector<HTMLButtonElement>('[data-thread-root-id]')!
     );
+    act(() => b!.focus());
+    fireEvent.keyDown(b!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(a);
     act(() => b!.focus());
     expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(true);
     expect(document.activeElement).toBe(a);

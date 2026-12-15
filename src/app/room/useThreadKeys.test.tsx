@@ -115,6 +115,21 @@ describe('useThreadKeys', () => {
     expect(document.activeElement).toBe(card('$c'));
   });
 
+  it('steps from the room list container but not from a list control', () => {
+    mount('$b');
+    const view = area.querySelector<HTMLElement>('[data-compact-room-view]')!;
+    view.tabIndex = -1;
+    view.focus();
+    expect(press('nextThread')).toBe(true);
+    expect(document.activeElement).toBe(card('$c'));
+
+    const control = document.createElement('button');
+    view.append(control);
+    control.focus();
+    expect(press('previousThread')).toBe(false);
+    expect(document.activeElement).toBe(control);
+  });
+
   it('goes one level in: to the cards, then into the focused card', () => {
     mount();
     expect(press('openThread')).toBe(true);

@@ -1,7 +1,7 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import type { ComponentProps } from 'react';
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +14,7 @@ import {
   findCompactCard,
   focusCompactCard,
   isActiveCompactCard,
+  navigationIn,
 } from '../overview/compactCardKeys';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
@@ -158,25 +159,47 @@ export function AllThreadsList({
   const passive = useIsAllThreadsPassive();
   const paused = usePanePaused();
   const location = useContext(UNSAFE_LocationContext)?.location;
+  const cardReturn =
+    !passive && !paused && location
+      ? overviewCardReturnAt(mx, scrollMemoryKey, location)
+      : undefined;
+  useEffect(() => {
+    if (!cardReturn) return undefined;
+    // A new reader action ends the return, even when it leaves focus on the body.
+    const listen = new AbortController();
+    const cancel = () => {
+      finishOverviewCardReturn(cardReturn);
+      listen.abort();
+    };
+    const options = { capture: true, passive: true, signal: listen.signal };
+    for (const type of ['keydown', 'pointerdown', 'wheel']) {
+      window.addEventListener(type, cancel, options);
+    }
+    return () => listen.abort();
+  }, [cardReturn]);
   const restoreCardFocus =
-    !passive && !paused && location && overviewCardReturnAt(mx, scrollMemoryKey, location)
+    cardReturn && location
       ? (view: HTMLElement) => {
-          const request = overviewCardReturnAt(mx, scrollMemoryKey, location);
-          if (!request || !view.isConnected) return;
+          if (
+            !view.isConnected ||
+            overviewCardReturnAt(mx, scrollMemoryKey, location) !== cardReturn
+          )
+            return;
           const { activeElement, body } = view.ownerDocument;
           if (
             (activeElement && activeElement !== body) ||
             store.get(phoneLayerOpenAtom) ||
-            openOverlay() !== 'none'
+            openOverlay() !== 'none' ||
+            (isSettled && navigationIn(view)?.ids.includes(cardReturn.id) === false)
           ) {
-            finishOverviewCardReturn(request);
+            finishOverviewCardReturn(cardReturn);
             return;
           }
           // Let the ordinary scroll/anchor restore mount the card. This never asks the
           // virtualizer to materialize a card or moves the list to a different place.
-          const card = findCompactCard(view, request.id);
+          const card = findCompactCard(view, cardReturn.id);
           if (isActiveCompactCard(card, view) && focusCompactCard(card, { preventScroll: true }))
-            finishOverviewCardReturn(request);
+            finishOverviewCardReturn(cardReturn);
         }
       : undefined;
   const roomsByIdRef = useRef(roomsById);

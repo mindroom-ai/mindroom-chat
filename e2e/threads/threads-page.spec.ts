@@ -192,6 +192,20 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test('keyboard Back restores focus to the warm All Threads Columns card', async ({ page }) => {
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  await selectThreadLayout(overview(page), 'columns');
+  const card = list(page)
+    .locator('[data-compact-column-body]')
+    .getByRole('button', { name: `Open thread: ${SKETCH}` });
+  await card.press('Enter');
+  await expect(page.locator('[data-thread-context-banner]')).toBeVisible();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page).toHaveURL(/\/threads\/$/);
+  await expect(card).toBeFocused();
+});
+
 test('All Threads cards scroll behind the filter bar in List and Group', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

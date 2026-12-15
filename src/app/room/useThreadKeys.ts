@@ -61,14 +61,18 @@ export const useThreadKeys = ({
   };
 
   const step = (event: KeyboardEvent, direction: -1 | 1): boolean => {
-    // A list handles its own card keys. Only the room offers a way in from outside the list.
+    const area = areaRef.current;
+    const roomView = area?.querySelector('[data-compact-room-view]');
+    const focused = area?.ownerDocument.activeElement;
+    // A list handles its own card keys. The room can also re-enter from its list container.
     if (
       store.get(conversationOutOfSightAtom) ||
-      compactViewOf(event.target) ||
-      compactViewOf(areaRef.current?.ownerDocument.activeElement)
+      (event.target !== roomView && compactViewOf(event.target)) ||
+      (focused !== roomView && compactViewOf(focused)) ||
+      (focused === roomView && roomView?.closest('[inert], [hidden], [aria-hidden="true"]'))
     )
       return false;
-    return focusCardBeside(areaRef.current, openThreadId ?? leftThreadId(), direction);
+    return focusCardBeside(area, openThreadId ?? leftThreadId(), direction);
   };
   useShortcut('previousThread', (event) => step(event, -1));
   useShortcut('nextThread', (event) => step(event, 1));

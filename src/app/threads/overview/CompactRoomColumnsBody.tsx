@@ -95,6 +95,11 @@ export function CompactRoomColumnsBody({
     });
   }, [focusRequest, isMountRequest, memory, focusSection, requestKey, placeCard]);
 
+  useLayoutEffect(() => {
+    // A fully folded board has no column window to report layout.
+    if (board.allOpenIds.length === 0 && viewRef.current) restoreCardFocus?.(viewRef.current);
+  }, [board.allOpenIds.length, restoreCardFocus]);
+
   return (
     <Box
       ref={viewRef}

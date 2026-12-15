@@ -217,7 +217,12 @@ export function CompactRoomVerticalBody({
     !blocks.placeReady;
 
   useEffect(() => {
-    if (viewRef.current && !placingCheckpoint) restoreCardFocus?.(viewRef.current);
+    const view = viewRef.current;
+    if (!view || !restoreCardFocus || placingCheckpoint || !blocks.placeReady) return;
+    // Width can still switch an initially vertical overview to Columns in this commit.
+    queueMicrotask(() => {
+      if (viewRef.current === view) restoreCardFocus(view);
+    });
   });
 
   return (
