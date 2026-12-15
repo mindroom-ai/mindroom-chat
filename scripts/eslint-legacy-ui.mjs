@@ -1,9 +1,7 @@
 // Existing native exceptions only. Remove entries as each file moves to Quiet Glass.
 export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/computer/ComputerScreen.tsx',
-  'src/app/messages/Message.tsx',
   'src/app/messages/content/voice/VoiceWaveform.tsx',
-  'src/app/messages/viewers/EventSourceViewer.tsx',
   'src/app/rich-text/TaskList.tsx',
 ];
 
