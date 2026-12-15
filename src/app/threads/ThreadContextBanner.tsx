@@ -92,6 +92,7 @@ export interface ThreadContextBannerProps {
   onShowFull?: () => void;
   /** Given, the banner starts with a Close button in place of Back (a second thread's view). */
   onClose?: () => void;
+  sourceName?: string;
 }
 
 const DESKTOP_MAX_PILLS = 3;
@@ -282,6 +283,7 @@ export function ThreadContextBanner({
   onShowBeside,
   onShowFull,
   onClose,
+  sourceName,
 }: ThreadContextBannerProps) {
   const { t, i18n } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -497,7 +499,7 @@ export function ThreadContextBanner({
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
   const isLater = !headerModel.isResolved && !snoozedText && (hasScheduled || hasTriggers);
-  const hasSubtitle = !!title || hasScheduled || hasTriggers || !!snoozedText || isIgnored;
+  const hasSubtitle = !!sourceName || !!title || hasScheduled || hasTriggers || !!snoozedText || isIgnored;
   const metadataDot = (
     <Text
       as="span"
@@ -633,6 +635,7 @@ export function ThreadContextBanner({
                 </Box>
                 {(hasSubtitle || showResolver) && (
                   <div className={css.SubtitleRow}>
+                    {sourceName && <Text size="T200" priority="300" truncate>{sourceName}</Text>}
                     {title && (
                       <InlineThreadTitleEditor room={room} rootId={threadRootId} text={title}>
                         {({ onDoubleClick, hint }) =>

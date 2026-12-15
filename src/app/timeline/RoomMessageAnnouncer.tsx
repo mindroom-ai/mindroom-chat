@@ -83,16 +83,17 @@ export const announcementBody = (
   return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY - 1).trimEnd()}…` : text;
 };
 
-type Scope = { myUserId: string; threadId: string | undefined; since: number };
+type Scope = { myUserId: string; threadId: string | undefined; excludeThreadId?: string; since: number };
 
 /**
  * Whether `event` is a new message from someone else in the open room, or in the open thread
  * when one is open. Thread titles, edits and redactions are not new messages.
  */
-const isAnnounceable = (event: MatrixEvent, { myUserId, threadId, since }: Scope) => {
+const isAnnounceable = (event: MatrixEvent, { myUserId, threadId, excludeThreadId, since }: Scope) => {
   if (!matchesEnum(event.getType(), EventType.RoomMessage) || event.isRedacted()) return false;
   if (event.getSender() === myUserId || event.getTs() < since - STALE_MS) return false;
   if (event.getContent<Content>()[THREAD_SUMMARY_KEY] !== undefined) return false;
+  if (excludeThreadId && (event.getId() === excludeThreadId || event.threadRootId === excludeThreadId)) return false;
   if (!threadId) return true;
   return event.getId() === threadId || event.threadRootId === threadId;
 };
@@ -108,10 +109,12 @@ export function RoomMessageAnnouncer({
   room,
   threadId,
   myUserId,
+  excludeThreadId,
 }: {
   room: Room;
   threadId: string | undefined;
   myUserId: string;
+  excludeThreadId?: string;
 }) {
   const { t } = useTranslation();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -120,7 +123,7 @@ export function RoomMessageAnnouncer({
 
   useEffect(() => {
     setAnnouncements([]);
-    const scope: Scope = { myUserId, threadId, since: Date.now() };
+    const scope: Scope = { myUserId, threadId, excludeThreadId, since: Date.now() };
     const announced = new Set<string>();
     /** Streaming replies, by event ID, waiting for their final edit. */
     const streaming = new Map<string, MatrixEvent>();
@@ -187,7 +190,7 @@ export function RoomMessageAnnouncer({
       // A message that decrypts after the reader moved on belongs to the view they left.
       decryptions.stop();
     };
-  }, [room, threadId, myUserId]);
+  }, [room, threadId, myUserId, excludeThreadId]);
 
   return (
     <div role="log" aria-live="polite" aria-relevant="additions" style={VISUALLY_HIDDEN}>

@@ -56,6 +56,23 @@ type OverviewRoute = {
   location: Location;
 };
 
+export type ThreadOverviewIdentity = { kind: 'all' } | { kind: 'space'; spaceId: string };
+
+/** The same overview regardless of its filters, search, or the alias used for a Space. */
+export const threadOverviewIdentity = (
+  mx: MatrixClient,
+  path: string
+): ThreadOverviewIdentity | undefined => {
+  const page = historyPageOf(path);
+  if (isAllThreadsPage(page)) return { kind: 'all' };
+  if (
+    !isSpaceThreadsPage(page) ||
+    getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside
+  ) return undefined;
+  const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
+  return spaceId ? { kind: 'space', spaceId } : undefined;
+};
+
 export const isRoomInThreadOverview = (
   mx: MatrixClient,
   roomToParents: RoomToParents,
@@ -65,17 +82,11 @@ export const isRoomInThreadOverview = (
 ): boolean => {
   const room = mx.getRoom(targetRoomId);
   if (!room || !isJoinedRoom(room) || room.isSpaceRoom()) return false;
-  const page = historyPageOf(exitPath);
-  if (isAllThreadsPage(page)) return true;
-  if (
-    !isSpaceThreadsPage(page) ||
-    getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside ||
-    directRooms.has(targetRoomId)
-  ) {
-    return false;
-  }
-  const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
-  return !!spaceId && isInSpace(roomToParents, targetRoomId, spaceId);
+  const overview = threadOverviewIdentity(mx, exitPath);
+  return overview?.kind === 'all' || (
+    overview?.kind === 'space' && !directRooms.has(targetRoomId) &&
+    isInSpace(roomToParents, targetRoomId, overview.spaceId)
+  );
 };
 
 export const resolveInheritableOverviewOrigin = (

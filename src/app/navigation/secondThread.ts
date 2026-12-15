@@ -1,10 +1,6 @@
 import { createContext } from 'react';
 
-/**
- * What the room page offers for a second thread beside the one it shows: whether a thread of the
- * room `roomId` may open there (`offers`, false for another room's or a thread the page already
- * shows), and opening it. Absent off a room page and on phones, where no second thread shows.
- */
+/** The second column's capability for cards on the active room or overview. */
 export type SecondThreadControl = {
   offers: (roomId: string, rootId: string) => boolean;
   open: (roomId: string, rootId: string) => void;
@@ -19,6 +15,9 @@ export const SecondThreadContext = createContext<SecondThreadControl | undefined
 export const THREAD_DRAG_TYPE = 'application/x-mindroom-thread';
 
 export type ThreadDragData = { roomId: string; rootId: string };
+
+export const sameThread = (a: ThreadDragData | undefined, b: ThreadDragData | undefined): boolean =>
+  !!a && !!b && a.roomId === b.roomId && a.rootId === b.rootId;
 
 /** Puts the thread in a drag about to start, to be moved (into the second column). */
 export const setThreadDragData = (data: DataTransfer, thread: ThreadDragData): void => {

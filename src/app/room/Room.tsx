@@ -159,7 +159,8 @@ import {
 import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
 import { SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
-import { useSecondThread } from './useSecondThread';
+import { useSecondThread, useSecondThreadOrigin } from './useSecondThread';
+import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
 import {
   composerOfferAtom,
@@ -406,12 +407,17 @@ function RoomContent() {
 
   // The URL may name a reply; panels and agent requests belong to the thread's root.
   const threadId = useThreadRootEvent(room, routedThreadId);
-  const {
-    threadId: secondId,
-    focus: secondFocus,
-    open: openSecond,
-    close: closeSecond,
-  } = useSecondThread(roomId, ownUserId, threadId);
+  const overviewOrigin = useSecondThreadOrigin(client, roomId);
+  const panePaused = usePanePaused();
+  const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
+  const second = useSecondThread({
+    mx: client,
+    scope: overviewOrigin ?? { kind: 'room', roomId },
+    main,
+    locationKey: entryKey,
+    enabled: !mobile && !panePaused,
+  });
+  const { thread: kept, room: secondRoom, close: closeSecond } = second;
   // Whether B's view held the focus as it went (SecondThreadPanel), for the handoff below.
   const secondHadFocus = useRef(false);
   useInitializeOpenThread(room, threadId);
@@ -768,46 +774,39 @@ function RoomContent() {
       // A second thread beside the open one (Open in second column), never on phones. It has no
       // frame: it never fills the room nor folds.
       id: 'thread',
-      open: !mobile && !!secondId,
+      open: !!kept,
       close: closeSecond,
       covers: false,
-      render: () =>
-        secondId && (
-          <AttachmentDockContext value={attachmentDock}>
-            <SecondThreadPanel
-              room={room}
-              threadId={secondId}
-              autoFocus={secondFocus}
-              onClose={closeSecond}
-              onGone={(hadFocus) => {
-                secondHadFocus.current = hadFocus;
-              }}
-              widthKey={secondThreadWidthStorageKey(ownUserId)}
-            />
-          </AttachmentDockContext>
-        ),
+      render: () => kept && secondRoom && (
+        <AttachmentDockContext value={kept.roomId === roomId ? attachmentDock : undefined}>
+          <ChatUiActionContext value={kept.roomId === roomId ? uiActions : undefined}>
+            <PluginPanelControlsContext value={kept.roomId === roomId ? pluginPanelControls : undefined}>
+              <SecondThreadPanel
+                room={secondRoom}
+                threadId={kept.rootId}
+                showRoomName={!!overviewOrigin || kept.roomId !== roomId}
+                autoFocus={second.focus}
+                onClose={closeSecond}
+                onGone={(hadFocus) => {
+                  secondHadFocus.current = hadFocus;
+                }}
+                widthKey={secondThreadWidthStorageKey(ownUserId)}
+              />
+            </PluginPanelControlsContext>
+          </ChatUiActionContext>
+        </AttachmentDockContext>
+      ),
     },
   ];
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
-  const secondThread = useMemo<SecondThreadControl | undefined>(
-    () =>
-      mobile
-        ? undefined
-        : {
-            offers: (target, rootId) =>
-              target === roomId &&
-              isConfirmedMatrixEventId(rootId) &&
-              rootId !== threadId &&
-              rootId !== secondId,
-            open: (target, rootId) => {
-              if (target === roomId) request('thread', () => openSecond(rootId));
-            },
-          },
-    [mobile, openSecond, request, roomId, secondId, threadId]
-  );
-  // B as it shows, which a late SDK model of it loads for, as the open thread's does.
-  const secondShown = shown?.id === 'thread' ? secondId : undefined;
-  useInitializeOpenThread(room, secondShown);
+  const secondThread: SecondThreadControl | undefined = mobile || panePaused ? undefined : {
+    offers: (target, rootId) => second.offers({ roomId: target, rootId }),
+    open: (target, rootId) => {
+      const thread = { roomId: target, rootId };
+      if (second.offers(thread)) request('thread', () => second.open(thread));
+    },
+  };
+  const secondShown = shown?.id === 'thread' ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
   // buttons do, even if the panel is already open but folded.
   const store = useStore();
@@ -1477,10 +1476,13 @@ function RoomContent() {
                 parked ? { ...HIDDEN_CONVERSATION_STYLE, ...hiddenGeometry } : CONVERSATION_STYLE
               }
             >
-              <RoomMessageAnnouncer room={room} threadId={routedThreadId} myUserId={ownUserId} />
-              {/* Without an open thread the room's announcer reads B's replies too. */}
-              {routedThreadId && secondShown && (
-                <RoomMessageAnnouncer room={room} threadId={secondShown} myUserId={ownUserId} />
+              {!parked && (
+                <RoomMessageAnnouncer
+                  room={room}
+                  threadId={routedThreadId}
+                  excludeThreadId={kept?.roomId === roomId ? secondShown : undefined}
+                  myUserId={ownUserId}
+                />
               )}
               <MessageLinkCards roomId={room.roomId}>
                 <AttachmentDockContext value={attachmentDock}>

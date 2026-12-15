@@ -1,84 +1,138 @@
-import { useCallback, useEffect, useState } from 'react';
-import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
-import { isRecord } from '../lib/isRecord';
+import { useCallback, useLayoutEffect } from 'react';
+import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { useLocation } from 'react-router-dom';
 import {
-  getSafeLocalStorage,
-  getStorageItemSafe,
-  setStorageItemSafe,
-} from '../lib/safeLocalStorage';
-import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
+  isConfirmedMatrixEventId,
+  resolveCanonicalThreadRootId,
+} from '../event-store/threads/threadRouteUtils';
+import { isRecord } from '../lib/isRecord';
+import { getSafeLocalStorage, getStorageItemSafe, setStorageItemSafe } from '../lib/safeLocalStorage';
+import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { mDirectAtom } from '../matrix/state/mDirectList';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
+import { isInSpace } from '../matrix/state/spaceAncestors';
+import { isJoinedRoom } from '../navigation/routeVisibility';
+import { sameThread, type ThreadDragData } from '../navigation/secondThread';
+import {
+  resolveInheritableOverviewOrigin,
+  threadOverviewIdentity,
+  type ThreadOverviewIdentity,
+} from '../navigation/threadNavigation';
+import { overviewSecondThreadStorageKey, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 
-/**
- * The second threads the account keeps, by room; anything else stored there, such as an id the
- * server never confirmed, counts as none.
- */
-const readAll = (key: string): Record<string, string> => {
+export type SecondThreadScope = ThreadOverviewIdentity | { kind: 'room'; roomId: string };
+
+type Picked = { thread: ThreadDragData; focus?: boolean; movingFrom?: string };
+type Picks = ReadonlyMap<string, Picked | undefined>;
+const sessionPicks = new WeakMap<MatrixClient, PrimitiveAtom<Picks>>();
+const picksFor = (mx: MatrixClient) => {
+  const existing = sessionPicks.get(mx);
+  if (existing) return existing;
+  const picks = atom<Picks>(new Map());
+  sessionPicks.set(mx, picks);
+  return picks;
+};
+
+const readAll = (key: string): Record<string, unknown> => {
   try {
     const value: unknown = JSON.parse(getStorageItemSafe(getSafeLocalStorage(), key) ?? '{}');
-    if (!isRecord(value)) return {};
-    return Object.fromEntries(
-      Object.entries(value).filter(
-        (entry): entry is [string, string] =>
-          typeof entry[1] === 'string' && isConfirmedMatrixEventId(entry[1])
-      )
-    );
+    return isRecord(value) ? value : {};
   } catch {
     return {};
   }
 };
 
-const write = (key: string, roomId: string, threadId: string | undefined) => {
-  const all = readAll(key);
-  if (threadId === undefined) delete all[roomId];
-  else all[roomId] = threadId;
-  setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(all));
+const validRootId = (id: unknown): id is string => isConfirmedMatrixEventId(id) && id.length > 1;
+const savedPick = (key: string, id: string, roomId: string | undefined): Picked | undefined => {
+  const saved = readAll(key)[id];
+  if (roomId && validRootId(saved)) return { thread: { roomId, rootId: saved } };
+  if (!roomId && isRecord(saved) && typeof saved.roomId === 'string' && validRootId(saved.rootId)) {
+    return { thread: { roomId: saved.roomId, rootId: saved.rootId } };
+  }
+  return undefined;
 };
 
-/**
- * The thread shown beside the open one (B) in the room `roomId`, remembered for the account `userId`
- * across reloads and visits to other rooms. `open` shows and remembers one, `close` forgets it. B
- * closes when it becomes the room's open thread `mainThreadId`, so one thread never shows twice.
- * `focus` is whether B should take the focus: one opened here does, in the render that opens it.
- */
-export const useSecondThread = (
-  roomId: string,
-  userId: string,
-  mainThreadId: string | undefined
-) => {
-  const key = secondThreadStorageKey(userId);
-  const [shown, setShown] = useState<string>();
-  const [focus, setFocus] = useState(false);
-  const [lookedUpIn, setLookedUpIn] = useState<string>();
-  if (lookedUpIn !== roomId) {
-    // Before the room's first render, so B shows with it.
-    setLookedUpIn(roomId);
-    setShown(readAll(key)[roomId]);
-    setFocus(false);
-  }
+export const useSecondThreadOrigin = (mx: MatrixClient, roomId: string) => {
+  const location = useLocation();
+  const roomToParents = useAtomValue(roomToParentsAtom);
+  const directRooms = useAtomValue(mDirectAtom);
+  const sessionId = useActiveSession()?.sessionId;
+  const origin = resolveInheritableOverviewOrigin({ mx, location, roomToParents, directRooms }, roomId, sessionId);
+  return origin && threadOverviewIdentity(mx, origin.exitPath);
+};
 
-  const open = useCallback(
-    (threadId: string) => {
-      setShown(threadId);
-      setFocus(true);
-      write(key, roomId, threadId);
-    },
-    [key, roomId]
+/** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */
+export const useSecondThread = ({
+  mx,
+  scope,
+  main,
+  locationKey,
+  enabled = true,
+}: {
+  mx: MatrixClient;
+  scope: SecondThreadScope;
+  main?: ThreadDragData;
+  locationKey: string;
+  enabled?: boolean;
+}) => {
+  const { kind } = scope;
+  const roomId = scope.kind === 'room' ? scope.roomId : undefined;
+  const spaceId = scope.kind === 'space' ? scope.spaceId : undefined;
+  const id = roomId ?? spaceId ?? 'global';
+  const key = (roomId ? secondThreadStorageKey : overviewSecondThreadStorageKey)(mx.getSafeUserId());
+  const index = `${kind}:${id}`;
+  const store = useStore();
+  const picksAtom = picksFor(mx);
+  const picks = useAtomValue(picksAtom);
+  const picked = picks.has(index) ? picks.get(index) : savedPick(key, id, roomId);
+  const joined = useJoinedRoom(mx, enabled ? picked?.thread.roomId : undefined);
+  const parents = useAtomValue(roomToParentsAtom);
+  const direct = useAtomValue(mDirectAtom);
+  const eligible = useCallback((room: Room, rootId: string) =>
+    !room.isSpaceRoom() && validRootId(rootId) &&
+    (roomId === undefined || room.roomId === roomId) &&
+    (spaceId === undefined || (!direct.has(room.roomId) && isInSpace(parents, room.roomId, spaceId))) &&
+    resolveCanonicalThreadRootId(room, rootId) === rootId,
+  [direct, parents, roomId, spaceId]);
+  const update = useCallback((next: Picked | undefined) => {
+    store.set(picksAtom, (all) => new Map(all).set(index, next));
+  }, [index, picksAtom, store]);
+  const remember = useCallback((next: Picked | undefined) => {
+    update(next);
+    const all = readAll(key);
+    if (next) all[id] = roomId ? next.thread.rootId : next.thread;
+    else delete all[id];
+    setStorageItemSafe(getSafeLocalStorage(), key, JSON.stringify(all));
+  }, [id, key, roomId, update]);
+  const close = useCallback(() => remember(undefined), [remember]);
+  const isMain = sameThread(main, picked?.thread);
+  const inTransit = picked?.movingFrom === locationKey;
+  const source = picked && enabled ? mx.getRoom(picked.thread.roomId) : undefined;
+  const invalid = picked && (
+    (source && source.getMyMembership() && !isJoinedRoom(source)) ||
+    (joined && !eligible(joined, picked.thread.rootId))
   );
-  const close = useCallback(() => {
-    setShown(undefined);
-    write(key, roomId, undefined);
-  }, [key, roomId]);
+  const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
 
-  // B's view reads it as it mounts, in the commit that opens B; spent then, so a later mount (the
-  // window back from a phone's width) leaves the focus where it is.
-  useEffect(() => {
-    if (focus) setFocus(false);
-  }, [focus]);
+  useLayoutEffect(() => {
+    if (!enabled || !picked) return;
+    if (invalid || (isMain && !inTransit)) close();
+    else if (picked.focus || (picked.movingFrom !== undefined && !inTransit)) {
+      update({ thread: picked.thread, movingFrom: inTransit ? locationKey : undefined });
+    }
+  }, [close, enabled, inTransit, invalid, isMain, locationKey, picked, update]);
 
-  const isMain = shown !== undefined && shown === mainThreadId;
-  useEffect(() => {
-    if (isMain) close();
-  }, [close, isMain]);
-
-  return { threadId: isMain ? undefined : shown, focus, open, close };
+  const allows = (target: ThreadDragData) => {
+    const room = enabled ? mx.getRoom(target.roomId) : undefined;
+    return !!room && isJoinedRoom(room) && eligible(room, target.rootId);
+  };
+  const offers = (target: ThreadDragData) =>
+    !sameThread(main, target) && !sameThread(picked?.thread, target) && allows(target);
+  const open = (target: ThreadDragData, { moving = false } = {}) => {
+    if (!(moving ? allows(target) && sameThread(main, target) : offers(target))) return;
+    remember({ thread: target, focus: !moving, movingFrom: moving ? locationKey : undefined });
+  };
+  return { thread, room: thread ? joined : undefined, focus: !!thread && !!picked?.focus, open, close, offers, allows };
 };

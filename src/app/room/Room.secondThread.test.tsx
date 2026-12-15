@@ -20,7 +20,8 @@ import {
   type SecondThreadControl,
   THREAD_DRAG_TYPE,
 } from '../navigation/secondThread';
-import { secondThreadStorageKey } from '../preferences/accountStorageKeys';
+import { withRoomThreadExitTargetState } from '../routes/roomNavigateState';
+import { overviewSecondThreadStorageKey, secondThreadStorageKey } from '../preferences/accountStorageKeys';
 import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut } from '../shortcuts/useShortcut';
@@ -39,6 +40,7 @@ const { mx, room, state } = vi.hoisted(() => {
       members,
       config: {},
       thread: undefined as string | undefined,
+      origin: undefined as unknown,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       second: undefined as SecondThreadControl | undefined,
@@ -57,6 +59,8 @@ const { mx, room, state } = vi.hoisted(() => {
     },
     room: {
       roomId: '!r',
+      getMyMembership: () => 'join',
+      isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
@@ -86,7 +90,9 @@ vi.mock('../navigation/useRoomRouteParams', () => ({
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
-  useLocation: () => ({}),
+  useLocation: () => ({
+    key: 'room-entry', pathname: '/home/!r', search: state.thread ? `?threadId=${state.thread}` : '', state: state.origin,
+  }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams(state.thread ? { threadId: state.thread } : {})],
 }));
@@ -221,9 +227,12 @@ vi.mock('../canvas/canvasIndex', async (importOriginal) => ({
   },
 }));
 vi.mock('../matrix/hooks/useRoom', () => ({ useRoom: () => room }));
+const otherRoom = { ...room, roomId: '!other' };
+const makeClient = () => ({ ...mx, getRoom: (id: string) => [room, otherRoom].find((candidate) => candidate.roomId === id) });
+let activeClient = makeClient();
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => mx,
-  useOptionalMatrixClient: () => mx,
+  useMatrixClient: () => activeClient,
+  useOptionalMatrixClient: () => activeClient,
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
@@ -320,6 +329,8 @@ beforeEach(() => {
     }
   );
   localStorage.clear();
+  activeClient = makeClient();
+  state.origin = undefined;
   state.second = undefined;
   state.focusComposer.mockClear();
 });
@@ -344,6 +355,20 @@ describe('the second thread beside the open one', () => {
     expect(view?.getAttribute('data-thread-view')).toBe('$b');
     expect(screen.getByTestId('room-view').getAttribute('data-route-thread')).toBe('$a');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+  });
+
+  it('inherits a validated overview pick instead of the routed room pick', async () => {
+    localStorage.setItem(storageKey, JSON.stringify({ '!r': '$c' }));
+    localStorage.setItem(overviewSecondThreadStorageKey('@alice:example.org'), JSON.stringify({
+      global: { roomId: '!other', rootId: '$b' },
+    }));
+    state.origin = withRoomThreadExitTargetState(undefined, {
+      roomId: '!r', threadId: '$a', exitPath: '/threads/', returnToOrigin: true,
+    });
+    await renderRoom('$a');
+    expect(panel()?.querySelector('[data-thread-view]')?.getAttribute('data-thread-view')).toBe('$b');
+    expect(state.second?.offers('!other', '$c')).toBe(true);
+    expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
   });
 
   it('offers neither the open thread nor the second one', async () => {
@@ -766,13 +791,13 @@ describe('the second thread beside the open one', () => {
     ).toBeTruthy();
   });
 
-  it("announces B's replies once: on its own beside A, in the room's without A", async () => {
+  it("announces B from its own pane whether the main route names a thread or a room", async () => {
     await renderRoom('$a');
     await openBeside('$b');
     expect(announcers()).toEqual(['$a', '$b']);
     cleanup();
     await renderRoom(undefined);
-    expect(announcers()).toEqual(['room']);
+    expect(announcers()).toEqual(['room', '$b']);
   });
 
   it("initializes B's SDK thread model when it arrives after B opened", async () => {
