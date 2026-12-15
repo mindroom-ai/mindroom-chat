@@ -170,7 +170,7 @@ describe('exactThreadReceiptState', () => {
       expect(getThreadUnread(thread, USER_ID)).toBe(true);
       room.addReceipt(receipt(USER_ID, '$finish', 3100, scope));
 
-      expect(boundary(thread).readPositions.get('$finish')).toBe(2000);
+      expect(boundary(thread).readPositions.get('$finish')).toBe(scope ? 2000 : 3100);
       expect(getThreadUnread(thread, USER_ID)).toBe(false);
     }
   );

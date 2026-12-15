@@ -61,17 +61,11 @@ export const prepareThreadReceiptTarget = (
 ) => {
   const eventId = event.getId();
   const ts = event.getTs();
-  if (
-    !eventId ||
-    event.status ||
-    !Number.isFinite(ts) ||
-    receiptTargetThreadId(
-      room.roomId,
-      event.event,
-      (id) => (parent?.getId() === id ? parent : room.findEventById?.(id))?.event
-    ) !== threadId
-  )
-    return;
+  if (!eventId || event.status || !Number.isFinite(ts)) return;
+  const find = threadTargetLookup(room.getThread?.(threadId), (id) =>
+    parent?.getId() === id ? parent : room.findEventById?.(id)
+  );
+  if (receiptTargetThreadId(room.roomId, event.event, find) !== threadId) return;
   const candidates = outgoing.get(room) ?? new Map<string, OutgoingTarget>();
   outgoing.set(room, candidates);
   candidates.set(seenReceiptKey(room.myUserId, type, threadId), { eventId, ts });
@@ -85,6 +79,7 @@ const threadTargetLookup =
     if (held) return held.event;
     for (const event of [thread?.rootEvent, thread?.replyToEvent, ...(thread?.events ?? [])]) {
       if (!event?.event || event.status) continue;
+      if (event.getId() === id) return event.event;
       for (const target of receiptTargetEvents(event.event)) {
         if (target.event_id === id) return target;
       }
@@ -402,21 +397,19 @@ export const exactThreadReceiptState = (
   const readPositions = new Map<string | undefined, number>();
   const advance = (id: string | undefined, ts: number) =>
     readPositions.set(id, Math.max(readPositions.get(id) ?? -Infinity, ts));
-  const find = threadTargetLookup(
-    thread,
-    (id) =>
-      thread?.findEventById?.(id) ??
-      findRoomReceiptEvent(room, id, lookup) ??
-      knownEvents.find((event) => event?.getId() === id) ??
-      knownTargets?.get(id)
-  );
+  const findHeld = (id: string) =>
+    thread?.findEventById?.(id) ??
+    findRoomReceiptEvent(room, id, lookup) ??
+    knownEvents.find((event) => event?.getId() === id) ??
+    knownTargets?.get(id);
   for (const { eventId, ts } of unthreadedReceipts(room, userId)) {
-    const heldTs = eventId ? find(eventId)?.origin_server_ts : undefined;
+    const held = eventId && findHeld(eventId);
     advance(
       eventId,
-      typeof heldTs === 'number' ? heldTs : receiptReadTs(room, thread ?? room, eventId, ts, lookup)
+      held ? held.getTs() : receiptReadTs(room, thread ?? room, eventId, ts, lookup)
     );
   }
+  const find = threadTargetLookup(thread, findHeld);
   for (const id of threadedReceiptEventIds(room, userId, threadId, thread)) {
     const { owner, ts } = threadTargetTs(room?.roomId ?? thread?.roomId, threadId, id, find);
     const exact =
