@@ -267,12 +267,21 @@ describe('smart paste routing', () => {
     }
   );
 
-  it.each([true, false])('types after the redone pasted link (Markdown: %s)', (isMarkdown) => {
+  it.each([
+    { isMarkdown: true, bold: false },
+    { isMarkdown: false, bold: false },
+    { isMarkdown: true, bold: true },
+    { isMarkdown: false, bold: true },
+  ])('types after link redo (Markdown: $isMarkdown, bold: $bold)', ({ isMarkdown, bold }) => {
     vi.stubGlobal('window', {});
     const { editor, feature } = renderHarness(undefined, { isMarkdown });
     withInlineElements(editor);
     const text = 'Read the guide';
     editor.insertText(text);
+    if (bold) {
+      Transforms.select(editor, Editor.range(editor, []));
+      Editor.addMark(editor, 'bold', true);
+    }
     Transforms.select(editor, {
       anchor: { path: [0, 0], offset: text.indexOf('guide') },
       focus: Editor.end(editor, []),
@@ -290,7 +299,9 @@ describe('smart paste routing', () => {
     expect(toPlainText(editor.children)).toBe(text);
     editor.redo();
     editor.insertText('.');
-    const html = `Read the <a href="${url}">guide</a>.`;
+    const prefix = bold ? '<strong>Read the </strong>' : 'Read the ';
+    const label = bold ? '<strong>guide</strong>' : 'guide';
+    const html = `${prefix}<a href="${url}">${label}</a>.`;
     expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
       body: isMarkdown ? `Read the [guide](${url}).` : `${text}.`,
       formatted_body: isMarkdown ? `<p>${html}</p>` : html,
@@ -328,13 +339,20 @@ describe('smart paste routing', () => {
       start: 9,
       prefix: 'Read the ',
     },
+    {
+      name: 'a word plus its space before the next word',
+      draft: 'Read the guide please',
+      start: 9,
+      end: 15,
+      prefix: 'Read the ',
+    },
     { name: 'select-all with surrounding spaces', draft: '  guide  ', start: 0, prefix: '  ' },
-  ])('links $name without wrapping its spaces', ({ draft, start, prefix }) => {
+  ])('links $name without wrapping its spaces', ({ draft, start, end = draft.length, prefix }) => {
     vi.stubGlobal('window', {});
     const { editor, feature } = renderHarness();
     editor.insertText(draft);
     Transforms.select(editor, {
-      anchor: Editor.end(editor, []),
+      anchor: { path: [0, 0], offset: end },
       focus: { path: [0, 0], offset: start },
     });
     const url = 'https://example.org/docs';
@@ -343,15 +361,18 @@ describe('smart paste routing', () => {
 
     expect(event.preventDefault).toHaveBeenCalledOnce();
     const throughLink = `${prefix}[guide](${url})`;
-    const trailingSpaces = draft.slice(draft.trimEnd().length);
+    const following = draft.slice(prefix.length + 'guide'.length);
     expect(composeTextMessage(editor, true, undefined)).toMatchObject({
-      body: throughLink + trailingSpaces,
-      formatted_body: `<p>${prefix.trimStart()}<a href="${url}">guide</a></p>`,
+      body: throughLink + following,
+      formatted_body: `<p>${prefix.trimStart()}<a href="${url}">guide</a>${following.trimEnd()}</p>`,
     });
     const caret = { path: [0, 0], offset: throughLink.length };
     expect(editor.selection).toEqual({ anchor: caret, focus: caret });
     editor.undo();
     expect(toPlainText(editor.children)).toBe(draft);
+    editor.redo();
+    editor.insertText('.');
+    expect(toPlainText(editor.children)).toBe(`${throughLink}.${following}`);
   });
 
   it.each([

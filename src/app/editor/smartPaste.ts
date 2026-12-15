@@ -351,41 +351,39 @@ export const insertLinkPaste = (
   )
     return undefined;
   const [start, end] = Range.edges(labelRange);
-  const label: Text[] = [];
-  for (const [node, path] of Editor.nodes<Text>(editor, { at: labelRange, match: Text.isText })) {
-    const startOffset = Path.equals(path, start.path) ? start.offset : 0;
-    const endOffset = Path.equals(path, end.path) ? end.offset : node.text.length;
-    const part = node.text.slice(startOffset, endOffset);
-    const escaped = markdown
-      ? part.replace(/\\[\s\S]|[[\]\\]/g, (c) => (c.length > 1 ? c : `\\${c}`))
-      : part;
-    label.push({ ...node, text: escaped });
-  }
-  const destination = markdown ? markdownLinkDestination(href) : '';
-  const nodes: Descendant | Descendant[] = markdown
-    ? [{ text: '[' }, ...label, { text: `](${destination})` }]
-    : { type: BlockType.Link, href, children: label };
-  const insert = (draft: Editor) => {
-    if (
-      labelRange === selection &&
-      Path.equals(start.path, end.path) &&
-      Text.equals(Node.leaf(draft, start.path), { text: '' }, { loose: true })
-    ) {
-      // Deleting and splitting puts the caret in the right leaf, even when redo
-      // skips selection operations. Insert before that leaf to keep it after the link.
-      Editor.withoutNormalizing(draft, () => {
-        Transforms.splitNodes(draft, { match: Text.isText, always: true });
-        Transforms.insertNodes(draft, nodes, { at: Path.next(start.path) });
-      });
-      return;
-    }
-    Transforms.insertNodes(
-      draft,
-      nodes,
-      labelRange === selection ? undefined : { at: labelRange, select: true }
+  const runs = (anchor: Point, focus: Point) =>
+    Array.from(
+      Editor.nodes<Text>(editor, { at: { anchor, focus }, match: Text.isText }),
+      ([node, path]) => ({
+        ...node,
+        text: node.text.slice(
+          Path.equals(path, anchor.path) ? anchor.offset : 0,
+          Path.equals(path, focus.path) ? focus.offset : undefined
+        ),
+      })
     );
-    if (!markdown) Transforms.move(draft, { unit: 'offset' });
-  };
+  const label = runs(start, end);
+  const destination = markdown ? markdownLinkDestination(href) : '';
+  const nodes: Descendant[] = markdown
+    ? [
+        { text: '[' },
+        ...label.map((run) => ({
+          ...run,
+          text: run.text.replace(/\\[\s\S]|[[\]\\]/g, (c) => (c.length > 1 ? c : `\\${c}`)),
+        })),
+        { text: `](${destination})` },
+      ]
+    : [{ type: BlockType.Link, href, children: label }];
+  const before = [...runs(Editor.start(editor, selectionStart.path), start), ...nodes];
+  const after = runs(end, Editor.end(editor, selectionEnd.path));
+  const insert = (draft: Editor) =>
+    Editor.withoutNormalizing(draft, () => {
+      // Replace the selected leaves, including their unselected pieces. Slate moves both
+      // endpoints into the preceding empty leaf as the originals disappear, even on redo.
+      Transforms.insertNodes(draft, after, { at: Path.next(selectionEnd.path) });
+      Transforms.insertNodes(draft, [...before, { text: '' }], { at: selectionStart.path });
+      Transforms.removeNodes(draft, { match: Text.isText, hanging: true });
+    });
   // Preview off-editor to check the real send output and size without touching the draft.
   const preview = withInlineElements(createEditor());
   preview.children = editor.children;

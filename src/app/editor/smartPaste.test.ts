@@ -70,12 +70,14 @@ describe('pasting web links on selected text', () => {
       }
       editor.insertText('!');
       const queryKey = markdown ? 'tab%5B%5D' : 'tab[]';
-      expect(toMatrixCustomHTML(editor.children, { markdown })).toContain(
-        `<i>See </i><a href="https://example.org/page)?${queryKey}=all&amp;copy;"><strong>[draft]</strong> notes</a>!`
-      );
+      const linked = `<i>See </i><a href="https://example.org/page)?${queryKey}=all&amp;copy;"><strong>[draft]</strong> notes</a>`;
+      expect(toMatrixCustomHTML(editor.children, { markdown })).toContain(`${linked}!`);
       editor.undo();
       editor.undo();
       expect(editor.children).toEqual(children);
+      editor.redo();
+      editor.insertText('.');
+      expect(toMatrixCustomHTML(editor.children, { markdown })).toContain(`${linked}.`);
     }
   );
 
