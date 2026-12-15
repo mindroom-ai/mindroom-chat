@@ -14,6 +14,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PinHistoryCard } from './PinHistoryCard';
+import { applySerializedCachedReplaceRelations } from '../../event-store/cache/eventCacheEditUtils';
 import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
@@ -253,6 +254,36 @@ const replacement = (body: string) => ({
     'm.relates_to': { rel_type: 'm.replace', event_id: TARGET },
     'm.new_content': { msgtype: 'm.text', body },
   },
+});
+
+it('verifies a replacement restored only on the cached original before quoting it', async () => {
+  const room = new Room(ROOM, mx, USER);
+  const cachedText = 'Use the tray from the cache.';
+  const freshText = 'Use the tray from the server.';
+  const cachedEdit = { ...replacement(cachedText), room_id: ROOM };
+  const restored = new MatrixEvent({
+    ...raw(),
+    unsigned: { 'm.relations': { 'm.replace': cachedEdit } },
+  });
+  applySerializedCachedReplaceRelations([restored]);
+  const timeline = room.getUnfilteredTimelineSet();
+  timeline.addLiveEvent(restored, { addToState: false });
+  expect(room.findEventById(TARGET)).toBe(restored);
+  expect(room.relations.getAllChildEventsForEvent(TARGET)).toEqual([]);
+  expect(getSyncedEdit(TARGET, mx)).toBeUndefined();
+  expect(getLatestMessageContent(restored, getEditedEvent(TARGET, restored, timeline)).body).toBe(
+    cachedText
+  );
+  const fetch = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockResolvedValueOnce(raw())
+    .mockResolvedValueOnce({ ...replacement(freshText), room_id: ROOM });
+
+  mount(room);
+  await screen.findByRole('button', { name: /Use the tray from the server/ });
+  expect(fetch.mock.calls.map(([, id]) => id)).toEqual([TARGET, cachedEdit.event_id]);
+  expect(screen.queryByText(cachedText)).toBeNull();
+  expect(screen.queryByText(STALE)).toBeNull();
 });
 
 it('verifies an edit learned only from a cold /messages page before quoting it', async () => {
