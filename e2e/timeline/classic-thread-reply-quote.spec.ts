@@ -14,6 +14,7 @@ import {
   disposableHomeserverIsUp,
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
+import { deferred, withheldEventPaths, withholdEvents } from '../helpers/threadHistory';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // The Classic view shows thread replies in the room's own timeline. Each one quotes its thread's
@@ -181,6 +182,56 @@ test.beforeEach(async () => {
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
   );
   test.setTimeout(180_000);
+});
+
+test('a Classic thread reply keeps its height while its quote loads (Chromium)', async ({
+  browser,
+  baseURL,
+}) => {
+  const { reader, roomId, rootId, replyId } = await seed('chromium-cold');
+  const context = await browser.newContext({ ...DESKTOP, baseURL, serviceWorkers: 'block' });
+  const { promise: released, resolve: release } = deferred<void>();
+  let lookupStarted = false;
+  try {
+    // Keep the root out of the cache from first sync, and hold its direct lookup.
+    await context.route(withheldEventPaths, withholdEvents(new Set([rootId])));
+    await context.route(
+      (url) => decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/event/${rootId}`),
+      async (route) => {
+        lookupStarted = true;
+        await released;
+        await route.continue();
+      }
+    );
+    const page = await context.newPage();
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+    });
+    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'classic' });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+
+    const reply = page.locator(`[data-message-id="${replyId}"]`);
+    const quote = reply.locator(`button[data-event-id="${rootId}"]`);
+    await expect(reply).toContainText(REPLY, { timeout: 60_000 });
+    await expect.poll(() => lookupStarted).toBe(true);
+    await expect(quote).toBeVisible();
+    await expect(quote).toHaveText('');
+    const heights = async () => ({
+      quote: (await quote.boundingBox())!.height,
+      row: (await reply.boundingBox())!.height,
+    });
+    const pending = await heights();
+    release();
+    await expect(quote.getByText('Robin Park', { exact: true })).toBeVisible();
+    await expect(quote).toContainText('Here is the summary of the incident');
+    expect(await heights()).toEqual(pending);
+  } finally {
+    await context.unrouteAll({ behavior: 'ignoreErrors' });
+    release();
+    await context.close();
+  }
 });
 
 for (const [form, options] of [
