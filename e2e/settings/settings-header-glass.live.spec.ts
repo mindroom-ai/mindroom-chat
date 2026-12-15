@@ -43,7 +43,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await loginWithPassword(page, { homeserver, ...credentials });
       await chooseFromAccountMenu(page, 'Settings');
 
-      const checkHeader = async (header: Locator, name: string) => {
+      const checkHeader = async (header: Locator, name: string, solidOnScroll: boolean) => {
         await expect(header).toBeVisible();
         const enclosingScroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
         const overlaysContent = (await enclosingScroll.count()) === 1;
@@ -52,6 +52,13 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
           ? enclosingScroll
           : header.locator('xpath=..').locator('[data-y-scrollbar-width]').first();
         await expect(scroll).toBeVisible();
+        const material = solidOnScroll ? { solidOnScroll } : { inheritsPanelTint: true };
+        if (overlaysContent && solidOnScroll) {
+          await scroll.evaluate((element) => {
+            element.scrollTop = 0;
+          });
+          await expectFloatingNavHeader(header, material);
+        }
         await scroll.evaluate((element) => {
           element.scrollTop = 220;
         });
@@ -59,7 +66,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
         await page.screenshot({ path: testInfo.outputPath(`${name}.png`), scale: 'css' });
         expect.soft(overlaysContent, `${name}: content must scroll behind the header`).toBe(true);
         if (!overlaysContent) return;
-        await expectFloatingNavHeader(header, { inheritsPanelTint: true });
+        await expectFloatingNavHeader(header, material);
         const bounds = (await header.boundingBox())!;
         // Navigation can leave the enclosing panel's old pointer light behind.
         // Enter the flat title first so the baseline uses its real cleared state.
@@ -118,7 +125,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
         const header = page
           .locator('header')
           .filter({ has: page.getByText(name, { exact: true }) });
-        await checkHeader(header, name.toLowerCase().replaceAll(/[^a-z]+/g, '-'));
+        await checkHeader(header, name.toLowerCase().replaceAll(/[^a-z]+/g, '-'), true);
         if (name === 'Language & region') {
           await page.setViewportSize({ width: 390, height: 620 });
           await page
@@ -148,7 +155,8 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await page.getByRole('button', { name: 'Account', exact: true }).click();
       await checkHeader(
         page.locator('header').filter({ has: page.getByText('Account', { exact: true }) }),
-        'account-desktop'
+        'account-desktop',
+        true
       );
       await page.keyboard.press('Escape');
       await page.setViewportSize({ width: 390, height: 844 });
@@ -171,7 +179,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
           has:
             name === 'Members' ? page.getByText(/1 Member/) : page.getByText(name, { exact: true }),
         });
-        await checkHeader(header, `room-${name.toLowerCase().replaceAll(/[^a-z]+/g, '-')}`);
+        await checkHeader(header, `room-${name.toLowerCase().replaceAll(/[^a-z]+/g, '-')}`, false);
         await header.getByRole('button').last().click();
       }
     } finally {

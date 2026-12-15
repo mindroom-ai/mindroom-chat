@@ -205,10 +205,10 @@ export async function expectRoomListToMatchRail(header: Locator, opaqueAtRest = 
 }
 
 // Catch a header outside its scrolling viewport, a strip of the list showing beside
-// it, an opaque material, or raised edges reappearing between navigation sections.
+// it, a mismatched material, or raised edges reappearing between navigation sections.
 export async function expectFloatingNavHeader(
   header: Locator,
-  { inheritsPanelTint = false, opaqueAtRest = false } = {}
+  { inheritsPanelTint = false, opaqueAtRest = false, solidOnScroll = false } = {}
 ) {
   await expect(header).toBeVisible();
   const scroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
@@ -216,19 +216,21 @@ export async function expectFloatingNavHeader(
   const geometry = () => header.evaluate(readNavHeader, false);
   await expect.poll(async () => (await geometry()).offset).toBeCloseTo(0, 0);
   // A nested title's tint follows the scroll event, which comes after a scroll.
-  if (inheritsPanelTint) {
+  if (inheritsPanelTint || solidOnScroll) {
     await expect
       .poll(async () => {
         const {
           scrolled,
           titleTint: { alpha },
         } = await geometry();
-        return scrolled ? alpha >= 0.9 : alpha === 0;
+        if (!scrolled) return alpha === 0;
+        return solidOnScroll ? alpha === 1 : alpha >= 0.9;
       })
       .toBe(true);
   }
   // After a programmatic scroll, the geometry can settle before the scroll event restores blur.
-  if (!opaqueAtRest) await expect(header).toHaveCSS('backdrop-filter', /blur\(/);
+  if (!opaqueAtRest)
+    await expect(header).toHaveCSS('backdrop-filter', solidOnScroll ? 'none' : /blur\(/);
   const material = await geometry();
   material.edges.forEach((edge) => expect(Math.abs(edge)).toBeLessThan(0.5));
   expect(material.border).toEqual(['0px', '0px', '0px', '0px']);
@@ -242,14 +244,15 @@ export async function expectFloatingNavHeader(
   // Content scrolling beneath a title takes the dense tint (94%, 90% in dark themes) under it. A
   // title inside a panel has the panel's color, and no tint of its own until its list scrolls.
   const { titleTint, panelFill } = material;
-  if (opaqueAtRest) expect(titleTint.alpha).toBe(1);
+  if (solidOnScroll) expect(titleTint.alpha).toBe(material.scrolled ? 1 : 0);
+  else if (opaqueAtRest) expect(titleTint.alpha).toBe(1);
   else if (!inheritsPanelTint) expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
   else if (!material.scrolled) expect(titleTint.alpha).toBe(0);
   else {
     expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
     expect(titleTint.rgb).toEqual(panelFill?.rgb);
   }
-  if (!opaqueAtRest) expect(titleTint.alpha).toBeLessThan(1);
+  if (!opaqueAtRest && !solidOnScroll) expect(titleTint.alpha).toBeLessThan(1);
   const scrollbar = scroll.getByRole('scrollbar', { includeHidden: true });
   await expect(scrollbar).toHaveCount(1);
   expect(await scroll.evaluate((el) => getComputedStyle(el).scrollbarWidth)).toBe('none');
