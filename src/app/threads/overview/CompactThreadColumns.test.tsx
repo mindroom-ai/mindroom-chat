@@ -440,6 +440,64 @@ describe('CompactThreadColumns', () => {
     }
   });
 
+  it.each([-480, 480])('covers a %spx flick before scroll delivery with a 9px rem', (delta) => {
+    restoreLayout();
+    restoreLayout = stubColumnLayout(376);
+    const html = document.documentElement;
+    const fontSize = html.style.fontSize;
+    html.style.fontSize = '9px';
+    const tileHeight = (index: number) =>
+      index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
+    const bounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const body = this.closest<HTMLElement>('[data-compact-column-body]');
+      if (!body || !this.classList.contains(CardTile)) return bounds.call(this);
+      const top = Number.parseFloat(this.style.top) - body.scrollTop;
+      return new DOMRect(0, top, 320, tileHeight(Number(this.dataset.index)));
+    });
+    const ids = Array.from({ length: 400 }, (_, i) => `$item-${i}`);
+    let offset = 4.5;
+    const measurements = ids.map((key, index) => {
+      const size = tileHeight(index);
+      const start = offset;
+      offset += size + 2.25;
+      return { index, key, start, end: start + size, size, lane: 0 };
+    });
+    try {
+      const { container } = render(
+        <CompactThreadColumns
+          sections={[{ id: 'done', rootIds: ids }]}
+          folded={[]}
+          positions={new Map([['done', { top: 4_200, rem: 9, measurements }]])}
+          onToggleFold={vi.fn()}
+          onReorder={vi.fn()}
+          renderCard={(id) => (tileHeight(ids.indexOf(id)) ? <div>{id}</div> : null)}
+        />
+      );
+      const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
+      body.scrollTop = 4_200;
+      fireEvent.scroll(body);
+      const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
+      expect(tiles.length).toBeLessThan(40);
+
+      // Move the native viewport without delivering a scroll event or running an animation frame.
+      body.scrollTop += delta;
+      let edge = 0;
+      for (const tile of tiles) {
+        const { top, bottom } = tile.getBoundingClientRect();
+        if (bottom <= 0 || top >= body.clientHeight || bottom === top) continue;
+        expect(top - edge).toBeLessThanOrEqual(4.5); // Up to two gaps around a zero-height tile.
+        edge = bottom;
+      }
+      expect(edge).toBeGreaterThanOrEqual(body.clientHeight - 4.5);
+    } finally {
+      cleanup();
+      html.style.fontSize = fontSize;
+    }
+  });
+
   it('reports visible anchors and restores the window by scope, including an old checkpoint', async () => {
     const manyIds = Array.from({ length: 1200 }, (_, index) => `$item-${index}`);
     const sections: CompactThreadSection[] = [{ id: 'needsYou', rootIds: manyIds }];
