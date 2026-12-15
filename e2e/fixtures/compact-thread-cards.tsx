@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Activity, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import 'folds/dist/style.css';
@@ -41,7 +41,9 @@ import type {
 // zoomed-out Columns board).
 
 const params = new URLSearchParams(window.location.search);
-if (params.has('columns')) document.documentElement.style.fontSize = '50%';
+const spaceColumns = params.has('spaceColumns');
+if (spaceColumns) document.documentElement.style.fontSize = '11px';
+else if (params.has('columns')) document.documentElement.style.fontSize = '50%';
 applyThemeToDom(THEMES.find((theme) => theme.id === `${params.get('theme')}-theme`) ?? LightTheme);
 
 const avatar = (background: string, label: string) =>
@@ -412,27 +414,36 @@ const columnSections: CompactThreadSection[] = [
   { id: 'working', rootIds: ['24'] },
   { id: 'done', rootIds: ['25'] },
 ];
-const longColumn = params.has('longColumns');
-const boardSections: CompactThreadSection[] = longColumn
-  ? [
-      { id: 'needsYou', rootIds: ['24'] },
-      { id: 'done', rootIds: Array.from({ length: 1200 }, (_, index) => String(index + 100)) },
-    ]
-  : columnSections;
+const columnArrivals = params.has('columnArrivals');
+const longColumn = params.has('longColumns') || columnArrivals || spaceColumns;
+const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
+const boardSections: CompactThreadSection[] = columnArrivals
+  ? [{ id: 'needsYou', rootIds: longIds }]
+  : longColumn
+    ? [
+        { id: 'needsYou', rootIds: ['24'] },
+        { id: 'done', rootIds: longIds },
+      ]
+    : columnSections;
 const columnSample = laterSample({ title: 'Example discussion' });
 
 function ColumnsFixture() {
   const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
   const [resolvedId, setResolvedId] = useState<string>();
+  const [arrived, setArrived] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(false);
   const memory = useRef<ScrollAnchorMemory>(new Map());
-  return (
+  const sections: CompactThreadSection[] = arrived
+    ? [{ id: 'needsYou', rootIds: ['99', ...longIds] }]
+    : boardSections;
+  const board = (
     <div className={css.ViewColumns} style={{ blockSize: longColumn ? '640px' : '300px' }}>
       <CompactRoomColumnsBody
-        variant="room"
+        variant={spaceColumns ? 'page' : 'room'}
         scopeKey="fixture"
         memory={memory.current}
-        sections={boardSections}
-        sectionCounts={new Map(boardSections.map(({ id, rootIds }) => [id, rootIds.length]))}
+        sections={sections}
+        sectionCounts={new Map(sections.map(({ id, rootIds }) => [id, rootIds.length]))}
         getRowId={(row) => row.getAttribute('data-scroll-anchor')?.replace('$thread-', '')}
         folded={folded}
         pinError={false}
@@ -447,7 +458,7 @@ function ColumnsFixture() {
         cards={{
           renderCard: (id) => {
             const index = Number(id);
-            const isResolved = resolvedId === id || (longColumn && index >= 100);
+            const isResolved = resolvedId === id || (longColumn && !columnArrivals && index >= 100);
             const sample =
               longColumn && index % 5 === 4
                 ? {
@@ -467,7 +478,10 @@ function ColumnsFixture() {
                   label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
                   onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
                 >
-                  <CompactThreadCard viewModel={viewModel} onClick={openThread} />
+                  <CompactThreadCard
+                    viewModel={viewModel}
+                    onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
+                  />
                 </CompactCardSwipe>
               </div>
             );
@@ -476,6 +490,27 @@ function ColumnsFixture() {
       />
     </div>
   );
+  if (spaceColumns)
+    return (
+      <>
+        <Activity mode={threadOpen ? 'hidden' : 'visible'}>{board}</Activity>
+        {threadOpen && (
+          <button type="button" onClick={() => setThreadOpen(false)}>
+            Back to Space threads
+          </button>
+        )}
+      </>
+    );
+  if (columnArrivals)
+    return (
+      <>
+        <button type="button" onClick={() => setArrived(true)} disabled={arrived}>
+          Receive a new card
+        </button>
+        {board}
+      </>
+    );
+  return board;
 }
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {

@@ -91,7 +91,7 @@ export function CompactOpenColumnBody({
 }: CompactOpenColumnBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ index: number; pointerId?: number }>(undefined);
+  const gesture = useRef<{ key: string; pointerId?: number }>(undefined);
   const [request, setRequest] = useState<{ key: string; complete: Parameters<PlaceCard>[1] }>();
   const [rem, setRem] = useState(rootRem);
   const hasCleanup = id === 'quiet' && !!quietStaleAction?.count;
@@ -103,24 +103,28 @@ export function CompactOpenColumnBody({
   );
   const cardId = useCallback((index: number) => rootIds[index - first], [first, rootIds]);
   const getItemKey = useCallback((index: number) => rootIds[index - first] ?? -1, [first, rootIds]);
-  const protectedIndex = menuProtectedId === undefined ? undefined : ids.get(menuProtectedId);
-  const requestedIndex = request && ids.get(request.key);
+  // Mounted tiles still have the previous order's data-index while extracting the next window.
+  const mountedCardId = useRef(cardId);
+  useLayoutEffect(() => {
+    mountedCardId.current = cardId;
+  }, [cardId]);
+  const requestedKey = request?.key;
+  const requestedIndex = requestedKey === undefined ? undefined : ids.get(requestedKey);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indices = new Set(defaultRangeExtractor(range));
       const body = bodyRef.current;
-      for (const index of [
-        protectedIndex,
-        requestedIndex,
-        gesture.current?.index,
-        tileIndex(body, body?.ownerDocument.activeElement ?? null),
-      ]) {
-        if (index !== undefined && index >= 0 && index < range.count) indices.add(index);
+      const focusedKey = mountedCardId.current(
+        tileIndex(body, body?.ownerDocument.activeElement ?? null)
+      );
+      for (const key of [menuProtectedId, requestedKey, gesture.current?.key, focusedKey]) {
+        const index = key === undefined ? undefined : ids.get(key);
+        if (index !== undefined) indices.add(index);
       }
       if (hasCleanup) indices.add(0);
       return [...indices].sort((a, b) => a - b);
     },
-    [hasCleanup, protectedIndex, requestedIndex]
+    [hasCleanup, ids, menuProtectedId, requestedKey]
   );
 
   const saved = useRef(positions?.get(id));
@@ -146,8 +150,8 @@ export function CompactOpenColumnBody({
     rangeExtractor,
     initialOffset: saved.current?.top ?? 0,
     initialMeasurementsCache: saved.current?.rem === rem ? saved.current.measurements : undefined,
-    // A native scrollbar jump to the end stays at the end while the last screen is measured.
-    anchorTo: 'end',
+    // Follow the last screen as it is measured, but show new first cards when already at the top.
+    anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
@@ -158,7 +162,7 @@ export function CompactOpenColumnBody({
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const zoom = new MutationObserver(() => {
+    const reconcileZoom = () => {
       const next = rootRem();
       if (next === remRef.current) return;
       zoomAnchor.current =
@@ -170,11 +174,13 @@ export function CompactOpenColumnBody({
       remRef.current = next;
       virtual.measure();
       setRem(next);
-    });
+    };
+    const zoom = new MutationObserver(reconcileZoom);
     zoom.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['style', 'class'],
     });
+    reconcileZoom();
     const release = (event: Event) => {
       if (
         event.target === window ||
@@ -306,14 +312,13 @@ export function CompactOpenColumnBody({
       data-compact-column-body={id}
       onKeyDown={onKeyDown}
       onPointerDownCapture={(event) => {
-        if (event.isPrimary)
-          gesture.current = {
-            index: tileIndex(bodyRef.current, event.target),
-            pointerId: event.pointerId,
-          };
+        if (!event.isPrimary) return;
+        const key = cardId(tileIndex(bodyRef.current, event.target));
+        gesture.current = key === undefined ? undefined : { key, pointerId: event.pointerId };
       }}
       onDragStartCapture={(event) => {
-        gesture.current = { index: tileIndex(bodyRef.current, event.target) };
+        const key = cardId(tileIndex(bodyRef.current, event.target));
+        gesture.current = key === undefined ? undefined : { key };
       }}
     >
       {id === 'needsYou' && last < 0 && count === 0 && emptyNeedsYouLabel && (

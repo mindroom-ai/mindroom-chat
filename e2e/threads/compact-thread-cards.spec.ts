@@ -124,6 +124,70 @@ test('long Columns have their full native range and keep only a window of mixed-
   expect(await cards.count()).toBeLessThan(40);
 });
 
+test('a new first card appears without shifting a long column away from the top', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?columnArrivals=1');
+  const column = page.locator('[data-compact-column-body="needsYou"]');
+  await expect(column.locator('[data-thread-root-id="$thread-100"]')).toBeInViewport();
+  await page.getByRole('button', { name: 'Receive a new card' }).click();
+  await expect(column.locator('[data-thread-root-id="$thread-99"]')).toBeInViewport({ ratio: 0.98 });
+  expect(await column.evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('a live insertion keeps an offscreen focused card without moving the reader', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?columnArrivals=1');
+  const column = page.locator('[data-compact-column-body="needsYou"]');
+  const first = column.locator('[data-thread-root-id="$thread-100"]');
+  const last = column.locator('[data-thread-root-id="$thread-1299"]');
+  await page.locator('[data-compact-column-header="needsYou"]').focus();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await column.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect(first).not.toBeInViewport();
+  await expect(first).toBeFocused();
+
+  const arrival = page.getByRole('button', { name: 'Receive a new card' });
+  // A live arrival does not take focus the way a user click on the fixture control would.
+  await arrival.evaluate((button) => button.click());
+  await expect(arrival).toBeDisabled();
+  await expect(first).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+});
+
+test('a parked Space column adopts Page Zoom on Back', async ({ page }) => {
+  // This pane is wide enough for Columns at both zoom levels.
+  await page.setViewportSize({ width: 620, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?spaceColumns=1');
+  const column = page.locator('[data-compact-column-body="done"]');
+  const first = column.locator('[data-thread-root-id="$thread-100"]');
+  const last = column.locator('[data-thread-root-id="$thread-1299"]');
+  await expect(first).toBeInViewport();
+  const initialExtent = await column.evaluate((el) => el.scrollHeight);
+  expect(initialExtent).toBeGreaterThan(65_000);
+  await first.click();
+  await expect(column).toBeHidden();
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '9px';
+  });
+  await page.getByRole('button', { name: 'Back to Space threads' }).click();
+  await expect(first).toBeInViewport();
+  await expect
+    .poll(() => column.evaluate((el) => el.scrollHeight))
+    .toBeLessThan(initialExtent * 0.88);
+  await column.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+});
+
 test('compact cards give the title and preview the full width on a phone', async ({
   page,
 }, testInfo) => {
