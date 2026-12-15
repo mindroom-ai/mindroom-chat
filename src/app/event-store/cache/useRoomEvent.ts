@@ -6,6 +6,7 @@ import {
   MatrixEventEvent,
   RelationType,
   RoomEvent,
+  type EventTimeline,
   type IEvent,
   type MatrixClient,
   type Room,
@@ -21,7 +22,9 @@ import {
   isEventOrderedAfter,
   isSameSenderEditEvent,
 } from '../../matrix/editEvent';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
+import { collectMessageEdits, getLatestEdit } from '../../matrix/room';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
@@ -101,18 +104,49 @@ export const observedRoomEvent = (observation: RoomEventObservation | null | und
 
 const isNewerReplacement = (target: MatrixEvent, edit: MatrixEvent, baseline: MatrixEvent) =>
   !!target.getSender() &&
-  edit.getSender() === target.getSender() &&
+  isSameSenderEditEvent(target, edit) &&
   edit.getRoomId() === target.getRoomId() &&
+  edit.getWireType() === target.getWireType() &&
   edit.getStateKey() === undefined &&
   edit.isRelation(RelationType.Replace) &&
   edit.getAssociatedId() === target.getId() &&
+  edit.getId() !== target.getId() &&
   edit.getId() !== baseline.getId() &&
   Number.isFinite(edit.getTs()) &&
   isEventOrderedAfter(edit, target) &&
   isEventOrderedAfter(edit, baseline);
 
+const readCurrentEditHint = (room: Room, event: MatrixEvent, eventId: string) => {
+  const bundled = getAppliedEdit(event);
+  const bundledId = bundled?.getId();
+  const baseline =
+    bundled && bundledId && !bundled.isRedacted() && !isKnownRedactedEventId(room, bundledId)
+      ? bundled
+      : event;
+  if (event.isRedacted()) return { baseline };
+  const edits = collectMessageEdits(
+    eventId,
+    event,
+    room.getUnfilteredTimelineSet(),
+    getSyncedEdit(eventId, room.client)
+  );
+  const hint = getLatestEdit(
+    event,
+    edits.filter((edit) => {
+      const id = edit.getId();
+      return (
+        isEventId(id) &&
+        !edit.status &&
+        !isKnownRedactedEventId(room, id) &&
+        isNewerReplacement(event, edit, baseline)
+      );
+    })
+  );
+  return { baseline, hint };
+};
+
 // Backfilled targets can be missing from the server's replacement index. Verify just the newest
-// synced edit, using the original only for navigation if that newer revision cannot be verified.
+// local edit ID, using the original only for navigation if that newer revision cannot be verified.
 const verifyUnbundledEdit = async (
   mx: MatrixClient,
   room: Room,
@@ -120,18 +154,9 @@ const verifyUnbundledEdit = async (
   eventId: string,
   abortSignal: AbortSignal
 ): Promise<RoomEventObservation> => {
-  const hint = getSyncedEdit(eventId, mx);
+  const { baseline, hint } = readCurrentEditHint(room, event, eventId);
   const id = hint?.getId();
-  const bundled = getAppliedEdit(event);
-  const baseline = bundled && !bundled.isRedacted() ? bundled : event;
-  if (
-    !hint ||
-    !isEventId(id) ||
-    id === eventId ||
-    event.isRedacted() ||
-    !isNewerReplacement(event, hint, baseline)
-  )
-    return event;
+  if (!hint || !id) return event;
 
   abortSignal.throwIfAborted();
   try {
@@ -140,16 +165,11 @@ const verifyUnbundledEdit = async (
       raw.event_id === id &&
       raw.room_id === room.roomId &&
       raw.sender === event.getSender() &&
-      raw.type === hint.getWireType()
+      raw.type === event.getWireType()
     ) {
       const edit = new MatrixEvent(raw);
-      if (edit.isRedacted() || hint.isRedacted() || room.redactedBundledEdits?.has(id))
-        return event;
-      if (
-        edit.getWireType() === event.getWireType() &&
-        isNewerReplacement(event, edit, baseline) &&
-        isUsableEdit(edit)
-      ) {
+      if (edit.isRedacted() || hint.isRedacted() || isKnownRedactedEventId(room, id)) return event;
+      if (isNewerReplacement(event, edit, baseline) && isUsableEdit(edit)) {
         event.makeReplaced(edit);
         return event;
       }
@@ -166,6 +186,8 @@ type UseRoomEventOptions = {
   threadId?: string;
   /** Read a server-backed preview, never a potentially cache-restored SDK event. */
   current?: boolean;
+  /** The room window's timeline snapshot changes when a history page adds rows. */
+  linkedTimelines?: readonly EventTimeline[];
 };
 type RoomEventResult = MatrixEvent | null | undefined;
 type CurrentRoomEventResult = RoomEventObservation | null | undefined | typeof SENDER_IGNORED;
@@ -195,6 +217,7 @@ export function useRoomEvent(
 ): CurrentRoomEventResult {
   const threadId = options?.threadId;
   const current = options?.current === true;
+  const linkedTimelines = options?.linkedTimelines;
   const localEvent = current ? undefined : (getLocally?.() ?? room.findEventById(eventId));
   const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
@@ -233,12 +256,25 @@ export function useRoomEvent(
     },
   });
 
+  const refresh = useCallback(() => {
+    // Discard the observation, including any in-flight older response, before re-reading it.
+    void queryClient.resetQueries({ queryKey, exact: true });
+  }, [queryClient, queryKey]);
+
+  useEffect(() => {
+    if (!current || !linkedTimelines) return;
+    const state = queryClient.getQueryState<RoomEventObservation>(queryKey);
+    if (state?.fetchStatus !== 'idle') return;
+    const data = state.data;
+    const event = observedRoomEvent(data);
+    // /messages can add a replacement just to room.relations, without an onSyncedEdit call.
+    if (!data || !event) return;
+    const hintId = readCurrentEditHint(room, event, eventId).hint?.getId();
+    if (hintId && (!('unverifiedEditId' in data) || hintId !== data.unverifiedEditId)) refresh();
+  }, [current, eventId, linkedTimelines, queryClient, queryKey, refresh, room]);
+
   useEffect(() => {
     if (!current) return undefined;
-    const refresh = () => {
-      // Discard the observation, including any in-flight older response, before re-reading it.
-      void queryClient.resetQueries({ queryKey, exact: true });
-    };
     const onRedaction = (event: MatrixEvent) => {
       if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
       const redacts: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
@@ -273,7 +309,7 @@ export function useRoomEvent(
       room.removeListener(RoomEvent.TimelineReset, onReset);
       mx.removeListener(ClientEvent.Event, onRedaction);
     };
-  }, [current, eventId, mx, queryClient, queryKey, room]);
+  }, [current, eventId, mx, queryClient, queryKey, refresh, room]);
 
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that

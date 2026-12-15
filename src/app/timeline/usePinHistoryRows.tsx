@@ -179,9 +179,10 @@ export function usePinHistoryRows({
             at={pin.at}
             target={pin.target}
             ignored={ignored}
+            linkedTimelines={linkedTimelines}
           />
         )),
-    [byRow, ignored, room]
+    [byRow, ignored, linkedTimelines, room]
   );
   const renderEvent = useCallback(
     (row: TimelineMessageRow, data: TimelineMessageData) => {
@@ -205,6 +206,7 @@ export function usePinHistoryRows({
           at={neutral ? undefined : event.getTs()}
           target={target}
           ignored={ignored}
+          linkedTimelines={linkedTimelines}
         />
       ));
       return (
@@ -213,7 +215,7 @@ export function usePinHistoryRows({
         </div>
       );
     },
-    [chronological, history, homeServer, ignored, renderMessage, room]
+    [chronological, history, homeServer, ignored, linkedTimelines, renderMessage, room]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {

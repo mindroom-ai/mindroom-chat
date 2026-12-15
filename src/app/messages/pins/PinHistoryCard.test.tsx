@@ -4,6 +4,7 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import {
   ClientEvent,
   createClient,
+  Direction,
   EventTimelineSet,
   MatrixEvent,
   Room,
@@ -13,8 +14,11 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PinHistoryCard } from './PinHistoryCard';
-import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
+import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
+import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
+import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
+import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 
 const USER = '@river:example.org';
 const AUTHOR = '@fern:example.org';
@@ -224,6 +228,68 @@ const replacement = (body: string) => ({
     'm.relates_to': { rel_type: 'm.replace', event_id: TARGET },
     'm.new_content': { msgtype: 'm.text', body },
   },
+});
+
+it('verifies an edit learned only from a cold /messages page before quoting it', async () => {
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room(ROOM, mx, USER, { timelineSupport: true });
+  const edge = room.getLiveTimeline();
+  edge.setPaginationToken('older', Direction.Backward);
+  const pageText = 'Use the tray from the page.';
+  const updated = 'Use the blue seed tray.';
+  const edit = { ...replacement(updated), room_id: ROOM };
+  vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+    chunk: [{ ...replacement(pageText), room_id: ROOM }, raw()],
+    start: 'older',
+    end: 'oldest',
+  });
+  let finishEdit!: (event: typeof edit) => void;
+  const editRead = new Promise<typeof edit>((resolve) => {
+    finishEdit = resolve;
+  });
+  const fetch = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockImplementation(async (_room, id) => (id === edit.event_id ? editRead : raw()));
+  const page = () => (
+    <QueryClientProvider client={client}>
+      <PinHistoryCard
+        room={room}
+        actor={USER}
+        at={1}
+        target={TARGET}
+        ignored={new Set()}
+        linkedTimelines={getLinkedTimelines(edge)}
+      />
+    </QueryClientProvider>
+  );
+  const stop = keepSyncedEdits(mx);
+  try {
+    const { rerender } = render(page());
+    await screen.findByRole('button', { name: /Bring the old seed tray/ });
+    await act(async () => {
+      await paginateRoomHistory(mx, room, edge, true, 20, false);
+    });
+    const [row] = edge.getEvents();
+    expect(edge.getEvents().map((event) => event.getId())).toEqual([TARGET]);
+    expect(getSyncedEdit(TARGET, mx)).toBeUndefined();
+    const rowEdit = getEditedEvent(TARGET, row!, edge.getTimelineSet());
+    expect(rowEdit?.getId()).toBe(edit.event_id);
+    expect(getLatestMessageContent(row!, rowEdit).body).toBe(pageText);
+
+    rerender(page());
+    await waitFor(() =>
+      expect(fetch.mock.calls.map(([, id]) => id)).toEqual([TARGET, TARGET, edit.event_id])
+    );
+    expect(screen.queryByText(updated)).toBeNull();
+    expect(screen.queryByText(STALE)).toBeNull();
+    await act(async () => {
+      finishEdit(edit);
+    });
+    await screen.findByRole('button', { name: /Use the blue seed tray/ });
+    expect(screen.queryByText(pageText)).toBeNull();
+  } finally {
+    stop();
+  }
 });
 
 it.each([

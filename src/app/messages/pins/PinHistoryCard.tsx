@@ -1,4 +1,4 @@
-import type { Room } from 'matrix-js-sdk';
+import type { EventTimeline, Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { getReplyPreviewText } from '../../event-store/threads/threadMessagePreview';
@@ -35,6 +35,7 @@ export function PinHistoryCard({
   at,
   target,
   ignored,
+  linkedTimelines,
 }: {
   room: Room;
   actor?: string | null;
@@ -42,9 +43,10 @@ export function PinHistoryCard({
   at?: number;
   target: string;
   ignored: ReadonlySet<string>;
+  linkedTimelines?: readonly EventTimeline[];
 }) {
   const { t } = useTranslation();
-  const result = useRoomEvent(room, target, undefined, { current: true });
+  const result = useRoomEvent(room, target, undefined, { current: true, linkedTimelines });
   const observation = result === SENDER_IGNORED ? null : result;
   const open = useOpenPin(room.roomId);
   const preview = getPinPreview(room, observation, ignored);
