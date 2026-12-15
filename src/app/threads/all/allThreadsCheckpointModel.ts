@@ -519,51 +519,41 @@ export const createCheckpointRoomReader = (
     const eventId = latest?.getId();
     let unreadReply =
       latest && eventId && !gone(eventId) ? unreadPoint(eventId, latest, thread) : undefined;
-    const detachedFinish = detached && getFinishingEdit(detached, thread ?? undefined);
-    const read = () => {
-      const knownTimestamps =
-        fact?.replyId && Number.isFinite(fact.replyTs)
-          ? new Map([[fact.replyId, fact.replyTs!]])
-          : undefined;
-      const state = exactThreadReceiptState(room, userId, id, {
-        thread,
-        lookup: receipts,
-        knownEvents: [detached, detachedFinish],
-        ...(knownTimestamps && { knownTimestamps }),
-      });
-      state.missingTargets.forEach((target) => missingTargets.add(target));
-      return state;
-    };
     const previousUnread = fact?.unreadReply;
-    if (
+    const keepPrevious =
       previousUnread &&
       previousUnread.eventId !== current?.summaryInfo?.eventId &&
       !complete &&
       exactCount !== 0 &&
       (!decreased || previousUnread.eventId === evidence.replyId) &&
-      previousUnread.ts > (unreadReply?.ts ?? -Infinity)
-    ) {
-      unreadReply =
-        previousUnread.ts > (read().readUpToTs ?? -Infinity) ? previousUnread : undefined;
-    }
+      previousUnread.ts > (unreadReply?.ts ?? -Infinity);
     // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
     const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
-    const finish = detached !== latest && detachedFinish;
-    if (
+    const finish =
+      detached && detached !== latest && getFinishingEdit(detached, thread ?? undefined);
+    const checkFinish =
       detached &&
       finish &&
       finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
       !isThreadSummaryEvent(detached) &&
-      detached.getSender() !== userId &&
-      (() => {
-        const state = read();
-        return thread
-          ? isReplyUnread(thread, userId, detached, state)
-          : !state.readEventIds.has(finish.getId() ?? '') &&
-              finish.getTs() > (state.readUpToTs ?? -Infinity);
-      })()
-    )
-      unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+      detached.getSender() !== userId;
+    if (keepPrevious || checkFinish) {
+      const state = exactThreadReceiptState(room, userId, id, {
+        thread,
+        lookup: receipts,
+        knownEvents: [detached, finish || undefined],
+        knownReply: fact,
+      });
+      state.missingTargets.forEach((target) => missingTargets.add(target));
+      const readTs = state.readUpToTs ?? -Infinity;
+      if (keepPrevious) unreadReply = previousUnread.ts > readTs ? previousUnread : undefined;
+      if (
+        checkFinish &&
+        finish.getTs() > (unreadReply?.ts ?? -Infinity) &&
+        (thread ? isReplyUnread(thread, userId, detached, state) : finish.getTs() > readTs)
+      )
+        unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+    }
     const unread = !!unreadReply || rootUnread;
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);

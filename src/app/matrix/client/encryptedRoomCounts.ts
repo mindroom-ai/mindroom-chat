@@ -5,7 +5,6 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   NotificationCountType,
-  ReceiptType,
   RelationType,
   RoomEvent,
   type EventTimeline,
@@ -15,12 +14,8 @@ import {
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
-import {
-  contextReceiptReadTs,
-  exactThreadReceiptState,
-  onReceiptTargetTsChange,
-  receiptReadTs,
-} from '../receiptReadTs';
+import { exactThreadReceiptState, onReceiptTargetTsChange } from '../receiptReadTs';
+import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
@@ -150,22 +145,12 @@ const readUpTo = (
   userId: string,
   ownReadTs: number
 ): number => {
-  if (context !== room) {
-    const thread = context as Thread;
-    return Math.max(
-      ownReadTs,
-      exactThreadReceiptState(room, userId, thread.id, { thread }).readUpToTs ?? -Infinity
-    );
-  }
-  let readTs = Math.max(ownReadTs, contextReceiptReadTs(room, userId, context) ?? -Infinity);
-  [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((receiptType) => {
-    [true, false].forEach((realOnly) => {
-      const receipt = context.getReadReceiptForUserId(userId, realOnly, receiptType);
-      if (!receipt) return;
-      readTs = Math.max(readTs, receiptReadTs(room, context, receipt.eventId, receipt.data.ts));
-    });
-  });
-  return readTs;
+  const boundary =
+    context === room
+      ? getMainTimelineReadTs(room, userId)
+      : exactThreadReceiptState(room, userId, (context as Thread).id, { thread: context as Thread })
+          .readUpToTs;
+  return Math.max(ownReadTs, boundary ?? -Infinity);
 };
 
 /**

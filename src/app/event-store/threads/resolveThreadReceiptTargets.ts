@@ -4,32 +4,15 @@ import { rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import type { SyncEngine } from '../engine/types';
 
-type Attempt = {
-  failed: WeakSet<AbortSignal>;
-  active?: Set<AbortSignal> | undefined;
-  permanent?: boolean;
-};
+// The active effect's signal also tells us when another effect can take over.
+type Attempt = AbortSignal | 'permanent' | number;
 const attempts = new WeakMap<Room, Map<string, Attempt>>();
-const listeners = new Set<() => void>();
-export const onReceiptTargetSettled = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-export const isReceiptTargetPending = (room: Room, id: string, owner?: AbortSignal) => {
-  const attempt = attempts.get(room)?.get(id);
-  return id.startsWith('$') && !attempt?.permanent && !(owner && attempt?.failed.has(owner));
-};
-
-const permanentFailure = (error: unknown) => {
-  const e = error as { httpStatus?: number; errcode?: string } | null;
-  return (
-    e?.httpStatus === 404 ||
-    e?.httpStatus === 403 ||
-    e?.errcode === 'M_NOT_FOUND' ||
-    e?.errcode === 'M_FORBIDDEN'
-  );
+const retryAfter = (error: unknown) => {
+  const e = error as { httpStatus?: number; errcode?: string } | undefined;
+  const missing = e?.httpStatus === 403 || e?.httpStatus === 404;
+  return missing || e?.errcode === 'M_NOT_FOUND' || e?.errcode === 'M_FORBIDDEN'
+    ? 'permanent'
+    : Date.now() + 30_000;
 };
 
 export const resolveThreadReceiptTargets = (
@@ -39,70 +22,60 @@ export const resolveThreadReceiptTargets = (
   eventIds: ReadonlySet<string>,
   owner: AbortSignal
 ) => {
+  if (owner.aborted) return;
+  const { roomId } = room;
+  const lifetime = scheduler.abortSignal();
   const byTarget = attempts.get(room) ?? new Map<string, Attempt>();
   attempts.set(room, byTarget);
-  const { roomId } = room;
+  const load = async (id: string, abortSignal: AbortSignal) => {
+    const cached =
+      (await loadCachedThreadEvent(sessionId, roomId, threadId, id).catch(() => undefined)) ??
+      (await loadCachedRoomEvent(sessionId, roomId, id).catch(() => undefined));
+    abortSignal.throwIfAborted();
+    const event =
+      cached ??
+      (await room.client.fetchRoomEvent(roomId, id, { abortSignal, localTimeoutMs: 4000 }));
+    if (event.event_id !== id || (event.room_id && event.room_id !== roomId))
+      throw new Error('Unexpected receipt target');
+    return event;
+  };
   for (const id of eventIds) {
-    if (!isReceiptTargetPending(room, id, owner)) continue;
-    const attempt = byTarget.get(id) ?? { failed: new WeakSet<AbortSignal>() };
-    if (attempt.active) {
-      attempt.active.add(owner);
-      continue;
-    }
-    const active = new Set([owner]);
-    attempt.active = active;
-    byTarget.set(id, attempt);
-    void scheduler
-      .enqueue({
-        roomId,
-        threadId: id,
-        kind: 'receipt-target',
-        priority: 1,
-        owner,
-        execute: async (signal) => {
-          const load = async (eventId: string) => {
-            const cached =
-              (await loadCachedThreadEvent(sessionId, roomId, threadId, eventId).catch(
-                () => undefined
-              )) ?? (await loadCachedRoomEvent(sessionId, roomId, eventId).catch(() => undefined));
-            signal.throwIfAborted();
-            const event =
-              cached ??
-              (await room.client.fetchRoomEvent(roomId, eventId, {
-                abortSignal: signal,
-                localTimeoutMs: 4000,
-              }));
-            if (event.event_id !== eventId || (event.room_id && event.room_id !== roomId))
-              throw new Error('Unexpected receipt target');
-            return event;
-          };
-          const event = await load(id);
-          let eventThread = receiptTargetThreadId(
-            event,
-            (parent) => room.findEventById(parent)?.event
-          );
-          if (!eventThread) {
-            const parentId = event.content?.['m.relates_to']?.event_id;
-            if (!parentId || parentId === id) return true;
-            const parent = await load(parentId);
-            eventThread = receiptTargetThreadId(event, () => parent);
-          }
-          signal.throwIfAborted();
-          if (!eventThread) return true;
-          const ts = event.origin_server_ts;
-          if (typeof ts !== 'number' || !Number.isFinite(ts)) return false;
-          rememberReceiptTargetTs(room, id, ts, eventThread);
-          return true;
-        },
-      })
-      .catch(permanentFailure)
-      .then((permanent) => {
-        attempt.active = undefined;
-        if (!owner.aborted) {
-          attempt.permanent = permanent;
-          if (!permanent) active.forEach((consumer) => attempt.failed.add(consumer));
+    const previous = byTarget.get(id);
+    const blocked =
+      typeof previous === 'number'
+        ? previous > Date.now()
+        : previous === 'permanent' || previous?.aborted === false;
+    if (!id.startsWith('$') || blocked) continue;
+    byTarget.set(id, owner);
+    const request = scheduler.enqueue({
+      roomId,
+      threadId: id,
+      kind: 'receipt-target',
+      priority: 1,
+      owner,
+      execute: async (signal) => {
+        const event = await load(id, signal);
+        const ts = event.origin_server_ts;
+        let eventThread = receiptTargetThreadId(
+          event,
+          (parent) => room.findEventById(parent)?.event
+        );
+        const parentId = event.content?.['m.relates_to']?.event_id;
+        if (!eventThread && parentId && parentId !== id) {
+          const parent = await load(parentId, signal);
+          eventThread = receiptTargetThreadId(event, () => parent);
         }
-        listeners.forEach((listener) => listener());
-      });
+        signal.throwIfAborted();
+        if (!eventThread || typeof ts !== 'number' || !Number.isFinite(ts))
+          throw new Error('Unproven receipt target');
+        byTarget.set(id, 'permanent');
+        rememberReceiptTargetTs(room, id, ts, eventThread);
+      },
+    });
+    void request.catch((error: unknown) => {
+      if (byTarget.get(id) !== owner) return;
+      if (owner.aborted || lifetime.aborted) byTarget.delete(id);
+      else byTarget.set(id, retryAfter(error));
+    });
   }
 };

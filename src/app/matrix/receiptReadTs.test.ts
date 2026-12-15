@@ -310,7 +310,7 @@ describe('receiptEventsVersion', () => {
       const lookup: RoomReceiptLookup = { room, targets: new Map() };
       expect(receiptReadTs(room, room, '$trimmed-main', 5000, lookup)).toBe(1300);
       expect(receiptReadTs(room, room, '$trimmed-main', 5100, lookup)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1300);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
       expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
 
       // A server repeat omits the local saved key; the preserved event timestamp stays intact.
@@ -330,14 +330,14 @@ describe('receiptEventsVersion', () => {
       );
 
       expect(receiptReadTs(room, room, '$trimmed-main', 5100)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1300);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
       expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
 
       // Once the named event is held in the room, its live timestamp takes precedence.
       await room.addLiveEvents([message('$trimmed-main', 1350)], { addToState: false });
       const freshLookup: RoomReceiptLookup = { room, targets: new Map() };
       expect(receiptReadTs(room, room, '$trimmed-main', 5100, freshLookup)).toBe(1350);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1350);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1350);
     } finally {
       stop();
     }

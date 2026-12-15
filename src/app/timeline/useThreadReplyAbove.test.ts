@@ -192,8 +192,10 @@ describe('a reply above newer rows', () => {
     const later = event('$later', 130);
     const getEventReadUpTo = vi.fn(() => '$later');
     const thread = {
+      id: options.threadId,
       getReadReceiptForUserId,
       getEventReadUpTo,
+      findEventById: (id: string) => [mid, later].find((event) => event.getId() === id),
       events: [mid, later],
     } as unknown as Thread;
     const onVisibleFinish = vi.fn();
@@ -255,9 +257,11 @@ describe('a reply above newer rows', () => {
     const later = event('$later', 130);
     const getEventReadUpTo = vi.fn(() => '$mid');
     const thread = {
+      id: options.threadId,
       room,
       getEventReadUpTo,
       getReadReceiptForUserId: () => undefined,
+      findEventById: (id: string) => [mid, later].find((event) => event.getId() === id),
       events: [mid, later],
     } as unknown as Thread;
     const { scroller, list } = offscreenViewport();

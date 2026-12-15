@@ -7,7 +7,6 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
   isQuietThread,
-  hasForegroundWaitingSignal,
   nextThreadQuietTs,
   threadQuietActivityTs,
   threadReturnTs,
@@ -89,7 +88,6 @@ type BuildCompactThreadSectionsInput = {
     entry: CrossRoomThreadIndexEntry | undefined,
     record: ThreadRecord
   ) => ThreadSignals | undefined;
-  deferUnread?: (record: ThreadRecord, couldMove: boolean) => boolean;
   pinnedRootIds: readonly string[];
   now: number;
   quietNow?: number;
@@ -112,7 +110,6 @@ export const buildCompactThreadSections = ({
   entryOf,
   resolvedTsOf,
   signalsOf,
-  deferUnread,
   pinnedRootIds,
   now,
   quietNow = now,
@@ -144,25 +141,6 @@ export const buildCompactThreadSections = ({
     }
     const signals = signalsOf(entryOf(item.threadRootId), item);
     const quietInput = { ...item.status, isPinned: pinRanks.has(item.threadRootId), signals };
-    if (
-      item.status.isUnread &&
-      deferUnread &&
-      !signals?.mentionedMe &&
-      !hasForegroundWaitingSignal(signals)
-    ) {
-      const read = {
-        ...quietInput,
-        isUnread: false,
-        ...(signals && { signals: { ...signals, newCount: 0 } }),
-      };
-      if (
-        deferUnread(
-          item,
-          classifyThreadWorkflow(read, now) === 'later' || isQuietThread(read, quietNow)
-        )
-      )
-        return;
-    }
     finishedTs.set(
       item,
       threadQuietActivityTs({

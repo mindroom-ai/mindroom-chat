@@ -329,10 +329,10 @@ export const initClient = async (
   (['failed', 'stopped', 'degraded'] as const).forEach((outcome) =>
     store.on(outcome, (error: unknown) => recordSyncStoreFailure(outcome, error))
   );
-  const readSavedSync = store.getSavedSync.bind(store);
+  const readSavedSync = store.getSavedSync?.bind(store);
   store.getSavedSync = () => {
     const started = performance.now();
-    return onCompletion(readSavedSync(), (savedSync) => {
+    return onCompletion(readSavedSync?.() ?? Promise.resolve(null), (savedSync) => {
       const { join = {}, invite = {}, knock = {} } = savedSync?.roomsData ?? {};
       for (const room of Object.values(join)) trustSavedReceiptEvents(room.ephemeral?.events ?? []);
       if (markStartup) {

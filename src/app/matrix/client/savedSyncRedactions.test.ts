@@ -19,6 +19,8 @@ import {
   keepRedactionsInSavedSync,
   REDACTION_SAVE_GAP_MS,
 } from './savedSyncRedactions';
+import { rememberReceiptTargetTs } from '../receiptReadTs';
+import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
 
 type Deferred = { resolve: () => void };
 
@@ -358,6 +360,51 @@ describe('keepRedactionsInSavedSync', () => {
   // A reload replays the saved sync: a room read on another device came back unread until the
   // server answered (P2-lane2-F001). The server sends the account's own receipts back to each of
   // its devices, so this covers reads on this device too.
+  it('coalesces saves when detached targets stamp existing receipts', async () => {
+    keepEveryReceiptInSavedSync();
+    const accumulator = new SyncAccumulator();
+    const response = syncOf([], 'prev', 'next');
+    response.rooms.join[ROOM]!.ephemeral = {
+      events: [
+        {
+          type: 'm.receipt',
+          content: Object.fromEntries(
+            ['$one', '$two', '$three'].map((id) => [
+              id,
+              { 'm.read': { [ME]: { ts: 500, thread_id: `${id}-thread` } } },
+            ])
+          ),
+        },
+      ],
+    };
+    accumulator.accumulate(response);
+    const { mx, store, finishSaves } = makeClient();
+    Object.assign(store, { backend: { syncAccumulator: accumulator } });
+    const stop = keepRedactionsInSavedSync(mx);
+    const room = { client: mx, roomId: ROOM } as Room;
+    const observe = (id: string) => rememberReceiptTargetTs(room, id, 240, `${id}-thread`);
+    try {
+      observe('$no-matching-receipt');
+      expect(store.save).not.toHaveBeenCalled();
+      observe('$one');
+      expect(store.save).toHaveBeenCalledOnce();
+      observe('$two');
+      observe('$three');
+      await finishSaves();
+      await vi.advanceTimersByTimeAsync(CHANGE_SAVE_GAP_MS - 1);
+      expect(store.save).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.save).toHaveBeenCalledTimes(2);
+      await finishSaves();
+      rememberReceiptTargetTs(room, '$one', 241, '$one-thread');
+      observe('$no-matching-receipt');
+      await vi.advanceTimersByTimeAsync(CHANGE_SAVE_GAP_MS);
+      expect(store.save).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
   it("saves a batch with the account's own read receipt, not one with other people's", () => {
     const { mx, emitter, store } = makeClient();
     keepRedactionsInSavedSync(mx);

@@ -4,7 +4,7 @@ import { deferred } from '../../threads/open/test-utils/deferred';
 import {
   exactThreadReceiptState,
   keepUnthreadedReceiptEvents,
-  receiptTargetTs,
+  receiptReadTs,
 } from '../../matrix/receiptReadTs';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
@@ -53,8 +53,8 @@ it('takes exact timestamps from thread and room caches without requesting or dec
   vi.mocked(loadCachedRoomEvent).mockResolvedValueOnce(raw('$room-cache', 280));
   resolve('$thread-cache', '$room-cache');
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
-  expect(receiptTargetTs(room, room, '$thread-cache')).toBe(240);
-  expect(receiptTargetTs(room, room, '$room-cache')).toBe(280);
+  expect(receiptReadTs(room, room, '$thread-cache', -1)).toBe(240);
+  expect(receiptReadTs(room, room, '$room-cache', -1)).toBe(280);
   expect(fetchEvent).not.toHaveBeenCalled();
 });
 
@@ -73,8 +73,8 @@ it('bounds and deduplicates requests and does not retry missing targets', async 
   second.resolve(raw('$remote-two', 320));
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
   expect(fetchEvent).toHaveBeenCalledTimes(3);
-  expect(receiptTargetTs(room, room, '$remote-one')).toBe(310);
-  expect(receiptTargetTs(room, room, '$gone')).toBeUndefined();
+  expect(receiptReadTs(room, room, '$remote-one', -1)).toBe(310);
+  expect(receiptReadTs(room, room, '$gone', -1)).toBe(-1);
   resolve('$gone');
   expect(scheduler.pendingJobs()).toHaveLength(0);
 });
@@ -82,15 +82,24 @@ it('bounds and deduplicates requests and does not retry missing targets', async 
 it('cancels pending and active requests when leaving the room', async () => {
   const { fetchEvent, owner, resolve, room, scheduler } = setup();
   const pending = deferred<ReturnType<typeof raw>>();
-  fetchEvent.mockReturnValue(pending.promise);
+  fetchEvent.mockReturnValueOnce(pending.promise).mockReturnValueOnce(pending.promise);
   resolve('$cancelled-one', '$cancelled-two', '$queued');
   await vi.waitFor(() => expect(fetchEvent).toHaveBeenCalledTimes(2));
   owner.abort();
   expect(fetchEvent.mock.calls[0]?.[2]?.abortSignal?.aborted).toBe(true);
-  pending.resolve(raw('$cancelled-one', 320));
+  pending.reject({ errcode: 'M_NOT_FOUND' });
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
   expect(fetchEvent).toHaveBeenCalledTimes(2);
-  expect(receiptTargetTs(room, room, '$cancelled-one')).toBeUndefined();
+  expect(receiptReadTs(room, room, '$cancelled-one', -1)).toBe(-1);
+  fetchEvent.mockResolvedValueOnce(raw('$cancelled-one', 320));
+  resolveThreadReceiptTargets(
+    { scheduler, sessionId: 'session' },
+    room,
+    '$root',
+    new Set(['$cancelled-one']),
+    new AbortController().signal
+  );
+  await vi.waitFor(() => expect(receiptReadTs(room, room, '$cancelled-one', -1)).toBe(320));
 });
 
 it.each(['$root', '$foreign'])(

@@ -2,10 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useReducer } from 'react';
 import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { useOptionalSyncEngine } from '../../event-store/engine';
+import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import { resolveThreadReceiptTargets } from '../../event-store/threads/resolveThreadReceiptTargets';
 import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
-import { useReceiptTargetRecovery } from '../../event-store/threads/useReceiptTargetRecovery';
-import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
@@ -21,10 +20,6 @@ import {
 } from './compactThreadSections';
 import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 
-type SectionSnapshot = ReturnType<typeof buildCompactThreadSections> & {
-  receiptJobs: Array<readonly [Room, string, ReadonlySet<string>]>;
-};
-
 // Like the warm thread index, this survives the overview unmounting under a filling thread.
 const warmSectionsByRoom = new WeakMap<
   Room,
@@ -32,7 +27,7 @@ const warmSectionsByRoom = new WeakMap<
     threadRootIds: string[];
     sectionOrder: readonly CompactThreadSectionId[] | undefined;
     keepEmptyNeedsYou: boolean;
-    result: SectionSnapshot;
+    result: ReturnType<typeof buildCompactThreadSections>;
   }
 >();
 
@@ -65,7 +60,7 @@ export const useCompactThreadSections = ({
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmptyNeedsYou?: boolean;
-}): SectionSnapshot | undefined => {
+}): ReturnType<typeof buildCompactThreadSections> | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();
   const warm = paused && enabled ? warmSectionsByRoom.get(room) : undefined;
@@ -100,7 +95,6 @@ export const useCompactThreadSections = ({
   }, [enabled, room]);
   const running = enabled && !paused;
   const engine = useOptionalSyncEngine();
-  const { recovery, revision } = useReceiptTargetRecovery(running ? engine : undefined, room);
   const quietClock = useQuietClock(running);
   const quietNow = now === undefined ? undefined : Math.max(now, quietClock.now);
 
@@ -110,30 +104,7 @@ export const useCompactThreadSections = ({
     // The client's shared signals cache, which Activity and the sidebar keep filled.
     const reader = getThreadSignalsReader(room.client);
     const tagSnapshots = room.getLiveTimeline?.() ? getRoomThreadTagSnapshotMap(room) : undefined;
-    const receiptJobs: SectionSnapshot['receiptJobs'] = [];
-    const lookup = { room, targets: new Map<string, MatrixEvent | null>() };
-    const grouped = buildCompactThreadSections({
-      ...(running &&
-        engine && {
-          deferUnread: (item: ThreadRecord, couldMove: boolean) => {
-            if (!couldMove) return false;
-            const thread = room.getThread(item.threadRootId);
-            if (
-              !thread ||
-              (thread.rootEvent &&
-                isMainTimelineMessageUnread(room, thread.rootEvent, room.myUserId))
-            )
-              return false;
-            const missing = new Set<string>();
-            if (
-              !getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) ||
-              !recovery.pending(room, missing)
-            )
-              return false;
-            receiptJobs.push([room, thread.id, missing]);
-            return true;
-          },
-        }),
+    return buildCompactThreadSections({
       threadRootIds,
       recordMap: threadRecordMap,
       entryOf: (rootId) => entries.get(rootId),
@@ -156,15 +127,10 @@ export const useCompactThreadSections = ({
       sectionOrder,
       keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
     });
-    return { ...grouped, receiptJobs };
     // roomUnread and unreadVersion trigger the rebuild; the signals read the counts themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    engine,
     entries,
-    recovery,
-    revision,
-    running,
     keepEmptyNeedsYou,
     now,
     pinnedRootIds,
@@ -178,8 +144,19 @@ export const useCompactThreadSections = ({
     warmPeek,
   ]);
   useEffect(() => {
-    recovery.resolve(result?.receiptJobs);
-  }, [recovery, result]);
+    if (!running || !engine || !result) return undefined;
+    const controller = new AbortController();
+    const lookup = { room, targets: new Map<string, MatrixEvent | null>() };
+    for (const id of result.needsYouActivityTs.keys()) {
+      if (!threadRecordMap.get(id)?.status.isUnread) continue;
+      const thread = room.getThread(id);
+      if (!thread) continue;
+      const missing = new Set<string>();
+      if (getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) && missing.size)
+        resolveThreadReceiptTargets(engine, room, id, missing, controller.signal);
+    }
+    return () => controller.abort();
+  }, [engine, result, room, running, threadRecordMap]);
   useLayoutEffect(() => {
     if (paused) return;
     if (result)

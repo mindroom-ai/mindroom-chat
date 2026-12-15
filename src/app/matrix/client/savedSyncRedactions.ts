@@ -14,6 +14,7 @@ import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { stripRedactedRelationsFromRawEvent } from '../eventRevision';
 import { withoutRedactedThreadPreviews } from '../threadSummaryPreviews';
+import { onSavedReceiptTargetStamped } from './savedSyncReceipts';
 import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 
 // The SDK saves its sync store after the first sync of a session and then at most every five
@@ -212,8 +213,8 @@ const trimSavedSync = (mx: MatrixClient, redactedState: Map<string, RedactedStat
 
 /**
  * Saves the client's sync store after sync batches that brought a redaction, a state event,
- * account data or the account's own read receipt, unless the SDK saves such a batch itself; call
- * it before the client starts.
+ * account data or the account's own read receipt, unless the SDK saves such a batch itself. Also
+ * saves when a late target adds evidence to an existing receipt. Call before the client starts.
  * Returns a function that stops it.
  */
 export const keepRedactionsInSavedSync = (
@@ -360,6 +361,9 @@ export const keepRedactionsInSavedSync = (
     if (document.visibilityState === 'hidden' && waiting !== undefined) requestSave(0);
   };
 
+  const stopReceiptStamps = onSavedReceiptTargetStamped((client) => {
+    if (client === mx) requestSave(CHANGE_SAVE_GAP_MS);
+  });
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);
@@ -370,6 +374,7 @@ export const keepRedactionsInSavedSync = (
   }
   return () => {
     stopped = true;
+    stopReceiptStamps();
     dropWaitingSave();
     redactedState.clear();
     mx.removeListener(ClientEvent.Event, onEvent);

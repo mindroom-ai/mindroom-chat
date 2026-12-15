@@ -22,7 +22,7 @@ import {
   type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
-import { useReceiptTargetRecovery } from '../../event-store/threads/useReceiptTargetRecovery';
+import { resolveThreadReceiptTargets } from '../../event-store/threads/resolveThreadReceiptTargets';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -267,10 +267,6 @@ export function useAllThreadsCheckpoint({
     },
     [visit]
   );
-  const { recovery, revision: receiptRecoveryRevision } = useReceiptTargetRecovery(
-    paused ? undefined : visit.engine,
-    visit
-  );
   const merged = useMemo(() => {
     // These notifications ask us to check the inputs below, not to discard sibling rows.
     void [invalidation, memberVersion, metadata, pinnedByRoom, roomReads, windowVersion];
@@ -367,9 +363,13 @@ export function useAllThreadsCheckpoint({
   ]);
 
   useEffect(() => {
-    void receiptRecoveryRevision;
-    recovery.resolve(merged.receiptJobs);
-  }, [recovery, receiptRecoveryRevision, merged.receiptJobs]);
+    const engine = visit.engine;
+    if (paused || !engine || !merged.receiptJobs?.length) return undefined;
+    const controller = new AbortController();
+    for (const [room, id, targets] of merged.receiptJobs)
+      resolveThreadReceiptTargets(engine, room, id, targets, controller.signal);
+    return () => controller.abort();
+  }, [merged.receiptJobs, paused, visit.engine]);
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 

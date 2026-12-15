@@ -23,7 +23,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
-import { keepUnthreadedReceiptEvents, rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
@@ -125,7 +125,9 @@ vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
 vi.mock('../../event-store/engine/engineContext', async () => {
   const { createEnginePersistFacade } =
     await import('../../event-store/engine/enginePersistFacade');
+  const { createBackfillScheduler } = await import('../../event-store/engine/backfillScheduler');
   const engine = {
+    scheduler: createBackfillScheduler(),
     sessionId: SESSION,
     isStarted: () => true,
     persist: createEnginePersistFacade({ sessionId: SESSION }),
@@ -1368,6 +1370,10 @@ it.each([
     const { mx, roomById, page, entry } = setup();
     const capture = vi.spyOn(checkpointModel, 'createCheckpointRoomReader');
     const stop = keepUnthreadedReceiptEvents(mx);
+    const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+      ...reply(target, 250, 'Late reply').event,
+      room_id: ORCHARD,
+    });
     try {
       const view = render(page(false));
       await screen.findByText('Orchard bench,Garden gate');
@@ -1386,9 +1392,9 @@ it.each([
       expect(entry(ORCHARD)?.isUnread).toBe(target !== '$reply' || unreadTs > 200);
       if (target !== '$reply') {
         capture.mockClear();
-        act(() => rememberReceiptTargetTs(roomById.get(ORCHARD)!, target, 250, '$root'));
-        expect(entry(ORCHARD)?.isUnread).toBe(false);
-      }
+        await waitFor(() => expect(entry(ORCHARD)?.isUnread).toBe(false));
+        expect(fetchEvent).toHaveBeenCalledOnce();
+      } else if (unreadTs === 200) expect(fetchEvent).not.toHaveBeenCalled();
       // A parked view also refreshes its whole catalogue on reveal.
       if (!parked) {
         expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);

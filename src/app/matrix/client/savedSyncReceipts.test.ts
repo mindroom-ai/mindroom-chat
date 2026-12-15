@@ -2,11 +2,11 @@ import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matr
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rememberReceiptTargetTs } from '../receiptReadTs';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import {
   keepEveryReceiptInSavedSync,
   readSavedReceiptEventTs,
-  rememberObservedReceiptTarget,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
 
@@ -308,8 +308,9 @@ describe('keepEveryReceiptInSavedSync', () => {
       const id = eventFirst ? '$observed-first' : '$receipt-first';
       const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
       Object.assign(mx.store, { backend: { syncAccumulator: live } });
-      const observe = () =>
-        rememberObservedReceiptTarget(mx, ROOM_ID, id, { ts: 240, threadId: '$thread' });
+      const room = new Room(ROOM_ID, mx, READER);
+      mx.store.storeRoom(room);
+      const observe = () => rememberReceiptTargetTs(room, id, 240, '$thread');
       if (eventFirst) observe();
       live.accumulate(
         syncBatch('s1', [], [receiptEvent(id, ReceiptType.Read, { ts: 500, thread_id: '$thread' })])

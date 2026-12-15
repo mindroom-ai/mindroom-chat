@@ -281,7 +281,7 @@ describe('getThreadEventReadUpTo', () => {
     await vi.waitFor(() =>
       expect(room.findEventById('$foreign-target')?.threadRootId).toBe('$other-root')
     );
-    rememberReceiptTargetTs(room, '$foreign-target', 8500);
+    rememberReceiptTargetTs(room, '$foreign-target', 8500, '$other-root');
     room.addReceipt(receipt(USER_ID, '$foreign-target', 9000, '$root'));
     expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBeUndefined();
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
