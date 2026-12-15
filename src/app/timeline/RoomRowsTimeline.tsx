@@ -128,7 +128,7 @@ export function RoomRowsTimeline({
     naturalHiddenThreadRootIds,
   } = windowState;
   const chronological = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
-  const importHistory = useImportHistory(room, chronological);
+  const importHistory = useImportHistory(room, chronological, ignoredUsersSet);
   const hiddenHistory = useMemo(
     () =>
       hiddenRoomHistoryIds(

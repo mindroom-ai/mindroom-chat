@@ -22,15 +22,23 @@ import type { TimelineMessageData, TimelineMessageRow } from './message-renderin
 type History = ReturnType<typeof readImportHistory>;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
-export const useImportHistory = (room: Room, enabled: boolean): History => {
+export const useImportHistory = (
+  room: Room,
+  enabled: boolean,
+  ignored: ReadonlySet<string>
+): History => {
   const stateKey = enabled ? '' : null;
   const event = useStateEvent(room, IMPORT_HISTORY_EVENT, stateKey);
   const create = useStateEvent(room, 'm.room.create', stateKey);
   const redacted = event?.isRedacted();
-  return useMemo(
-    () => (redacted ? undefined : readImportHistory(room.roomId, event, create)),
-    [room.roomId, event, create, redacted]
-  );
+  return useMemo(() => {
+    const history = redacted ? undefined : readImportHistory(room.roomId, event, create);
+    if (!history || !ignored.size) return history;
+    return {
+      ...history,
+      pins: history.pins.filter(({ actor }) => actor === null || !ignored.has(actor)),
+    };
+  }, [room.roomId, event, create, redacted, ignored]);
 };
 
 export const hiddenRoomHistoryIds = (
