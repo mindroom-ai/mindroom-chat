@@ -290,7 +290,7 @@ export function TitlebarRecentlyOpened({
           title={open ? undefined : label}
           onClick={toggle}
         >
-          <IconHistory size={17} stroke={1.85} aria-hidden />
+          <IconHistory size={19} stroke={1.85} aria-hidden />
         </button>
       }
     >
