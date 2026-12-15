@@ -308,7 +308,7 @@ const measure = (dialog: Locator) =>
             : null,
       };
     };
-    const menuTitle = nav?.querySelector('header h1');
+    const menuTitle = nav?.querySelector('header :is(h1, h2)');
     if (menuTitle) result.menuTitle = barOf(menuTitle.closest('header')!, menuTitle);
 
     // The page's title bar is the header outside the menu; its text, the breadcrumb.

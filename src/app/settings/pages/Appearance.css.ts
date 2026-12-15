@@ -1,11 +1,11 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+import { glassSurface } from '../../ui/styles/Glass.css';
+import { COMPACT_SETTINGS } from '../../ui/settings/scopeLabel.css';
 
 /** Align the trailing pickers while letting the tile wrap beside long localized labels. */
 export const AppearanceChoice = style([
   glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
-  glassOutline,
   {
     selectors: {
       '&&': {
@@ -17,6 +17,9 @@ export const AppearanceChoice = style([
         color: color.SurfaceVariant.OnContainer,
         fontWeight: config.fontWeight.W600,
       },
+    },
+    '@media': {
+      [COMPACT_SETTINGS]: { selectors: { '&&': { inlineSize: 'auto' } } },
     },
   },
 ]);

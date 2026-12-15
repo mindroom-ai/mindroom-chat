@@ -197,6 +197,17 @@ const checkSurface = async (
       expect((await title.boundingBox())!.y + (await title.boundingBox())!.height).toBeLessThan(
         (await search.boundingBox())!.y
       );
+      const headers = dialog
+        .locator('header')
+        .filter({ has: page.getByText('Settings', { exact: true }) });
+      for (const header of await headers.all()) {
+        await expect(header).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(header).toHaveCSS('backdrop-filter', 'none');
+      }
+      const close = (await dialog
+        .getByRole('button', { name: 'Close', exact: true })
+        .boundingBox())!;
+      expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(32);
       const surface = await surfaceOf(dialog);
       const backdrop = await menuBackdrop(dialog, account);
       if (SHOTS) {

@@ -81,6 +81,13 @@ const exerciseSlash = async (page: Page) => {
   const frame = field.locator('..');
   const idleShadow = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
   const fill = await frame.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const placeholder = await field.evaluate((element) => {
+    const style = getComputedStyle(element, '::placeholder');
+    return { color: style.color, opacity: Number(style.opacity) };
+  });
+  const ink = computedRgb(placeholder.color);
+  ink[3] *= placeholder.opacity;
+  expect(contrastRatio(ink, computedRgb(fill))).toBeGreaterThanOrEqual(4.5);
 
   // Nothing focused yet: the key goes to the search field and types nothing.
   await page.keyboard.press('/');

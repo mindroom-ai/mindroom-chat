@@ -48,6 +48,7 @@ import { Plugins } from './pages/Plugins';
 import { StorageOffline } from './pages/StorageOffline';
 import { SettingsBreadcrumbRoot } from '../ui/settings/SettingsPageFrame';
 import {
+  SettingsClose,
   SettingsMenu,
   SettingsMenuFooter,
   SettingsMenuGroup,
@@ -327,6 +328,7 @@ export function Settings({
       </Text>
       {isMobile && (
         <DialogCloseButton
+          className={SettingsClose}
           label={t('featureUi.settings.emojisStickers.globalPacks.close')}
           onClick={requestClose}
         />

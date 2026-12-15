@@ -9,8 +9,11 @@ import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize'
 
 import { SettingScopeLabel } from './SettingScopeLabel';
 import {
+  GlobalSettingsBody,
   GlobalSettingsContent,
   GlobalSettingsHeader,
+  GlobalSettingsPhoneHeader,
+  SettingsClose,
   SettingsPageHeading,
   SettingsPageIntro,
 } from './frame.css';
@@ -120,7 +123,11 @@ function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeade
 
   if (phone) {
     return (
-      <PageHeader balance style={PHONE_HEADER_STYLE}>
+      <PageHeader
+        balance
+        className={global ? GlobalSettingsPhoneHeader : undefined}
+        style={PHONE_HEADER_STYLE}
+      >
         <PhoneBackButton onBack={requestClose} />
         <SettingsBreadcrumb title={title} titleId={titleId} />
       </PageHeader>
@@ -137,6 +144,7 @@ function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeade
         label={t('featureUi.settings.emojisStickers.globalPacks.close')}
         onClick={requestClose}
         iconSize="100"
+        className={global ? SettingsClose : undefined}
         style={global ? undefined : CLOSE_STYLE}
       />
     </PageHeader>
@@ -177,6 +185,7 @@ export function SettingsPageFrame({
         >
           <Box
             direction="Column"
+            className={global ? GlobalSettingsBody : undefined}
             gap="700"
             role={scopeLabelId ? 'group' : undefined}
             aria-labelledby={scopeLabelId ? titleId : undefined}

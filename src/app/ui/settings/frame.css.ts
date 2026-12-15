@@ -1,4 +1,4 @@
-import { globalStyle, keyframes, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { InsetField, SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
@@ -29,7 +29,25 @@ export const SettingsDialog = style({
   },
 });
 
+const paneHeaderFill = createVar();
+
+// At rest the chrome should not saturate the tint under it a second time. Once
+// scrolled, give it a solid fill from its own pane so rows cannot read through.
+const SettingsGlassHeader = style({
+  selectors: {
+    '&&&&': {
+      backgroundColor: 'transparent',
+      backdropFilter: 'none',
+      WebkitBackdropFilter: 'none',
+    },
+    '&&&&[data-scrolled-beneath]': {
+      backgroundColor: fallbackVar(paneHeaderFill, surfaceContainer),
+    },
+  },
+});
+
 export const SettingsNav = style({
+  vars: { [paneHeaderFill]: color.SurfaceVariant.Container },
   backgroundImage: `linear-gradient(${color.SurfaceVariant.Container}, transparent)`,
   '@media': {
     [DESKTOP]: {
@@ -108,7 +126,11 @@ export const SettingsNavRow = style({
   },
 });
 
-globalStyle(`${SettingsNavRow} > span`, { overflowWrap: 'anywhere' });
+globalStyle(`${SettingsNavRow} > span`, {
+  minInlineSize: 0,
+  overflowWrap: 'anywhere',
+  whiteSpace: 'normal',
+});
 globalStyle(`${SettingsNavRow}[aria-pressed="true"] > span`, {
   fontWeight: config.fontWeight.W600,
 });
@@ -131,42 +153,50 @@ export const SettingsMenuList = style({
 
 export const SettingsMenuTitle = style([
   SheetTitleBar,
+  SettingsGlassHeader,
   {
     selectors: {
       '&&': { height: 'auto', paddingInline: INSET },
     },
-    '@media': { [DESKTOP]: { selectors: { '&&': { paddingInline: NAV_INSET } } } },
+    '@media': {
+      [DESKTOP]: { selectors: { '&&': { paddingInline: NAV_INSET } } },
+      '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 3.5rem)' } } },
+    },
   },
 ]);
 
 export const SettingsMenuHeading = style({
   flexGrow: 1,
+  minInlineSize: 0,
   fontSize: toRem(24),
   lineHeight: 1.2,
   fontWeight: config.fontWeight.W700,
   overflowWrap: 'anywhere',
 });
 
-export const SettingsSearchHeader = style({
-  selectors: { '&&': { height: BAR, paddingInline: INSET } },
-  '@media': {
-    [DESKTOP]: {
-      selectors: {
-        '&&': {
-          height: 'auto',
-          paddingBlock: `${config.space.S100} ${INSET}`,
-          paddingInline: NAV_INSET,
+export const SettingsSearchHeader = style([
+  SettingsGlassHeader,
+  {
+    selectors: { '&&': { height: BAR, paddingInline: INSET } },
+    '@media': {
+      [DESKTOP]: {
+        selectors: {
+          '&&': {
+            height: 'auto',
+            paddingBlock: `${config.space.S100} ${INSET}`,
+            paddingInline: NAV_INSET,
+          },
         },
       },
-    },
-    '(pointer: coarse)': {
-      selectors: { '&&': { height: 'auto', paddingBlock: `${config.space.S100} ${INSET}` } },
+      '(pointer: coarse)': {
+        selectors: { '&&': { height: 'auto', paddingBlock: `${config.space.S100} ${INSET}` } },
+      },
     },
   },
-});
+]);
 
 // Outrank Folds' own focus shadow regardless of stylesheet order.
-const SEARCH_FOCUS = '&&:has(> input:focus-visible)';
+const SEARCH_FOCUS = '&&&:has(> input:focus-visible)';
 
 /** An inset keyboard ring that contrasts with the field without changing its footprint. */
 export const SettingsSearchField = style([
@@ -175,6 +205,7 @@ export const SettingsSearchField = style([
     flexGrow: 1,
     minInlineSize: 0,
     selectors: {
+      '&&': { backgroundColor: color.Background.Container },
       [SEARCH_FOCUS]: {
         boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
       },
@@ -192,6 +223,11 @@ export const SettingsSearchField = style([
     },
   },
 ]);
+
+globalStyle(`${SettingsSearchField} input::placeholder`, {
+  color: color.Background.OnContainer,
+  opacity: 1,
+});
 
 /** The `/` key cap at the end of the empty search field. */
 export const SettingsSearchKey = style({
@@ -238,8 +274,30 @@ globalStyle(`${SettingsNav} ${SettingsMenu}, ${SettingsNav} ${SettingsSearchResu
   '@media': { [DESKTOP]: { paddingInline: config.space.S200 } },
 });
 
-export const GlobalSettingsHeader = style({
-  selectors: { '&&': { minBlockSize: toRem(80), height: 'auto', paddingInline: CONTENT_INSET } },
+export const GlobalSettingsHeader = style([
+  SettingsGlassHeader,
+  {
+    selectors: { '&&': { minBlockSize: toRem(80), height: 'auto', paddingInline: CONTENT_INSET } },
+  },
+]);
+
+export const GlobalSettingsPhoneHeader = style([
+  SettingsGlassHeader,
+  {
+    '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+  },
+]);
+globalStyle(`${GlobalSettingsPhoneHeader} > button`, {
+  '@media': { '(pointer: coarse)': { minInlineSize: '44px', minBlockSize: '44px' } },
+});
+
+export const SettingsClose = style({
+  minInlineSize: toRem(32),
+  minBlockSize: toRem(32),
+});
+
+export const GlobalSettingsBody = style({
+  '@media': { [COMPACT_SETTINGS]: { selectors: { '&&': { rowGap: config.space.S500 } } } },
 });
 
 export const GlobalSettingsContent = style({
@@ -330,7 +388,11 @@ globalStyle(`${GLOBAL_PAGE} ${SequenceCardStyle}`, {
   boxShadow: `0 ${toRem(2)} ${toRem(8)} color-mix(in srgb, ${color.Other.Shadow} 28%, transparent)`,
 });
 
-globalStyle(GLOBAL_TILE, { position: 'relative', paddingBlock: config.space.S400 });
+globalStyle(GLOBAL_TILE, {
+  position: 'relative',
+  paddingBlock: config.space.S400,
+  '@media': { [COMPACT_SETTINGS]: { paddingBlock: config.space.S300 } },
+});
 globalStyle(`${GLOBAL_TILE} + :has(> ${TileBody})::before`, {
   content: '""',
   position: 'absolute',
