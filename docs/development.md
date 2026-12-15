@@ -4,7 +4,7 @@ How to run the client from a checkout, the checks every change passes, the end-t
 
 ## Setup
 
-The Nix dev shell provides Node 24, npm, Python 3, `just`, Git and, on Linux, Chromium (`CHROMIUM_PATH`); on macOS, set `CHROMIUM_PATH` to a Chromium you installed before running the end-to-end specs. Docker is needed for the test homeserver, and `flock` (part of util-linux on Linux, not shipped with macOS) for slot runs.
+The Nix dev shell provides Node 24, npm, Python 3, `just`, Git, `jq` and, on Linux, Chromium (`CHROMIUM_PATH`); on macOS, set `CHROMIUM_PATH` to a Chromium you installed before running the end-to-end specs. Docker is needed for the test homeserver, and `flock` (part of util-linux on Linux, not shipped with macOS) for slot runs.
 
 ```bash
 nix develop
@@ -12,7 +12,7 @@ just install   # npm ci; applies patches/ with patch-package
 just dev       # http://127.0.0.1:4200
 ```
 
-Without Nix, use Node 24.15+ or 26+ (`package.json` `engines`: `^24.15.0 || >=26`; some unit tests fail on Node 22), Python 3, `just` and Docker, and set `CHROMIUM_PATH` for the end-to-end specs.
+Without Nix, use Node 24.15+ or 26+ (`package.json` `engines`: `^24.15.0 || >=26`; some unit tests fail on Node 22), Python 3, `just` and Docker, and set `CHROMIUM_PATH` for the end-to-end specs. The publisher unit tests also require `jq` on your `PATH`.
 
 The dev server answers `/config.json` with `config/mindroom.json`, so the sign-in page offers `mindroom.chat` and `matrix.org`. Type any other homeserver into the Server field: a server name is looked up through `/.well-known/matrix/client`, and a URL works too. Plain HTTP is accepted only for localhost and private network addresses.
 

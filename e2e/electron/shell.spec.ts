@@ -600,6 +600,10 @@ test.describe('Electron desktop shell', () => {
       const controls = page.locator('#root [data-titlebar-controls]');
       const sidebar = controls.locator('[data-titlebar-sidebar]');
       const launcher = controls.getByRole('button', { name: 'Find anything' });
+      const welcomeCard = page
+        .getByRole('main')
+        .locator(':scope > *')
+        .filter({ has: page.getByRole('heading', { level: 1 }) });
       const recent = controls.getByRole('button', { name: 'Recently opened' });
       const recentMenu = page.getByRole('menu', { name: 'Recently opened' });
       const palette = page.locator('[data-command-palette-shell]');
@@ -627,7 +631,11 @@ test.describe('Electron desktop shell', () => {
       await expect(page.getByRole('button', { name: 'Collapse navigation panel' })).toHaveCount(1);
       await expect(forward).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toHaveCount(1);
-      await expect(launcher).toHaveCSS('height', '26px');
+      await expect(sidebar).toHaveCSS('width', '28px');
+      await expect(sidebar).toHaveCSS('height', '28px');
+      await expect(launcher).toHaveCSS('height', '28px');
+      await expect.poll(async () => (await launcher.boundingBox())?.y).toBe(4);
+      await expect.poll(async () => (await welcomeCard.boundingBox())?.y).toBe(38);
       expect(
         await launcher.evaluate((el) => {
           const { left, width } = el.getBoundingClientRect();
