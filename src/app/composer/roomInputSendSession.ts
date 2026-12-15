@@ -1,15 +1,13 @@
-import { IEventRelation, RelationType } from 'matrix-js-sdk';
+import { IEventRelation } from 'matrix-js-sdk';
 import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent } from '../matrix/matrix';
-import { getMessageRelation } from '../matrix/send/composeMessageRelation';
+import { getMessageRelation, getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import type { SubmissionMarker, SubmissionPart } from '../matrix/protocol/submission';
 import { randomUuid } from '../lib/randomUuid';
 
-export type RoomInputSendMode = 'room' | 'existing-thread' | 'auto-thread-upload-root';
-
 export type RoomInputSendSessionState = {
-  mode: RoomInputSendMode;
+  opensUploadThread: boolean;
   orderedFiles: TUploadContent[];
   textPending: boolean;
   rootEventId?: string;
@@ -55,37 +53,7 @@ export const hasExplicitThreadContext = (
   threadId?: string,
   replyDraft?: IReplyDraft,
   threadingEnabled = true
-): boolean =>
-  threadingEnabled &&
-  Boolean(
-    threadId ||
-    (replyDraft?.relation?.rel_type === RelationType.Thread &&
-      typeof replyDraft.relation.event_id === 'string' &&
-      replyDraft.relation.event_id.length > 0)
-  );
-
-export const getRoomInputSendMode = ({
-  attachmentCount,
-  hasText,
-  threadId,
-  replyDraft,
-  threadingEnabled = true,
-}: {
-  attachmentCount: number;
-  hasText: boolean;
-  threadId?: string;
-  replyDraft?: IReplyDraft;
-  threadingEnabled?: boolean;
-}): RoomInputSendMode => {
-  if (hasExplicitThreadContext(threadId, replyDraft, threadingEnabled)) {
-    return 'existing-thread';
-  }
-  if (!threadingEnabled) return 'room';
-  if (attachmentCount > 1 || (hasText && attachmentCount > 0)) {
-    return 'auto-thread-upload-root';
-  }
-  return 'room';
-};
+): boolean => threadingEnabled && Boolean(threadId || getReplyThreadRootId(replyDraft?.relation));
 
 export const createRoomInputSendSessionState = ({
   files,
@@ -100,13 +68,10 @@ export const createRoomInputSendSessionState = ({
   replyDraft?: IReplyDraft;
   threadingEnabled?: boolean;
 }): RoomInputSendSessionState => ({
-  mode: getRoomInputSendMode({
-    attachmentCount: files.length,
-    hasText,
-    threadId,
-    replyDraft,
-    threadingEnabled,
-  }),
+  opensUploadThread:
+    threadingEnabled &&
+    !hasExplicitThreadContext(threadId, replyDraft) &&
+    (files.length > 1 || (hasText && files.length > 0)),
   orderedFiles: files,
   textPending: hasText,
   blockedRoot: false,
@@ -166,11 +131,7 @@ export const resolveRoomInputSendStep = (
     return { kind: 'wait' };
   }
 
-  if (
-    session.mode === 'auto-thread-upload-root' &&
-    !session.rootEventId &&
-    pendingFiles.length > 0
-  ) {
+  if (session.opensUploadThread && !session.rootEventId && pendingFiles.length > 0) {
     const rootFile = pendingFiles[0]!;
     const upload = uploadMap.get(rootFile);
 
@@ -279,62 +240,22 @@ export const isRoomInputSendSessionStalled = (
   );
 };
 
-type RelationSession = Pick<RoomInputSendSessionState, 'mode' | 'rootEventId'> & {
+type RelationSession = Pick<RoomInputSendSessionState, 'rootEventId'> & {
   replyDraft?: IReplyDraft;
   threadId?: string;
   threadingEnabled?: boolean;
 };
 
-const allowThreadRelation = (session: RelationSession): boolean => session.threadingEnabled ?? true;
-
-export const getTextRelationForSendSession = (session: RelationSession) => {
-  if (session.mode === 'existing-thread') {
-    return getMessageRelation(
-      session.replyDraft?.eventId,
-      session.replyDraft?.relation,
-      session.threadId,
-      { allowThreadRelation: allowThreadRelation(session) }
-    );
-  }
-  if (session.mode === 'auto-thread-upload-root' && session.rootEventId) {
-    // The root upload already carried the reply metadata; the trailing caption just joins the
-    // thread it opened.
+export const getSendSessionRelation = (session: RelationSession) => {
+  // Later parts join the confirmed root instead of repeating the original reply or thread.
+  if (session.rootEventId) {
     return getMessageRelation(undefined, undefined, session.rootEventId);
   }
 
-  return getMessageRelation(session.replyDraft?.eventId, session.replyDraft?.relation, undefined, {
-    allowThreadRelation: allowThreadRelation(session),
-  });
-};
-
-export const getUploadRelationForSendSession = (session: RelationSession, isRoot: boolean) => {
-  if (session.mode === 'existing-thread') {
-    return getMessageRelation(
-      session.replyDraft?.eventId,
-      session.replyDraft?.relation,
-      session.threadId,
-      { allowThreadRelation: allowThreadRelation(session) }
-    );
-  }
-  if (session.mode === 'room') {
-    return getMessageRelation(
-      session.replyDraft?.eventId,
-      session.replyDraft?.relation,
-      undefined,
-      { allowThreadRelation: allowThreadRelation(session) }
-    );
-  }
-  if (session.mode === 'auto-thread-upload-root' && isRoot && !session.rootEventId) {
-    return getMessageRelation(
-      session.replyDraft?.eventId,
-      session.replyDraft?.relation,
-      undefined,
-      { allowThreadRelation: allowThreadRelation(session) }
-    );
-  }
-  if (!session.rootEventId) {
-    return undefined;
-  }
-
-  return getMessageRelation(undefined, undefined, session.rootEventId);
+  return getMessageRelation(
+    session.replyDraft?.eventId,
+    session.replyDraft?.relation,
+    session.threadId,
+    { allowThreadRelation: session.threadingEnabled }
+  );
 };
