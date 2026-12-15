@@ -29,8 +29,10 @@ vi.mock('../../preferences/roamingIgnoredThreads', async (importOriginal) => ({
 }));
 
 vi.mock('../../messages/pins/PinHistoryCard', () => ({
-  PinHistoryCard: ({ target }: { target: string }) =>
-    React.createElement('span', { 'data-pin-target': target }),
+  PinHistoryCard: ({ target, at }: { target: string; at?: number }) =>
+    React.createElement('span', { 'data-pin-target': target, 'data-pin-time': at }),
+  PinHistoryTime: ({ at }: { at: number }) =>
+    React.createElement('time', { dateTime: new Date(at).toISOString() }),
 }));
 
 /** Three threads sent in order, the oldest with the latest reply. */
@@ -273,27 +275,23 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       try {
         const row = rendered.root.findAllByProps({ 'data-message-id': '$pin-state' }).at(-1)!;
         expect(row).toBeDefined();
-        const details = row.findAllByType('details');
-        expect(details).toHaveLength(neutral ? 1 : 0);
+        const disclosures = row.findAll(
+          (node) => node.type === 'button' && typeof node.props['aria-expanded'] === 'boolean'
+        );
+        expect(disclosures).toHaveLength(neutral ? 1 : 0);
         if (neutral) {
-          const [disclosure] = details;
-          expect(disclosure!.props.open).toBeUndefined();
-          expect(
-            disclosure!
-              .findByType('summary')
-              .findAll((node) => node.props.children === 'Pinned messages updated').length
-          ).toBeGreaterThan(0);
+          const disclosure = disclosures[0]!;
+          expect(disclosure.props['aria-expanded']).toBe(false);
+          expect(disclosure.findByType('time').props.dateTime).toBe(new Date(10).toISOString());
           const previews = () =>
-            disclosure!
-              .findAll((node) => typeof node.props['data-pin-target'] === 'string')
-              .map((node) => node.props['data-pin-target']);
-          const toggle = disclosure!.props.onToggle as (event: {
-            currentTarget: { open: boolean };
-          }) => void;
+            row.findAll((node) => typeof node.props['data-pin-target'] === 'string');
           expect(previews()).toEqual([]);
-          act(() => toggle({ currentTarget: { open: true } }));
-          expect(previews()).toEqual(targets);
-          act(() => toggle({ currentTarget: { open: false } }));
+          act(() => (disclosure.props.onClick as () => void)());
+          expect(disclosure.props['aria-expanded']).toBe(true);
+          expect(previews().map((node) => node.props['data-pin-target'])).toEqual(targets);
+          expect(previews().every((node) => node.props['data-pin-time'] === undefined)).toBe(true);
+          act(() => (disclosure.props.onClick as () => void)());
+          expect(disclosure.props['aria-expanded']).toBe(false);
           expect(previews()).toEqual([]);
         } else {
           expect(

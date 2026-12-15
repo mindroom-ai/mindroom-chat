@@ -102,7 +102,7 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(card).toHaveCount(1);
     await expect(row(batch).locator('button')).toContainText('River pinned a message');
 
-    await sendStateEvent(HS, river.token, roomId, 'io.mindroom.import_history', '', {
+    const history = {
       version: 1,
       pins: [
         { id: 'notice-1', at, actor: null, target: original, after: earlier },
@@ -115,8 +115,27 @@ for (const view of ['threaded', 'classic'] as const) {
           after: ignoredOriginal,
         },
       ],
-      pin_batches: [batch, unchangedBatch],
+      pin_batches: [unchangedBatch],
       setup: [ordinary, initialName, ...irisEvents.map(({ event_id }) => event_id)],
+    };
+    await sendStateEvent(HS, river.token, roomId, 'io.mindroom.import_history', '', history);
+    const disclosure = row(batch).getByRole('button', { name: /^Pinned messages updated/ });
+    const quote = row(batch).locator('[data-pin-history-card]');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await expect(disclosure.locator('time')).toHaveCount(1);
+    await expect(quote).toHaveCount(0);
+    await disclosure.focus();
+    await disclosure.press('Enter');
+    await expect(disclosure).toBeFocused();
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await expect(quote).toHaveAccessibleName('River The seeds are in the wooden box.');
+    await expect(quote.locator('time')).toHaveCount(0);
+    await disclosure.press('Enter');
+    await expect(quote).toHaveCount(0);
+
+    await sendStateEvent(HS, river.token, roomId, 'io.mindroom.import_history', '', {
+      ...history,
+      pin_batches: [batch, unchangedBatch],
     });
     await expect(row(batch)).toHaveCount(0);
     await expect(row(ordinary)).toBeVisible();
@@ -133,7 +152,7 @@ for (const view of ['threaded', 'classic'] as const) {
     const owner = view === 'classic' ? reply : earlier;
     await expect(
       row(owner).locator('xpath=following::button[@data-pin-history-card][1]')
-    ).toContainText('River: The seeds are in the wooden box.');
+    ).toContainText('The seeds are in the wooden box.');
     if (view === 'threaded') {
       await expect(historical.locator('xpath=following::*[@data-message-id][1]')).toHaveAttribute(
         'data-message-id',
@@ -215,6 +234,8 @@ for (const view of ['threaded', 'classic'] as const) {
     await page.reload();
     await expect(row(initialName)).toBeVisible();
     await expect(row(batch)).toContainText('Pinned messages updated');
+    await expect(row(batch).locator('time')).toHaveCount(1);
+    await expect(row(batch).getByRole('button')).toHaveCount(0);
     await expect(row(unchangedBatch)).toContainText('Pinned messages updated');
     await expect(row(unchangedBatch).locator('[data-pin-history-card]')).toHaveCount(0);
     await expect(atOriginal).toContainText('This message has been deleted');

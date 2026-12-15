@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
-import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   addedPinIds,
@@ -16,10 +15,8 @@ import {
   isImportSetup,
   readImportHistory,
 } from '../matrix/protocol/importHistory';
-import { PinHistoryCard } from '../messages/pins/PinHistoryCard';
-import { Time } from '../messages/Time';
-import { settingsAtom } from '../preferences/settings';
-import { useSetting } from '../preferences/useSetting';
+import { PinHistoryCard, PinHistoryTime } from '../messages/pins/PinHistoryCard';
+import { DashedTimelineDisclosure } from './MembershipBreak';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
 type History = ReturnType<typeof useImportHistory>;
@@ -78,21 +75,25 @@ const mayBeLegacyBatch = (roomId: string, event: MatrixEvent, history: History, 
   );
 };
 
-function LegacyPinBatch({ at, children }: { at: number; children: ReactNode }) {
+function PinBatch({ at, children }: { at: number; children?: ReactNode }) {
   const { t } = useTranslation();
-  const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
-  const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
   const [open, setOpen] = useState(false);
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary style={{ cursor: 'pointer' }}>
-        <Text as="span" size="T200" priority="300">
-          {t('mindroomUi.messages.pinHistory.pinListUpdated')}
-        </Text>{' '}
-        <Time ts={at} hour24Clock={hour24Clock} dateFormatString={dateFormatString || undefined} />
-      </summary>
+    <>
+      <DashedTimelineDisclosure
+        variant="pins"
+        label={
+          <>
+            {t('mindroomUi.messages.pinHistory.pinListUpdated')}
+            <span aria-hidden> · </span>
+            <PinHistoryTime at={at} />
+          </>
+        }
+        open={open}
+        onToggle={children ? () => setOpen(!open) : undefined}
+      />
       {open && children}
-    </details>
+    </>
   );
 }
 
@@ -121,7 +122,6 @@ export function usePinHistoryRows({
   groupedTailIds?: ReadonlySet<string>;
   renderMessage: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode;
 }) {
-  const { t } = useTranslation();
   const byRow = useMemo(() => {
     const pins = history?.pins.filter(({ after }) => !isSuppressedPinAnchor(after));
     if (!pins?.length) return undefined;
@@ -178,15 +178,9 @@ export function usePinHistoryRows({
       if (event.getRoomId() === room.roomId && history?.pin_batches.has(eventId)) {
         // The batch is inspectable in Show hidden events, without duplicating its notices.
         return (
-          <Text
-            as="div"
-            data-message-id={eventId}
-            data-message-item={row.index}
-            size="T200"
-            priority="300"
-          >
-            {t('mindroomUi.messages.pinHistory.pinListUpdated')}
-          </Text>
+          <div data-message-id={eventId} data-message-item={row.index}>
+            <PinBatch at={event.getTs()} />
+          </div>
         );
       }
       const targets = addedPinIds(event);
@@ -195,19 +189,19 @@ export function usePinHistoryRows({
         <PinHistoryCard
           key={target}
           room={room}
-          actor={legacy ? null : (event.getSender() ?? null)}
-          at={event.getTs()}
+          actor={legacy ? undefined : (event.getSender() ?? null)}
+          at={legacy ? undefined : event.getTs()}
           target={target}
           ignored={ignored}
         />
       ));
       return (
         <div data-message-id={eventId} data-message-item={row.index}>
-          {legacy ? <LegacyPinBatch at={event.getTs()}>{cards}</LegacyPinBatch> : cards}
+          {legacy ? <PinBatch at={event.getTs()}>{cards}</PinBatch> : cards}
         </div>
       );
     },
-    [chronological, history, ignored, renderMessage, room, t]
+    [chronological, history, ignored, renderMessage, room]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {
