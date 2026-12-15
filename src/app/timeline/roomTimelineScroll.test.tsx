@@ -626,7 +626,7 @@ describe('useTimelineLiveEnd in room rows that run newest first', () => {
 describe('useTimelineLiveEnd in an open thread the reader has scrolled', () => {
   /** The reader scrolled the thread and is back at its bottom. */
   const scrolledThread = () => {
-    const thread = openAtLatest(true);
+    const thread = openAtLatest();
     act(() => thread.fire('wheel'));
     thread.showRows(20);
     return thread;

@@ -88,7 +88,6 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     scrollRef: { current: scrollArea },
     scrollToBottomRef: { current: { count: 0, smooth: false } },
     suppressFocusPaginationRef: { current: false },
-    requestThreadOpenBottomPin: () => false,
     threadEventIndexMapRef: { current: new Map<string, number>() },
     threadFilteredEvents: rows,
     threadFilteredEventsRef: { current: rows },
@@ -974,7 +973,8 @@ describe('bottom-pin requests', () => {
 
   const openThreadPlacement = () => {
     const area = makeScrollArea();
-    const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+    const scrollTo = vi.fn((arg?: ScrollToOptions | number, y?: number) => {
+      const top = typeof arg === 'number' ? y : arg?.top;
       Object.defineProperty(area, 'scrollTop', { configurable: true, value: top ?? 0 });
     });
     area.scrollTo = scrollTo;
