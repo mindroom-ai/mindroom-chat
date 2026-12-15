@@ -1,5 +1,5 @@
-import { ReactNode, RefObject, createContext, useContext } from 'react';
-import { Box, Text } from 'folds';
+import { ReactNode, RefObject, createContext, useContext, useId } from 'react';
+import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { DialogCloseButton } from '../DialogChrome';
 import { Page, PageContent, PageHeader } from '../page/Page';
@@ -7,22 +7,17 @@ import { PageScroll } from '../page/PageScroll';
 import { PhoneBackButton } from '../page/PhoneBackButton';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 
-type DialogTitle = {
-  label: string;
-  /** Stays the same from page to page, so the dialog's label keeps pointing at the title. */
-  id: string;
-};
-
-/**
- * The dialog a settings page belongs to ("Settings"): its title bar names it before the page,
- * and the dialog takes its accessible name from there. Without one the bar names the page alone.
- */
-export const SettingsBreadcrumbRoot = createContext<DialogTitle | undefined>(undefined);
+/** The root label is present only in global Settings, including its image pack subview. */
+export const SettingsBreadcrumbRoot = createContext<{ label: string; id: string } | undefined>(
+  undefined
+);
 
 type SettingsPageFrameProps = {
   title: string;
   requestClose: () => void;
   children: ReactNode;
+  /** An accessible summary that applies to the entire global page. */
+  summary?: ReactNode;
   /** The scrolling viewport, for pages with a virtual list. */
   scrollRef?: RefObject<HTMLDivElement | null>;
 };
@@ -30,15 +25,13 @@ type SettingsPageFrameProps = {
 /** What the settings dialog hands each of its pages. */
 export type SettingsPageProps = Pick<SettingsPageFrameProps, 'requestClose'>;
 
-type FrameHeaderProps = Pick<SettingsPageFrameProps, 'title' | 'requestClose'>;
+type FrameHeaderProps = Pick<SettingsPageFrameProps, 'title' | 'requestClose'> & {
+  global: boolean;
+  phone: boolean;
+  titleId: string;
+};
 
-// Inline and in plain units, because the shared page header and content set their own padding
-// and the unit tests of the pages load this frame with folds and styles mocked. The page's sections
-// form a centered column of at most 680 px, 24 px under the title bar, and their headings' text
-// starts 16 px (S400, frame.css.ts) into it. The title bar is as tall as the search field's beside
-// it (`--mr-settings-bar-height`, 48 px where nothing sets it). Its breadcrumb starts where the
-// sections' text does, and the 32 px close button, as tall as the search field, keeps the dialog's
-// 12 px inset from its end edge (the right, or the left in a right-to-left language).
+// Keep the compact Room and Space Settings frame aligned to its paired bars and row text.
 const COLUMN_WIDTH = '42.5rem';
 const COLUMN_PADDING = '1.25rem';
 const TEXT_EDGE = `calc(${COLUMN_PADDING} + 1rem)`;
@@ -64,31 +57,45 @@ const ROOT_STYLE = { flexShrink: 0 };
 const PAGE_NAME_STYLE = { fontWeight: 500 };
 
 /**
- * "Settings / Appearance": the dialog's title, quiet, then the page; pages with a title bar of
- * their own (an emoji pack) show it too.
+ * The dialog's title and page name are separated by a chevron. Pages with their own title bar
+ * (such as an emoji pack) show this breadcrumb too.
  */
-export function SettingsBreadcrumb({ title }: { title: string }) {
+export function SettingsBreadcrumb({
+  title,
+  heading = true,
+  titleId,
+}: {
+  title: string;
+  heading?: boolean;
+  titleId?: string;
+}) {
   const root = useContext(SettingsBreadcrumbRoot);
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   return (
     <Box grow="Yes" alignItems="Center" gap="200" style={TRAIL_STYLE}>
       {root && (
         <>
           <Text
-            as="h2"
-            id={root.id}
+            as="span"
+            id={phone ? root.id : undefined}
+            data-dialog-title={phone ? '' : undefined}
             size="T300"
             priority="300"
-            data-dialog-title=""
             style={ROOT_STYLE}
           >
             {root.label}
           </Text>
-          <Text as="span" size="T300" priority="300" aria-hidden="true">
-            /
-          </Text>
+          <Icon size="50" src={Icons.ChevronRight} data-directional aria-hidden />
         </>
       )}
-      <Text as="span" size="T300" truncate style={PAGE_NAME_STYLE}>
+      <Text
+        as={root && heading ? 'h1' : 'span'}
+        id={titleId}
+        data-settings-page-name=""
+        size="T300"
+        truncate
+        style={PAGE_NAME_STYLE}
+      >
         {title}
       </Text>
     </Box>
@@ -100,22 +107,28 @@ export function SettingsBreadcrumb({ title }: { title: string }) {
  * other phone pages (the dialog's own close stays on the menu); wider screens show the menu
  * beside the page and close the dialog from the page.
  */
-function FrameHeader({ title, requestClose }: FrameHeaderProps) {
+function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeaderProps) {
   const { t } = useTranslation();
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
 
   if (phone) {
     return (
-      <PageHeader balance style={PHONE_HEADER_STYLE}>
+      <PageHeader
+        balance
+        data-settings-header={global ? 'phone' : undefined}
+        style={PHONE_HEADER_STYLE}
+      >
         <PhoneBackButton onBack={requestClose} />
-        <SettingsBreadcrumb title={title} />
+        <SettingsBreadcrumb title={title} titleId={titleId} />
       </PageHeader>
     );
   }
 
   return (
-    <PageHeader style={HEADER_STYLE}>
-      <SettingsBreadcrumb title={title} />
+    <PageHeader
+      data-settings-header={global ? 'desktop' : undefined}
+      style={global ? undefined : HEADER_STYLE}
+    >
+      <SettingsBreadcrumb title={title} heading={false} />
       <DialogCloseButton
         label={t('featureUi.settings.emojisStickers.globalPacks.close')}
         onClick={requestClose}
@@ -132,15 +145,48 @@ export function SettingsPageFrame({
   requestClose,
   children,
   scrollRef,
+  summary,
 }: SettingsPageFrameProps) {
+  const global = !!useContext(SettingsBreadcrumbRoot);
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const titleId = useId();
+  const summaryId = summary && global ? `${titleId}-summary` : undefined;
+
   return (
     <Page>
       <PageScroll
         scrollRef={scrollRef}
-        header={<FrameHeader title={title} requestClose={requestClose} />}
+        header={
+          <FrameHeader
+            title={title}
+            requestClose={requestClose}
+            global={global}
+            phone={phone}
+            titleId={titleId}
+          />
+        }
       >
-        <PageContent style={CONTENT_COLUMN} data-settings-page="">
-          <Box direction="Column" gap="700">
+        <PageContent
+          data-settings-page={global ? 'global' : ''}
+          style={global ? undefined : CONTENT_COLUMN}
+        >
+          <Box
+            direction="Column"
+            gap="700"
+            role={summaryId ? 'group' : undefined}
+            aria-labelledby={summaryId ? titleId : undefined}
+            aria-describedby={summaryId}
+          >
+            {global && (!phone || summary) && (
+              <Box direction="Column" gap="200" data-settings-intro="">
+                {!phone && (
+                  <Text as="h1" id={titleId}>
+                    {title}
+                  </Text>
+                )}
+                {summary && <div id={summaryId}>{summary}</div>}
+              </Box>
+            )}
             {children}
           </Box>
         </PageContent>

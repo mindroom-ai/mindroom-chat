@@ -22,6 +22,7 @@ type ChoiceButtonProps<V> = {
   choices: ReadonlyArray<Choice<V>>;
   onChoose: (value: V) => void;
   disabled?: boolean;
+  className?: string;
 };
 
 /** Arrow keys move through the rows; Escape, Tab out or a click elsewhere dismiss the menu. */
@@ -42,6 +43,7 @@ export function ChoiceButton<V extends string | number>({
   choices,
   onChoose,
   disabled,
+  className,
 }: ChoiceButtonProps<V>) {
   const [anchor, setAnchor] = useState<RectCords>();
   const close = () => setAnchor(undefined);
@@ -89,6 +91,7 @@ export function ChoiceButton<V extends string | number>({
   return (
     <>
       <Button
+        className={className}
         aria-description={label}
         aria-haspopup="menu"
         aria-expanded={anchor !== undefined}

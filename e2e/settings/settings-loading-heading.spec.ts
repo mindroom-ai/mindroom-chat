@@ -10,7 +10,7 @@ import {
 
 // Privacy & security while its session list loads: the list is a card with a spinner, right after
 // the section in front of it. That section is no heading and keeps its own type and edges; the
-// headings keep the 15 px semibold section heading style before and after the list arrives.
+// headings keep their settings section style before and after the list arrives.
 // Checked in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
 // Set SETTINGS_HEADING_SHOTS=<directory> to also save the loading page and a room's General page.
 const PASSWORD = 'settings-loading-heading-spec-password';
@@ -38,7 +38,8 @@ const lookOf = (locator: Locator) =>
 
 const browserName = (page: Page) => page.context().browser()?.browserType().name() ?? 'browser';
 
-const HEADING = { fontSize: '15px', fontWeight: '600', paddingInlineStart: '16px' };
+const ROOM_HEADING = { fontSize: '15px', fontWeight: '600', paddingInlineStart: '16px' };
+const GLOBAL_HEADING = { fontSize: '18px', fontWeight: '600', paddingInlineStart: '0px' };
 
 /** A fresh account signed in on `page`; returns its access token for setting up rooms. */
 const signIn = async (page: Page, room?: string) => {
@@ -114,19 +115,19 @@ const exercise = async (page: Page) => {
   }
   // The section in front of the loading card is not a heading.
   expect(before).not.toBeNull();
-  expect(before?.fontSize).not.toBe(HEADING.fontSize);
-  expect(before?.fontWeight).not.toBe(HEADING.fontWeight);
+  expect(before?.fontSize).not.toBe(GLOBAL_HEADING.fontSize);
+  expect(before?.fontWeight).not.toBe(GLOBAL_HEADING.fontWeight);
   expect(before?.paddingInlineStart).toBe('0px');
   // The page's headings keep the heading style.
   const heading = (name: string) => lookOf(content.getByText(name, { exact: true }).first());
   for (const name of ['Privacy', 'Blocked Users']) {
-    expect((await heading(name))[0], name).toMatchObject(HEADING);
+    expect((await heading(name))[0], name).toMatchObject(GLOBAL_HEADING);
   }
 
   release();
   await expect.poll(loadingCards).toBe(0);
   await expect(dialog.getByText('Current', { exact: true })).toBeVisible();
-  expect((await heading('Current'))[0]).toMatchObject(HEADING);
+  expect((await heading('Current'))[0]).toMatchObject(GLOBAL_HEADING);
 };
 
 test('a section in front of a loading card keeps its own style', async ({ page }) => {
@@ -173,11 +174,11 @@ test("a room's General page keeps its addresses section on the page's edges", as
   expect(sections.length).toBeGreaterThan(2);
   for (const section of sections) {
     expect(section, section.text).toMatchObject({ paddingInlineStart: '0px' });
-    expect(section.fontWeight, section.text).not.toBe(HEADING.fontWeight);
+    expect(section.fontWeight, section.text).not.toBe(ROOM_HEADING.fontWeight);
   }
   // Its headings, Addresses among them, share one look.
   for (const name of ['Profile', 'Options', 'Addresses', 'Advanced Options']) {
     const [look] = await lookOf(content.getByText(name, { exact: true }).first());
-    expect(look, name).toMatchObject(HEADING);
+    expect(look, name).toMatchObject(ROOM_HEADING);
   }
 });

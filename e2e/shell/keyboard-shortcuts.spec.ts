@@ -188,9 +188,7 @@ test('the first batch of keyboard shortcuts', async ({ page, context }) => {
 
     // A chord without a text meaning still works from the composer, and the text stays.
     await page.keyboard.press('ControlOrMeta+,');
-    const settings = page
-      .getByRole('dialog')
-      .filter({ has: page.getByRole('heading', { name: 'Settings' }) });
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     await expect(settings).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
@@ -250,9 +248,7 @@ test('the first batch of keyboard shortcuts', async ({ page, context }) => {
   await test.step('Mod and comma opens Settings; Mod and slash shows and hides the shortcuts', async () => {
     await blur(page);
     await page.keyboard.press('ControlOrMeta+,');
-    const settings = page
-      .getByRole('dialog')
-      .filter({ has: page.getByRole('heading', { name: 'Settings' }) });
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
     await expect(settings).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
