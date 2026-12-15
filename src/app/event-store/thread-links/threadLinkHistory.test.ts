@@ -164,7 +164,8 @@ function cold({
   const next = start();
   // New SDK store: only the destination thread and its local relation page are naturally read.
   next.sync(b, reply, ordinary);
-  const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent');
+  const fetchRoomEvent = next.mx.fetchRoomEvent.bind(next.mx);
+  const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent').mockImplementation(fetchRoomEvent);
   vi.spyOn(next.mx.http, 'authedRequest').mockImplementation(async (_method, path) => {
     const item = [a, b, reply, ...citations].find(
       (event) =>

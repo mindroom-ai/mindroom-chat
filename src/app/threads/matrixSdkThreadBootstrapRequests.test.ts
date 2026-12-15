@@ -12,7 +12,9 @@ import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { recordThreadLinkHistory } from '../event-store/thread-links/threadLinkHistory';
+import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
 import { loadRoomThreads } from '../event-store/threads/roomThreadList';
 import { adoptCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
@@ -83,6 +85,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     relationsEnd?: boolean;
     rootHeld?: Promise<void>;
     rootError?: number;
+    pointRoot?: IEvent;
   } = { relationsDown: false };
   const rootsById = new Map(roots.map((root) => [root.event_id, root]));
   const json = (body: unknown) =>
@@ -123,7 +126,7 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
             status: network.rootError,
           });
         }
-        return json(rootsById.get(eventId) ?? message(eventId, 0));
+        return json(network.pointRoot ?? rootsById.get(eventId) ?? message(eventId, 0));
       }
       const relationsRoot = path.match(/\/relations\/([^/]+)/)?.[1];
       if (relationsRoot) {
@@ -237,6 +240,41 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.events.map((event) => event.getId())).toContain(`${rootIdAt(1)}-reply-4`);
     expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
   });
+
+  it.each([true, false])(
+    'keeps a listed citation on open only if the point body matches (%s)',
+    async (sameBody) => {
+      const rootId = '$listed';
+      const targetId = '$target';
+      const body = `Read https://matrix.to/#/${roomId}/${targetId}`;
+      const listed = summarizedRoot(rootId, 2, 100);
+      listed.content.body = body;
+      const f = server({ roots: [listed] });
+      f.network.pointRoot = {
+        ...listed,
+        content: { ...listed.content, body: sameBody ? body : `${body} (different)` },
+        unsigned: {},
+      };
+      const room = roomFor(f.client);
+      room.updateMyMembership('join');
+      f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      onTestFinished(recordThreadLinkHistory(f.client));
+      await room.addLiveEvents([new MatrixEvent(message(targetId, 1))], { addToState: false });
+
+      await loadRoomThreads(room);
+      const thread = room.getThread(rootId)!;
+      const listedModel = thread.rootEvent;
+      const links = () => threadLinkIndex(f.client).connections({ roomId, threadId: targetId });
+      expect(listedModel).toBeDefined();
+      expect(room.findEventById(rootId)).toBeUndefined();
+      expect(links()).toHaveLength(1);
+
+      await thread.initialize();
+      expect(f.rootFetches()).toBe(1);
+      expect(thread.rootEvent).not.toBe(listedModel);
+      expect(links()).toHaveLength(sameBody ? 1 : 0);
+    }
+  );
 
   it.each([true, false])('refreshes a disk-restored root only when opened during discovery (%s)', async (opened) => {
     const rootId = '$root';

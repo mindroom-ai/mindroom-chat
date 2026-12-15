@@ -2,10 +2,10 @@ import {
   IEvent,
   MatrixEvent,
   RelationType,
+  matchesRoomEventBody,
   THREAD_RELATION_TYPE,
   uncheckedRoomEventBodies as uncheckedLinkBodies,
 } from 'matrix-js-sdk';
-import { deepCompare } from 'matrix-js-sdk/lib/utils';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
 
@@ -87,25 +87,10 @@ export const isUncheckedLinkBody = ({ event }: MatrixEvent): boolean =>
   uncheckedLinkBodies.has(wireBody(event));
 
 /** A history response confirms the body it actually returned, never the model's merged edits. */
-export const confirmLinkHistoryBody = (raw: Partial<IEvent>, event: MatrixEvent): boolean => {
-  const model = event.event;
-  if (
-    !isUncheckedLinkBody(event) ||
-    raw.room_id !== model.room_id ||
-    raw.event_id !== model.event_id ||
-    raw.sender !== model.sender ||
-    raw.type !== model.type ||
-    raw.origin_server_ts !== model.origin_server_ts ||
-    raw.state_key !== model.state_key
-  )
-    return false;
-  try {
-    return deepCompare(raw.content, model.content) && uncheckedLinkBodies.delete(wireBody(model));
-  } catch {
-    // The SDK comparator can throw on unusual JSON keys. An unchecked body stays unchecked.
-    return false;
-  }
-};
+export const confirmLinkHistoryBody = (raw: Partial<IEvent>, event: MatrixEvent): boolean =>
+  isUncheckedLinkBody(event) &&
+  matchesRoomEventBody(raw, event.event) &&
+  uncheckedLinkBodies.delete(wireBody(event.event));
 
 export const getSerializedRelationEvent = (
   mEvent: MatrixEvent,

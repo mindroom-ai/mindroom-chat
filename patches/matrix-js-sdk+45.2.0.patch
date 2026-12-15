@@ -14,7 +14,7 @@ index f59bbd4..7040f7a 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/lib/client.d.ts b/node_modules/matrix-js-sdk/lib/client.d.ts
-index 23a753a..df04e2c 100644
+index 23a753a..8a974a0 100644
 --- a/node_modules/matrix-js-sdk/lib/client.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/client.d.ts
 @@ -15,7 +15,7 @@ import { type AutoDiscoveryAction } from "./autodiscovery.ts";
@@ -126,16 +126,18 @@ index 23a753a..df04e2c 100644
      /**
       * Update the push rules for the account. This should be called whenever
       * updated push rules are available.
-@@ -3749,4 +3764,6 @@ export declare function threadIdForReceipt(event: MatrixEvent): string;
+@@ -3749,4 +3764,8 @@ export declare function threadIdForReceipt(event: MatrixEvent): string;
   *               as receipts are concerned.
   */
  export declare function inMainTimelineForReceipt(event: MatrixEvent): boolean;
 +/** @internal Point reads return the original body even when an edit is not bundled. */
 +export declare const uncheckedRoomEventBodies: WeakSet<object>;
++/** @internal Compare original Matrix event bodies; ignore mutable unsigned bundles. */
++export declare function matchesRoomEventBody(a: Partial<IEvent>, b: Partial<IEvent>): boolean;
  //# sourceMappingURL=client.d.ts.map
 \ No newline at end of file
 diff --git a/node_modules/matrix-js-sdk/lib/client.js b/node_modules/matrix-js-sdk/lib/client.js
-index d1cbfe6..66d1945 100644
+index d1cbfe6..590643d 100644
 --- a/node_modules/matrix-js-sdk/lib/client.js
 +++ b/node_modules/matrix-js-sdk/lib/client.js
 @@ -2,7 +2,8 @@ import _objectWithoutProperties from "@babel/runtime/helpers/objectWithoutProper
@@ -779,7 +781,7 @@ index d1cbfe6..66d1945 100644
      });
    }
  
-@@ -5549,12 +5688,17 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5549,12 +5688,23 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to an object containing the event.
     * @returns Rejects: with an error response.
     */
@@ -793,13 +795,19 @@ index d1cbfe6..66d1945 100644
 +    return this.http.authedRequest(Method.Get, path, undefined, undefined, _objectSpread(_objectSpread({}, opts), {}, {
 +      localTimeoutMs: opts?.localTimeoutMs ?? FETCH_ROOM_EVENT_TIMEOUT_MS
 +    })).then(event => {
-+      if (event?.content && typeof event.content === "object") uncheckedRoomEventBodies.add(event.content);
++      if (event?.content && typeof event.content === "object") {
++        // A point refresh must not downgrade the same already-observed original.
++        const held = this.getRoom(roomId)?.getThread(eventId)?.rootEvent;
++        if (!held?.event.content || held.status || held.isRedacted() || uncheckedRoomEventBodies.has(held.event.content) || !matchesRoomEventBody(event, held.event)) {
++          uncheckedRoomEventBodies.add(event.content);
++        }
++      }
 +      return event;
 +    });
    }
  
    /**
-@@ -5762,7 +5906,7 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -5762,7 +5912,7 @@ export class MatrixClient extends TypedEventEmitter {
          limit,
          since
        } = _ref2,
@@ -808,7 +816,7 @@ index d1cbfe6..66d1945 100644
      if (Object.keys(options).length === 0) {
        const queryParams = {
          server,
-@@ -6355,8 +6499,8 @@ export class MatrixClient extends TypedEventEmitter {
+@@ -6355,8 +6505,8 @@ export class MatrixClient extends TypedEventEmitter {
     * @returns Promise which resolves to the push rules.
     * @returns Rejects: with an error response.
     */
@@ -819,7 +827,7 @@ index d1cbfe6..66d1945 100644
        this.setPushRules(rules);
        return this.pushRules;
      });
-@@ -7311,7 +7455,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
+@@ -7311,7 +7461,7 @@ export function fixNotificationCountOnDecryption(cli, event) {
    // if it's actually read. We therefore skip anything that isn't in the room. This isn't
    // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
    // remove this workaround.
@@ -828,12 +836,21 @@ index d1cbfe6..66d1945 100644
      logger.info(`Decrypted event ${event.getId()} is not in room ${room.roomId}: ignoring`);
      return;
    }
-@@ -7425,4 +7569,6 @@ export function inMainTimelineForReceipt(event) {
+@@ -7425,4 +7575,15 @@ export function inMainTimelineForReceipt(event) {
    // else, then it's in the thread (because it has a thread ID).
    return isRelatedToRoot;
  }
 +/** @internal Point reads return the original body even when an edit is not bundled. */
 +export const uncheckedRoomEventBodies = new WeakSet();
++/** @internal Compare original Matrix event bodies; ignore mutable unsigned bundles. */
++export function matchesRoomEventBody(a, b) {
++  if (a.room_id !== b.room_id || a.event_id !== b.event_id || a.sender !== b.sender || a.type !== b.type || a.origin_server_ts !== b.origin_server_ts || a.state_key !== b.state_key) return false;
++  try {
++    return utils.deepCompare(a.content, b.content);
++  } catch {
++    return false;
++  }
++}
  //# sourceMappingURL=client.js.map
 \ No newline at end of file
 diff --git a/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts b/node_modules/matrix-js-sdk/lib/common-crypto/CryptoBackend.d.ts
@@ -6551,7 +6568,7 @@ index aa04137..f403bb1 100644
      to?: string;
      limit?: number;
 diff --git a/node_modules/matrix-js-sdk/src/client.ts b/node_modules/matrix-js-sdk/src/client.ts
-index 994f4ca..b8189d5 100644
+index 994f4ca..acd469d 100644
 --- a/node_modules/matrix-js-sdk/src/client.ts
 +++ b/node_modules/matrix-js-sdk/src/client.ts
 @@ -75,6 +75,7 @@ import {
@@ -7259,7 +7276,7 @@ index 994f4ca..b8189d5 100644
          });
      }
  
-@@ -7374,12 +7520,22 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -7374,12 +7520,34 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to an object containing the event.
       * @returns Rejects: with an error response.
       */
@@ -7278,13 +7295,25 @@ index 994f4ca..b8189d5 100644
 +            ...opts,
 +            localTimeoutMs: opts?.localTimeoutMs ?? FETCH_ROOM_EVENT_TIMEOUT_MS,
 +        }).then((event) => {
-+            if (event?.content && typeof event.content === "object") uncheckedRoomEventBodies.add(event.content);
++            if (event?.content && typeof event.content === "object") {
++                // A point refresh must not downgrade the same already-observed original.
++                const held = this.getRoom(roomId)?.getThread(eventId)?.rootEvent;
++                if (
++                    !held?.event.content ||
++                    held.status ||
++                    held.isRedacted() ||
++                    uncheckedRoomEventBodies.has(held.event.content) ||
++                    !matchesRoomEventBody(event, held.event)
++                ) {
++                    uncheckedRoomEventBodies.add(event.content);
++                }
++            }
 +            return event;
 +        });
      }
  
      /**
-@@ -8252,8 +8408,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
+@@ -8252,8 +8420,8 @@ export class MatrixClient extends TypedEventEmitter<EmittedEvents, ClientEventHa
       * @returns Promise which resolves to the push rules.
       * @returns Rejects: with an error response.
       */
@@ -7295,7 +7324,7 @@ index 994f4ca..b8189d5 100644
              this.setPushRules(rules);
              return this.pushRules!;
          });
-@@ -9390,7 +9546,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
+@@ -9390,7 +9558,7 @@ export function fixNotificationCountOnDecryption(cli: MatrixClient, event: Matri
      // if it's actually read. We therefore skip anything that isn't in the room. This isn't
      // *great*, so if we can fix the homeless events (eg. with MSC4023) then we should probably
      // remove this workaround.
@@ -7304,13 +7333,26 @@ index 994f4ca..b8189d5 100644
          logger.info(`Decrypted event ${event.getId()} is not in room ${room.roomId}: ignoring`);
          return;
      }
-@@ -9514,3 +9670,6 @@ export function inMainTimelineForReceipt(event: MatrixEvent): boolean {
+@@ -9514,3 +9682,19 @@ export function inMainTimelineForReceipt(event: MatrixEvent): boolean {
      // else, then it's in the thread (because it has a thread ID).
      return isRelatedToRoot;
  }
 +
 +/** @internal Point reads return the original body even when an edit is not bundled. */
 +export const uncheckedRoomEventBodies = new WeakSet<object>();
++
++/** @internal Compare original Matrix event bodies; ignore mutable unsigned bundles. */
++export function matchesRoomEventBody(a: Partial<IEvent>, b: Partial<IEvent>): boolean {
++    if (
++        a.room_id !== b.room_id || a.event_id !== b.event_id || a.sender !== b.sender ||
++        a.type !== b.type || a.origin_server_ts !== b.origin_server_ts || a.state_key !== b.state_key
++    ) return false;
++    try {
++        return utils.deepCompare(a.content, b.content);
++    } catch {
++        return false;
++    }
++}
 diff --git a/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts b/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts
 index 1d6eaff..b41617a 100644
 --- a/node_modules/matrix-js-sdk/src/common-crypto/CryptoBackend.ts
