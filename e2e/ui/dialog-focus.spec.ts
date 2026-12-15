@@ -227,12 +227,27 @@ const CASES: Case[] = [
     open: fromRoomMenu('Show Members'),
   },
   {
-    name: 'member profile',
+    name: 'member profile from the timeline sender',
     from: 'room',
     screens: ['desktop'],
     open: async (page, screen) => {
-      // The members list's entry; the timeline names the same person first.
-      const opener = page.locator('button[data-user-id]').filter({ hasText: 'Sam Taylor' }).last();
+      const opener = page
+        .locator('[data-message-sender-line]')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
+      await press(opener, screen);
+      return opener;
+    },
+  },
+  {
+    name: 'member profile from the members drawer',
+    from: 'room',
+    screens: ['desktop'],
+    open: async (page, screen) => {
+      const show = page.getByRole('button', { name: 'Show Members', exact: true });
+      if (await show.isVisible()) await press(show, screen);
+      const opener = page
+        .getByTestId('resizable-members-panel')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
       await press(opener, screen);
       return opener;
     },
@@ -385,6 +400,49 @@ const walk = async (
     .toBe(true);
 };
 
+const checkTabletMemberProfile = async (page: Page, roomId: string) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const show = page.getByRole('button', { name: 'Show Members', exact: true });
+  await show.focus();
+  await page.keyboard.press('Enter');
+
+  // At tablet width the members panel is itself a trapped dialog over the room.
+  const drawer = page.getByRole('dialog', { name: 'Members', exact: true });
+  await expect(drawer.getByTestId('resizable-members-panel')).toBeVisible();
+  const focusInDrawer = () =>
+    drawer.evaluate((element) => element.contains(document.activeElement));
+  await expect.poll(focusInDrawer).toBe(true);
+  const opener = drawer.getByRole('button', { name: 'Sam Taylor', exact: true });
+  const profile = page.getByRole('dialog', { name: /^@dfocus_member_/ });
+  const openProfile = async () => {
+    await page.keyboard.press('Enter');
+    await expect(profile).toBeVisible();
+    await expect
+      .poll(() => profile.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  };
+
+  await opener.focus();
+  await openProfile();
+  await page.keyboard.press('Escape');
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(opener).toBeFocused();
+
+  await openProfile();
+  // A backdrop click dismisses the profile and leaves focus under the still-open drawer trap.
+  const backdrop = page.locator('[data-popout]').filter({ has: profile });
+  await backdrop.click({ position: { x: 20, y: 20 } });
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect.poll(focusInDrawer).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(show).toBeFocused();
+};
+
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
@@ -412,6 +470,14 @@ const runAll = async (browser: Browser, baseURL: string | undefined, engine: str
               path: test.info().outputPath(`${engine}-${screen}-${testCase.name}.png`),
             })
             .catch(() => undefined);
+        }
+      }
+      if (screen === 'desktop') {
+        const label = `member profile in the tablet drawer (${engine})`;
+        try {
+          await test.step(label, () => checkTabletMemberProfile(page, seeded.roomId));
+        } catch (error) {
+          failures.push(`${label}: ${String(error)}`);
         }
       }
     } finally {

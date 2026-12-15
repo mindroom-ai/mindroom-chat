@@ -75,13 +75,40 @@ test('Settings opens on Appearance with its pages under group headings', async (
   // General is gone; Appearance opens first and says where its settings apply.
   await expect(menuButton(dialog, 'General')).toHaveCount(0);
   await expect(menuButton(dialog, 'Appearance')).toHaveAttribute('aria-pressed', 'true');
-  const scope = setting(dialog, 'systemTheme').locator('[data-setting-scope="device"]');
-  await expect(scope).toHaveText('This device');
-  const inline = await scope.evaluate((label) => {
-    const description = [...label.previousElementSibling!.getClientRects()].at(-1)!;
-    return label.getBoundingClientRect().top < description.bottom;
-  });
-  expect(inline).toBe(true);
+  const appearance = dialog.getByRole('group', { name: 'Appearance', exact: true });
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Appearance');
+  await expect(appearance).toHaveAccessibleDescription('This device');
+  const scope = appearance.locator('[data-setting-scope="device"]');
+  await expect(scope).toHaveCount(1);
+  await expect(scope).toBeVisible();
+
+  const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
+  if (await systemTheme.isChecked()) await systemTheme.click();
+  const theme = setting(dialog, 'theme').getByRole('button');
+  await theme.click();
+  await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha', exact: true }).click();
+  const themeLabel = theme.getByText('Catppuccin Mocha', { exact: true });
+  await expect(themeLabel).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  expect(
+    await themeLabel.evaluate((label) => label.scrollWidth - label.clientWidth)
+  ).toBeLessThanOrEqual(1);
+  // Compare layout within the two rows, without the glass button's hover scaling.
+  const pickerLayout = (id: string) =>
+    setting(dialog, id).getByRole('button').evaluate((button: HTMLElement) => ({
+      width: button.offsetWidth,
+      left: button.offsetLeft,
+    }));
+  const zoom = await pickerLayout('pageZoom');
+  expect(zoom.width).toBeGreaterThanOrEqual(160);
+  expect(await pickerLayout('messageLayout')).toEqual(zoom);
+  await systemTheme.click();
+  await expect(setting(dialog, 'lightTheme').getByRole('button')).toBeVisible();
+  await expect(setting(dialog, 'darkTheme').getByRole('button')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(setting(dialog, 'messageSpacing').getByRole('button')).toBeVisible();
+  await expect(scope).toHaveCount(1);
+  await expect(appearance.locator('[data-setting-id] [data-setting-scope]')).toHaveCount(0);
 
   await menuButton(dialog, 'Sidebar').click();
   await expect(setting(dialog, 'sidebarThreads')).toContainText('Your account (all devices)');
@@ -121,6 +148,80 @@ test('searching "24-hour" lands on Language & region with the setting highlighte
   await expect(menuButton(dialog, 'Account')).toBeVisible();
   await field.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('at 150% Page Zoom search results fit and can be cleared by clicking', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await signIn(page, 'settings_zoom_search');
+  const dialog = await openSettings(page);
+  const zoom = setting(dialog, 'pageZoom').getByRole('button');
+  await zoom.click();
+  await page.getByRole('menuitemradio', { name: '150%', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const field = searchField(dialog);
+  const checkResultText = async (name: string) => {
+    const text = dialog.getByRole('option').getByText(name, { exact: true });
+    await expect(text).toBeVisible();
+    expect(
+      await text.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const row = element.closest('[role="option"]')!.getBoundingClientRect();
+        return [...range.getClientRects()].every(
+          ({ left, right, top, bottom }) =>
+            left >= row.left - 1 &&
+            right <= row.right + 1 &&
+            top >= row.top - 1 &&
+            bottom <= row.bottom + 1
+        );
+      }),
+      name
+    ).toBe(true);
+  };
+  await field.fill('compress large files');
+  await checkResultText('Compress large files (.zip)');
+  await field.fill('message spacing');
+  await checkResultText('Appearance › Display › Advanced');
+
+  const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
+  await clear.click();
+  await expect(field).toHaveValue('');
+  await expect(field).toBeFocused();
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  await expect(menuButton(dialog, 'Account')).toBeVisible();
+  await expect(clear).toHaveCount(0);
+
+  // Partial pinning keeps the focused search field visible as the results scroll.
+  await page.setViewportSize({ width: 800, height: 320 });
+  await field.fill('appearance');
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('option').nth(4)).toHaveAttribute('aria-selected', 'true');
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await clear.click();
+
+  await page.setViewportSize({ width: 800, height: 180 });
+  if (SHOTS) await page.screenshot({ path: test.info().outputPath('short-settings.png') });
+  // Wheel over the sidebar before Playwright auto-scrolls any controls into view.
+  const nav = (await dialog.getByRole('navigation', { name: 'Settings' }).boundingBox())!;
+  await page.mouse.move(nav.x + nav.width / 2, nav.y + nav.height / 2);
+  await page.mouse.wheel(0, nav.height / 2);
+  await expect(field).toBeInViewport({ ratio: 1 });
+  if (SHOTS) await page.screenshot({ path: test.info().outputPath('short-settings-scrolled.png') });
+  await menuButton(dialog, 'Chats').click();
+  await expect(dialog.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
+  await field.click();
+  await field.fill('message spacing');
+  await dialog.getByRole('option').filter({ hasText: 'Message Spacing' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Appearance', exact: true })).toBeVisible();
+
+  // The sticky breadcrumb must leave space to reach Page Zoom and undo the zoom.
+  await zoom.evaluate((button) => button.scrollIntoView({ block: 'start' }));
+  await zoom.click({ timeout: 5_000 });
+  await page.getByRole('menuitemradio', { name: '100%', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('font-size', '16px');
 });
 
 test('a search result in an Advanced fold opens the fold; arrow keys move through results', async ({
@@ -186,14 +287,14 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'settings_phone');
-  await openSettings(page);
-  // The dialog takes the name of the first heading in it, which a page covers on a phone.
-  const dialog = page.getByRole('dialog');
+  const dialog = await openSettings(page);
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
   await expect(menuButton(dialog, 'Chats')).toBeVisible();
   await expect(setting(dialog, 'systemTheme')).toHaveCount(0);
 
   await menuButton(dialog, 'Chats').click();
   await expect(setting(dialog, 'enterForNewline')).toBeVisible();
+  await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Chats');
   await expect(dialog.getByRole('navigation', { name: 'Settings' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(menuButton(dialog, 'Chats')).toBeVisible();
@@ -258,6 +359,47 @@ test('a desktop notification heading and its scope share one line', async ({ pag
   expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(
     3
   );
+});
+
+test.describe('Appearance on a narrow touch phone', () => {
+  test.use({ ...phone, viewport: { width: 320, height: 720 } });
+
+  test('can change Page Zoom and still reach the Advanced controls', async ({ page }) => {
+    await signIn(page, 'settings_zoom_phone');
+    const dialog = await openSettings(page);
+    const nav = dialog.getByRole('navigation');
+    const about = menuButton(dialog, 'About');
+    await about.scrollIntoViewIfNeeded();
+    await expect(about).toBeInViewport({ ratio: 1 });
+    const logout = nav.getByRole('button', { name: 'Logout', exact: true });
+    const row = (await about.boundingBox())!;
+    expect(row.y + row.height).toBeLessThan((await logout.boundingBox())!.y);
+    expect(row.height).toBeGreaterThanOrEqual(44);
+    await menuButton(dialog, 'Appearance').click();
+
+    const zoom = setting(dialog, 'pageZoom');
+    await zoom.getByRole('button').click();
+    await page.getByRole('menuitemradio', { name: '125%' }).click();
+    await expect(zoom.getByRole('button')).toHaveText('125%');
+    const group = dialog.getByRole('group', { name: 'Appearance', exact: true });
+    await expect(group).toHaveAccessibleDescription('This device');
+    await dialog.getByRole('button', { name: 'Advanced', exact: true }).click();
+    const spacing = setting(dialog, 'messageSpacing');
+    const picker = spacing.getByRole('button');
+    await picker.scrollIntoViewIfNeeded();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    expect((await textLayout(tileTitle(spacing))).overlaps).toBe(false);
+    expect((await textLayout(tileTitle(spacing))).spill).toBeLessThanOrEqual(1);
+    await dialog.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('Settings');
+    const field = searchField(dialog);
+    await field.fill('message spacing');
+    const clear = dialog.getByRole('button', { name: 'Clear search', exact: true });
+    await clear.tap();
+    await expect(field).toHaveValue('');
+    await expect(field).toBeFocused();
+    await expect(menuButton(dialog, 'Appearance')).toBeVisible();
+  });
 });
 
 const checkPhoneNotifications = async (page: Page, prefix: string, german = false) => {
