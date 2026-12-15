@@ -200,11 +200,12 @@ export const ComposerTargetBar = style({
 const destinationFrame = createContainer();
 const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
 const shortcutTouchSize = '44px';
-// Three touch targets plus 8rem for the picker and its label, 3rem for Recent, and 2rem of gaps.
-const tightDestinations = `${destinationFrame} (max-width: calc(3 * ${shortcutTouchSize} + 13rem))`;
-// Below three touch targets plus 9rem for the picker, captions and gaps, drop the captions
-// rather than squeezing the selected name, including when Page Zoom makes rems larger.
-const tightestDestinations = `${destinationFrame} (max-width: calc(3 * ${shortcutTouchSize} + 9rem))`;
+const shortcutRow = `3 * ${shortcutTouchSize}`;
+const pickerAndGaps = '7rem';
+// Show both captions only when each has a 3rem budget after the picker and shortcuts.
+const tightDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + ${pickerAndGaps} + 6rem))`;
+// When even the clock would squeeze the selected name, including at high Page Zoom, hide it.
+const tightestDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + 9rem))`;
 export const ComposerDestinationFrame = style({
   containerName: destinationFrame,
   containerType: 'inline-size',
@@ -233,7 +234,7 @@ const DestinationCaption = style({
   whiteSpace: 'nowrap',
   '@container': {
     [narrowDestinations]: {
-      maxInlineSize: 'min(6rem, 16cqi)',
+      maxInlineSize: `min(6rem, calc((100cqi - ${shortcutRow} - ${pickerAndGaps}) / 2))`,
       overflow: 'hidden',
       textOverflow: 'ellipsis',
     },
@@ -241,7 +242,7 @@ const DestinationCaption = style({
 });
 export const DestinationLabel = style([
   DestinationCaption,
-  { '@container': { [tightestDestinations]: { display: 'none' } } },
+  { '@container': { [tightDestinations]: { display: 'none' } } },
 ]);
 export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
 const compactPickerSpace = `min(4px, ${config.space.S100})`;

@@ -631,12 +631,15 @@ test.describe.serial('Space Threads overview', () => {
       const shortcuts = composer.getByRole('group', { name: 'Recent' });
       const buttons = shortcuts.getByRole('button');
       const clock = shortcuts.locator(':scope > [aria-hidden="true"] > svg');
+      const postTo = composer.getByText('Post to:', { exact: true });
       const selectedName = picker.getByText(names[0], { exact: true });
-      const expectOneRow = async () => {
+      const expectOneRow = async (avatarSize = 24) => {
+        await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
         const pickerBox = (await picker.boundingBox())!;
         const bar = (await composer.locator('[data-composer-header]').boundingBox())!;
-        for (const button of await buttons.all()) {
+        for (const name of names.slice(1)) {
+          const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
           const box = (await button.boundingBox())!;
           expect(
             Math.abs(box.y + box.height / 2 - (pickerBox.y + pickerBox.height / 2)),
@@ -645,15 +648,23 @@ test.describe.serial('Space Threads overview', () => {
           expect(box.x).toBeGreaterThanOrEqual(pickerBox.x + pickerBox.width);
           expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width);
           expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+          const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
+          await expect(tile).toBeVisible();
+          const tileBox = (await tile.boundingBox())!;
+          expect(Math.min(tileBox.width, tileBox.height)).toBeGreaterThanOrEqual(avatarSize);
+          expect(tileBox.x).toBeGreaterThanOrEqual(box.x);
+          expect(tileBox.y).toBeGreaterThanOrEqual(box.y);
+          expect(tileBox.x + tileBox.width).toBeLessThanOrEqual(box.x + box.width);
+          expect(tileBox.y + tileBox.height).toBeLessThanOrEqual(box.y + box.height);
         }
       };
-      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
       await expectOneRow();
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
         await expect(button).toHaveAttribute('title', name);
         await expect(button.getByText(name, { exact: true })).toBeHidden();
       }
+      await expect(postTo).toBeHidden();
       await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
       await expect(clock).toBeVisible();
       expect(await selectedName.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(24);
@@ -663,6 +674,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
 
       await page.setViewportSize({ width: 390, height: 700 });
+      await expect(postTo).toBeVisible();
       await expect(shortcuts.getByText('Recent', { exact: true })).toBeVisible();
       await expect(clock).toBeHidden();
       await expectOneRow();
@@ -679,7 +691,7 @@ test.describe.serial('Space Threads overview', () => {
         'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
       ).toBeGreaterThanOrEqual(2);
       await expect(clock).toBeHidden();
-      await expectOneRow();
+      await expectOneRow(24 * 1.5);
     } finally {
       await context.close();
     }

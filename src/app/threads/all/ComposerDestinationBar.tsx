@@ -190,7 +190,7 @@ export function ComposerDestinationBar({
               {recentLabel}
             </Text>
             <span className={css.RecentDestinationClock} aria-hidden="true">
-              <Icon size="50" src={Icons.Clock} />
+              <Icon size="50" src={Icons.RecentClock} />
             </span>
             {recent.map((item) => (
               <KitButton
