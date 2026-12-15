@@ -281,7 +281,7 @@ it('keeps the selected occurrence over older prepends and falls back determinist
   expect(resolveActiveMatchIndex([], previous)).toBe(-1);
 });
 
-it('indexes a grouped sender only for a layout that actually shows that sender', () => {
+it('indexes sender names visible in the layout or after an inserted notice', () => {
   const room = { getMember: () => null } as unknown as Room;
   const options = {
     events: [message('$a', { body: 'One' }), message('$b', { body: 'Two' })],
@@ -298,6 +298,10 @@ it('indexes a grouped sender only for a layout that actually shows that sender',
       timelineFindEntries({ ...options, alwaysShowSender: true }),
       'alice'
     ).map((m) => m.eventId)
+  ).toEqual(['$a', '$b']);
+  const withNotice = { ...options, hasContentAfter: (event: MatrixEvent) => event.getId() === '$a' };
+  expect(
+    buildTimelineFindIndex(timelineFindEntries(withNotice), 'alice').map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
 });
 
