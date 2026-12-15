@@ -1,4 +1,4 @@
-import { globalStyle } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import {
   FloatingShell,
@@ -18,6 +18,13 @@ import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 // full-bleed layout. The markers these rules start from are in ui/page/floatingCards.css.ts.
 
 const CARD_GAP = config.space.S200;
+const cardTopGap = createVar();
+const CARD_BLOCK_GAPS = `${fallbackVar(cardTopGap, CARD_GAP)} ${CARD_GAP}`;
+
+// The signed-in macOS controls sit beside ClientFrame, which carries FloatingShell.
+globalStyle(`[data-titlebar-controls] ~ ${FloatingShell}`, {
+  vars: { [cardTopGap]: toRem(2) },
+});
 
 const card = {
   // The line is a shadow just outside the card, so it takes no width from what the card holds.
@@ -31,7 +38,8 @@ const card = {
 
 globalStyle(`${FloatingShell} ${PageSurface}:not(${PageSurface} *)`, {
   ...card,
-  margin: CARD_GAP,
+  marginBlock: CARD_BLOCK_GAPS,
+  marginInline: CARD_GAP,
 });
 
 globalStyle(`${FloatingShell} ${PageDivider}`, { display: 'none' });
@@ -49,7 +57,7 @@ globalStyle(
   `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *):has(> ${Panel}[data-side='end'], > [data-side-panel-host] > ${Panel}[data-side='end'])`,
   { paddingInlineEnd: CARD_GAP }
 );
-globalStyle(`${FloatingShell} ${SIDE_PANEL}`, { paddingBlock: CARD_GAP });
+globalStyle(`${FloatingShell} ${SIDE_PANEL}`, { paddingBlock: CARD_BLOCK_GAPS });
 // Expanded, a panel takes the conversation's place, so it keeps the gap on both sides.
 globalStyle(`${FloatingShell} ${SIDE_PANEL}[data-filled]`, {
   paddingInlineStart: CARD_GAP,
@@ -99,18 +107,14 @@ globalStyle(
   `${FloatingShell} ${Panel}:not(${PageSurface} *, [data-expand-charging], [data-expand-preview], [data-collapse-charging]) > ${Handle}:is(:hover, :focus-visible, :active) [data-panel-handle-pill], ${FloatingShell} ${Panel}[data-dragging]:not(${PageSurface} *, [data-expand-charging], [data-expand-preview], [data-collapse-charging]) > ${Handle} [data-panel-handle-pill]`,
   { opacity: 1 }
 );
-globalStyle(`${FloatingShell} ${SIDE_PANEL} > [data-panel-expand-ghost]`, {
-  insetBlock: CARD_GAP,
-  borderRadius: cardRadius,
-});
-globalStyle(`${FloatingShell} ${SIDE_PANEL} > [data-panel-collapse-overlay]`, {
-  insetBlock: CARD_GAP,
-  borderRadius: cardRadius,
-});
+globalStyle(
+  `${FloatingShell} ${SIDE_PANEL} > :is([data-panel-expand-ghost], [data-panel-collapse-overlay])`,
+  { insetBlock: CARD_BLOCK_GAPS, borderRadius: cardRadius }
+);
 globalStyle(
   `${FloatingShell} ${Panel}[data-side='start']:not(${PageSurface} *) > [data-panel-collapse-overlay]`,
   {
-    insetBlock: CARD_GAP,
+    insetBlock: CARD_BLOCK_GAPS,
     insetInlineStart: CARD_GAP,
     insetInlineEnd: config.space.S300,
     borderRadius: cardRadius,
