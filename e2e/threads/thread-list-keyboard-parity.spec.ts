@@ -1,0 +1,107 @@
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import {
+  addRoomToSpace,
+  createPrivateRoom,
+  createPrivateSpace,
+  seedRoomOverviewState,
+  sendThreadInRoom,
+} from '../helpers/matrix';
+import { showResolvedThreads } from '../helpers/threadOverview';
+
+const COUNT = 22;
+const RUN = Date.now().toString(36);
+const cardSelector = (id: string) => `[data-thread-root-id=${JSON.stringify(id)}]`;
+const banner = (page: Page) => page.locator('[data-thread-context-banner]');
+
+for (const scope of ['compact', 'all', 'space'] as const) {
+  test(`${scope}: keyboard return, step, resolve and reopen a focused thread card`, async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+    const { accessToken, userId, username, password } = await registerDisposableUser(
+      `thread_key_parity_${scope}_${RUN}`,
+      'thread-key-parity-e2e-password'
+    );
+    const roomId = await createPrivateRoom(HOMESERVER, accessToken, { name: 'Keyboard parity room' });
+    const spaceId = await createPrivateSpace(HOMESERVER, accessToken, { name: 'Keyboard parity space' });
+    await addRoomToSpace(HOMESERVER, accessToken, spaceId, roomId);
+    const roots: string[] = [];
+    for (let index = 0; index < COUNT; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      const thread = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+        rootBody: `Review item ${index}`,
+        replyBody: `A reply to item ${index}`,
+      });
+      roots.push(thread.rootId);
+    }
+
+    await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
+    await seedRoomOverviewState({ page, roomId, userId, viewMode: 'compact' });
+    const paths = {
+      compact: `/home/${encodeURIComponent(roomId)}/`,
+      all: '/threads/',
+      space: `/${encodeURIComponent(spaceId)}/threads`,
+    };
+    await page.goto(paths[scope]);
+    await showResolvedThreads(page);
+    const list = page.locator(scope === 'compact' ? '[data-compact-room-view]' : '[data-space-threads-list]');
+    await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
+    const order = await walkCompactCards(list, roots);
+    expect(order).toHaveLength(COUNT);
+    const id = order[10]!;
+    const card = list.locator(cardSelector(id));
+    const next = list.locator(cardSelector(order[11]!));
+    await walkCompactCards(list, cardSelector(id));
+    await card.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await card.focus();
+    const position = () => card.evaluate((element) => ({
+      top: element.closest('[data-compact-card-count]')?.scrollTop,
+      y: element.getBoundingClientRect().y,
+    }));
+    const before = await position();
+    expect(before.top).toBeGreaterThan(0);
+
+    await page.keyboard.press('Enter');
+    await expect(banner(page)).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('threadId')).toBe(id);
+    await page.keyboard.press('Alt+ArrowLeft');
+    await expect(banner(page)).toHaveCount(0);
+    await expect.poll(position).toEqual(before);
+    await expect.soft(card, 'keyboard exit restores the originating card').toBeFocused({ timeout: 3_000 });
+
+    // Re-focus for an independent assertion of the commands, even if the return regresses.
+    await card.focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect.soft(next, 'step down from a focused card').toBeFocused({ timeout: 3_000 });
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+    await expect.soft(card, 'step back to the original card').toBeFocused({ timeout: 3_000 });
+
+    const badge = card.locator('[data-compact-card-resolved-badge]');
+    const toggle = async () => {
+      const saved = page.waitForResponse((response) => {
+        const url = decodeURIComponent(response.url());
+        return response.request().method() === 'PUT' && response.ok() &&
+          url.includes(`/rooms/${roomId}/state/com.mindroom.thread.tags/${JSON.stringify([id, 'resolved'])}`);
+      }, { timeout: 8_000 });
+      await page.keyboard.press('ControlOrMeta+Shift+Enter');
+      await saved;
+      await expect(next).toBeFocused();
+    };
+    await card.focus();
+    await toggle();
+    await expect(badge).toBeVisible();
+    await card.focus();
+    await toggle();
+    await expect(badge).toHaveCount(0);
+
+    await card.click();
+    await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(card).toBeVisible();
+    await expect(card, 'pointer Back does not take focus to a card').not.toBeFocused();
+  });
+}
