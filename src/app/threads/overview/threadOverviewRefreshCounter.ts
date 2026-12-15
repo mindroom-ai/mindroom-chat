@@ -141,7 +141,7 @@ export const listenThreadOverview = (
   const client: Partial<Pick<MatrixClient, 'on' | 'removeListener' | 'getUserId'>> | undefined =
     room.client;
   // The reader's first receipt in a thread, or one older than the others, changes how the SDK
-  // reads every thread of the room (`getThreadEventReadUpTo`).
+  // reads every thread of the room (`exactThreadReceiptState`).
   let oldestThreadedReceiptTs = room.getOldestThreadedReceiptTs?.();
   const handleReceipt = (receipt: MatrixEvent | undefined, receiptRoom: Room | undefined) => {
     if (receiptRoom?.roomId !== room.roomId) return;

@@ -109,7 +109,7 @@ export const createThreadSignalsReader = (
         // An event a receipt names that the room came to hold or lost: the receipt reads up to it.
         receiptEventsVersion(room),
         // The user's first receipt in a thread, or one older than the others, changes how every
-        // thread of the room is read (`getThreadEventReadUpTo`).
+        // thread of the room is read (`exactThreadReceiptState`).
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
         room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),

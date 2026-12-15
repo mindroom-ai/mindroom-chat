@@ -70,11 +70,14 @@ export const preserveOwnThreadTarget = (
     ?.syncAccumulator;
   const accumulator = sync?.joinRooms?.[roomId]?._receipts;
   if (!(accumulator instanceof ReceiptAccumulator)) return;
-  const saved = savedReceipts
-    .get(accumulator)
-    ?.get(keyOf(data.thread_id, type, client.getSafeUserId()));
+  const receipts = savedReceipts.get(accumulator);
+  const userId = client.getSafeUserId();
+  const saved = receipts?.get(keyOf(data.thread_id, type, userId));
   if (saved?.eventId !== eventId || readSavedReceiptEventTs(saved.data) === ts) return;
   saved.data = { ...saved.data, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: ts };
+  const unthreaded = receipts?.get(keyOf('', type, userId));
+  if (unthreaded?.eventId === eventId && readSavedReceiptEventTs(unthreaded.data) === undefined)
+    unthreaded.data = { ...unthreaded.data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
   saveRequests.get(client)?.();
 };
 
@@ -199,6 +202,12 @@ export const preserveReceiptEventTimestamps = (
       }
     }
     if (tsById.size === needed.size) break;
+  }
+  // An unthreaded receipt can shadow a proven threaded receipt on an off-timeline target.
+  for (const { eventId, data } of entries) {
+    if (!needed.has(eventId) || tsById.has(eventId)) continue;
+    const ts = readSavedReceiptEventTs(data);
+    if (ts !== undefined) tsById.set(eventId, ts);
   }
   pending.forEach((entry) => {
     const ts = tsById.get(entry.eventId);

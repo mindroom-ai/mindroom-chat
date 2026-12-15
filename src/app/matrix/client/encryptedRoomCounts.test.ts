@@ -20,7 +20,11 @@ import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
-import { trustSavedReceiptEvents } from './savedSyncReceipts';
+import {
+  keepEveryReceiptInSavedSync,
+  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
+  trustSavedReceiptEvents,
+} from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 import {
@@ -1214,6 +1218,49 @@ describe('unread counts of an encrypted room', () => {
       }
     }
   );
+
+  it('reads and saves a retained encrypted finish named in a later sync', async () => {
+    keepEveryReceiptInSavedSync();
+    const f = await fixture(true);
+    const sync = new SyncAccumulator();
+    Object.assign(f.mx.store, { backend: { syncAccumulator: sync } });
+    vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
+      sync.accumulate(data);
+      return Promise.resolve();
+    });
+    await f.deliver([
+      encrypted(ROOT, ME, 10),
+      streamedReply(REPLY, 11),
+      encrypted('$tail', AGENT, 14, inThread),
+      finishingEdit('$done', REPLY, 15),
+      encrypted('$correction', AGENT, 16, editsReply),
+    ]);
+    expect(f.room().findEventById('$done')).toBeUndefined();
+    expect(f.find(REPLY).replacingEvent()).toBeFalsy();
+    expect(f.threadCount()).toBe(2);
+
+    await f.deliver(
+      [],
+      [
+        {
+          type: 'm.receipt',
+          content: { $done: { 'm.read': { [ME]: { ts: 20, thread_id: ROOT } } } },
+        },
+      ]
+    );
+    expect(f.threadCount()).toBe(0);
+    expect(sync.getJSON().roomsData.join[ROOM]?.ephemeral.events).toEqual([
+      expect.objectContaining({
+        content: {
+          $done: {
+            'm.read': {
+              [ME]: { ts: 20, thread_id: ROOT, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 15 },
+            },
+          },
+        },
+      }),
+    ]);
+  });
 
   it('keeps an unheld terminal-edit receipt read even when followed by an encrypted title notice', async () => {
     const f = await fixture(true);

@@ -12,7 +12,7 @@ import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
-import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
+import { getThreadReadState } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
@@ -287,22 +287,21 @@ const threadReceiptReads = (
 ) => {
   const targetId = target.getId();
   if (!targetId) return true;
-  const readState = getThreadReadState(thread, userId, undefined, undefined, detached);
-  if (readState?.readEventIds.has(targetId)) return true;
-  if (!userId) return false;
+  const state = getThreadReadState(thread, userId, undefined, undefined, detached);
+  if (!state) return false;
   const events = thread.events ?? [];
-  const position = (eventId: string | undefined) =>
-    events.findIndex((event) => event.getId() === eventId);
+  const position = (id: string | undefined) => events.findIndex((event) => event.getId() === id);
   const targetPosition = position(targetId);
-  // Do not go behind a known receipt boundary, whether or not either event is loaded.
-  if (target.getTs() < (readState?.readUpToTs ?? -Infinity)) return true;
   const finishId = getFinishingEdit(target, thread)?.getId();
-  return [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) => {
-    const receiptId = thread.getReadReceiptForUserId(userId, false, type)?.eventId;
-    if (!receiptId) return false;
-    if (receiptId === targetId || receiptId === finishId) return true;
-    return targetPosition >= 0 && position(receiptId) > targetPosition;
-  });
+  for (const [id, ts] of state.readPositions) {
+    if (id && (id === targetId || id === finishId)) return true;
+    const readPosition = position(id);
+    if (
+      targetPosition >= 0 && readPosition >= 0 ? readPosition > targetPosition : ts > target.getTs()
+    )
+      return true;
+  }
+  return false;
 };
 
 /** Only a receipt reaching the known live tail can clear the whole thread's counts. */
@@ -339,7 +338,7 @@ export const markThreadFinishAsRead = async (
   if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
   // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
   await Promise.resolve();
-  if (isThreadFinishRead(thread, userId, finish)) return;
+  if (threadReceiptReads(thread, userId, finish, finish)) return;
 
   const sendFinish = () =>
     sendThreadReceipt(

@@ -239,7 +239,7 @@ export const useThreadReplyAbove = ({
             continue;
           const finish = finishByReply.get(id);
           const unreadReply =
-            event.getTs() > (state?.readUpToTs ?? -Infinity) && !state?.readEventIds.has(id);
+            event.getTs() > (state?.readUpToTs ?? -Infinity) && !state?.readPositions.has(id);
           const unreadFinish =
             finish &&
             finish.getTs() <= candidate.finish.getTs() &&

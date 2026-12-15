@@ -208,6 +208,35 @@ describe('markThreadAsRead', () => {
     }
   );
 
+  it.each([false, true])(
+    'uses timeline order for skewed reply timestamps (tail read: %s)',
+    async (tailRead) => {
+      const previous = makeThreadReplyEvent('$previous', 10);
+      const latest = makeThreadReplyEvent('$latest', 5);
+      const room = makeRoom([]);
+      const thread = {
+        room,
+        id: THREAD_ID,
+        events: [previous, latest],
+        getReadReceiptForUserId: () => ({
+          eventId: (tailRead ? latest : previous).getId(),
+          data: { thread_id: THREAD_ID },
+        }),
+      };
+      const mx = makeClient({ ...room, getThread: () => thread });
+
+      await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false, undefined, [
+        tailRead ? previous : latest,
+      ]);
+
+      if (tailRead) expect(mx.sendReceipt).not.toHaveBeenCalled();
+      else
+        expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(latest, ReceiptType.Read, {
+          thread_id: THREAD_ID,
+        });
+    }
+  );
+
   it('targets the original reply when a streamed edit follows it', async () => {
     const reply = makeThreadReplyEvent('$reply', 2);
     const edit = new MatrixEvent({
