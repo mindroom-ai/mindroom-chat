@@ -15,6 +15,7 @@ import {
   getRouterHistoryIndex,
   setRoomThreadExitTargetForHistoryState,
   withoutPendingThreadOriginState,
+  type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
 import { decodeRouteParam, joinPathComponent } from '../routes/pathUtils';
@@ -44,6 +45,7 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
   preserveRoomOrigin?: boolean;
+  overviewCard?: RoomThreadExitTarget['overviewCard'];
 };
 
 /** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
@@ -262,7 +264,7 @@ export const navigateToRoomThread = ({
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {
-  const { returnToOrigin, preserveOverviewOrigin, preserveRoomOrigin, ...navigateOpts } =
+  const { returnToOrigin, preserveOverviewOrigin, preserveRoomOrigin, overviewCard, ...navigateOpts } =
     opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
   const inheritedOverview =
@@ -294,7 +296,9 @@ export const navigateToRoomThread = ({
           threadId,
           useHistoryBack: !isNativeIOSDevice(),
           sessionId: getSessionId(),
-          ...(returnToOrigin ? { returnToOrigin: true } : {}),
+          ...(returnToOrigin
+            ? { returnToOrigin: true, ...(overviewCard && { overviewCard }) }
+            : {}),
           ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;

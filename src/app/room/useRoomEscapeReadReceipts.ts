@@ -6,7 +6,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { ROOM_MESSAGES_VIEW, shownConversationViewsAtom } from '../navigation/conversationView';
-import { type ThreadDragData } from '../navigation/secondThread';
+import { getSecondThreadKeyTarget, noteSecondThreadKey } from '../navigation/secondThread';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 
 // Keys pressed in the thread's column, as its React tree sees them: on its resize handle too, and
@@ -19,13 +19,12 @@ export const isThreadColumnKey = (evt: Event): boolean => threadColumnKeys.has(e
 
 // Keys pressed in a view of another thread on the page (the second thread beside the open one),
 // with that thread: Escape there marks it read.
-const threadViewKeys = new WeakMap<Event, ThreadDragData>();
 export const noteThreadViewKey = (
   evt: ReactKeyboardEvent,
   roomId: string,
   rootId: string
 ): void => {
-  threadViewKeys.set(evt.nativeEvent, { roomId, rootId });
+  noteSecondThreadKey(evt.nativeEvent, { roomId, rootId });
 };
 
 const isThreadViewShown = (store: ReturnType<typeof useStore>, roomId: string, threadId: string) =>
@@ -40,7 +39,7 @@ const readSecondThread = (
   store: ReturnType<typeof useStore>,
   hideActivity: boolean
 ) => {
-  const thread = threadViewKeys.get(evt);
+  const thread = getSecondThreadKeyTarget(evt);
   if (!thread || !matchesHotkey('escape', evt)) return false;
   if (isThreadViewShown(store, thread.roomId, thread.rootId))
     void markThreadAsRead(mx, thread.roomId, thread.rootId, hideActivity);

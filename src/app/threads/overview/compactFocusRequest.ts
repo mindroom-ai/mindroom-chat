@@ -1,4 +1,5 @@
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
+import { compactScrollBounds } from './compactCardKeys';
 
 /** Where a focused Compact card without a saved place sits: its top this far below the list's. */
 const COMPACT_FOCUSED_CARD_OFFSET_PX = 160;
@@ -69,10 +70,7 @@ export const compactFocusPlace = (
   const card = Array.from(view.querySelectorAll('[data-scroll-anchor]')).find(
     (row) => row.getAttribute('data-scroll-anchor') === request.eventId
   );
-  const style = getComputedStyle(view);
-  const shown = view.getBoundingClientRect();
-  const top = shown.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
-  const bottom = shown.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
+  const { top, bottom } = compactScrollBounds(view);
   const rect = card?.getBoundingClientRect();
   return rect && rect.top >= top && rect.bottom <= bottom
     ? undefined

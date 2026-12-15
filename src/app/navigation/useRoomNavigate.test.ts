@@ -520,6 +520,7 @@ describe('useRoomNavigate', () => {
             eventId: '$routed',
             exitPath: '/threads/',
             overviewHistoryIndex: 0,
+            overviewCard: 'opening-card',
           }
         );
         const { getSnapshot, renderer } = renderHookHarness();
@@ -537,6 +538,7 @@ describe('useRoomNavigate', () => {
           exitPath: '/threads/',
           returnToOrigin: true,
           overviewHistoryIndex: 0,
+          overviewCard: 'opening-card',
         });
         renderer.unmount();
       }

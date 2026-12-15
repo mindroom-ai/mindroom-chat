@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import type { ShortcutId } from '../shortcuts/shortcuts';
+import { noteSecondThreadKey } from '../navigation/secondThread';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
@@ -85,13 +86,25 @@ afterEach(() => {
 });
 
 describe('useThreadKeys', () => {
-  it('moves the focus into the cards and through them', () => {
+  it('does not give the main card focus back for a key owned by the side thread', () => {
+    const { rerender } = mount('$a');
+    const side = document.createElement('button');
+    document.body.append(side);
+    side.focus();
+    const event = new KeyboardEvent('keydown');
+    noteSecondThreadKey(event, { roomId: ROOM, rootId: '$b' });
+    expect(runShortcut('leaveThread', event)).toBe(true);
+    expect(onExitThread).toHaveBeenCalledWith();
+    side.remove();
+    rerender({ threadId: undefined });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves focus into the list but leaves focused-card stepping to the list itself', () => {
     mount();
     expect(press('nextThread')).toBe(true);
     expect(document.activeElement).toBe(card('$a'));
-    expect(press('nextThread')).toBe(true);
-    expect(document.activeElement).toBe(card('$b'));
-    expect(press('previousThread')).toBe(true);
+    expect(press('nextThread')).toBe(false);
     expect(document.activeElement).toBe(card('$a'));
     expect(onOpenThread).not.toHaveBeenCalled();
   });
@@ -115,6 +128,21 @@ describe('useThreadKeys', () => {
     mount();
     expect(press('nextThread')).toBe(true);
     expect(document.activeElement).toBe(card('$c'));
+  });
+
+  it('steps from the room list container but not from a list control', () => {
+    mount('$b');
+    const view = area.querySelector<HTMLElement>('[data-compact-room-view]')!;
+    view.tabIndex = -1;
+    view.focus();
+    expect(press('nextThread')).toBe(true);
+    expect(document.activeElement).toBe(card('$c'));
+
+    const control = document.createElement('button');
+    view.append(control);
+    control.focus();
+    expect(press('previousThread')).toBe(false);
+    expect(document.activeElement).toBe(control);
   });
 
   it('goes one level in: to the cards, then into the focused card', () => {

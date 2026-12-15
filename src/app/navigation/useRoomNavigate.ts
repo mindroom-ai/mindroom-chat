@@ -297,6 +297,7 @@ export const useRoomNavigate = ({
       }
 
       const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = origin;
+      const overviewCard = inherited?.overviewCard;
       const openEventRoute = (replace: boolean) => {
         // The event resolver replaces this route with its thread; the click owns the entry.
         void navigate(path, {
@@ -309,6 +310,7 @@ export const useRoomNavigate = ({
             useHistoryBack,
             sessionId,
             overviewHistoryIndex,
+            ...(overviewCard && { overviewCard }),
           }),
         });
       };

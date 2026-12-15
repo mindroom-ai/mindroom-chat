@@ -19,6 +19,13 @@ export const THREAD_DRAG_TYPE = 'application/x-mindroom-thread';
 
 export type ThreadDragData = { roomId: string; rootId: string; keep?: true };
 
+// A side thread owns events from its React tree, including its portaled controls.
+const secondThreadKeys = new WeakMap<Event, ThreadDragData>();
+export const noteSecondThreadKey = (event: Event, thread: ThreadDragData): void => {
+  secondThreadKeys.set(event, thread);
+};
+export const getSecondThreadKeyTarget = (event: Event) => secondThreadKeys.get(event);
+
 export const sameThread = (a: ThreadDragData | undefined, b: ThreadDragData | undefined): boolean =>
   !!a && !!b && a.roomId === b.roomId && a.rootId === b.rootId;
 

@@ -8,7 +8,12 @@ import {
 } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
-import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
+import {
+  decodeRouteParam,
+  isRoomIdOrAliasSegment,
+  joinPathComponent,
+  matchesIndexPath,
+} from './pathUtils';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, THREADS_PATH } from './paths';
 import {
   getRoomThreadExitTargetFromHistoryState,
@@ -86,6 +91,46 @@ export const advanceHistoryStack = (
 
 let current = emptyHistoryStack;
 
+// A keyboard exit can POP to an existing entry, so it can't carry new router state. Keep just
+// one in-memory handoff for that transition, not a focus request on the saved history entry.
+type OverviewCardReturn = {
+  client: object;
+  path: string;
+  id: string;
+  fromKey: string;
+  toKey?: string;
+  finish: () => void;
+};
+let cardReturn: OverviewCardReturn | undefined;
+
+export const requestOverviewCardReturn = (client: object, path: string, id: string): void => {
+  cardReturn?.finish();
+  const from = current.entries[current.index];
+  if (!from) return;
+  const listen = new AbortController();
+  const finish = () => {
+    listen.abort();
+    if (cardReturn?.finish === finish) cardReturn = undefined;
+  };
+  cardReturn = { client, path, id, fromKey: from.key, finish };
+  // New input cancels even if nothing takes focus, and even before the overview is mounted.
+  for (const type of ['keydown', 'pointerdown', 'wheel']) {
+    globalThis.addEventListener?.(type, finish, {
+      capture: true,
+      passive: true,
+      signal: listen.signal,
+    });
+  }
+};
+
+export const overviewCardReturnAt = (client: object, location: Location) =>
+  cardReturn?.client === client &&
+  location.key !== cardReturn.fromKey &&
+  (!cardReturn.toKey || cardReturn.toKey === location.key) &&
+  joinPathComponent(location) === cardReturn.path
+    ? cardReturn
+    : undefined;
+
 /**
  * Keeps the stack up to date, with the account `sessionId` names as the one that shows each page;
  * mounted once, around every signed-in page.
@@ -97,12 +142,14 @@ export const useHistoryStackRecorder = (sessionId: string | undefined): void => 
   // moves to the new account's page, which is the first one it shows.
   const sessionRef = useLatestRef(sessionId);
   useEffect(() => {
-    current = advanceHistoryStack(
-      current,
-      historyEntry(location, sessionRef.current),
-      action,
-      isOpenedFromOutside(location.state)
-    );
+    const entry = historyEntry(location, sessionRef.current);
+    const outside = isOpenedFromOutside(location.state);
+    if (cardReturn && entry.key !== (cardReturn.toKey ?? cardReturn.fromKey)) {
+      if (cardReturn.toKey || outside || joinPathComponent(entry) !== cardReturn.path) {
+        cardReturn.finish();
+      } else cardReturn.toKey = entry.key;
+    }
+    current = advanceHistoryStack(current, entry, action, outside);
   }, [location, action, sessionRef]);
 };
 
