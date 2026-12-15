@@ -580,7 +580,7 @@ export function ThreadContextBanner({
                     !target.closest(
                       'button, a, input, textarea, select, label, [role="button"], [contenteditable], [data-thread-title-edit]'
                     ) &&
-                    !window.getSelection()?.toString()
+                    !event.currentTarget.ownerDocument.getSelection()?.toString()
                 );
               }
             : undefined
@@ -590,7 +590,7 @@ export function ThreadContextBanner({
         onDragEnd={() => setMousePressed(false)}
         onDragStart={(event) => {
           if (event.target !== event.currentTarget) return;
-          if (draggable && !window.getSelection()?.toString()) {
+          if (draggable && !event.currentTarget.ownerDocument.getSelection()?.toString()) {
             setThreadDragData(
               event.dataTransfer,
               { roomId: room.roomId, rootId: threadRootId, keep: true },

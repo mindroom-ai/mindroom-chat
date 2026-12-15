@@ -493,7 +493,11 @@ describe('ThreadContextBanner rendering', () => {
       renderer = create(bannerElement(undefined, '$root', { onKeepOnSide }));
     });
     const banner = () => renderer.root.findByProps({ 'data-thread-context-banner': 'true' });
-    const currentTarget = { contains: () => true };
+    let selection = '';
+    const currentTarget = {
+      contains: () => true,
+      ownerDocument: { getSelection: () => selection },
+    };
     const press = (pointerType: string, control = false) =>
       act(() =>
         banner().props.onPointerDown({
@@ -509,6 +513,10 @@ describe('ThreadContextBanner rendering', () => {
     }
     press('mouse', true);
     expect(banner().props.draggable).toBeUndefined();
+    selection = 'selected title text';
+    press('mouse');
+    expect(banner().props.draggable).toBeUndefined();
+    selection = '';
     press('mouse');
     expect(banner().props.draggable).toBe(true);
     const data = new Map<string, string>();
