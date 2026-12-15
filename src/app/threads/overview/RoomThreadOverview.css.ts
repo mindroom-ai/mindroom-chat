@@ -308,6 +308,17 @@ export const FilterButtonBase = style({
 export const FilterButton = style([
   FilterButtonBase,
   touchTarget(TOOLBAR_INLINE_REACH, '', { blockReach: TOOLBAR_BLOCK_REACH }),
+  {
+    '@container': {
+      '(max-width: 304px)': {
+        // A 320px phone has 294px after the gutters and insets. Keep room for Search
+        // by tightening only the wide, unsplit Filters button.
+        selectors: {
+          '&[data-filters-button]': { paddingInline: config.space.S100, minInlineSize: '44px' },
+        },
+      },
+    },
+  },
 ]);
 
 export const SplitFilterContainer = style({
