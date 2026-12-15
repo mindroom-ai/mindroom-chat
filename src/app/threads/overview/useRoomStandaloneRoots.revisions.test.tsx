@@ -228,7 +228,10 @@ it.each(['one page', 'automatic pages', 'manual pages', 'already discovered root
         .mockResolvedValueOnce({ start: 'edge', end: 'edit', chunk: [root] })
         .mockResolvedValueOnce({ start: 'edit', chunk: [replacement] });
       const rendered = vi.fn();
-      onTestFinished(subscribeRoomStandaloneRoots(room, rendered));
+      const stop = subscribeRoomStandaloneRoots(room, rendered);
+      onTestFinished(() => {
+        stop();
+      });
       await loadRoomStandaloneRoots(options, true);
       await waitFor(() => expect(rendered).toHaveBeenCalled());
       existing = room.getKnownEvent(root.event_id);
