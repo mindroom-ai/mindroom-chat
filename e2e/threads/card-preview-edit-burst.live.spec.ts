@@ -2,7 +2,6 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
-  createHiddenOverviewFilterState,
   joinRoom,
   loginToMatrix,
   matrixFetch,
@@ -116,7 +115,6 @@ const check = async (page: Page, world: World, engine: string) => {
     roomId: world.roomId,
     userId: world.reader.userId,
     viewMode: 'compact',
-    filterState: createHiddenOverviewFilterState(),
   });
   await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
   await expect(page.getByRole('heading', { name: ROOM_NAME }).first()).toBeVisible({

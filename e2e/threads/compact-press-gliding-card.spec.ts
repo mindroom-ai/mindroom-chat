@@ -95,12 +95,7 @@ const openRoom = async (page: Page, label: string) => {
     roomId,
     userId: reader.userId,
     viewMode: 'compact',
-    // A stored filter of this version takes its statuses from its query.
-    filterState: {
-      ...createDefaultThreadFilterState(),
-      resolved: 'exclude',
-      searchQuery: '-is:resolved',
-    },
+    filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
   await expectRoomCompact(page, true, 60_000);

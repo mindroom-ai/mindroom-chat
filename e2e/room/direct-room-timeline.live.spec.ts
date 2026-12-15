@@ -6,7 +6,6 @@ import {
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
 import {
-  createHiddenOverviewFilterState,
   createPrivateRoom,
   joinRoom,
   loginToMatrix,
@@ -84,7 +83,6 @@ test.describe('live issue-034 direct room timeline', () => {
       roomId: directRoomId,
       userId: primarySession.userId,
       viewMode: 'compact',
-      filterState: createHiddenOverviewFilterState(),
     });
 
     await page.goto(`/direct/${encodeURIComponent(directRoomId)}`);
