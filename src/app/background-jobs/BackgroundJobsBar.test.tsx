@@ -1282,12 +1282,11 @@ it.each([
   ],
   ['task=Compare, model=not-metadata, title=Not a title', undefined],
   ['title=An incomplete ti', undefined, true],
-] as const)(
-  'uses only the intact receipt prefix: %s',
-  (args_preview, expected, truncated = false) => {
-    expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(expected);
-  }
-);
+] as const)('uses only the intact receipt prefix: %s', (args_preview, expected, truncated) => {
+  expect(
+    readSubagentReceipt(receipt({ args_preview, truncated: truncated ?? false }))?.hint
+  ).toEqual(expected);
+});
 
 it.each([
   [
