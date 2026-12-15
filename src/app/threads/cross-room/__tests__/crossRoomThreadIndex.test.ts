@@ -779,8 +779,10 @@ describe('crossRoomThreadIndex', () => {
     const checkpoint = buildCrossRoomThreadIndexEntry({ ...options, evidence: { rootTs: 100 } });
 
     expect(live?.rootTs).toBe(100);
+    expect(live?.loadedSdkEventCount).toBe(1);
     expect(live?.threadRecord.eventBounds).toMatchObject({ oldestTs: 150, newestTs: 150 });
     expect(checkpoint?.rootTs).toBe(100);
+    expect(checkpoint).not.toHaveProperty('loadedSdkEventCount');
     expect(checkpoint?.threadRecord.eventBounds).toEqual({});
     expect(checkpoint?.threadRecord.status.replyCount).toBe(live?.threadRecord.status.replyCount);
   });

@@ -1016,39 +1016,35 @@ describe('buildThreadRecord', () => {
     });
     const room = makeRoom({ rootEvent });
 
+    const history: ThreadHistory = {
+      root: {
+        eventId: '$root',
+        edit: { eventId: '$edit', ts: 2000 },
+        text: 'Cached root preview',
+      },
+      reply: {
+        eventId: '$reply',
+        senderId: '@cached:server',
+        ts: 9000,
+        text: 'Cached latest reply',
+      },
+      messageCount: 3,
+      activity: 9000,
+      coverage: {
+        eventCount: 3,
+        oldestTs: 1000,
+        newestTs: 9000,
+        backwardToken: null,
+        relationSnapshotComplete: true,
+        tailLoaded: true,
+        expectedReplyCount: 3,
+      },
+    };
     const records = buildThreadRecordMap({
       room,
       threadRootIds: ['$root'],
       threadRootEventMap: new Map([['$root', rootEvent]]),
-      historyMap: new Map([
-        [
-          '$root',
-          {
-            root: {
-              eventId: '$root',
-              edit: { eventId: '$edit', ts: 2000 },
-              text: 'Cached root preview',
-            },
-            reply: {
-              eventId: '$reply',
-              senderId: '@cached:server',
-              ts: 9000,
-              text: 'Cached latest reply',
-            },
-            messageCount: 3,
-            activity: 9000,
-            coverage: {
-              eventCount: 3,
-              oldestTs: 1000,
-              newestTs: 9000,
-              backwardToken: null,
-              relationSnapshotComplete: true,
-              tailLoaded: true,
-              expectedReplyCount: 3,
-            },
-          },
-        ],
-      ]),
+      historyMap: new Map([['$root', history]]),
       threadResolutionMap: new Map([
         [
           '$root',
@@ -1083,6 +1079,11 @@ describe('buildThreadRecord', () => {
       },
       eventBounds: { oldestTs: 1000, newestTs: 9000 },
     });
+
+    const eventBounds = { oldestTs: 2000 };
+    expect(
+      buildThreadRecord({ room, threadRootId: '$root', history, eventBounds }).eventBounds
+    ).toStrictEqual(eventBounds);
   });
 
   it('carries snoozedUntilTs and snoozedAtTs from the tag, without listing it as a tag', () => {

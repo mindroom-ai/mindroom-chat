@@ -297,29 +297,35 @@ it('uses an unopened bundled reply or the cold record as reply evidence without 
   expect(isThreadCurrentlyIgnored({ ...scope, record: unreadOnly })).toBe(true);
 });
 
-it('takes the maximum confirmed event, edit, or record time instead of a pending local timestamp', () => {
-  const { room, root } = setup();
-  root.makeReplaced(edit(threadRootId, 90, {}));
-  const pending = reply('~garden:pending', 9999, {}, userId);
-  pending.status = EventStatus.SENT;
-  trackPendingThreadEvent(pending, room);
-  const record = buildThreadRecord({
-    room,
-    threadRootId,
-    currentUserId: userId,
-    history: { activity: 9999, reply: { eventId: '$cached', ts: 110, text: 'Checked' } },
-  });
-  record.eventBounds = { ...record.eventBounds, newestTs: 120 };
-  expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, now: 8000 })).toEqual({
-    ignored_at: 8000,
-    watermark_ts: 90,
-  });
-  expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, record, now: 8000 })).toEqual({
-    ignored_at: 8000,
-    watermark_ts: 120,
-  });
-  expect(computeThreadIgnoreWatermarkTs({ room, threadRootId: '$missing', now: 8000 })).toEqual({
-    ignored_at: 8000,
-    watermark_ts: 8000,
-  });
-});
+it.each([
+  [105, 110],
+  [120, 120],
+])(
+  'takes the latest confirmed time instead of a pending local timestamp (bound %i, watermark %i)',
+  (newestTs, expectedWatermark) => {
+    const { room, root } = setup();
+    root.makeReplaced(edit(threadRootId, 90, {}));
+    const pending = reply('~garden:pending', 9999, {}, userId);
+    pending.status = EventStatus.SENT;
+    trackPendingThreadEvent(pending, room);
+    const record = buildThreadRecord({
+      room,
+      threadRootId,
+      currentUserId: userId,
+      history: { activity: 9999, reply: { eventId: '$cached', ts: 110, text: 'Checked' } },
+      eventBounds: { newestTs },
+    });
+    expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, now: 8000 })).toEqual({
+      ignored_at: 8000,
+      watermark_ts: 90,
+    });
+    expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, record, now: 8000 })).toEqual({
+      ignored_at: 8000,
+      watermark_ts: expectedWatermark,
+    });
+    expect(computeThreadIgnoreWatermarkTs({ room, threadRootId: '$missing', now: 8000 })).toEqual({
+      ignored_at: 8000,
+      watermark_ts: 8000,
+    });
+  }
+);

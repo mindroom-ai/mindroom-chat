@@ -60,13 +60,14 @@ type ThreadResolutionLike = {
   tags?: Record<string, unknown> | null;
 };
 
-/** Value-only observations of a history page. Coverage changes can advance overview retries. */
+/** Value-only observations of a history page. */
 export type ThreadHistory = {
   removed?: readonly string[];
   root?: ThreadSource;
   reply?: ThreadSource;
   activity?: number;
   messageCount?: number;
+  /** Overview retries use page coverage; the card only uses its timestamp bounds. */
   coverage?: ThreadCacheCoverage;
 };
 

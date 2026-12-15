@@ -108,7 +108,9 @@ it('clears the Activity approval on an already-read thread when history restores
         </Provider>
       );
     });
-    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
     expect(row()).toMatchObject({ kind: 'approval', unread: true, signals: { newCount: 0 } });
     expect(store.get(activityNeedsYouAtom)).toBe(true);
 
