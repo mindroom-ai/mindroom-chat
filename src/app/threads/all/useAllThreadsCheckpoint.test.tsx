@@ -4155,7 +4155,8 @@ it('keeps Sections highlights current as roots, rooms and visibility change', as
   sectionAgentMember(room);
   const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
   const card = () => new MatrixEvent({ ...root().event, sender: ME });
-  liveBench(room, '$existing');
+  liveBench(room.client.getRoom(GARDEN)!, '$existing');
+  room.client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
   let paused = false;
   const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
     wrapper: ({ children }) => (
@@ -4171,6 +4172,24 @@ it('keeps Sections highlights current as roots, rooms and visibility change', as
   await waitFor(() => expect(current().checkpoint.restored).toBe(true));
   const originalListener = room.listeners(RoomEvent.UnreadNotifications);
   expect(originalListener).toHaveLength(1);
+  expect(current().roomLatestActivityTs.has(ORCHARD)).toBe(false);
+  const beforeReceipt = current().result;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    act(() =>
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ORCHARD,
+          content: { '$not-listed': { 'm.read': { [ME]: { ts: Date.now() } } } },
+        })
+      )
+    );
+    await act(() => vi.advanceTimersByTimeAsync(300));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect.soft(current().result).toBe(beforeReceipt);
   act(() => highlight(room, 1)); // The root's first visible projection must see the existing count.
   await act(async () => {
     const event = card();
@@ -4238,6 +4257,18 @@ it('updates All Threads sections when an old question is answered with Waiting u
   const sectionOf = () =>
     view.result.current.result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
   await waitFor(() => expect(sectionOf()).toBe('needsYou'));
+
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  act(() => store.set(filter, { ...createDefaultThreadFilterState(), waiting: 'exclude' }));
+  expect(view.result.current.displayKeys).not.toContain(key);
+  const filtered = view.result.current.result;
+  act(() => room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1));
+  expect.soft(view.result.current.result).toBe(filtered);
+  act(() => {
+    room.resetThreadUnreadNotificationCountFromSync();
+    store.set(filter, createDefaultThreadFilterState());
+  });
+  expect(sectionOf()).toBe('needsYou');
 
   const answer = new MatrixEvent({
     ...root.event,

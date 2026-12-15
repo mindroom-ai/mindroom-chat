@@ -303,10 +303,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const invalidateCheckpoint = checkpoint.refresh;
   // An entry/receipt update can have covered this signal already. Filter against the
   // evidence reconciled by the checkpoint, not the later notification about it.
+  // Keep subscriptions stable, but only include rooms with cards in the signature.
   const { signalVersions } = checkpoint;
   const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
   const filterSignalsVersion = signalVersions
-    ? signalRoomIds.map((id) => signalVersions.get(id) ?? signalVersion?.(id)).join(',')
+    ? signalRoomIds
+        .map((id) =>
+          roomLatestActivityTs.has(id) ? (signalVersions.get(id) ?? signalVersion?.(id)) : undefined
+        )
+        .join(',')
     : signalNotification;
   const lastSignalNotification = useRef(signalNotification);
   useEffect(() => {
@@ -359,7 +364,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         pinnedKeys: sectionPinnedKeys,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
-        signalsOf: (entry) => {
+        signalsOf: (entry, forGrouping) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
             ? getThreadSignalsReader(mx).read(
@@ -368,7 +373,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
                 myUserId,
                 filterNow,
                 checkpoint.roots?.get(entry.key),
-                observation?.read(room, entry.threadRootId)
+                forGrouping ? observation?.read(room, entry.threadRootId) : undefined
               )
             : undefined;
         },
