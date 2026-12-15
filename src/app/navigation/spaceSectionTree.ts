@@ -106,7 +106,12 @@ export const findSelectedDescendantSection = <T extends SpaceSectionTreeInput>(
   return undefined;
 };
 
-type ShortcutRoomSection = { closed: boolean; visibleRoomIds: readonly string[] };
+type ShortcutRoomSection = {
+  closed: boolean;
+  visibleRoomIds: readonly string[];
+  /** Index of the selected row retained under a branch fold in an open section. */
+  retainedRoomIndex?: number;
+};
 
 export type ShortcutRoomEntry =
   | ShortcutRoomSection
@@ -118,25 +123,33 @@ export type ShortcutRoomEntry =
 
 /**
  * Deduplicated room IDs across rendered sections or tree nodes for keyboard room-stepping,
- * preserving first occurrence in rendered order and skipping descendants of collapsed sections
- * (while still including the lone visible selected room, if shown).
+ * preserving first ordinary visible occurrence. A room shown only because it is selected uses
+ * its first retained position when it has no ordinary occurrence.
  */
 export const collectShortcutRoomIds = (
   entries: readonly ShortcutRoomEntry[],
   selectedRoomId?: string
 ): string[] => {
   const ids = new Set<string>();
-  const push = (roomId: string) => ids.add(roomId);
+  let retainedAt: number | undefined;
   const visit = (entry: ShortcutRoomEntry) => {
-    if ('section' in entry) {
-      entry.section.visibleRoomIds.forEach(push);
-      if (!entry.section.closed) entry.children.forEach(visit);
-      else if (selectedRoomId !== undefined && entry.subtreeShownRoomIds?.includes(selectedRoomId))
-        ids.add(selectedRoomId);
-    } else {
-      entry.visibleRoomIds.forEach(push);
+    const section = 'section' in entry ? entry.section : entry;
+    if (section.closed) {
+      const shown =
+        ('section' in entry ? entry.subtreeShownRoomIds : undefined) ?? section.visibleRoomIds;
+      if (selectedRoomId !== undefined && shown.includes(selectedRoomId)) retainedAt ??= ids.size;
+      return;
     }
+    section.visibleRoomIds.forEach((roomId, index) => {
+      if (index === section.retainedRoomIndex) retainedAt ??= ids.size;
+      else ids.add(roomId);
+    });
+    if ('section' in entry) entry.children.forEach(visit);
   };
   entries.forEach(visit);
-  return Array.from(ids);
+  const ordered = Array.from(ids);
+  if (retainedAt !== undefined && selectedRoomId !== undefined && !ids.has(selectedRoomId)) {
+    ordered.splice(retainedAt, 0, selectedRoomId);
+  }
+  return ordered;
 };

@@ -92,20 +92,22 @@ const collectVisibleSubRoomIds = (
   tree: SubRoomTree,
   closedCategories: ReadonlySet<string>,
   selectedRoomId: string | undefined
-): string[] => {
+) => {
   const visible: string[] = [];
+  let retainedRoomIndex: number | undefined;
   const visit = (roomId: string) => {
     visible.push(roomId);
     const children = tree.children.get(roomId);
     if (!children) return;
     if (closedCategories.has(makeSubRoomCategoryId(roomId))) {
       if (selectedRoomId !== undefined && withSubRooms(children, tree).includes(selectedRoomId)) {
+        retainedRoomIndex = visible.length;
         visible.push(selectedRoomId);
       }
     } else children.forEach(visit);
   };
   orderedTop.forEach(visit);
-  return visible;
+  return { visibleRoomIds: visible, retainedRoomIndex };
 };
 
 /**
@@ -129,10 +131,10 @@ export const buildSubRoomList = (
   const listedRoomIds = closed
     ? shownRoomIds.filter((roomId) => roomId === selectedRoomId)
     : orderedTop;
-  const visibleRoomIds = closed
-    ? listedRoomIds
+  const visibility = closed
+    ? { visibleRoomIds: listedRoomIds }
     : collectVisibleSubRoomIds(orderedTop, tree, closedCategories, selectedRoomId);
-  return { tree, orderedTop, shownRoomIds, listedRoomIds, visibleRoomIds };
+  return { tree, orderedTop, shownRoomIds, listedRoomIds, ...visibility };
 };
 
 type PreviewChild = { roomId: string; viaServers: string[] };
