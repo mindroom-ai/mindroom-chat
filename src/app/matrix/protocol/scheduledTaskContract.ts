@@ -1,21 +1,24 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { isRecord } from '../../lib/isRecord';
 import { sha256Sync } from '../../lib/sha256';
-
-export const MINDROOM_SCHEDULED_TASK_EVENT = 'com.mindroom.scheduled.task';
-export const MINDROOM_SCHEDULED_SLOT_EVENT = 'com.mindroom.scheduled.slot';
-export const SCHEDULED_TASK_EVENT_TYPES: readonly string[] = [
-  MINDROOM_SCHEDULED_TASK_EVENT,
+import {
+  isPendingScheduledTaskStatus,
+  isSettledScheduleSlotStatus,
   MINDROOM_SCHEDULED_SLOT_EVENT,
-];
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  SCHEDULED_TASK_EVENT_TYPES,
+} from './scheduledTaskEvents';
+
+export {
+  isPendingScheduledTaskStatus,
+  isSettledScheduleSlotStatus,
+  MINDROOM_SCHEDULED_SLOT_EVENT,
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  SCHEDULED_TASK_EVENT_TYPES,
+};
 
 // Underscores can occur within either token, so match by width, not by delimiter.
 const SLOT_TASK_ID = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
-
-/** Whether a task with this status is still to run. */
-export const isPendingScheduledTaskStatus = (status: unknown): boolean => status === 'pending';
-export const isSettledScheduleSlotStatus = (status: unknown): boolean =>
-  status === 'completed' || status === 'cancelled' || status === 'failed';
 
 type ScheduleType = 'once' | 'cron';
 
