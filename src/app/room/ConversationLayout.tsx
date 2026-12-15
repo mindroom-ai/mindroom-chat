@@ -82,7 +82,7 @@ const SELECTION_STOP_STYLE: CSSProperties = {
 const NOTICE_GAP = config.space.S400;
 const NOTICE_STYLE: CSSProperties = {
   background: color.SurfaceVariant.Container,
-  margin: `0 ${NOTICE_GAP} ${NOTICE_GAP}`,
+  margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
   borderRadius: config.radii.R400,
@@ -190,6 +190,7 @@ export type ConversationLayoutProps = {
   /** The thread it shows; none for the room's own messages. */
   threadId?: string;
   threadOverview?: boolean;
+  compact?: boolean;
   /** The box: positions the header, dock and footer, measures their insets, takes `useInert`. */
   areaRef: RefObject<HTMLDivElement | null>;
   /** The floating header's contents, given the header's element (for the plugins' slot). */
@@ -290,6 +291,7 @@ export function ConversationLayout({
   room,
   threadId,
   threadOverview = false,
+  compact = false,
   areaRef,
   header,
   timeline,
@@ -375,7 +377,7 @@ export function ConversationLayout({
       <PassivePeekContext.Provider value={panePassive}>
         <div
           ref={areaRef}
-          className={css.RoomArea}
+          className={classNames(css.RoomArea, compact && overlay.CardComposerGutter)}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >

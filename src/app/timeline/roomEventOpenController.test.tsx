@@ -2,11 +2,14 @@
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useRoomEventOpenController } from './roomEventOpenController';
+import {
+  useRoomEventOpenController,
+  useRoomEventRouteOpenController,
+} from './roomEventOpenController';
 
 type ControllerOptions = Parameters<typeof useRoomEventOpenController>[0];
 
-describe('useRoomEventOpenController thread scrub options', () => {
+describe('useRoomEventOpenController thread jumps', () => {
   let renderer: ReactTestRenderer | undefined;
 
   afterEach(() => {
@@ -15,16 +18,20 @@ describe('useRoomEventOpenController thread scrub options', () => {
     vi.unstubAllGlobals();
   });
 
-  const mount = (mountedTarget: HTMLElement | null) => {
+  const mount = (mountedTarget: HTMLElement | null, eventId?: string) => {
+    const room = { roomId: '!room:example.org', findEventById: () => undefined };
+    const threadId = '$root';
     const scrollEl = document.createElement('div');
     if (mountedTarget) scrollEl.appendChild(mountedTarget);
     const setFocusItem = vi.fn();
     const queueTarget = vi.fn();
-    const scrollToElement = vi.fn(() => true);
-    const scrollThreadEventIntoView = vi.fn(() => true);
+    const scroll = {
+      scrollToElement: vi.fn(() => true),
+      scrollThreadEventIntoView: vi.fn(() => true),
+    };
     let controller!: ReturnType<typeof useRoomEventOpenController>;
 
-    function Probe() {
+    function Probe({ eventId }: { eventId?: string }) {
       controller = useRoomEventOpenController({
         alive: () => true,
         effectiveViewMode: 'compact',
@@ -32,34 +39,36 @@ describe('useRoomEventOpenController thread scrub options', () => {
         hideNickAvatarEvents: false,
         ignoredUsersSet: new Set(),
         mx: {},
-        room: { roomId: '!room:example.org', findEventById: () => undefined },
+        room,
         roomThreadListThreads: [],
         overviewThreadRootIds: [],
         scrollRef: { current: scrollEl },
-        scrollThreadEventIntoView,
-        scrollToElement,
+        ...scroll,
         scrollToItem: vi.fn(() => true),
         setFocusItem,
         setTimeline: vi.fn(),
         threadEventIndexMapRef: { current: new Map([['$m1', 1]]) },
         threadFilteredEvents: [],
-        threadId: '$root',
+        threadId,
         threadTargets: { queue: queueTarget },
       } as unknown as ControllerOptions);
+      useRoomEventRouteOpenController({
+        effectiveViewMode: 'compact',
+        eventId,
+        openRoomEventRoute: controller.openRoomEventRoute,
+        roomId: room.roomId,
+        roomOverviewOrderActive: false,
+        threadId,
+      });
       return null;
     }
 
     act(() => {
-      renderer = create(createElement(Probe));
+      renderer = create(createElement(Probe, { eventId }));
     });
-    return {
-      controller,
-      scrollEl,
-      setFocusItem,
-      scrollToElement,
-      scrollThreadEventIntoView,
-      queueTarget,
-    };
+    const updateRoute = (eventId?: string) =>
+      act(() => renderer?.update(createElement(Probe, { eventId })));
+    return { updateRoute, controller, scrollEl, setFocusItem, queueTarget, ...scroll };
   };
 
   it('leaves a cold root permalink to the opener but still queues an in-thread jump', async () => {
@@ -139,6 +148,38 @@ describe('useRoomEventOpenController thread scrub options', () => {
       behavior: 'instant',
       align: 'center',
       stopInView: false,
+    });
+  });
+
+  it.each(['current', 'cleared', 'missing reply'])('retries only a current route (%s)', (route) => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+    const retry = mount(null, '$m1');
+    expect(retry.scrollThreadEventIntoView).toHaveBeenCalledExactlyOnceWith('$m1');
+    expect(frames).toHaveLength(1);
+
+    const row = document.createElement('div');
+    row.setAttribute('data-message-id', '$m1');
+    if (route === 'cleared') retry.updateRoute();
+    if (route === 'missing reply') {
+      // The replacement is missing, so it does not start a new indexed jump.
+      retry.updateRoute('$missing');
+      retry.scrollEl.appendChild(row);
+    }
+
+    act(() => frames.shift()?.(0));
+    expect(retry.scrollToElement).not.toHaveBeenCalled();
+    const current = route === 'current';
+    expect(retry.scrollThreadEventIntoView).toHaveBeenCalledTimes(current ? 2 : 1);
+    expect(frames).toHaveLength(current ? 1 : 0);
+    if (!current) return;
+
+    retry.scrollEl.appendChild(row);
+    act(() => frames.shift()?.(0));
+    expect(retry.scrollToElement).toHaveBeenCalledExactlyOnceWith(row, {
+      behavior: 'smooth',
+      align: 'center',
+      stopInView: true,
     });
   });
 });

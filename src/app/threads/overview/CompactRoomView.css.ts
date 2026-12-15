@@ -66,8 +66,9 @@ export const ViewPage = style([
   {
     ...pageTopInset,
     minBlockSize: 0,
-    paddingBlockEnd: config.space.S400,
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S400})`,
     scrollPaddingTop: overviewInset,
+    scrollPaddingBottom: footerInset,
     // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
     overflowAnchor: 'none',
   },
@@ -82,7 +83,8 @@ export const ViewColumnsPage = style([
     ...pageTopInset,
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockEnd: config.space.S300,
+    // Keep the whole board, including its native scrollbars, clear of the footer as in a room.
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
   },
 ]);
 
