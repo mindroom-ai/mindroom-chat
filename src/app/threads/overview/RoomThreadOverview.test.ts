@@ -301,7 +301,7 @@ describe('RoomThreadOverview', () => {
     renderer.unmount();
   });
 
-  it('collapsed search button lights up only for filters just the query shows', () => {
+  it('highlights Search for free text but not for filters shown by other controls', () => {
     const searchButtonClass = (state: ThreadFilterState) => {
       let renderer!: ReturnType<typeof create>;
       act(() => {
