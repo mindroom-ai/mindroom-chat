@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
-import { buildRoomThreadSchedules, getThreadScheduledStatus } from './threadScheduledStatus';
+import {
+  buildRoomThreadScheduledStatusMap,
+  getThreadScheduledStatus,
+} from './threadScheduledStatus';
 
 const makeScheduledEvent = ({
   stateKey = 'task',
@@ -36,7 +39,7 @@ describe('threadScheduledStatus', () => {
     const futureDate = '2026-04-04T19:00:00.000Z';
     const pastDate = '2026-04-04T17:00:00.000Z';
 
-    const { statusMap } = buildRoomThreadSchedules(
+    const statusMap = buildRoomThreadScheduledStatusMap(
       [
         makeScheduledEvent({ stateKey: 'task-1', threadId: '$thread-1', executeAt: futureDate }),
         makeScheduledEvent({ stateKey: 'task-2', threadId: '$thread-1', executeAt: futureDate }),
@@ -65,7 +68,7 @@ describe('threadScheduledStatus', () => {
     (timezone) => {
       vi.stubEnv('TZ', timezone);
       try {
-        const { statusMap } = buildRoomThreadSchedules(
+        const statusMap = buildRoomThreadScheduledStatusMap(
           [
             makeScheduledEvent({ stateKey: 'future', executeAt: '2026-09-16T09:30:00' }),
             makeScheduledEvent({ stateKey: 'expired', executeAt: '2026-09-16 08:30:00' }),
@@ -84,7 +87,7 @@ describe('threadScheduledStatus', () => {
   );
 
   it('uses count fallback when any task lacks a trustworthy timestamp', () => {
-    const { statusMap } = buildRoomThreadSchedules(
+    const statusMap = buildRoomThreadScheduledStatusMap(
       [
         makeScheduledEvent({ stateKey: 'task-1', executeAt: undefined }),
         makeScheduledEvent({ stateKey: 'task-2', executeAt: 'not-a-date' }),
@@ -103,7 +106,7 @@ describe('threadScheduledStatus', () => {
   });
 
   it('keeps count fallback when a timestamp-less task is between timestamped tasks', () => {
-    const { statusMap } = buildRoomThreadSchedules(
+    const statusMap = buildRoomThreadScheduledStatusMap(
       [
         makeScheduledEvent({ stateKey: 'once-1', executeAt: '2026-04-04T18:05:00.000Z' }),
         makeScheduledEvent({ stateKey: 'cron', cronDescription: 'At 09:00' }),
@@ -120,7 +123,7 @@ describe('threadScheduledStatus', () => {
 
   it('exposes a backend cron description only for one recurring task', () => {
     const now = Date.parse('2026-04-04T18:00:00.000Z');
-    const { statusMap: singleStatusMap } = buildRoomThreadSchedules(
+    const singleStatusMap = buildRoomThreadScheduledStatusMap(
       [makeScheduledEvent({ cronDescription: 'At 09:00' })],
       now
     );
@@ -131,7 +134,7 @@ describe('threadScheduledStatus', () => {
       cronDescription: 'At 09:00',
     });
 
-    const { statusMap: multipleStatusMap } = buildRoomThreadSchedules(
+    const multipleStatusMap = buildRoomThreadScheduledStatusMap(
       [
         makeScheduledEvent({ stateKey: 'cron', cronDescription: 'At 09:00' }),
         makeScheduledEvent({

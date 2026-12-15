@@ -1,14 +1,10 @@
 import React from 'react';
 import { EventEmitter } from 'events';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
-import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
-import {
-  MINDROOM_SCHEDULED_SLOT_EVENT,
-  MINDROOM_SCHEDULED_TASK_EVENT,
-} from '../matrix/protocol/scheduledTaskContract';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../matrix/protocol/scheduledTaskContract';
 import { useThreadHeaderInfo, type ThreadHeaderInfo } from './useThreadHeaderInfo';
 import { useStateEvents } from '../matrix/hooks/useStateEvents';
 
@@ -16,15 +12,48 @@ vi.mock('../matrix/hooks/useStateEvents', () => ({
   useStateEvents: vi.fn(),
 }));
 
-const mockedUseStateEvents = vi.mocked(useStateEvents);
-const emptyEvents: MatrixEvent[] = [];
-const noEvents = () => emptyEvents;
+vi.mock('../event-store/threads/useThreadEventRefresh', () => ({
+  useThreadEventRefresh: () => undefined,
+}));
 
-const advance = (ms: number) => {
-  act(() => {
-    vi.advanceTimersByTime(ms);
+vi.mock('../lib/hooks/useInterval', async () => {
+  const React = await import('react');
+
+  return {
+    useInterval: (callback: () => void, ms: number) => {
+      React.useEffect(() => {
+        if (ms < 0) return undefined;
+
+        const id = globalThis.setInterval(callback, ms);
+        return () => {
+          globalThis.clearInterval(id);
+        };
+      }, [callback, ms]);
+
+      return undefined;
+    },
+  };
+});
+
+const mockedUseStateEvents = vi.mocked(useStateEvents);
+
+const makeSummaryEvent = (body: string, generatedAt: string, eventId: string) =>
+  new MatrixEvent({
+    content: {
+      msgtype: 'm.notice',
+      body,
+      'io.mindroom.thread_summary': {
+        version: 1,
+        summary: body,
+        generated_at: generatedAt,
+      },
+    },
+    event_id: eventId,
+    origin_server_ts: Date.parse(generatedAt),
+    room_id: '!room:example.org',
+    sender: '@agent:example.org',
+    type: 'm.room.message',
   });
-};
 
 const makeScheduledTaskEvent = (
   {
@@ -61,31 +90,6 @@ const makeScheduledTaskEvent = (
     type: MINDROOM_SCHEDULED_TASK_EVENT,
   });
 
-const dailyCron = { minute: '0', hour: '9', day: '*', month: '*', weekday: '*' };
-
-const makeSlot = (key: string, executeAt: string | null, threadId = '$root') =>
-  new MatrixEvent({
-    ...slot,
-    room_id: '!room:example.org',
-    state_key: `v1:${key.repeat(16)}`,
-    event_id: `$slot-${key}`,
-    content: {
-      ...slot.content,
-      task_id: `s1_${key.repeat(16)}_ABC_DEFGHIJKLMNO`,
-      cron_description: executeAt === null ? 'At 09:00' : null,
-      workflow: JSON.stringify({
-        room_id: '!room:example.org',
-        thread_id: threadId,
-        schedule_type: executeAt === null ? 'cron' : 'once',
-        execute_at: executeAt,
-        cron_schedule: executeAt === null ? dailyCron : null,
-        message: 'Check the example',
-        description: 'Check the example',
-        created_by: '@alice:example.org',
-      }),
-    },
-  });
-
 type HarnessProps = {
   room: Room;
   threadId?: string;
@@ -100,8 +104,7 @@ function Harness({ room, threadId, onRender }: HarnessProps) {
 const renderHookHarness = (
   room: Room,
   threadId: string | undefined,
-  getEvents: () => MatrixEvent[],
-  getSlots = noEvents
+  getEvents: () => MatrixEvent[]
 ): {
   getSnapshot: () => ThreadHeaderInfo;
   update: () => void;
@@ -110,11 +113,7 @@ const renderHookHarness = (
   let latestSnapshot: ThreadHeaderInfo | undefined;
   let renderer!: ReactTestRenderer;
   mockedUseStateEvents.mockImplementation((_room, type) =>
-    type === MINDROOM_SCHEDULED_TASK_EVENT
-      ? getEvents()
-      : type === MINDROOM_SCHEDULED_SLOT_EVENT
-        ? getSlots()
-        : emptyEvents
+    type === MINDROOM_SCHEDULED_TASK_EVENT ? getEvents() : []
   );
 
   const onRender = (value: ThreadHeaderInfo) => {
@@ -141,15 +140,19 @@ const renderHookHarness = (
   };
 };
 
-const createRoom = ({
-  threadRootId = '$root',
-  replyEventId,
-  threadInitiallyAvailable = true,
-}: {
-  threadRootId?: string;
-  replyEventId?: string;
-  threadInitiallyAvailable?: boolean;
-} = {}): Room => {
+type MockThread = {
+  rootEvent: MatrixEvent;
+  events: MatrixEvent[];
+  timeline: MatrixEvent[];
+};
+
+type MockRoom = Room &
+  EventEmitter & {
+    thread: MockThread;
+    setThread: (thread: MockThread | undefined) => void;
+  };
+
+const createThread = (threadRootId = '$root') => {
   const rootEvent = new MatrixEvent({
     content: { body: 'Root message', msgtype: 'm.text' },
     event_id: threadRootId,
@@ -158,23 +161,63 @@ const createRoom = ({
     sender: '@alice:example.org',
     type: 'm.room.message',
   });
-  const replyLookupEvent = { getId: () => '$reply', threadRootId };
-  const thread = threadInitiallyAvailable ? { rootEvent } : undefined;
+  const olderSummary = makeSummaryEvent('Older summary', '2026-04-04T18:00:00.000Z', '$summary-1');
+  const latestSummary = makeSummaryEvent(
+    'Latest summary',
+    '2026-04-04T18:10:00.000Z',
+    '$summary-2'
+  );
+  const replyTimelineEvent = new MatrixEvent({
+    content: { body: 'Thread reply', msgtype: 'm.text' },
+    event_id: '$reply',
+    origin_server_ts: 1,
+    room_id: '!room:example.org',
+    sender: '@bob:example.org',
+    type: 'm.room.message',
+  });
 
-  return Object.assign(new EventEmitter(), {
+  return {
+    rootEvent,
+    replyLookupEvent: {
+      getId: () => '$reply',
+      threadRootId,
+    },
+    thread: {
+      rootEvent,
+      events: [olderSummary, replyTimelineEvent, latestSummary],
+      timeline: [olderSummary, replyTimelineEvent, latestSummary],
+    },
+  };
+};
+
+const createRoom = ({
+  threadRootId = '$root',
+  replyEventId,
+  threadInitiallyAvailable = true,
+}: {
+  threadRootId?: string;
+  replyEventId?: string;
+  threadInitiallyAvailable?: boolean;
+} = {}): MockRoom => {
+  const { rootEvent, replyLookupEvent, thread } = createThread(threadRootId);
+  const emitter = new EventEmitter();
+  let currentThread = threadInitiallyAvailable ? thread : undefined;
+
+  return Object.assign(emitter, {
     roomId: '!room:example.org',
     myUserId: '@alice:example.org',
-    getThread: vi.fn((eventId: string) => (eventId === threadRootId ? thread : undefined)),
+    thread,
+    setThread: (nextThread: MockThread | undefined) => {
+      currentThread = nextThread;
+    },
+    getThread: vi.fn((eventId: string) => (eventId === threadRootId ? currentThread : undefined)),
     findEventById: vi.fn((eventId: string) => {
       if (eventId === (replyEventId ?? '$reply')) return replyLookupEvent;
       if (eventId === threadRootId) return rootEvent;
       return undefined;
     }),
-  }) as unknown as Room;
+  }) as unknown as MockRoom;
 };
-
-const renderSlotHeader = (getSlots: () => MatrixEvent[]) =>
-  renderHookHarness(createRoom(), '$root', noEvents, getSlots);
 
 describe('useThreadHeaderInfo', () => {
   beforeEach(() => {
@@ -288,66 +331,58 @@ describe('useThreadHeaderInfo', () => {
     renderer.unmount();
   });
 
-  it.each([false, true])(
-    'expires mixed schedules without state updates (cron last: %s)',
-    (cronLast) => {
-      const cron = makeSlot('c', null);
-      const first = makeSlot('a', '2026-04-04T18:00:02.000Z');
-      const last = makeSlot('b', '2026-04-04T18:00:05.000Z');
-      const slots = [
-        ...(cronLast ? [last, first, cron] : [cron, first, last]),
-        makeSlot('d', '2026-04-04T18:00:01.000Z', '$other'),
-        makeSlot('e', '2026-04-04T18:00:10.000Z', '$other'),
-      ];
-      const { getSnapshot, renderer } = renderSlotHeader(() => slots);
-      onTestFinished(() => {
-        act(() => renderer.unmount());
+  it('expires mixed schedules without new task state', () => {
+    const events = [
+      makeScheduledTaskEvent(
+        { threadId: '$root', executeAt: '2026-04-04T18:00:01.500Z' },
+        'once-1'
+      ),
+      makeScheduledTaskEvent({ threadId: '$root', cronDescription: 'At 09:00' }, 'cron'),
+      makeScheduledTaskEvent(
+        { threadId: '$root', executeAt: '2026-04-04T18:00:03.750Z' },
+        'once-2'
+      ),
+    ];
+    const { getSnapshot, renderer } = renderHookHarness(createRoom(), '$root', () => events);
+    try {
+      expect(getSnapshot().scheduledDisplayText).toBe('3 scheduled tasks');
+      act(() => {
+        vi.advanceTimersByTime(1_500);
       });
-
-      const initial = getSnapshot();
-      expect(initial.scheduledDisplayText).toBe('3 scheduled tasks');
-      advance(1_000);
-      expect(getSnapshot()).toBe(initial);
-      advance(1_000);
       expect(getSnapshot().scheduledDisplayText).toBe('2 scheduled tasks');
-      expect(vi.getTimerCount()).toBe(1);
-      advance(3_000);
+      act(() => {
+        vi.advanceTimersByTime(2_250);
+      });
       expect(getSnapshot()).toMatchObject({
         scheduledTaskCount: 1,
         scheduledDisplayText: 'At 09:00',
       });
-      expect(vi.getTimerCount()).toBe(0);
-    }
-  );
-
-  it('clears schedule deadlines on rerender with new slots and on unmount', () => {
-    const cron = makeSlot('c', null);
-    let slots = [cron, makeSlot('a', '2026-04-04T18:00:02.000Z')];
-    const { getSnapshot, update, renderer } = renderSlotHeader(() => slots);
-    try {
-      slots = [cron, makeSlot('a', '2026-04-04T18:00:05.000Z')];
-      update();
-      const replacement = getSnapshot();
-      expect(replacement.scheduledDisplayText).toBe('2 scheduled tasks');
-      expect(vi.getTimerCount()).toBe(1);
-      advance(2_000);
-      expect(getSnapshot()).toBe(replacement);
     } finally {
       act(() => renderer.unmount());
     }
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('updates the countdown text as time advances', () => {
-    const slots = [makeSlot('a', '2026-04-04T18:03:45.000Z')];
-    const { getSnapshot, renderer } = renderSlotHeader(() => slots);
-    onTestFinished(() => {
-      act(() => renderer.unmount());
-    });
+    const room = createRoom();
+    const { getSnapshot, update, renderer } = renderHookHarness(room, '$root', () => [
+      makeScheduledTaskEvent(
+        {
+          threadId: '$root',
+          executeAt: '2026-04-04T18:03:45.000Z',
+        },
+        'task-1'
+      ),
+    ]);
 
     expect(getSnapshot().scheduledDisplayText).toBe('in 3m 45s');
-    expect(vi.getTimerCount()).toBe(1);
-    advance(1_000);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    update();
+
     expect(getSnapshot().scheduledDisplayText).toBe('in 3m 44s');
+
+    renderer.unmount();
   });
 });

@@ -1,6 +1,5 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
-import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useInterval } from '../lib/hooks/useInterval';
 import {
   buildRoomThreadSchedules,
@@ -16,24 +15,25 @@ export const useThreadScheduledStatus = (
   threadRootId: string | undefined
 ): ThreadScheduledStatus => {
   const scheduledTaskEvents = useScheduledTaskEvents(room);
-  const [refreshVersion, refresh] = useForceUpdate();
-  const { statusMap, nextExpiryTs } = useMemo(() => {
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const refresh = useCallback(() => {
+    setRefreshVersion((version) => version + 1);
+  }, []);
+
+  const { scheduledStatus, nextExpiryTs } = useMemo(() => {
     // Timer ticks should invalidate Date.now() usage inside scheduled-status derivation.
     void refreshVersion;
-    return buildRoomThreadSchedules(
-      threadRootId ? scheduledTaskEvents : [],
-      Date.now(),
-      threadRootId
-    );
+    const { statusMap, nextExpiryTs } = buildRoomThreadSchedules(scheduledTaskEvents);
+    return { scheduledStatus: getThreadScheduledStatus(statusMap, threadRootId), nextExpiryTs };
   }, [scheduledTaskEvents, threadRootId, refreshVersion]);
-  const scheduledStatus = getThreadScheduledStatus(statusMap, threadRootId);
   const intervalMs =
     scheduledStatus.nextScheduledTs === undefined
       ? -1
       : getScheduledTimeUpdateInterval(scheduledStatus.nextScheduledTs);
   useInterval(refresh, intervalMs);
-  // When there is no countdown to tick, wake only at the open thread's next expiry.
-  useWorkflowDeadline(refresh, intervalMs < 0 ? nextExpiryTs : undefined);
+  const mayHaveMixedSchedules =
+    scheduledStatus.nextScheduledTs === undefined && scheduledStatus.scheduledTaskCount > 1;
+  useWorkflowDeadline(refresh, mayHaveMixedSchedules ? nextExpiryTs : undefined);
 
   return scheduledStatus;
 };
