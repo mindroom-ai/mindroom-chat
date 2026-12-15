@@ -391,6 +391,43 @@ const walk = async (page: Page, testCase: Case, screen: Screen, engine: string, 
     .toBe(true);
 };
 
+const checkTabletMemberProfile = async (page: Page, roomId: string) => {
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const show = page.getByRole('button', { name: 'Show Members', exact: true });
+  await show.focus();
+  await page.keyboard.press('Enter');
+
+  // At tablet width the members panel is itself a trapped dialog over the room.
+  const drawer = page.getByRole('dialog', { name: 'Members', exact: true });
+  await expect(drawer.getByTestId('resizable-members-panel')).toBeVisible();
+  await expect
+    .poll(() => drawer.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  const opener = drawer.getByRole('button', { name: 'Sam Taylor', exact: true });
+  const profile = page.getByRole('dialog', { name: /^@dfocus_member_/ });
+  const openProfile = async () => {
+    await page.keyboard.press('Enter');
+    await expect(profile).toBeVisible();
+    await expect
+      .poll(() => profile.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  };
+
+  await opener.focus();
+  await openProfile();
+  await page.keyboard.press('Escape');
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(opener).toBeFocused();
+
+  await openProfile();
+  const search = drawer.getByRole('textbox');
+  await search.click();
+  await expect(profile).toHaveCount(0);
+  await expect(search).toBeFocused();
+};
+
 test.beforeAll(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
@@ -418,6 +455,14 @@ const runAll = async (browser: Browser, baseURL: string | undefined, engine: str
               path: test.info().outputPath(`${engine}-${screen}-${testCase.name}.png`),
             })
             .catch(() => undefined);
+        }
+      }
+      if (screen === 'desktop') {
+        const label = `member profile in the tablet drawer (${engine})`;
+        try {
+          await test.step(label, () => checkTabletMemberProfile(page, roomId));
+        } catch (error) {
+          failures.push(`${label}: ${String(error)}`);
         }
       }
     } finally {

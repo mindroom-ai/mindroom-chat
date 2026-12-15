@@ -57,6 +57,9 @@ export function ResizableMembersPanel({
     <Overlay open backdrop={<OverlayBackdrop onClick={onClose} />}>
       <FocusTrap
         focusTrapOptions={{
+          // Overlay focus enters the drawer and returns from its popouts. Resuming this trap
+          // must not focus the first control before the popout can return to its opener.
+          initialFocus: false,
           allowOutsideClick: true,
           escapeDeactivates: (event) => {
             event.preventDefault();
