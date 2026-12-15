@@ -615,7 +615,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       'visible'
     );
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
-    const selected = appendMeasuredRow(scrollElement, 1, ROW_HEIGHT);
+    const inner = scrollElement.firstElementChild;
+    if (!(inner instanceof HTMLElement)) throw new Error('Virtual inner element never mounted');
+    const selected = appendMeasuredRow(inner, 1, ROW_HEIGHT);
     selected.dataset.messageId = '$latest';
     selected.textContent = 'Select this example reply';
     const selection = document.getSelection()!;
