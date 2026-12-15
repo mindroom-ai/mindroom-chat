@@ -60,7 +60,11 @@ import { unignoreThread, useRoomIgnoredThreads } from '../preferences/roamingIgn
 import { compactViewOf } from './overview/compactCardKeys';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
-import { getSecondThreadKeyTarget, sameThread, setThreadDragData } from '../navigation/secondThread';
+import {
+  getSecondThreadKeyTarget,
+  sameThread,
+  setThreadDragData,
+} from '../navigation/secondThread';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
