@@ -1,9 +1,18 @@
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
+import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { getPinContent, getPinPreview } from './pinContent';
 
 const ROOM_ID = '!terminal:example.org';
 const SENDER = '@coordinator:example.org';
+const mx = createClient({ baseUrl: 'https://example.org', userId: SENDER });
+
+vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../../matrix/session/useSessionStore', () => ({ useActiveSession: () => undefined }));
 
 const reply = () =>
   new MatrixEvent({
@@ -100,11 +109,7 @@ describe('getPinContent', () => {
 });
 
 describe('history preview', () => {
-  const room = new Room(
-    ROOM_ID,
-    createClient({ baseUrl: 'https://example.org', userId: SENDER }),
-    SENDER
-  );
+  const room = new Room(ROOM_ID, mx, SENDER);
   const ignored = new Set<string>();
 
   it('distinguishes loading and missing targets and does not expose ignored or foreign originals', () => {
@@ -119,6 +124,63 @@ describe('history preview', () => {
       )
     ).toEqual({ kind: 'unavailable' });
   });
+
+  it.each([undefined, 'An older surviving edit'])(
+    'does not surface a withdrawn sync edit when the server replacement is %s',
+    async (survivingBody) => {
+      const original = reply();
+      const withdrawn = new MatrixEvent({
+        ...original.event,
+        event_id: '$withdrawn',
+        origin_server_ts: 3,
+        content: editContent('Withdrawn text'),
+      });
+      const stopEdits = keepSyncedEdits(mx);
+      const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+        ...original.event,
+        unsigned: survivingBody
+          ? {
+              'm.relations': {
+                'm.replace': {
+                  ...original.event,
+                  event_id: '$surviving',
+                  origin_server_ts: 2,
+                  content: editContent(survivingBody),
+                },
+              },
+            }
+          : {},
+      });
+      const client = new QueryClient();
+      const bodies: unknown[] = [];
+      const Probe = () => {
+        const event = useRoomEvent(room, '$reply', undefined, { current: true });
+        const preview = getPinPreview(room, event, ignored);
+        if (preview.kind === 'message') bodies.push(preview.content.body);
+        return null;
+      };
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        mx.emit(ClientEvent.Event, withdrawn);
+        expect(getSyncedEdit('$reply', mx)).toBe(withdrawn);
+        await act(async () => {
+          renderer = create(createElement(QueryClientProvider, { client }, createElement(Probe)));
+        });
+        await vi.waitFor(async () => {
+          await act(() => Promise.resolve());
+          expect(bodies.at(-1)).toBe(survivingBody ?? original.getOriginalContent().body);
+        });
+        expect(fetch).toHaveBeenCalledWith(ROOM_ID, '$reply');
+        expect(bodies).not.toContain('Withdrawn text');
+      } finally {
+        act(() => renderer?.unmount());
+        client.clear();
+        fetch.mockRestore();
+        mx.emit(ClientEvent.DeleteRoom, ROOM_ID);
+        stopEdits();
+      }
+    }
+  );
 
   it('reads an edit from a detached target, then stops showing text when the target is redacted', async () => {
     const event = reply();

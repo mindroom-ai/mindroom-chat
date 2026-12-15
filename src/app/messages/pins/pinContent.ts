@@ -1,5 +1,5 @@
 import type { IContent, MatrixEvent, Room } from 'matrix-js-sdk';
-import { getEditedEvent } from '../../matrix/room';
+import { getEditedEvent, isReadableEdit } from '../../matrix/room';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isPinMessage } from '../../event-store/timeline/roomPinHistory';
 import { isRecord } from '../../lib/isRecord';
@@ -63,13 +63,19 @@ export const getPinPreview = (
     return { kind: 'unavailable' } as const;
   const id = event.getId() ?? '';
   if (event.isRedacted() || isKnownRedactedEventId(room, id)) return { kind: 'deleted' } as const;
-  // History uses the server-backed original, its bundle, and synced edits, not a cache-restored
-  // decrypted copy or timeline relations. Those could still carry content the server removed.
-  const latest = getEditedEvent(id, event, undefined);
-  const editId = latest?.getId();
+  // The detached event carries the server's validated replacement. A retained sync edit can
+  // predate a redaction we missed, so use synced edits to trigger refetches, not as preview bodies.
+  const edit = event.replacingEvent();
+  const editId = edit?.getId();
   const { content } = getPinContent(
     event,
-    editId && !isKnownRedactedEventId(room, editId) ? latest : null
+    edit &&
+      editId &&
+      !edit.isRedacted() &&
+      !isKnownRedactedEventId(room, editId) &&
+      isReadableEdit(edit)
+      ? edit
+      : null
   );
   return { kind: 'message', sender, content } as const;
 };
