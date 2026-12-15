@@ -16,11 +16,13 @@ import type { RoomRowsPlace } from './roomTimelineScroll';
 import { ThreadTimeline } from './ThreadTimeline';
 import { RoomSurface } from './RoomSurface';
 import type { RoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
+import type { ThreadListFindReveal } from '../threads/overview/useThreadListFind';
 
 export type RoomTimelineProps = {
   findEnabled?: boolean;
   findPanePriority?: number;
   findPaneRef?: RefObject<HTMLElement | null>;
+  filterBarReveal?: ThreadListFindReveal & { scopeKey: string };
   room: Room;
   roomOverviewReuse?: RoomOverviewReuse;
   /** True while the room is only shown underneath an uncommitted swipe back. */

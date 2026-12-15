@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useFindTarget } from '../../shortcuts/findTarget';
 import {
   captureCompactCardFocus,
@@ -11,6 +11,10 @@ import {
 import type { ThreadSearchBarHandle } from './ThreadSearchBar';
 
 export type ThreadListFindHandle = (preferred?: HTMLElement) => void;
+export type ThreadListFindReveal = {
+  revealedScope: string | undefined;
+  setRevealedScope: (scope: string | undefined) => void;
+};
 
 const rememberOrigin = (element: HTMLElement) => {
   const board = element.closest<HTMLElement>('[data-compact-columns-board]');
@@ -42,6 +46,7 @@ export function useThreadListFind({
   enabled,
   hidden = false,
   scopeKey,
+  reveal,
   flushSearch,
   openFallback,
 }: {
@@ -50,6 +55,7 @@ export function useThreadListFind({
   enabled: boolean;
   hidden?: boolean;
   scopeKey: string;
+  reveal?: ThreadListFindReveal;
   flushSearch?: (draft: string, clearFreeText?: boolean) => void;
   openFallback?: ThreadListFindHandle;
 }) {
@@ -65,8 +71,8 @@ export function useThreadListFind({
   }, []);
   const listRef = useRef<ThreadListFindHandle>(null);
   const preferred = useRef<HTMLElement>(undefined);
-  const [revealedScope, setRevealedScope] = useState<string>();
-  const findSearchRevealed = enabled && revealedScope === scopeKey;
+  const setRevealedScope = reveal?.setRevealedScope;
+  const findSearchRevealed = enabled && hidden && reveal?.revealedScope === scopeKey;
   useEffect(() => {
     if (
       !enabled ||
@@ -86,11 +92,20 @@ export function useThreadListFind({
     };
   }, [containerRef, enabled, scopeKey]);
   useLayoutEffect(() => {
-    setRevealedScope(undefined);
-    invokingFocus.current = null;
-    pendingFocus.current = false;
     if (!enabled) searchHandleRef.current?.close();
-  }, [enabled, scopeKey]);
+    return () => {
+      setRevealedScope?.(undefined);
+      invokingFocus.current = null;
+      pendingFocus.current = false;
+    };
+  }, [enabled, scopeKey, setRevealedScope]);
+  useLayoutEffect(() => {
+    if (!hidden) setRevealedScope?.(undefined);
+    else if (!findSearchRevealed) {
+      invokingFocus.current = null;
+      pendingFocus.current = false;
+    }
+  }, [findSearchRevealed, hidden, setRevealedScope]);
   useFindTarget({
     containerRef,
     enabled,
@@ -98,7 +113,7 @@ export function useThreadListFind({
     handlers: {
       open: () => {
         const search = searchHandleRef.current;
-        if (!search && !hidden) {
+        if (!search && (!hidden || !setRevealedScope)) {
           invokingFocus.current = null;
           return false;
         }
@@ -119,7 +134,7 @@ export function useThreadListFind({
         if (search) search.openAndFocus();
         else {
           pendingFocus.current = true;
-          setRevealedScope(scopeKey);
+          setRevealedScope?.(scopeKey);
         }
         return true;
       },
@@ -141,7 +156,7 @@ export function useThreadListFind({
       }
     }
     invokingFocus.current = null;
-    setRevealedScope(undefined);
+    setRevealedScope?.(undefined);
     preferred.current = undefined;
   };
   return {

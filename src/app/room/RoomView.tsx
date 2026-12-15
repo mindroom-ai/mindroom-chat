@@ -97,7 +97,7 @@ const COLUMN_STYLE: CSSProperties = {
 
 export type RoomViewProps = Omit<
   RoomViewHeaderProps,
-  'threadId' | 'threadFilterState' | 'passive' | 'openPoll'
+  'threadId' | 'threadFilterState' | 'passive' | 'openPoll' | 'onDismissFilterBarReveal'
 > & {
   room: Room;
   isAgentDm?: boolean;
@@ -665,10 +665,15 @@ export function RoomView(props: RoomViewProps) {
       threadFilterState,
     ]
   );
+  // The header and timeline share the one temporary reveal, not a saved Show choice.
+  const [revealedScope, setRevealedScope] = useState<string>();
+  const scopeKey = `${roomId}:${roomTimelineViewMode}`;
+  const findEnabled = !hidden && !peekingOnly && !parentCollapsed && !parentPassive;
   const timelineProps: RoomTimelineProps = {
     room,
-    findEnabled: !hidden && !peekingOnly,
+    findEnabled,
     findPaneRef: areaRef,
+    filterBarReveal: { scopeKey, revealedScope, setRevealedScope },
     roomOverviewReuse,
     uncommittedBackPeek: columnFills && peekingBack,
     // The event the address names is the thread's, unless it asks for it in the room or the
@@ -727,6 +732,11 @@ export function RoomView(props: RoomViewProps) {
               threadSections={threadState.threadSections}
               openPoll={columnFills ? undefined : openPoll}
               {...stableHeaderProps}
+              onDismissFilterBarReveal={
+                findEnabled && revealedScope === scopeKey
+                  ? () => setRevealedScope(undefined)
+                  : undefined
+              }
               viewOverride={
                 roomTimelineViewMode === viewMode
                   ? stableHeaderProps.viewOverride
@@ -745,6 +755,7 @@ export function RoomView(props: RoomViewProps) {
             <RoomInput
               room={room}
               roomId={roomId}
+              slim={viewMode !== 'compact'}
               threadingEnabled={viewMode !== 'classic'}
               editor={editor}
               fileDropContainerRef={areaRef}

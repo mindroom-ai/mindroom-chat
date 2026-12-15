@@ -63,6 +63,16 @@ export const MembershipPill = style([
   },
 ]);
 
+export const PinBatchPill = style([
+  MembershipPill,
+  {
+    selectors: {
+      'span&&': { borderColor: 'transparent', background: 'transparent', cursor: 'auto' },
+    },
+    '@media': { '(pointer: coarse)': { selectors: { 'button&': { minBlockSize: '44px' } } } },
+  },
+]);
+
 export const PillLabel = style({
   minWidth: 0,
 });

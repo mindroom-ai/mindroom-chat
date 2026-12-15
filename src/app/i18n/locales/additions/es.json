@@ -1834,6 +1834,15 @@
       "messageReactionActions": {
         "reactionFailed": "No se pudo cambiar tu reacción. Inténtalo de nuevo."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} fijó un mensaje",
+        "pinned": "Se fijó un mensaje",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Mensaje de {{author}}",
+        "loading": "Cargando mensaje…",
+        "unavailable": "Mensaje no disponible",
+        "pinListUpdated": "Se actualizaron los mensajes fijados"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Ir al mensaje de {{name}}"
       },

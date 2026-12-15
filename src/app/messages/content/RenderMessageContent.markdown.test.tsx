@@ -1,4 +1,4 @@
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Editor, Transforms } from 'slate';
@@ -6,10 +6,15 @@ import { createComposerEditor } from '../../editor/Editor';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScrollableTable } from '../../rich-text/ScrollableTable';
+import { MathInline } from '../../rich-text/matrixMath.css';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { buildForwardContent } from '../forward/forwardContent';
+import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import { RenderMessageContent } from './RenderMessageContent';
+
+const renderedText = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(renderedText).join('');
 
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -48,7 +53,7 @@ describe('RenderMessageContent with a plain body', () => {
     renderer = undefined;
   });
 
-  const render = (sender: string, content = plainBodyContent()) => {
+  const render = (sender: string, content = plainBodyContent(), chronological = false) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
       room_id: '!room:example.org',
@@ -58,23 +63,26 @@ describe('RenderMessageContent with a plain body', () => {
       content,
     });
     const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
+    act(() => renderer?.unmount());
     act(() => {
       renderer = create(
         <MatrixClientProvider value={mx}>
           <ClientConfigProvider value={{}}>
-            <RenderMessageContent
-              mEvent={mEvent}
-              displayName="Helper"
-              msgType={content.msgtype ?? 'm.text'}
-              ts={1}
-              getContent={(() => content) as never}
-              urlPreview={false}
-              hydrateLongText={false}
-              htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
-                linkifyOpts: LINKIFY_OPTS,
-              })}
-              linkifyOpts={LINKIFY_OPTS}
-            />
+            <ChronologicalRoom value={chronological}>
+              <RenderMessageContent
+                mEvent={mEvent}
+                displayName="Helper"
+                msgType={content.msgtype ?? 'm.text'}
+                ts={1}
+                getContent={(() => content) as never}
+                urlPreview={false}
+                hydrateLongText={false}
+                htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
+                  linkifyOpts: LINKIFY_OPTS,
+                })}
+                linkifyOpts={LINKIFY_OPTS}
+              />
+            </ChronologicalRoom>
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
@@ -90,6 +98,142 @@ describe('RenderMessageContent with a plain body', () => {
     const rendered = JSON.stringify(renderer!.toJSON());
     expect(rendered).toContain('Summary');
     expect(rendered).not.toContain('**Summary**');
+  });
+
+  it('renders standalone imported link paragraphs as a real list without absorbing prose', () => {
+    const content = {
+      msgtype: 'm.text',
+      body: 'Reference links\n- Map\n- Guide\n- The guide has details',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<p>Reference links</p><p>- <a href="https://example.org/map">Map</a></p>\n' +
+        '<p>- <a href="https://example.org/guide">Guide</a></p>' +
+        '<p>- The <a href="https://example.org/guide">guide</a> has details</p>',
+    };
+    expect(render(PERSON, content).findAllByType('ul')).toHaveLength(0);
+    const root = render(PERSON, content, true);
+    const items = root.findByType('ul').findAllByType('li');
+    expect(items.map((item) => item.findByType('a').props.href)).toEqual([
+      'https://example.org/map',
+      'https://example.org/guide',
+    ]);
+    expect(root.findAllByType('p')).toHaveLength(2);
+  });
+
+  const mentions = () => renderer!.root.findAllByProps({ 'data-room-mention': '' });
+
+  it.each([
+    ['@all', '@all, check $x+1$ in the calendar.'],
+    ['@here', 'Check $x+1$, then tell @here about the calendar.'],
+  ])('restores an original %s alongside inline math', (label, body) => {
+    const html = body.replace(label, '@room').replace('calendar', '<strong>calendar</strong>');
+    const content = Object.freeze({
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${html}</p>`,
+      'm.mentions': Object.freeze({ room: true }),
+    });
+    const root = render(PERSON, content, true);
+    expect(mentions().map(renderedText)).toEqual([label]);
+    expect(content.formatted_body).toContain('@room');
+    expect(
+      root.findAll((node) => node.type === 'span' && node.props.className === MathInline)
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['Bring a pencil', 'Bring a pencil'],
+    ['Bring a pencil', '<p>Bring a pencil</p>'],
+    ['Bring a pencil\n> Bring a ruler', '<p>Bring a pencil<br>Bring a ruler</p>'],
+  ])('restores @here above a quote of %s', (body, quote) => {
+    const root = render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: `@here\n> ${body}`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>@room</p><blockquote>${quote}</blockquote>`,
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).toEqual(['@here']);
+    expect(renderedText(root.findByType('blockquote'))).toBe(body.replaceAll('\n> ', ''));
+  });
+
+  it.each([
+    ['@here\n> Bring a pen', '<blockquote>Bring a pencil</blockquote>'],
+    ['@here\n> Bring a pencil', '<p>Bring a pencil</p>'],
+    ['@here > Bring a pencil', '<blockquote>Bring a pencil</blockquote>'],
+    ['@here\n> @room', '<blockquote>@room</blockquote>'],
+    [
+      '@here\n> Bring a pencil\n> Bring a ruler',
+      '<blockquote>Bring a pencil</blockquote><p>Bring a ruler</p>',
+    ],
+  ])('does not infer a quote alias from %s and %s', (body, quote) => {
+    render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>@room</p>${quote}`,
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).not.toContain('@here');
+  });
+
+  it('restores the prose mention without restyling a Matrix ID split by inline markup', () => {
+    const root = render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: '@here contact @room:example.org and person@room',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<p><em>@room</em> contact <strong>@room</strong>:example.org and person<b>@room</b></p>',
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).toEqual(['@here']);
+    expect(renderedText(root.findByType('p'))).toBe(
+      '@here contact @room:example.org and person@room'
+    );
+  });
+
+  it('keeps ambiguous aliases, links, code and identifiers unchanged', () => {
+    render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: 'Ask @here and @all about @room:example.org',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<p>Ask @room and <a href="https://example.org">@room</a> about @room:example.org</p>' +
+          '<pre><code>@room</code></pre><p><code>@all</code> or `@here`</p>',
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).toEqual(['@room']);
+    expect(renderer!.root.findByType('a').children.join('')).toBe('@room');
+    const [prose] = renderer!.root.findAllByType('p');
+    expect(prose && renderedText(prose)).toContain('@room:example.org');
+  });
+
+  it.each([
+    '@room see `@room` and https://example.org/@room',
+    '@room:www.example.org please @room',
+  ])('requires room-wide metadata and highlights only the prose token in %s', (body) => {
+    const plain = { msgtype: 'm.text', body };
+    render(PERSON, plain, true);
+    expect(mentions()).toHaveLength(0);
+    render(PERSON, { ...plain, 'm.mentions': { room: true } }, true);
+    expect(mentions().map(renderedText)).toEqual(['@room']);
   });
 
   it("keeps a person's plain body as plain text", () => {

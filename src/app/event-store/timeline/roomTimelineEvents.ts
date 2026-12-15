@@ -5,6 +5,7 @@ import {
   isMembershipChanged,
   reactionOrEditEvent,
 } from '../../matrix/room';
+import { isPinnedState, pinUpdateTargets } from './roomPinHistory';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { isPollRelationEventType } from '../polls/pollProtocol';
 import { THREAD_MESSAGE_EVENT_TYPES, isThreadReplyEvent } from '../threads/threadUtils';
@@ -72,6 +73,12 @@ export const isRenderableEvent = (
     if (!membershipChanged && hideNickAvatarEvents) return false;
   }
 
+  // The chronological presentation decides which exact batches Show hidden can inspect.
+  if (isPinnedState(mEvent)) {
+    const ts = mEvent.getTs();
+    if (!Number.isSafeInteger(ts) || Math.abs(ts) > 8.64e15) return false;
+    return !threadId && (showHiddenEvents || pinUpdateTargets(mEvent).length > 0);
+  }
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && !showHiddenEvents) return false;
 
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && typeof mEvent.getStateKey() !== 'string') {
