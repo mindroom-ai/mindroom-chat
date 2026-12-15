@@ -21,9 +21,12 @@ import {
   isEventOrderedAfterKey,
   wireBody,
 } from '../../matrix/editEvent';
+import { getReplacementRevision, type ReplacementRevision } from '../../matrix/eventRevision';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import type { ThreadLinkPointers } from '../cache/eventRepository';
+import { isPollStartEventType } from '../polls/pollProtocol';
+import { resolveThreadRevision } from '../threads/threadRevision';
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import {
   endpointKey,
@@ -45,6 +48,7 @@ type Citation = {
   original?: { source: 'observation' | 'complete'; refs: References };
   edits?: Map<string, Revision>;
 };
+type ObservedEdit = ReplacementRevision & { sender?: string; type: string };
 type Replay = { signal: AbortSignal; refs?: References; visible?: References };
 const editContent = (edit: MatrixEvent) => edit.getOriginalContent()['m.new_content'];
 const references = (content: unknown) => (isRecord(content) ? readCitationReferences(content) : []);
@@ -76,7 +80,7 @@ const isReplacement = (
     !redacted?.has(id) &&
     !edit.isRedacted() &&
     edit.getSender() === original.getSender() &&
-    matchesEnum(edit.getType(), EventType.RoomMessage) &&
+    edit.getType() === original.getType() &&
     relation?.rel_type === RelationType.Replace &&
     relation.event_id === original.getId() &&
     isRecord(edit.getOriginalContent()['m.new_content'])
@@ -93,7 +97,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     replaying: Map<string, Replay>;
     roots: Set<string>;
     redacted: Set<string>;
-    edits: Map<string, Set<string>>;
+    edits: Map<string, Map<string, ObservedEdit>>;
     editedTargets: Map<string, string>;
   };
   const rooms = new Map<string, RoomEvents>();
@@ -207,7 +211,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const citation: Citation = { id };
     held.citations.set(body, citation);
     // Edits can arrive before their message, e.g. in a backwards history page.
-    for (const editId of held.edits.get(id) ?? []) {
+    if (!matchesEnum(original.getType(), EventType.RoomMessage)) return citation;
+    for (const editId of held.edits.get(id)?.keys() ?? []) {
       const edit = event(roomId, editId);
       if (edit && !isUncheckedLinkBody(edit) && isReplacement(original, edit, held.redacted))
         saveRevision(citation, revisionOf(edit, editId));
@@ -237,6 +242,27 @@ function createThreadLinkIndex(mx: MatrixClient) {
       return undefined;
     return edit ?? citation.original;
   };
+  const displayRevision = (roomId: string, original: MatrixEvent) => {
+    const room = mx.getRoom(roomId);
+    const id = original.getId();
+    if (!room || !id) return undefined;
+    const held = rooms.get(roomId);
+    const edits = new Set<MatrixEvent>();
+    const missingEdits: ReplacementRevision[] = [];
+    for (const revision of held?.edits.get(id)?.values() ?? []) {
+      if (revision.sender !== original.getSender() || revision.type !== original.getType())
+        continue;
+      const copy = event(roomId, revision.eventId);
+      if (copy) edits.add(copy);
+      else missingEdits.push(revision);
+    }
+    const timeline = room.getThread(original.threadRootId ?? id)?.getUnfilteredTimelineSet();
+    return resolveThreadRevision(room, id, [original], undefined, timeline ?? room, {
+      edits: new Map([[id, edits]]),
+      missingEdits,
+      redacted: held?.redacted,
+    });
+  };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {
     const room = mx.getRoom(roomId) ?? undefined;
     if (original && messageThread(original, room) === id) queueCatalogue();
@@ -261,7 +287,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const oldRoom = oldCopy.getRoomId();
     const oldId = oldCopy.getId();
     if (oldRoom && oldId && !event(oldRoom, oldId)) rooms.get(oldRoom)?.roots.delete(oldId);
-    if (dependencies.has(oldKey)) refresh();
+    const target = oldRoom && oldId && rooms.get(oldRoom)?.editedTargets.get(oldId);
+    if (dependencies.has(oldKey) || (oldRoom && target && dependencies.has(keyOf(oldRoom, target))))
+      refresh();
   };
   const forgetEdit = (held: RoomEvents, target: string, id: string, citation?: Citation) => {
     citation?.edits?.delete(id);
@@ -314,7 +342,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const anchorThread = messageThread(incoming, room);
     const relation = incoming.getRelation();
     const editTarget =
-      matchesEnum(type, EventType.RoomMessage) &&
+      (matchesEnum(type, EventType.RoomMessage) || isPollStartEventType(type)) &&
       relation?.rel_type === RelationType.Replace &&
       isEventId(relation.event_id) &&
       relation.event_id !== id
@@ -344,12 +372,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if ((original === incoming ? anchorThread : messageThread(original, room)) === id)
       held.roots.add(id);
     if (editTarget) {
-      if ((observed && !witness) || !isRecord(editContent(incoming))) return;
+      const revision = getReplacementRevision(incoming.getSender(), incoming.event);
+      if ((observed && !witness) || !revision || !isRecord(editContent(incoming))) return;
       const target = event(roomId, editTarget);
-      if (target)
+      if (
+        target &&
+        matchesEnum(type, EventType.RoomMessage) &&
+        isReplacement(target, incoming, held.redacted)
+      )
         saveRevision(citationFor(held, roomId, target, editTarget), revisionOf(incoming, id));
-      const revisions = held.edits.get(editTarget) ?? new Set<string>();
-      revisions.add(id);
+      const revisions = held.edits.get(editTarget) ?? new Map<string, ObservedEdit>();
+      revisions.set(id, { ...revision, sender: incoming.getSender(), type });
       held.edits.set(editTarget, revisions);
       held.editedTargets.set(id, editTarget);
       update(roomId, editTarget, target);
@@ -449,7 +482,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
               ? refs?.filter((ref) => locate(ref.roomIdOrAlias, ref.eventId, ref.threadId))
               : undefined,
       };
-      const oldEdits = [...(held.edits.get(id) ?? [])];
+      const oldEdits = [...(held.edits.get(id)?.keys() ?? [])];
       const finish = () => {
         if (held.replaying.get(id) !== replay) return false;
         held.replaying.delete(id);
@@ -523,17 +556,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
         if (found) yield found;
       }
     },
-    currentContent(roomId: string, original: MatrixEvent) {
-      const citation = effectiveCitation(roomId, original);
-      if (citation && 'id' in citation) {
-        const applied = original.replacingEvent();
-        const edit =
-          event(roomId, citation.id) ?? (applied?.getId() === citation.id ? applied : undefined);
-        if (edit && !isUncheckedLinkBody(edit) && isReplacement(original, edit))
-          return editContent(edit) as Record<string, unknown>;
-      } else if (citation) return original.getOriginalContent();
-      return original.getContent();
-    },
+    displayRevision,
+    currentContent: (roomId: string, original: MatrixEvent) =>
+      displayRevision(roomId, original)?.content,
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
       return () => catalogue.delete(listener);

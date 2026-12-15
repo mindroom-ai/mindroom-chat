@@ -40,11 +40,13 @@ export type ThreadSource = {
 /** Only confirmed tombstone IDs survive a page read. Raw edits stay in this pass. */
 export type ThreadRevisionPage = {
   removed?: readonly string[];
+  redacted?: ReadonlySet<string>;
+  missingEdits?: readonly ReplacementRevision[];
   edits?: ReadonlyMap<string, ReadonlySet<MatrixEvent>>;
 };
 
 export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisionPage) =>
-  page?.removed?.includes(id) || isKnownRedactedEventId(room, id);
+  page?.removed?.includes(id) || page?.redacted?.has(id) || isKnownRedactedEventId(room, id);
 
 // Textless originals can identify a renderer, but only edits can clear an earlier preview.
 export const isPreviewFallback = (source: ThreadSource) => !source.text && !source.edit;
@@ -194,6 +196,9 @@ export const resolveThreadRevision = (
       if (own.length && own.length < edits.length) observe(event, own);
     }
   }
+  // A known newer edit whose body was released cannot license displaying an older body.
+  if (page?.missingEdits?.some((edit) => compareReplacementRevision(edit, best?.source.edit) > 0))
+    return undefined;
   return best;
 };
 

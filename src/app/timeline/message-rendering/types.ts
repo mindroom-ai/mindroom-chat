@@ -1,5 +1,6 @@
 import type { MouseEventHandler } from 'react';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
+import type { ThreadRevision } from '../../event-store/threads/threadRevision';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { useThreadApprovalTimeline } from '../../approvals/useThreadApprovalTimeline';
 import type { ThreadSummaryTimelinePlan } from '../../event-store/threads/threadSummaryTimeline';
@@ -24,6 +25,7 @@ export type TimelineMessageRow = Readonly<{
 }>;
 
 export type TimelineMessageData = {
+  detachedRevision?: ThreadRevision;
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   approvalTimeline: ReturnType<typeof useThreadApprovalTimeline>;
   threadSummaryTimeline: ThreadSummaryTimelinePlan;

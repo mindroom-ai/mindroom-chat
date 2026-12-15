@@ -240,6 +240,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [dockRows, forkAt, ownThreadEvents, room, store, threadId]);
   const displayOnlyEvent =
     ownThreadRows === ownThreadEvents ? undefined : session.snapshot.open.detachedTarget;
+  const detachedRevision = displayOnlyEvent ? session.snapshot.open.detachedRevision : undefined;
   const ownThreadEventsRef = useLatestRef(ownThreadEvents);
   const forkPoint = forkPointIndex !== undefined ? threadEvents[forkPointIndex] : undefined;
   const shownForkPoint = forkPoint?.getId();
@@ -510,6 +511,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     void threadEvents; // SDK replacements and timeline resets also rebuild the rows.
     const contentByEvent = new Map<MatrixEvent, Record<string, unknown>>();
     return (event: MatrixEvent) => {
+      if (detachedRevision?.event === event && detachedRevision.content)
+        return detachedRevision.content;
       let content = contentByEvent.get(event);
       if (!content) {
         content = getLatestMessageContent(
@@ -520,7 +523,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       }
       return content;
     };
-  }, [rowDataRevision, threadEvents, timelineSetForRow]);
+  }, [detachedRevision, rowDataRevision, threadEvents, timelineSetForRow]);
   const threadRowHidden = useMessageRowHidden(mx.getUserId() ?? undefined);
   const pluginRevealedRef = useRef<ReadonlySet<string>>(EMPTY_IDS);
   const newlyRevealed = [eventId, focusEventId].filter(
@@ -1517,6 +1520,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const messageData = useMemo(
     () => ({
+      detachedRevision,
       approvalTimeline,
       threadSummaryTimeline,
       secretRequestTimeline,
@@ -1531,6 +1535,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       forkPrefixEventIds,
     }),
     [
+      detachedRevision,
       approvalTimeline,
       threadSummaryTimeline,
       secretRequestTimeline,

@@ -9,6 +9,7 @@ import to from 'await-to-js';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import type { ThreadRevision } from '../../event-store/threads/threadRevision';
 import { findThreadRoom } from '../../event-store/threads/threadRouteUtils';
 import {
   getThreadRootCandidate,
@@ -38,7 +39,7 @@ export const createThreadOpenTargetSession = ({
   notifyEventsChanged: () => void;
   onThreadLoadError?: (threadId: string) => void;
   room: Room;
-  showDetachedTarget: (event: MatrixEvent | undefined) => void;
+  showDetachedTarget: (event: MatrixEvent | undefined, revision?: ThreadRevision) => void;
   targets: Pick<ThreadTargetCommands, 'queue'>;
   threadId: string;
 }) => {
@@ -97,14 +98,16 @@ export const createThreadOpenTargetSession = ({
         : undefined;
     const anchor = read();
     if (!anchor) return false;
-    // Point-read anchors belong only to this visit, never to SDK or cache history.
+    // Re-resolve this visit's display on edits, redactions and eviction, without changing history.
+    const publish = (event: MatrixEvent | undefined) => {
+      const revision = event && index.displayRevision(room.roomId, event);
+      showDetachedTarget(revision?.event, revision);
+    };
     stopIndexedTarget?.();
     stopIndexedTarget = index.subscribe(() => {
-      if (!isCurrentThreadOpen() || read() === anchor) return;
-      stopIndexedTarget?.();
-      showDetachedTarget(undefined);
+      if (isCurrentThreadOpen()) publish(read());
     });
-    showDetachedTarget(anchor);
+    publish(anchor);
     return true;
   };
   const onHistoryFailure = (error: unknown, reportMissing = false) => {

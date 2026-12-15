@@ -717,7 +717,8 @@ export const useTimelineMessageFeature = ({
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const isCrossRoomRow = eventRoom.roomId !== room.roomId;
       const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, row.timelineSet);
-      const editedEvent = getEditedEvent(eventId, event, timelineSet);
+      const revision = data.detachedRevision?.event === event ? data.detachedRevision : undefined;
+      const editedEvent = revision ? revision.shown : getEditedEvent(eventId, event, timelineSet);
       // A newer edit that could not be decrypted leaves this version shown, with a note; a row
       // that shows no readable version says so itself (P2-e2ee-F004).
       const editNotDecrypted =
@@ -730,7 +731,7 @@ export const useTimelineMessageFeature = ({
       const content = (
         kind === 'approval'
           ? getToolApprovalRenderContent(event.getOriginalContent(), editedEvent?.getContent())
-          : getLatestMessageContent(event, editedEvent)
+          : (revision?.content ?? getLatestMessageContent(event, editedEvent))
       ) as Record<string, unknown>;
       const quietMarker =
         threadId && kind === 'message'

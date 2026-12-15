@@ -30,6 +30,7 @@ import {
 import { observeReconciledHistory } from '../engine/reconciledHistory';
 import { fetchThreadRelationPage } from '../engine/threadRelationsFetcher';
 import type { SyncEngine } from '../engine/types';
+import { isPollStartEventType } from '../polls/pollProtocol';
 import {
   getRoomStandaloneRoots,
   subscribeRoomStandaloneRoots,
@@ -116,7 +117,8 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       }
       // A point response can carry an old original. A complete replacement page,
       // not the bundled aggregate or the SDK's copy, supplies its effective content.
-      const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
+      const type = isPollStartEventType(raw.type) ? raw.type : EventType.RoomMessage;
+      const page = await relations(id, RelationType.Replace, type, 16);
       if (page.next_batch) return accept();
       const unsigned = { ...raw.unsigned };
       delete unsigned['m.relations'];

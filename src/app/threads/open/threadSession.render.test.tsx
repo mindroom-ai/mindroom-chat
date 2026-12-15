@@ -33,6 +33,7 @@ import {
 } from '../../event-store/cache/threadOpenSeedCache';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
@@ -393,14 +394,22 @@ it('never shows a superseded body on an exact offline linked jump', async () => 
   const persist = vi.fn();
   const beginCacheWrite = () => persist;
   function Harness() {
-    const { timeline } = useRenderedThreadSession({
+    const { session, timeline } = useRenderedThreadSession({
       mx,
       room,
       threadId,
       eventId: threadId,
       beginCacheWrite,
     });
-    return renderBodies(timeline.threadEvents);
+    const revision = session.snapshot.open.detachedRevision;
+    return timeline.threadEvents.map((event) => {
+      const content = revision?.event === event ? revision.content : event.getContent();
+      return (
+        <span key={event.getId()} data-body={content?.body}>
+          {getThreadMessagePreviewText(content)}
+        </span>
+      );
+    });
   }
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -408,12 +417,14 @@ it('never shows a superseded body on an exact offline linked jump', async () => 
   });
   rendererCleanup.track(renderer);
   const obsolete = original.getContent().body;
-  expect(readBodies(renderer)).toEqual(['First spoiler revision']);
+  expect(readBodies(renderer)).toEqual(['Spoiler']);
+  expect(renderer.root.findByType('span').props['data-body']).toBe('First spoiler revision');
   await act(async () => {
     index.record(new MatrixEvent(amend('$newer', 3, 'Updated spoiler revision')));
     index.flush();
   });
-  expect(readBodies(renderer)).toEqual(['Updated spoiler revision']);
+  expect(readBodies(renderer)).toEqual(['Spoiler']);
+  expect(renderer.root.findByType('span').props['data-body']).toBe('Updated spoiler revision');
   const redact = (id: string) =>
     index.record(
       new MatrixEvent({
@@ -427,7 +438,8 @@ it('never shows a superseded body on an exact offline linked jump', async () => 
     redact('$newer');
     index.flush();
   });
-  expect(readBodies(renderer)).toEqual(['First spoiler revision']);
+  expect(readBodies(renderer)).toEqual(['Spoiler']);
+  expect(renderer.root.findByType('span').props['data-body']).toBe('First spoiler revision');
   await act(async () => {
     for (let i = 0; i < 1024; i++) index.record(threadMessage(room.roomId, `$filler${i}`, i));
     // The exact anchor remains available; its detached replacement has been evicted.

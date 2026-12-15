@@ -15,6 +15,7 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import type { ThreadRevision } from '../../event-store/threads/threadRevision';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
@@ -75,7 +76,7 @@ const initialState = {
 
 type ThreadSessionState = typeof initialState & {
   cacheCoverage?: ThreadCacheCoverage;
-  detachedTarget?: { route: ThreadRoute; event: MatrixEvent };
+  detachedTarget?: { route: ThreadRoute; event: MatrixEvent; revision?: ThreadRevision };
   /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
   completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
   /** The oldest segment that proved exhaustion, or null for an empty root without a model. */
@@ -612,10 +613,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           notifyEventsChanged,
           targets,
           onThreadLoadError: runtime.onThreadLoadError,
-          showDetachedTarget: (event) =>
+          showDetachedTarget: (event, revision) =>
             publish((current) => ({
               ...current,
-              detachedTarget: event && { route: openRoute, event },
+              detachedTarget: event && { route: openRoute, event, revision },
             })),
         });
 
@@ -899,6 +900,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         loadError,
         detachedTarget:
           detachedTarget?.route === routeRef.current ? detachedTarget.event : undefined,
+        detachedRevision:
+          detachedTarget?.route === routeRef.current ? detachedTarget.revision : undefined,
       },
       history: {
         hasOlderCachedPages,
