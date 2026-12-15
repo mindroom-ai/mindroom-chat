@@ -28,6 +28,7 @@ const config = {
   destinations: [{ id: '!test:example.test', label: 'Private notes' }],
   defaultDestinationId: null,
 };
+const ignoredBundleIds = Array.from({ length: 64 }, (_, i) => String(i).padEnd(255, 'x'));
 const [destination] = config.destinations;
 if (!destination) throw new Error('Missing test destination');
 const session = {
@@ -169,6 +170,88 @@ describe('meeting capture host', () => {
     expect(manager.status().activeSession).toBeNull();
   });
 
+  it.each([true, false])(
+    'ends before idle when destinations become empty (watcher=%s)',
+    (enabled) => {
+      const { helper, manager, events } = fixture();
+      manager.configure({ ...config, enabled });
+      if (!enabled) manager.prompt();
+      helper.emitMessage(session);
+      const started = events.length;
+      const empty = { ...config, enabled, destinations: [] };
+      const idle = manager.configure(empty);
+      expect(idle).toMatchObject({ watcherEnabled: false, activeSession: null });
+      expect(helper.commands.at(-1)).toEqual({ type: 'quit' });
+      expect(events.slice(started)).toEqual([
+        { type: 'session-ended', sessionId: session.sessionId, reason: 'user-stop' },
+        { type: 'status', status: idle },
+      ]);
+      const ended = events.length;
+      helper.emitMessage(stretch);
+      helper.emitMessage({
+        type: 'session-ended',
+        sessionId: session.sessionId,
+        reason: 'user-stop',
+      });
+      helper.emit('close');
+      manager.configure(empty);
+      expect(events).toHaveLength(ended);
+    }
+  );
+
+  it('keeps a large backpressured command but fails closed if the pending queue fills', () => {
+    const { helper, manager, events } = fixture();
+    manager.configure(config);
+    helper.emitMessage(session);
+    const write = vi.spyOn(helper.stdin, 'write');
+    const large = { ...config, ignoredBundleIds };
+    helper.stdin.cork();
+    manager.configure(large);
+    const frameBytes = helper.stdin.writableLength;
+    const updates = Math.ceil(helper.stdin.writableHighWaterMark / frameBytes);
+    for (let i = 1; i < updates; i++) manager.configure(large);
+    expect(write.mock.results.at(-1)).toMatchObject({ type: 'return', value: false });
+    expect(manager.status().activeSession?.sessionId).toBe(session.sessionId);
+    helper.stdin.uncork();
+    expect(helper.commands.at(-1)).toMatchObject({ type: 'configure', ignoredBundleIds });
+
+    const before = events.length;
+    write.mockClear();
+    helper.stdin.cork();
+    const fits = Math.floor((helper.stdin.writableHighWaterMark + 65_537) / frameBytes);
+    for (let i = 0; i <= fits && !helper.stdin.writableEnded; i++) manager.configure(large);
+    expect(helper.stdin.writableEnded).toBe(true);
+    expect(write).toHaveBeenCalledTimes(fits);
+    expect(events.slice(before).filter((event) => event.type === 'session-ended')).toEqual([
+      {
+        type: 'session-ended',
+        sessionId: session.sessionId,
+        reason: 'helper-crashed',
+        errorCode: 'HELPER_CRASHED',
+      },
+    ]);
+    expect(manager.status()).toMatchObject({ watcherEnabled: false, activeSession: null });
+    helper.emit('close');
+  });
+
+  it('fails closed rather than sending a JSON frame larger than the native command limit', () => {
+    const { helper, manager } = fixture();
+    const destinations = Array.from({ length: 20 }, (_, i) => ({
+      id: String(i).padEnd(1024, '\\'),
+      label: '🎙'.repeat(80),
+    }));
+    const parsed = parseMeetingConfig({
+      ...config,
+      destinations,
+      defaultDestinationId: destinations[0]?.id,
+      ignoredBundleIds,
+    });
+    if (!parsed) throw new Error('Invalid test config');
+    expect(manager.configure(parsed).watcherEnabled).toBe(false);
+    expect(helper.commands).toEqual([{ type: 'quit' }]);
+    helper.emit('close');
+  });
+
   it('normalizes native app labels without stripping Unicode joiners', () => {
     const { helper, manager, events } = fixture();
     manager.configure(config);
@@ -302,7 +385,9 @@ describe('meeting capture host', () => {
     released.manager.release();
     released.helper.emitMessage(stretch);
     released.manager.prompt();
-    expect(released.events.some((e) => e.type === 'audio-stretch')).toBe(false);
+    expect(
+      released.events.some((e) => e.type === 'audio-stretch' || e.type === 'session-ended')
+    ).toBe(false);
     expect(released.manager.status().activeSession).toBeNull();
     expect(released.helper.commands.at(-1)).toEqual({ type: 'quit' });
     expect(released.spawn).toHaveBeenCalledOnce();

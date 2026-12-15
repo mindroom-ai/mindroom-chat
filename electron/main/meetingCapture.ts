@@ -2,6 +2,7 @@ import type { EventEmitter } from 'node:events';
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import type { Writable } from 'node:stream';
 import type {
   ActiveMeetingSession,
   MeetingCaptureEvent,
@@ -32,6 +33,7 @@ const unknownPermissions: MeetingCaptureStatus['permissions'] = {
   systemAudio: 'unknown',
 };
 const quitGraceMs = 750;
+const maxCommandFrameBytes = 65_536 + 1; // Native MeetingCommand.maxBytes plus newline.
 const savedLimit = 16; // Matches the native helper's bounded ended-session list.
 
 export const meetingUnsupportedReason = (
@@ -48,7 +50,7 @@ export const meetingUnsupportedReason = (
 type Options = {
   spawn: () => Pick<EventEmitter, 'on' | 'once'> & {
     kill: (signal: NodeJS.Signals) => boolean;
-    stdin: NodeJS.WritableStream;
+    stdin: Writable;
     stdout: NodeJS.ReadableStream;
   };
   openSettings: (url: string) => Promise<void>;
@@ -106,7 +108,7 @@ export class MeetingCaptureManager {
     if (this.reason) return this.status();
     const wasEnabled = this.config.enabled;
     if (next.destinations.length === 0) {
-      this.release();
+      this.releaseHelper('user-stop');
       return this.status();
     }
     if (wasEnabled && !next.enabled) {
@@ -156,8 +158,20 @@ export class MeetingCaptureManager {
   }
 
   release(): void {
+    this.releaseHelper();
+  }
+
+  private releaseHelper(reason?: 'user-stop' | 'helper-crashed'): void {
     const wasLive = this.config !== emptyConfig || this.helper !== undefined;
+    const sessionId = this.active?.sessionId;
     this.clear();
+    if (sessionId && reason)
+      this.io.emit({
+        type: 'session-ended',
+        sessionId,
+        reason,
+        ...(reason === 'helper-crashed' ? { errorCode: 'HELPER_CRASHED' } : {}),
+      });
     if (wasLive) this.publishStatus();
   }
 
@@ -193,17 +207,7 @@ export class MeetingCaptureManager {
     }
     this.helper = child;
     const fail = (): void => {
-      if (this.helper !== child) return;
-      const sessionId = this.active?.sessionId;
-      this.clear();
-      if (sessionId)
-        this.io.emit({
-          type: 'session-ended',
-          sessionId,
-          reason: 'helper-crashed',
-          errorCode: 'HELPER_CRASHED',
-        });
-      this.publishStatus();
+      if (this.helper === child) this.releaseHelper('helper-crashed');
     };
     const read = readMeetingLines((frame) => {
       if (this.helper === child) this.receive(frame, fail);
@@ -231,8 +235,16 @@ export class MeetingCaptureManager {
   private write(command: object): void {
     const input = this.helper?.stdin;
     if (!input) return;
-    // Do not accumulate unbounded renderer commands if the helper stopped reading.
-    if (!input.write(`${JSON.stringify(command)}\n`)) this.release();
+    const frame = `${JSON.stringify(command)}\n`;
+    const bytes = Buffer.byteLength(frame);
+    // Allow one full command frame beyond Node's backpressure threshold.
+    if (
+      !input.writable ||
+      bytes > maxCommandFrameBytes ||
+      input.writableLength + bytes > input.writableHighWaterMark + maxCommandFrameBytes
+    )
+      this.releaseHelper('helper-crashed');
+    else input.write(frame);
   }
 
   private receive(frame: Record<string, unknown>, fail: () => void): void {
