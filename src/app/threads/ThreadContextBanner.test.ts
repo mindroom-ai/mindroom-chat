@@ -499,7 +499,7 @@ describe('ThreadContextBanner rendering', () => {
       ownerDocument: { getSelection: () => selection },
     };
     const press = (pointerType: string, control = false) =>
-      act(() =>
+      void act(() =>
         banner().props.onPointerDown({
           currentTarget,
           pointerType,
