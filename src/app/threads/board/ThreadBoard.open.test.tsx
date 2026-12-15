@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { conversationUnderThreadAtom } from '../../navigation/conversationCover';
@@ -24,12 +24,26 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const ROOM_ID = '!room:example.org';
+const ROOT_IDS = ['$a', '$b'];
+const roots = new Map(
+  ROOT_IDS.map((id) => [
+    id,
+    new MatrixEvent({
+      type: 'm.room.message',
+      event_id: id,
+      room_id: ROOM_ID,
+      sender: '@me:example.org',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
 const room = {
   roomId: ROOM_ID,
   on: vi.fn(),
   removeListener: vi.fn(),
   getThread: () => undefined,
-  findEventById: () => undefined,
+  findEventById: (id: string) => roots.get(id),
   getMember: () => undefined,
   hasEncryptionStateEvent: () => false,
   currentState: { getStateEvents: () => [] },
@@ -190,7 +204,7 @@ const index = (rootIds: string[]) => {
 
 const renderBoard = (onOpenThread?: (threadRootId: string) => void) => {
   const store = createStore();
-  store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
+  store.set(crossRoomThreadIndexAtom, index(ROOT_IDS));
   return {
     store,
     ...render(
