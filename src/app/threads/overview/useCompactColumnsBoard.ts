@@ -7,7 +7,7 @@ import {
   type ScrollAnchorMemory,
   type ScrollAnchorSnapshot,
 } from '../../ui/scrollAnchorMemory';
-import { compactCardNavigation, findCompactCard, focusCompactCardAt } from './compactCardKeys';
+import { compactCardNavigation, focusCompactCardAt } from './compactCardKeys';
 import type { CompactColumnPlacers, CompactColumnPosition } from './CompactOpenColumnBody';
 import {
   isCompactThreadSectionId,
@@ -106,15 +106,10 @@ export const useCompactColumnsBoard = ({
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const placeCard = useCallback(
     (id: string, complete: (card: HTMLElement) => void): boolean => {
-      const card = findCompactCard(viewRef.current, id);
-      if (card) {
-        complete(card);
-        return true;
-      }
       for (const place of placers.values()) if (place(id, complete)) return true;
       return false;
     },
-    [placers, viewRef]
+    [placers]
   );
   useLayoutEffect(() => {
     const view = viewRef.current;

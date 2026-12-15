@@ -536,6 +536,7 @@ describe('CompactThreadColumns', () => {
     const first = cards()[0]!;
     act(() => first.focus());
     fireEvent.keyDown(first, { key: 'End' });
+    fireEvent.scroll(body());
     expect(document.activeElement?.getAttribute('data-thread-root-id')).toBe('$item-1199');
     expect(cards().length).toBeLessThan(24);
 

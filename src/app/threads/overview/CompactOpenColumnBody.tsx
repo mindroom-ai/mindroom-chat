@@ -108,8 +108,6 @@ export function CompactOpenColumnBody({
   useLayoutEffect(() => {
     mountedCardId.current = cardId;
   }, [cardId]);
-  const requestedKey = request?.key;
-  const requestedIndex = requestedKey === undefined ? undefined : ids.get(requestedKey);
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indices = new Set(defaultRangeExtractor(range));
@@ -117,14 +115,14 @@ export function CompactOpenColumnBody({
       const focusedKey = mountedCardId.current(
         tileIndex(body, body?.ownerDocument.activeElement ?? null)
       );
-      for (const key of [menuProtectedId, requestedKey, gesture.current?.key, focusedKey]) {
+      for (const key of [menuProtectedId, gesture.current?.key, focusedKey]) {
         const index = key === undefined ? undefined : ids.get(key);
         if (index !== undefined) indices.add(index);
       }
       if (hasCleanup) indices.add(0);
       return [...indices].sort((a, b) => a - b);
     },
-    [hasCleanup, ids, menuProtectedId, requestedKey]
+    [hasCleanup, ids, menuProtectedId]
   );
 
   const saved = useRef(positions?.get(id));
@@ -218,13 +216,36 @@ export function CompactOpenColumnBody({
     return () => cancelAnimationFrame(frame);
   }, [virtual]);
 
+  const findCard = useCallback(
+    (index: number) =>
+      contentRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
+    []
+  );
+  const cardIsShown = useCallback((card: HTMLElement) => {
+    const body = bodyRef.current;
+    if (!body?.clientHeight || card.closest('[inert]')) return false;
+    const viewport = body.getBoundingClientRect();
+    const { top, bottom, height } = card.getBoundingClientRect();
+    return height > viewport.height
+      ? bottom > viewport.top && top < viewport.bottom
+      : top >= viewport.top - 1 && bottom <= viewport.bottom + 1;
+  }, []);
   const requestCard = useCallback<PlaceCard>(
     (key, complete) => {
-      if (!ids.has(key)) return false;
-      setRequest({ key, complete });
+      const index = ids.get(key);
+      if (index === undefined) return false;
+      const card = findCard(index);
+      if (card && cardIsShown(card)) {
+        setRequest(undefined);
+        complete(card);
+      } else {
+        setRequest({ key, complete });
+        // Move the whole window so neighbouring cards are measured, not just the target tile.
+        virtual.scrollToIndex(index, { align: card ? 'auto' : 'center' });
+      }
       return true;
     },
-    [ids]
+    [cardIsShown, findCard, ids, virtual]
   );
   useLayoutEffect(() => {
     placers?.set(id, requestCard);
@@ -239,19 +260,17 @@ export function CompactOpenColumnBody({
     () => indexes.flatMap((index) => cardId(index) ?? []),
     [indexes, cardId]
   );
-  const findCard = useCallback(
-    (index: number) =>
-      contentRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
-    []
-  );
   useLayoutEffect(() => onWindowLayout?.(), [items, onWindowLayout, rootIds]);
   useLayoutEffect(() => {
-    if (!request || requestedIndex === undefined) return;
-    const card = findCard(requestedIndex);
-    if (!card) return;
-    request.complete(card);
+    if (!request) return;
+    const index = ids.get(request.key);
+    if (index !== undefined) {
+      const card = findCard(index);
+      if (!card || !cardIsShown(card)) return;
+      request.complete(card);
+    }
     setRequest(undefined);
-  }, [findCard, items, request, requestedIndex]);
+  });
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);

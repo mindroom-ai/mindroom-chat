@@ -124,6 +124,26 @@ test('long Columns have their full native range and keep only a window of mixed-
   expect(await cards.count()).toBeLessThan(40);
 });
 
+test('a Columns deep link stays visible after the destination window is measured', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?columnLink=1');
+  const column = page.locator('[data-compact-column-body="done"]');
+  const before = column.locator('[data-thread-root-id="$thread-699"]');
+  const target = column.locator('[data-thread-root-id="$thread-700"]');
+  await expect(before).toBeAttached();
+  // Wait for the neighbouring wrapped card's measured height to be reflected in placement.
+  await expect
+    .poll(async () => {
+      const preceding = await before.boundingBox();
+      const destination = await target.boundingBox();
+      return preceding && destination ? destination.y - (preceding.y + preceding.height) : -1;
+    })
+    .toBeCloseTo(4, 0);
+  await expect(target).toBeInViewport({ ratio: 0.98 });
+});
+
 test('a new first card appears without shifting a long column away from the top', async ({
   page,
 }) => {

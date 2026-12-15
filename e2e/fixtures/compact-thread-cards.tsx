@@ -415,7 +415,8 @@ const columnSections: CompactThreadSection[] = [
   { id: 'done', rootIds: ['25'] },
 ];
 const columnArrivals = params.has('columnArrivals');
-const longColumn = params.has('longColumns') || columnArrivals || spaceColumns;
+const linkedCard = params.has('columnLink') ? { eventId: '700', entryKey: 'default' } : undefined;
+const longColumn = params.has('longColumns') || columnArrivals || spaceColumns || !!linkedCard;
 const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
 const boardSections: CompactThreadSection[] = columnArrivals
   ? [{ id: 'needsYou', rootIds: longIds }]
@@ -442,6 +443,7 @@ function ColumnsFixture() {
         variant={spaceColumns ? 'page' : 'room'}
         scopeKey="fixture"
         memory={memory.current}
+        focusRequest={linkedCard}
         sections={sections}
         sectionCounts={new Map(sections.map(({ id, rootIds }) => [id, rootIds.length]))}
         getRowId={(row) => row.getAttribute('data-scroll-anchor')?.replace('$thread-', '')}
@@ -460,7 +462,7 @@ function ColumnsFixture() {
             const index = Number(id);
             const isResolved = resolvedId === id || (longColumn && !columnArrivals && index >= 100);
             const sample =
-              longColumn && index % 5 === 4
+              longColumn && (index % 5 === 4 || (linkedCard && index >= 690 && index < 700))
                 ? {
                     ...columnSample,
                     title:

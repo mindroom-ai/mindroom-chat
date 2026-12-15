@@ -1494,6 +1494,9 @@ describe('the Compact room in sections', () => {
     });
     expect(board.getAttribute('data-order-held')).toBeNull();
 
+    const workingColumn = () =>
+      document.querySelector<HTMLDivElement>('[data-compact-column-body="working"]')!;
+
     // End focuses the logical last card in another column. Both columns still own their models.
     expect(document.querySelector('button[data-thread-root-id="$col-74"]')).toBeNull();
     const firstCard = document.querySelector<HTMLButtonElement>(
@@ -1501,6 +1504,7 @@ describe('the Compact room in sections', () => {
     )!;
     act(() => firstCard.focus());
     fireEvent.keyDown(firstCard, { key: 'End' });
+    fireEvent.scroll(workingColumn());
     const lastCard = document.querySelector<HTMLButtonElement>(
       'button[data-thread-root-id="$col-74"]'
     )!;
@@ -1513,9 +1517,7 @@ describe('the Compact room in sections', () => {
     expect(onThreadClick).toHaveBeenCalledWith('$col-74', 'Summary: $col-74');
 
     // Columns -> Vertical -> Columns returns to the saved window.
-    const workingBody = document.querySelector<HTMLDivElement>(
-      '[data-compact-column-body="working"]'
-    )!;
+    const workingBody = workingColumn();
     workingBody.scrollTop = 4_200;
     fireEvent.scroll(workingBody);
     const workingTop = workingBody.scrollTop;
@@ -1554,6 +1556,8 @@ describe('the Compact room in sections', () => {
     takeCompactFocusRequest(freshMemory, ROOM_ID, pushedReq);
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
     pushedRender.rerender(renderFresh(pushedReq));
+    expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
+    fireEvent.scroll(workingColumn());
     expect(scrollIntoView.mock.contexts).toEqual([
       expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
     ]);
@@ -1578,6 +1582,7 @@ describe('the Compact room in sections', () => {
         focusRequest={directReq}
       />
     );
+    fireEvent.scroll(workingColumn());
     expect(scrollIntoView.mock.contexts).toEqual([
       expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
     ]);
