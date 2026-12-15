@@ -114,7 +114,7 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(row(initialName)).toHaveCount(0);
     await expect(row(unchangedBatch)).toHaveCount(0);
     await expect(card).toHaveCount(2);
-    const atOriginal = card.filter({ hasText: 'Fern pinned a message' });
+    const atOriginal = page.getByRole('button', { name: /^Fern pinned a message/ });
     await expect(
       row(original).locator('xpath=following::button[@data-pin-history-card][1]')
     ).toContainText('Fern pinned a message');
