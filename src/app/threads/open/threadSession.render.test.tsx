@@ -286,7 +286,10 @@ it('indexes a permalink when its detached reply first renders from a backward ca
   vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
     status: 'cache-hit',
     events: [older],
-    cachedPage: { events: [], hasMoreBefore: false },
+    cachedPage: {
+      events: [{ ...older.event, event_id: '$older', origin_server_ts: 40 }],
+      hasMoreBefore: false,
+    },
   });
   const endpoint = { roomId: room.roomId, threadId: '$other' };
   const view = await mountThreadSession({ mx, room });

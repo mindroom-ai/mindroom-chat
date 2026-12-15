@@ -24,7 +24,7 @@ it('discards the failed first-message echo before the form can retry', async () 
   const cancel = vi.spyOn(mx, 'cancelPendingEvent');
   const send = vi
     .spyOn(mx.http, 'authedRequest')
-    .mockRejectedValueOnce(new Error('Send failed'))
+    .mockRejectedValueOnce(new MatrixError({ errcode: 'M_FORBIDDEN', error: 'Send failed' }, 403))
     .mockResolvedValueOnce({ event_id: '$newRoot' });
   const source = { roomId, threadId: '$root', event: root };
 
