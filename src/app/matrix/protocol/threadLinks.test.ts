@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './__fixtures__/thread-links-v1.json';
+import { SUPPRESS_PUSH_KEY } from './aiRun';
 import {
   MINDROOM_THREAD_ORIGIN,
   linkRecordContent,
@@ -27,8 +28,25 @@ describe('shared sideband v1 wire', () => {
     for (const { content } of [...fixture.manualHalves, fixture.unlink, fixture.crossRoomMarker]) {
       const record = readLinkRecord(content);
       expect(record).toBeDefined();
-      expect(linkRecordContent(record!)).toEqual(content);
-      expect(readLinkRecord({ ...content, thread_id: '$foreign' })).toBeUndefined();
+      expect(linkRecordContent(record!)).toEqual({ ...content, [SUPPRESS_PUSH_KEY]: true });
+      expect(
+        readLinkRecord({
+          ...content,
+          [SUPPRESS_PUSH_KEY]: true,
+          'com.mindroom.turn_restrictions': { no_tools: true },
+        })
+      ).toEqual(record);
+      for (const extra of [
+        { v: '1' },
+        { op: 'unknown' },
+        { id: 'bad' },
+        { event_id: content.op === 'origin' ? '!notAnEvent' : '$unexpectedAnchor' },
+        { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+        { 'm.relates_to': { rel_type: 'm.reference', event_id: '!notAnEvent' } },
+        { 'm.relates_to': { ...content['m.relates_to'], room_id: '!foreign' } },
+      ]) {
+        expect(readLinkRecord({ ...content, [SUPPRESS_PUSH_KEY]: true, ...extra })).toBeUndefined();
+      }
     }
   });
 });
