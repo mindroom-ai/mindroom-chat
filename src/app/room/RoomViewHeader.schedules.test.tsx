@@ -1,30 +1,17 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, MsgType, RelationType, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, RelationType } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Node as SlateNode } from 'slate';
-import {
-  composerReplyDraftAtom,
-  composerUploadItemsAtom,
-  getRoomInputDraftKey,
-  pendingVoiceSendDraftAtom,
-  roomIdToMsgDraftAtomFamily,
-} from '../composer/roomInputDrafts';
-import { liveCaptureAtom } from '../composer/capture/liveCapture';
-import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
-import { createParagraphElement } from '../editor/utils';
 import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { StateEvent } from '../matrix/types/room';
 import { getPendingRoomSchedules } from '../schedules/roomSchedules';
-import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 
 type CapturedOverlayProps = {
-  onClose: (dismissed?: boolean) => void;
+  onOpenThread: (threadId: string) => void;
   onCancelTask?: (task: ParsedScheduledTask) => Promise<void>;
-  onEditTask?: (task: ParsedScheduledTask) => EditScheduledTaskResult;
 };
 
 const {
@@ -38,7 +25,9 @@ const {
   overlayCapture,
 } = vi.hoisted(() => ({
   perms: { canSend: true },
-  roomState: { tombstone: undefined as { getType: () => StateEvent } | undefined },
+  roomState: {
+    tombstone: undefined as { getType: () => StateEvent } | undefined,
+  },
   sendMessage: vi.fn(async () => ({ event_id: '$sent' })),
   makeTxnId: vi.fn(() => 'txn-1'),
   getEventForTxnId: vi.fn((_txnId: string) => undefined as unknown),
@@ -169,6 +158,7 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  localStorage.clear();
   perms.canSend = true;
   roomState.tombstone = undefined;
   sendMessage.mockReset();
@@ -191,39 +181,30 @@ const renderAndOpen = (props: RoomViewHeaderProps = {}) => {
     );
   });
   act(() => overlayCapture.openTrigger?.());
-  return store;
 };
 
 describe('RoomViewHeader schedule actions', () => {
-  it('gates cancel and edit on hasMindroomAgents, send permission, tombstone, and canEditSchedule', () => {
-    renderAndOpen();
-    expect(overlayCapture.props?.onCancelTask).toBeDefined();
-    expect(overlayCapture.props?.onEditTask).toBeDefined();
-
-    const resetCapture = () => {
-      overlayCapture.openTrigger = undefined;
-      overlayCapture.props = undefined;
-    };
-    resetCapture();
+  it('does not expose schedules in a room without MindRoom agents', () => {
     renderAndOpen({ hasMindroomAgents: false });
     expect(overlayCapture.openTrigger).toBeUndefined();
     expect(overlayCapture.props).toBeUndefined();
+  });
 
-    perms.canSend = false;
+  it.each([
+    { canSend: true, tombstoned: false, canCancel: true },
+    { canSend: false, tombstoned: false, canCancel: false },
+    { canSend: true, tombstoned: true, canCancel: false },
+  ])('gates cancel on send permission and tombstone (%j)', ({ canSend, tombstoned, canCancel }) => {
+    perms.canSend = canSend;
+    if (tombstoned) roomState.tombstone = { getType: () => StateEvent.RoomTombstone };
     renderAndOpen();
-    expect(overlayCapture.props?.onCancelTask).toBeUndefined();
-    expect(overlayCapture.props?.onEditTask).toBeUndefined();
+    expect(Boolean(overlayCapture.props!.onCancelTask)).toBe(canCancel);
+  });
 
-    perms.canSend = true;
-    roomState.tombstone = { getType: () => StateEvent.RoomTombstone };
-    renderAndOpen();
-    expect(overlayCapture.props?.onCancelTask).toBeUndefined();
-    expect(overlayCapture.props?.onEditTask).toBeUndefined();
-
-    roomState.tombstone = undefined;
-    renderAndOpen({ canEditSchedule: false });
-    expect(overlayCapture.props?.onCancelTask).toBeDefined();
-    expect(overlayCapture.props?.onEditTask).toBeUndefined();
+  it('opens the scheduled thread in the current room', () => {
+    renderAndOpen({ threadId: '$current' });
+    overlayCapture.props!.onOpenThread('$scheduled');
+    expect(navigateRoomThread).toHaveBeenCalledExactlyOnceWith('!room:example.org', '$scheduled');
   });
 
   it('sends !cancel_schedule to thread or room with txnId, discards failed echo, and blocks unsafe IDs or unconfirmed threads', async () => {
@@ -274,94 +255,5 @@ describe('RoomViewHeader schedule actions', () => {
       overlayCapture.props!.onCancelTask!(task({ taskId: 'p1', threadId: '~local' }))
     ).rejects.toThrow('Unconfirmed thread destination');
     expect(sendMessage).not.toHaveBeenCalled();
-  });
-
-  it('prefills or resumes edit drafts, guards busy/voice drafts, and targets room vs thread composer', () => {
-    const onFocusComposer = vi.fn();
-    const store = renderAndOpen({ onFocusComposer });
-    const roomDraftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey('@me:example.org', '!room:example.org', undefined)
-    );
-    const readText = (atom: typeof roomDraftAtom) =>
-      store.get(atom).map((n) => SlateNode.string(n));
-
-    // Voice recording and recovered voice draft block editing.
-    store.set(liveCaptureAtom, { kind: 'voice', session: {} as VoiceCaptureSession });
-    expect(overlayCapture.props!.onEditTask!(task({ taskId: 'e1' }))).toBe('draft-busy');
-    store.set(liveCaptureAtom, undefined);
-
-    store.set(pendingVoiceSendDraftAtom, {
-      recovered: true,
-      file: new File(['a'], 'voice.ogg', { type: 'audio/ogg' }),
-      duration: 3_000,
-      context: {
-        ownerSessionId: 'me-session',
-        roomId: '!room:example.org',
-        room: {} as Room,
-        threadId: undefined,
-        replyDraft: undefined,
-        threadingEnabled: true,
-        signalBridgedRoom: false,
-      },
-    });
-    expect(overlayCapture.props!.onEditTask!(task({ taskId: 'e1' }))).toBe('draft-busy');
-    store.set(pendingVoiceSendDraftAtom, undefined);
-
-    // Prefill from room view writes room draft and focuses room composer.
-    let result: EditScheduledTaskResult = undefined;
-    act(() => {
-      result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1', threadId: '$other' }));
-    });
-    expect(result).toBe('prefilled');
-    expect(readText(roomDraftAtom)).toEqual(['!edit_schedule edit-1 ']);
-    expect(onFocusComposer).toHaveBeenLastCalledWith(undefined);
-    expect(navigateRoomThread).not.toHaveBeenCalled();
-
-    // Resuming an existing edit draft preserves user text, while attachments/replies block.
-    store.set(roomDraftAtom, [createParagraphElement('!edit_schedule edit-1 tomorrow')]);
-    act(() => overlayCapture.openTrigger?.());
-    act(() => {
-      result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1' }));
-    });
-    expect(result).toBe('prefilled');
-    expect(readText(roomDraftAtom)).toEqual(['!edit_schedule edit-1 tomorrow']);
-
-    const file = new File(['x'], 'report.txt');
-    store.set(composerUploadItemsAtom('!room:example.org', undefined), {
-      type: 'PUT',
-      item: [
-        { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
-      ],
-    });
-    act(() => overlayCapture.openTrigger?.());
-    expect(overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1' }))).toBe('draft-busy');
-    store.set(composerUploadItemsAtom('!room:example.org', undefined), { type: 'RESET' });
-
-    store.set(composerReplyDraftAtom('!room:example.org', undefined), {
-      userId: '@bob:example.org',
-      eventId: '$evt',
-      body: 'Earlier',
-    });
-    expect(overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1' }))).toBe('draft-busy');
-    store.set(composerReplyDraftAtom('!room:example.org', undefined), undefined);
-
-    // Full-width thread header targets the thread draft and focuses thread composer.
-    const threadDraftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey('@me:example.org', '!room:example.org', '$t1')
-    );
-    act(() => {
-      renderer?.update(
-        <Provider store={store}>
-          <RoomViewHeader hasMindroomAgents threadId="$t1" onFocusComposer={onFocusComposer} />
-        </Provider>
-      );
-    });
-    act(() => overlayCapture.openTrigger?.());
-    act(() => {
-      result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-thread' }));
-    });
-    expect(result).toBe('prefilled');
-    expect(readText(threadDraftAtom)).toEqual(['!edit_schedule edit-thread ']);
-    expect(onFocusComposer).toHaveBeenLastCalledWith('$t1');
   });
 });

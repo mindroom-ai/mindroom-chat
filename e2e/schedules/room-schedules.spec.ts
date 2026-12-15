@@ -76,7 +76,7 @@ test('room schedule accordion filters, formats prompts, reveals details, runs ac
   await expect(morningCard.getByText('Cancellation sent', { exact: true })).toBeVisible();
   await expect(page.getByText('Cancelled morning', { exact: true })).toBeVisible();
 
-  // Switch back to All, inspect one-time task details, Show full prompt / Show less, and Edit.
+  // Switch back to All, inspect one-time task details, and toggle the full prompt.
   await filterGroup.getByRole('button', { name: /^All/ }).click();
   await expect(dialog.getByRole('article')).toHaveCount(3);
   const futureCard = dialog.getByRole('article').filter({ hasText: 'Project review' });
@@ -97,13 +97,9 @@ test('room schedule accordion filters, formats prompts, reveals details, runs ac
     futureDetails.getByText('From agent, room, or thread settings', { exact: true })
   ).toBeVisible();
 
-  // Edit closes dialog and invokes callback.
-  await futureCard.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('Editing future', { exact: true })).toBeVisible();
+  await expect(futureCard.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
 
-  // Reopen and verify Open thread closes the dialog and triggers navigation.
-  await trigger.click();
+  // Open thread closes the dialog and triggers navigation.
   const morningRow = dialog.getByRole('article').filter({ hasText: 'Morning inbox' });
   await morningRow.getByRole('button', { name: /Morning inbox/ }).click();
   await morningRow.getByRole('button', { name: 'Open thread', exact: true }).click();
