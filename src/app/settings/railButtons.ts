@@ -12,23 +12,8 @@ import {
 } from '../matrix/hooks/useAccountSettings';
 import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 
-/** The icon rail buttons each person can hide in Settings. */
-export type RailButton =
-  | 'direct'
-  | 'threads'
-  | 'canvases'
-  | 'usage'
-  | 'connections'
-  | 'explore'
-  | 'createSpace'
-  | 'search'
-  | 'localMindroom'
-  | 'help';
-
-export type RailButtons = Record<RailButton, boolean>;
-
 /** Configurable rail buttons in top-to-bottom rail order. */
-export const RAIL_BUTTON_ORDER: readonly RailButton[] = [
+export const RAIL_BUTTON_ORDER = [
   'direct',
   'threads',
   'canvases',
@@ -39,7 +24,10 @@ export const RAIL_BUTTON_ORDER: readonly RailButton[] = [
   'search',
   'localMindroom',
   'help',
-];
+] as const;
+
+export type RailButton = (typeof RAIL_BUTTON_ORDER)[number];
+export type RailButtons = Record<RailButton, boolean>;
 
 /** The `io.mindroom.settings` switch that shows or hides each button. */
 export const RAIL_BUTTON_SETTING: Record<RailButton, BooleanAccountSetting> = {
@@ -108,20 +96,12 @@ export function useRailButtons(): RailButtons {
   const offered = useOfferedRailButtons();
   const settings = useAccountSettings();
   const pending = forClient(useAtomValue(pendingRailButtonsAtom), client);
-  const shown = (button: RailButton) =>
-    offered[button] && (pending.entries[button]?.value ?? settings[RAIL_BUTTON_SETTING[button]]);
-  return {
-    direct: shown('direct'),
-    threads: shown('threads'),
-    canvases: shown('canvases'),
-    usage: shown('usage'),
-    connections: shown('connections'),
-    explore: shown('explore'),
-    createSpace: shown('createSpace'),
-    search: shown('search'),
-    localMindroom: shown('localMindroom'),
-    help: shown('help'),
-  };
+  const shown = { ...offered };
+  for (const button of RAIL_BUTTON_ORDER) {
+    shown[button] =
+      offered[button] && (pending.entries[button]?.value ?? settings[RAIL_BUTTON_SETTING[button]]);
+  }
+  return shown;
 }
 
 export function usePluginRailTabShown(tabKey: string): boolean {

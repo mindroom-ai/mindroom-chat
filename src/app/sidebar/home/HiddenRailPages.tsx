@@ -103,18 +103,6 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
   const connections = hidden('connections');
   const explore = hidden('explore');
   const createSpace = hidden('createSpace');
-  if (
-    !direct &&
-    !threads &&
-    !canvases &&
-    !usage &&
-    !connections &&
-    !explore &&
-    !createSpace &&
-    !pluginTabs.length
-  ) {
-    return null;
-  }
 
   const closeThen = (open: () => void) => () => {
     onClose();
@@ -162,7 +150,7 @@ export function HiddenRailPages({ onClose, onOpenSection }: HiddenRailPagesProps
         <HiddenPageEntry
           before={<IconPlug size={20} aria-hidden="true" />}
           label={t('settings.general.connections.sectionTitle')}
-          onSelect={closeThen(() => openConnections())}
+          onSelect={closeThen(openConnections)}
         />
       )}
       {explore && (

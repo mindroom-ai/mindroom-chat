@@ -7,7 +7,7 @@ Radix, Lucide and the other UI runtime dependencies are installed via the consum
 Load `import('@mindroom/connections-ui')` and `@mindroom/connections-ui/style.css` together in the lazy route.
 `ConnectionsWorkspace` takes the chosen gateway, verified identity, scoped request adapter and host navigation callbacks; the package does not supply authentication or a standalone shell.
 The workspace adds `.mr-connections-root` itself and keeps overlays there, outside the scrolling panes.
-Give its host available block space and inherit `data-theme="dark"` or `data-theme="light"` and the optional `--mindroom-connections-{background,foreground,muted,border,surface,accent,accent-foreground}` CSS colors.
+Give its host available block space and inherit `data-theme="dark"` or `data-theme="light"` and the optional `--mindroom-connections-{background,card,foreground,muted,border,surface,accent,accent-foreground,scrim}` CSS colors.
 Do not add another scoping class or a transformed or clipped fixed-position containing block around the workspace.
 
 ## Reproduce or update the pin

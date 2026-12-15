@@ -127,7 +127,7 @@ describe('UserRoomProfile role', () => {
       act(() => {
         action.props.onClick();
       });
-      expect(navigate).toHaveBeenLastCalledWith(`/connections/${query}`);
+      expect(navigate).toHaveBeenLastCalledWith(`/manage-connections/${query}`);
     }
   );
 

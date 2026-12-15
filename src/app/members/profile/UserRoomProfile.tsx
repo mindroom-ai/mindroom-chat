@@ -52,8 +52,8 @@ function AgentConnectionsAction({ room, userId, onDone }: CardProps) {
   const { t } = useTranslation();
   const openConnections = useOpenConnections();
   const origins = useConnectionsServerOrigins();
-  const published = useRoomAgentServers(room).find(({ agentUserId }) => agentUserId === userId);
-  const server = origins.find((origin) => origin === published?.apiUrl);
+  const origin = useRoomAgentServers(room).find((agent) => agent.agentUserId === userId)?.apiUrl;
+  const server = origin !== undefined && origins.includes(origin) ? origin : undefined;
   return (
     <KitButton
       size="sm"
