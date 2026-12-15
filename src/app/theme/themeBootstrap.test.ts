@@ -219,14 +219,14 @@ describe('themeBootstrap', () => {
     expectInitialTheme('dark-theme');
   });
 
-  it('falls back to the system theme when useSystemTheme is false and themeId is missing', () => {
+  it('uses Light when System Theme is off and the fixed pick is unset', () => {
     setMatchMedia(true);
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({
       useSystemTheme: false,
     });
 
-    expectInitialTheme('dark-theme');
+    expectInitialTheme('light-theme');
   });
 
   it('uses darkThemeId when useSystemTheme is true and the system theme is dark', () => {

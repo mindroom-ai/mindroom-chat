@@ -5,6 +5,8 @@ import type { ClientConfig } from '../config/useClientConfig';
 import {
   DarkTheme,
   GreenTheme,
+  LightTheme,
+  ThemeKind,
   SilverTheme,
   THEMES,
   availableThemesAtom,
@@ -47,6 +49,21 @@ describe('effectiveThemeSettings', () => {
 
   it('keeps the settings without a deployment default', () => {
     expect(effectiveThemeSettings(unpicked, undefined)).toBe(unpicked);
+  });
+
+  it('keeps an unset fixed pick on Light even when the system is dark', () => {
+    const fixed = { useSystemTheme: false, themeId: undefined };
+    const effective = effectiveThemeSettings(fixed, undefined);
+    expect(effective).toBe(fixed);
+    expect(resolveChosenTheme(effective, ThemeKind.Dark)).toBe(LightTheme);
+  });
+
+  it('follows the system when the fixed Custom pick disappears without a default', () => {
+    const fixed = Object.freeze({ useSystemTheme: false, themeId: 'custom-theme' });
+    const effective = effectiveThemeSettings(fixed, undefined);
+    expect(effective.useSystemTheme).toBe(true);
+    expect(resolveChosenTheme(effective, ThemeKind.Dark)).toBe(DarkTheme);
+    expect(fixed).toEqual({ useSystemTheme: false, themeId: 'custom-theme' });
   });
 
   it('shows the default as the fixed theme until a theme is picked', () => {

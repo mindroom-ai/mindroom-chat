@@ -44,22 +44,35 @@ const translucentColor = (value: string): string | undefined => {
 const familyIdent = /^(?:[A-Za-z_]|-[A-Za-z_])[A-Za-z0-9_-]*$/;
 const quotedFamily = /^'[\p{L}\p{N} _.-]+'$|^"[\p{L}\p{N} _.-]+"$/u;
 const reservedFamily = /^(?:inherit|initial|unset|revert|revert-layer|default|none)$/i;
+const genericFamily =
+  /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
+const isFontFamily = (family: string): boolean => {
+  if (quotedFamily.test(family)) return true;
+  const words = family.split(/ +/);
+  return words.every(
+    (word) =>
+      familyIdent.test(word) &&
+      !reservedFamily.test(word) &&
+      (words.length === 1 || !genericFamily.test(word))
+  );
+};
+
 const fontStack = (value: unknown): string | undefined => {
   if (typeof value !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(value)) return undefined;
   const trimmed = value.trim();
   if (trimmed.length > 240) return undefined;
   const families = trimmed.split(',').map((family) => family.trim());
+  if (!families.every(isFontFamily)) return undefined;
+  const stack = families.join(', ');
+  if (stack.length > 240) return undefined;
   if (
-    !families.every(
-      (item) =>
-        quotedFamily.test(item) ||
-        (!reservedFamily.test(item) && item.split(/ +/).every((word) => familyIdent.test(word)))
-    )
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    !CSS.supports('font-family', stack)
   ) {
     return undefined;
   }
-  const stack = families.join(', ');
-  return stack.length <= 240 ? stack : undefined;
+  return stack;
 };
 
 const resolveFonts = (input: unknown, warn: Warn): NonNullable<Theme['fonts']> => {

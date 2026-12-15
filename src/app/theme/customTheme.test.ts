@@ -145,8 +145,21 @@ describe('resolveCustomTheme', () => {
     "'3270', monospace",
     '-apple-system, BlinkMacSystemFont, sans-serif',
     'Segoe UI, sans-serif',
+    'ui-monospace, SFMono-Regular, Menlo, monospace',
+    '-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
   ])('accepts valid CSS family identifiers or quoted names: %s', (body) => {
     expect(resolve({ fonts: { body } })?.fonts?.body).toBe(body);
+  });
+
+  it('uses the browser grammar check on the normalized stack when available', () => {
+    const supports = vi.fn(() => false);
+    vi.stubGlobal('CSS', { supports });
+    try {
+      expect(resolve({ fonts: { body: 'Arial,sans-serif' } })).toBeUndefined();
+      expect(supports).toHaveBeenCalledExactlyOnceWith('font-family', 'Arial, sans-serif');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([
@@ -157,6 +170,11 @@ describe('resolveCustomTheme', () => {
     '--foo, sans-serif',
     '-, monospace',
     'Font 3270, monospace',
+    'monospace Menlo',
+    'sans-serif Arial',
+    'UI-Rounded Display',
+    'default Sans',
+    'Arial INHERIT',
     'Menlo, Revert-Layer',
     'NONE',
     'initial',

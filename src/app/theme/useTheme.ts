@@ -134,16 +134,21 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   customTheme?: Theme
 ): T => {
   const hasStoredPick = Boolean(settings.themeId || settings.lightThemeId || settings.darkThemeId);
-  settings = validPicks(settings, customTheme);
-  if (!deploymentTheme) return settings;
+  const valid = validPicks(settings, customTheme);
+  if (!deploymentTheme) {
+    // A removed fixed theme follows the system; an unset fixed pick still uses Light.
+    return !settings.useSystemTheme && settings.themeId && !valid.themeId
+      ? { ...valid, useSystemTheme: true }
+      : valid;
+  }
   if (!hasStoredPick) {
-    return { ...settings, useSystemTheme: false, themeId: deploymentTheme.id };
+    return { ...valid, useSystemTheme: false, themeId: deploymentTheme.id };
   }
   const kindPick = deploymentTheme.kind === ThemeKind.Dark ? 'darkThemeId' : 'lightThemeId';
   return {
-    ...settings,
-    themeId: settings.themeId ?? deploymentTheme.id,
-    [kindPick]: settings[kindPick] ?? deploymentTheme.id,
+    ...valid,
+    themeId: valid.themeId ?? deploymentTheme.id,
+    [kindPick]: valid[kindPick] ?? deploymentTheme.id,
   };
 };
 
@@ -194,11 +199,7 @@ export const resolveChosenTheme = (
   systemKind?: ThemeKind,
   customTheme?: Theme
 ): Theme => {
-  if (!settings.useSystemTheme) {
-    return (
-      getThemeById(settings.themeId, customTheme) ?? resolveSignedOutTheme(undefined, systemKind)
-    );
-  }
+  if (!settings.useSystemTheme) return getThemeById(settings.themeId, customTheme) ?? LightTheme;
   return (systemKind ?? readSystemThemeKind()) === ThemeKind.Dark
     ? (themeOfKind(settings.darkThemeId, ThemeKind.Dark, customTheme) ?? DarkTheme)
     : (themeOfKind(settings.lightThemeId, ThemeKind.Light, customTheme) ?? LightTheme);
