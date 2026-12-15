@@ -368,10 +368,9 @@ export const createThreadDiscoveryReader = (room: Room) => {
 export const createCheckpointRoomReader = (
   room: Room,
   userId: string,
-  statusMap = getRoomThreadSchedules(room).statusMap,
+  snapshot = createCrossRoomThreadEntrySnapshot(room, getRoomThreadSchedules(room).statusMap),
   removed?: (id: string) => boolean
 ) => {
-  const snapshot = createCrossRoomThreadEntrySnapshot(room, statusMap);
   const fullyListed = hasCompleteServerThreadList(room);
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
