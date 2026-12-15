@@ -542,6 +542,7 @@ export type TimelineViewportProps = {
   imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
+    | 'renderEvent'
     | 'captureRowEvents'
     | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'

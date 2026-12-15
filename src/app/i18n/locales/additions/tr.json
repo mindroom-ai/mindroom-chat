@@ -1749,6 +1749,15 @@
       "messageReactionActions": {
         "reactionFailed": "Tepkiniz değiştirilemedi. Tekrar deneyin."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} bir mesaj sabitledi",
+        "pinned": "Bir mesaj sabitlendi",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "{{author}} tarafından gönderilen mesaj",
+        "loading": "Mesaj yükleniyor…",
+        "unavailable": "Mesaja ulaşılamıyor",
+        "pinListUpdated": "Sabitlenen mesajlar güncellendi"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} kişisinin mesajına git"
       },

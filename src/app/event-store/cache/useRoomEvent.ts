@@ -12,7 +12,11 @@ import {
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
+import {
+  createPreferLiveEventMapper,
+  loadCachedRoomEvent,
+  loadCachedThreadEvent,
+} from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
   if (!event.shouldAttemptDecryption()) return;
@@ -32,9 +36,11 @@ export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): 
  */
 export const hydrateLoadedEvent = async (
   mx: MatrixClient,
-  raw: Partial<IEvent>
+  raw: Partial<IEvent>,
+  room?: Room
 ): Promise<MatrixEvent> => {
-  const event = mx.getEventMapper({ decrypt: false })(raw);
+  const map = mx.getEventMapper({ decrypt: false });
+  const event = room ? createPreferLiveEventMapper(room, map)(raw) : map(raw);
   await decryptLoadedEvent(mx, event);
   const replacement = event.replacingEvent();
   if (replacement) await decryptLoadedEvent(mx, replacement);
@@ -102,25 +108,28 @@ export const useRoomEvent = (
   options?: UseRoomEventOptions
 ): MatrixEvent | null | undefined => {
   const threadId = options?.threadId;
-  const localEvent = getLocally?.() ?? room.findEventById(eventId);
+  const current = options?.current === true;
+  // A "known" SDK event can itself be a detached observation from persistent storage.
+  const localEvent =
+    getLocally?.() ?? (current ? room.findTimelineEventById(eventId) : room.findEventById(eventId));
   const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
-
-  const current = options?.current === true;
   const queryClient = useQueryClient();
   const queryKey = useMemo(
-    () => [room.roomId, eventId, threadId, current],
+    () =>
+      current ? [room.roomId, eventId, threadId, 'current'] : [room.roomId, eventId, threadId],
     [room.roomId, eventId, threadId, current]
   );
   const query = useQuery({
     queryKey,
-    queryFn: async () =>
-      current
-        ? hydrateLoadedEvent(mx, {
-            room_id: room.roomId,
-            ...(await mx.fetchRoomEvent(room.roomId, eventId)),
-          })
-        : fetchEvent(eventId, threadId),
+    queryFn: async () => {
+      if (!current) return fetchEvent(eventId, threadId);
+      const raw = await mx.fetchRoomEvent(room.roomId, eventId);
+      if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)) {
+        throw new Error('Unexpected event in room preview');
+      }
+      return hydrateLoadedEvent(mx, { room_id: room.roomId, ...raw }, room);
+    },
     enabled: !localEvent,
     staleTime: current ? 0 : Infinity,
     gcTime: 60 * 60 * 1000,

@@ -1,5 +1,6 @@
 import type { IContent, MatrixEvent, Room } from 'matrix-js-sdk';
 import { getEditedEvent } from '../../matrix/room';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isPinMessage } from '../../event-store/timeline/roomPinHistory';
 import { isRecord } from '../../lib/isRecord';
 
@@ -8,13 +9,14 @@ import { isRecord } from '../../lib/isRecord';
  * newest edit has no readable content yet (it is still being decrypted, or could not be), which
  * the SDK reads as an empty message; then the message as it was sent.
  */
-export const getPinContent = (event: MatrixEvent): { content: IContent; edited: boolean } => {
-  const edit = event.replacingEvent();
-  if (!edit) return { content: event.getContent(), edited: false };
-  if (isRecord(edit.getContent()['m.new_content'])) {
-    return { content: event.getContent(), edited: true };
-  }
-  return { content: event.getOriginalContent(), edited: false };
+export const getPinContent = (
+  event: MatrixEvent,
+  edit = event.replacingEvent()
+): { content: IContent; edited: boolean } => {
+  const replacement: unknown = edit?.getContent()['m.new_content'];
+  return isRecord(replacement)
+    ? { content: replacement, edited: true }
+    : { content: event.getOriginalContent(), edited: false };
 };
 
 /**
@@ -30,31 +32,37 @@ export const getLoadedDecryptedEvent = (room: Room, event: MatrixEvent) => {
   return { event: loaded, timelineSet: timeline.getTimelineSet() };
 };
 
-/** A plain history preview uses the current readable edit, never a quoted fallback or HTML. */
+/** The pin surfaces share the same resolution of an unreadable original and its current edit. */
+export const readPinRevision = (room: Room, event: MatrixEvent) => {
+  const loaded =
+    event.getType() === 'm.room.encrypted' ? getLoadedDecryptedEvent(room, event) : undefined;
+  const shown = loaded?.event ?? event;
+  const id = shown.getId() ?? '';
+  const redacted = event.isRedacted() || shown.isRedacted() || isKnownRedactedEventId(room, id);
+  if (redacted) return { shown, redacted, content: {}, edit: undefined };
+  const timeline =
+    loaded?.timelineSet ??
+    (shown.threadRootId ? room.getThread(shown.threadRootId)?.timelineSet : undefined) ??
+    room.getUnfilteredTimelineSet();
+  const latest = getEditedEvent(id, shown, timeline);
+  const editId = latest?.getId();
+  const edit = editId && !isKnownRedactedEventId(room, editId) ? latest : undefined;
+  const { content } = getPinContent(shown, edit ?? null);
+  return { shown, redacted, content, edit };
+};
+
+/** A history preview never renders HTML, links or the bodies of other state events. */
 export const getPinPreview = (
   room: Room,
   event: MatrixEvent | null | undefined,
   ignored: ReadonlySet<string>
 ) => {
   if (!event) return { kind: event === null ? 'unavailable' : 'loading' } as const;
-  const id = event.getId();
   const sender = event.getSender();
-  if (!id || !sender || ignored.has(sender) || event.getRoomId() !== room.roomId)
+  if (!sender || ignored.has(sender) || event.getRoomId() !== room.roomId || !isPinMessage(event))
     return { kind: 'unavailable' } as const;
-  const loaded =
-    event.getType() === 'm.room.encrypted' ? getLoadedDecryptedEvent(room, event) : undefined;
-  const shown = loaded?.event ?? event;
-  if (event.isRedacted() || shown.isRedacted()) return { kind: 'deleted' } as const;
-  if (!isPinMessage(shown)) return { kind: 'unavailable' } as const;
-  const timeline =
-    loaded?.timelineSet ??
-    (shown.threadRootId ? room.getThread(shown.threadRootId)?.timelineSet : undefined) ??
-    room.getUnfilteredTimelineSet();
-  const edit = getEditedEvent(id, shown, timeline);
-  const edited: unknown = edit?.getContent()['m.new_content'];
-  return {
-    kind: 'message',
-    sender,
-    content: isRecord(edited) ? edited : shown.getOriginalContent(),
-  } as const;
+  const { redacted, content } = readPinRevision(room, event);
+  return redacted
+    ? ({ kind: 'deleted' } as const)
+    : ({ kind: 'message', sender, content } as const);
 };

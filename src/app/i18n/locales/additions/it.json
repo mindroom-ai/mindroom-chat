@@ -1777,6 +1777,15 @@
       "messageReactionActions": {
         "reactionFailed": "Impossibile modificare la tua reazione. Riprova."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} ha fissato un messaggio",
+        "pinned": "È stato fissato un messaggio",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Messaggio di {{author}}",
+        "loading": "Caricamento del messaggio…",
+        "unavailable": "Messaggio non disponibile",
+        "pinListUpdated": "Messaggi fissati aggiornati"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Vai al messaggio di {{name}}"
       },

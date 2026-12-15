@@ -49,6 +49,7 @@ const flushAsyncWork = async (ticks = 5) => {
 const makeRoom = () =>
   ({
     findEventById: vi.fn(() => undefined),
+    findTimelineEventById: vi.fn(() => undefined),
     getUnfilteredTimelineSet: () => ({ getTimelines: () => [] }),
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -96,14 +97,15 @@ describe('useRoomEvent', () => {
     try {
       await act(async () => {
         renderer = create(
-          React.createElement(QueryClientProvider, {
-            client: new QueryClient(),
-            children: React.createElement(EventProbe, {
+          React.createElement(
+            QueryClientProvider,
+            { client: new QueryClient() },
+            React.createElement(EventProbe, {
               eventId: '$notice',
               onEvent,
               options: { current: true },
-            }),
-          })
+            })
+          )
         );
         await flushAsyncWork();
       });

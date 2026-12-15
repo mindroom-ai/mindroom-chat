@@ -1861,6 +1861,15 @@
       "messageReactionActions": {
         "reactionFailed": "تعذر تغيير تفاعلك. حاول مرة أخرى."
       },
+      "pinHistory": {
+        "pinnedBy": "ثبّت {{name}} رسالة",
+        "pinned": "تم تثبيت رسالة",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "رسالة من {{author}}",
+        "loading": "جارٍ تحميل الرسالة…",
+        "unavailable": "الرسالة غير متاحة",
+        "pinListUpdated": "تم تحديث الرسائل المثبّتة"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "الانتقال إلى رسالة ⁨{{name}}⁩"
       },

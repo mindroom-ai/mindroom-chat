@@ -2,7 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 
 export const Card = style({
-  display: 'inline-grid',
+  display: 'grid',
   gridTemplateColumns: 'auto minmax(0, 1fr) auto',
   alignItems: 'center',
   columnGap: config.space.S200,

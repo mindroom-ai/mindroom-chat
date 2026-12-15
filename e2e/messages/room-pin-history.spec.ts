@@ -27,7 +27,6 @@ for (const view of ['threaded', 'classic'] as const) {
     await join(iris, roomId);
     const earlier = await say(river, roomId, 'Check the shelves after lunch.');
     const reply = await say(fern, roomId, 'I put labels on the shelves.', earlier);
-    const at = Date.now();
     await matrixFetch(HS, `/rooms/${encodeURIComponent(roomId)}/leave`, {
       method: 'POST',
       accessToken: iris.token,
@@ -49,6 +48,7 @@ for (const view of ['threaded', 'classic'] as const) {
     });
     type MemberChange = {
       event_id: string;
+      origin_server_ts: number;
       type: string;
       state_key?: string;
       content: { membership?: string };
@@ -63,15 +63,11 @@ for (const view of ['threaded', 'classic'] as const) {
       (event) => event.type === 'm.room.member' && event.state_key === iris.userId
     );
     const leave = irisEvents.find((event) => event.content.membership === 'leave')!;
-    test
-      .info()
-      .annotations.push({
-        type: 'self-leave predecessor fields',
-        description: JSON.stringify({
-          replaces_state: !!leave.unsigned?.replaces_state,
-          prev_content: leave.unsigned?.prev_content?.membership,
-        }),
-      });
+    const irisJoin = irisEvents.find((event) => event.content.membership === 'join')!;
+    expect(leave.unsigned?.replaces_state).toBe(irisJoin.event_id);
+    expect(leave.unsigned?.prev_content?.membership).toBe('join');
+    const at = chunk.find((event) => event.event_id === reply)!.origin_server_ts + 1;
+    const initialName = initial.find(({ type }) => type === 'm.room.name')!.event_id;
     await page.addInitScript(
       ({ room, mode }) => {
         localStorage.setItem(`roomViewMode:${room}`, JSON.stringify(mode));
@@ -89,18 +85,19 @@ for (const view of ['threaded', 'classic'] as const) {
       version: 1,
       pins: [{ id: 'notice-1', at, actor: null, target: original, after: earlier }],
       pin_batches: [batch],
-      setup: [ordinary, ...irisEvents.map(({ event_id }) => event_id)],
+      setup: [ordinary, initialName, ...irisEvents.map(({ event_id }) => event_id)],
     });
     await expect(row(batch)).toHaveCount(0);
     await expect(row(ordinary)).toBeVisible();
     await expect(row(leave.event_id)).toHaveCount(0);
+    await expect(row(initialName)).toHaveCount(0);
     await expect(card).toHaveCount(1);
     const historical = page.getByRole('button', { name: /A message was pinned.*wooden box/ });
     await expect(historical).toBeVisible();
     const owner = view === 'classic' ? reply : earlier;
     await expect(
       row(owner).locator('xpath=following::button[@data-pin-history-card][1]')
-    ).toHaveText(await historical.innerText());
+    ).toContainText('River: The seeds are in the wooden box.');
     if (view === 'threaded') {
       await expect(historical.locator('xpath=following::*[@data-message-id][1]')).toHaveAttribute(
         'data-message-id',
@@ -122,12 +119,24 @@ for (const view of ['threaded', 'classic'] as const) {
     });
     await expect(replyPin).toBeVisible();
     await replyPin.click();
-    await expect(page).toHaveURL((url) => decodeURIComponent(url.pathname).endsWith(`/${reply}`));
+    await expect(page).toHaveURL(
+      (url) =>
+        decodeURIComponent(url.pathname).endsWith(`/${reply}`) &&
+        url.searchParams.get('threadId') === earlier
+    );
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
     await redactEvent(HS, river.token, roomId, original);
     await expect(card.filter({ hasText: 'A message was pinned' })).toContainText(
       'This message has been deleted'
     );
     await expect(card.filter({ hasText: 'A message was pinned' })).not.toContainText('wooden box');
+
+    await page.evaluate(() => {
+      const stored = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
+      localStorage.setItem('settings', JSON.stringify({ ...stored, showHiddenEvents: true }));
+    });
+    await page.reload();
+    await expect(row(initialName)).toBeVisible();
+    await expect(row(batch)).toContainText('Pinned messages updated');
   });
 }

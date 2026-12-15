@@ -1749,6 +1749,15 @@
       "messageReactionActions": {
         "reactionFailed": "Deine Reaktion konnte nicht geändert werden. Versuche es erneut."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} hat eine Nachricht angeheftet",
+        "pinned": "Eine Nachricht wurde angeheftet",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Nachricht von {{author}}",
+        "loading": "Nachricht wird geladen…",
+        "unavailable": "Nachricht nicht verfügbar",
+        "pinListUpdated": "Angeheftete Nachrichten aktualisiert"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Zur Nachricht von {{name}} springen"
       },
