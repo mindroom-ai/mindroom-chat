@@ -314,13 +314,16 @@ test('keeps Classic room history anchored when Find opens, resizes and closes', 
   const paddingTop = () =>
     timeline.evaluate((inner) => parseFloat(getComputedStyle(inner.parentElement!).paddingTop));
   const top = () => anchor.evaluate((message) => message.getBoundingClientRect().top);
+  const scrollDistance = 100;
 
   await expect(anchor).toBeInViewport();
+  await expect
+    .poll(() => scroller.evaluate((view) => view.scrollTop))
+    .toBeGreaterThanOrEqual(scrollDistance);
   await expect.poll(bottomGap).toBeLessThan(2);
-  expect(await scroller.evaluate((view) => view.scrollTop)).toBeGreaterThan(0);
   for (const atBottom of [true, false]) {
     if (!atBottom) {
-      await scroller.evaluate((view) => view.scrollBy(0, -100));
+      await scroller.evaluate((view, distance) => view.scrollBy(0, -distance), scrollDistance);
       await expect.poll(bottomGap).toBeGreaterThan(90);
       await expect(anchor).toBeInViewport();
     }
