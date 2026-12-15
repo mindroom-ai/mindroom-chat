@@ -338,6 +338,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (value: string) => value,
+    i18n: { language: 'en' },
   }),
 }));
 
@@ -362,6 +363,8 @@ vi.mock('../RoomTimeline.css', () => ({
   JumpToLatestLabel: 'JumpToLatestLabel',
   TimelineFloat: () => 'TimelineFloat',
   VirtualGeometry: 'VirtualGeometry',
+  ChronologicalRows: 'ChronologicalRows',
+  RoomDayDivider: 'RoomDayDivider',
 }));
 
 vi.mock('../TimelineMinimap.css', () => ({
@@ -604,7 +607,6 @@ vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
     threadId: string
   ) => !!threadId && mEvent.threadRootId === threadId && mEvent.getId() !== threadId,
   getEventPreviewContent: () => undefined,
-  getLatestRenderableVisibleThreadReplyEvent: () => undefined,
   getPreferredVisibleThreadReplyEvents: () => [],
   getVisibleThreadEventBodyPreviewText: () => undefined,
   getVisibleThreadMessageCount: () => 0,

@@ -11,7 +11,6 @@ import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
-  createHiddenOverviewFilterState,
   joinRoom,
   loginToMatrix,
   matrixFetch,
@@ -229,7 +228,6 @@ const openRoom = async (page: Page, world: Seed) => {
     roomId: world.roomId,
     userId: world.reader.userId,
     viewMode: 'compact',
-    filterState: createHiddenOverviewFilterState(),
   });
   await page.goto(`/home/${encodeURIComponent(world.roomId)}/`);
 };

@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { config } from 'folds';
+import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
@@ -34,6 +35,16 @@ export const Header = style([
 // The thread banner already offers the way back, so on short screens it is the
 // only bar; the room header returns once the thread closes.
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
+const composerGutterVar = createVar();
+export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);
+// Match the cards and filter bar without widening phone or touch-tablet composers.
+export const CardComposerGutter = style({
+  '@media': {
+    [`(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine)`]: {
+      vars: { [composerGutterVar]: config.space.S300 },
+    },
+  },
+});
 // The gap the footer keeps below the composer: 12 px, 8 px on a phone and on a short screen.
 const footerGap = createVar();
 // Of the bottom safe area of an iPhone or iPad, what the composer keeps below it: the home
@@ -71,7 +82,7 @@ export const DockRow = style({
   display: 'flex',
   alignItems: 'end',
   columnGap: config.space.S300,
-  paddingInline: config.space.S400,
+  paddingInline: composerGutter,
   pointerEvents: 'none',
 });
 // The typing strip and the background jobs bar share a line when the conversation is wide

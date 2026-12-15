@@ -137,7 +137,7 @@ export const Body = style({
 
 /** Tool names in the live activity line. */
 export const ActivityCode = style({
-  fontFamily: 'monospace',
+  fontFamily: 'var(--font-mono)',
   fontSize: '0.9em',
   padding: `0 ${toRem(3)}`,
   borderRadius: config.radii.R300,

@@ -49,6 +49,9 @@ const ViewBase = style({
 const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
+  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
+  // during scroll restoration, then adjusting scroll after the inset updates.
+  transitionProperty: 'none',
 };
 const pageTopInset = {
   paddingBlockStart: `calc(${overviewInset} + ${config.space.S100})`,
@@ -56,21 +59,16 @@ const pageTopInset = {
   transitionProperty: 'none',
 };
 
-export const View = style([
-  ViewBase,
-  ScrollViewport,
-  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
-  // during scroll restoration, then adjusting scroll after the inset updates.
-  { ...roomInsets, transitionProperty: 'none' },
-]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,
   {
     ...pageTopInset,
     minBlockSize: 0,
-    paddingBlockEnd: config.space.S400,
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S400})`,
     scrollPaddingTop: overviewInset,
+    scrollPaddingBottom: footerInset,
     // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
     overflowAnchor: 'none',
   },
@@ -85,7 +83,8 @@ export const ViewColumnsPage = style([
     ...pageTopInset,
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockEnd: config.space.S300,
+    // Keep the whole board, including its native scrollbars, clear of the footer as in a room.
+    paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
   },
 ]);
 

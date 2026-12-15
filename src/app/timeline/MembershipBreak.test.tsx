@@ -2,6 +2,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
+import { Icon, Icons } from 'folds';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import enAdditions from '../i18n/locales/additions/en.json';
 import nlAdditions from '../i18n/locales/additions/nl.json';
@@ -47,7 +48,7 @@ describe('MembershipBreak', () => {
     const wrapper = renderer!.root.findByProps({ 'data-membership-break': true });
     const button = wrapper.findByType('button');
     const label = button.findByProps({ className: 'PillLabel' }).children.join('');
-    const chevron = button.findByProps({ className: 'Chevron' });
+    const chevron = button.findByType(Icon);
     return { wrapper, button, label, chevron };
   };
 
@@ -58,7 +59,7 @@ describe('MembershipBreak', () => {
     expect(button.props.title).toBeUndefined();
     expect(button.props['aria-expanded']).toBe(false);
     expect(chevron.props['aria-hidden']).toBe(true);
-    expect(chevron.children).toEqual(['▾']);
+    expect(chevron.props.src).toBe(Icons.ChevronBottom);
   });
 
   it('shows total and deduplicated details for multi-kind or deduplicated runs', () => {
@@ -84,7 +85,7 @@ describe('MembershipBreak', () => {
     expect(label).toBe('Hide 17 room events');
     expect(button.props.title).toBeUndefined();
     expect(button.props['aria-expanded']).toBe(true);
-    expect(chevron.children).toEqual(['▴']);
+    expect(chevron.props.src).toBe(Icons.ChevronTop);
   });
 
   it('calls onToggle when clicked', () => {

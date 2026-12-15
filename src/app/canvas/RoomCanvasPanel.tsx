@@ -1,7 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import { ThemeKind, useTheme } from '../theme/useTheme';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberDisplayName, isEventOrderedAfter } from '../matrix/room';
@@ -10,9 +9,9 @@ import {
   ResizablePanel,
   SIDE_PANEL_MAX_WIDTH,
 } from '../ui/panels/ResizablePanel';
-import { readChatUiAction, type ChatUiCanvas } from '../matrix/protocol/chatUiProtocol';
+import { readChatUiAction, type ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { CanvasPanel } from './CanvasPanel';
-import { readCanvasTheme } from '../messages/canvas/canvasTheme';
+import { useCanvasTheme } from '../messages/canvas/useCanvasTheme';
 import { useCanvasPage } from '../messages/canvas/useCanvasPage';
 import { useCanvasVersions } from './useCanvasVersions';
 import { useCanvasSavedState } from '../messages/canvas/useCanvasSavedState';
@@ -24,22 +23,14 @@ type RoomCanvasPanelProps = {
   room: Room;
   event: MatrixEvent;
   onClose: () => void;
-  expanded: boolean;
-  onToggleExpanded: () => void;
+  /** Keep the filled layout on phones, where there is no frame. */
+  fullWidth: boolean;
   libraries: boolean;
   /** The deployment lets pages load remote assets. */
   remote?: boolean;
 };
 
-type ShowCanvas = {
-  eventId: string;
-  revisionEventId: string;
-  agentUserId: string;
-  threadId?: string;
-  canvas: ChatUiCanvas;
-  requesterId: string;
-  shareState?: true;
-};
+type ShowCanvas = Extract<ChatUiAction, { action: 'show_canvas' }>;
 
 // Dashboards need room: the panel opens wider than most.
 const CANVAS_DEFAULT_WIDTH = 560;
@@ -47,25 +38,16 @@ const CANVAS_DEFAULT_WIDTH = 560;
 function LoadedCanvasPanel({
   mx,
   room,
-  request,
   action,
   onClose,
-  expanded,
-  onToggleExpanded,
+  fullWidth,
   libraries,
   remote = false,
-}: Omit<RoomCanvasPanelProps, 'event'> & { request: MatrixEvent; action: ShowCanvas }) {
+}: Omit<RoomCanvasPanelProps, 'event'> & { action: ShowCanvas }) {
   const { t } = useTranslation();
-  const appTheme = useTheme();
-  const colorScheme = appTheme.kind === ThemeKind.Dark ? 'dark' : 'light';
-  const [theme, setTheme] = useState(() => readCanvasTheme(colorScheme));
-  useEffect(() => {
-    // The theme manager applies the new theme in its own effect, after this one; read a frame later.
-    const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
-    return () => cancelAnimationFrame(frame);
-  }, [colorScheme, appTheme.id]);
+  const { colorScheme, theme } = useCanvasTheme();
   const [attempt, setAttempt] = useState(0);
-  const versions = useCanvasVersions(mx, room, request, {
+  const versions = useCanvasVersions(mx, room, action.event, {
     canvas: action.canvas,
     revisionEventId: action.revisionEventId,
   });
@@ -75,7 +57,7 @@ function LoadedCanvasPanel({
   const current = versions.findIndex(
     (version) => version.revisionEventId === shown.revisionEventId
   );
-  const page = useCanvasPage(mx, request, shown.revisionEventId, shown.canvas, attempt);
+  const page = useCanvasPage(mx, action.event, shown.revisionEventId, shown.canvas, attempt);
   const saved = useCanvasSavedState(mx, action.eventId);
   // Only the requester's copy reaches the agent; another member's page state stays on their devices.
   const shared = !!action.shareState && action.requesterId === mx.getSafeUserId();
@@ -109,8 +91,6 @@ function LoadedCanvasPanel({
       remote={remote}
       onClose={onClose}
       onRetry={() => setAttempt((count) => count + 1)}
-      expanded={!mobile && expanded}
-      onToggleExpanded={mobile ? undefined : onToggleExpanded}
       version={
         versions.length > 1 && current >= 0
           ? { current: current + 1, total: versions.length }
@@ -138,7 +118,7 @@ function LoadedCanvasPanel({
       defaultWidth={CANVAS_DEFAULT_WIDTH}
       minContentWidth={CONVERSATION_MIN_WIDTH}
       maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
-      fullWidth={expanded}
+      fullWidth={fullWidth}
       passthrough={mobile}
       resizeLabel={t('mindroomUi.canvas.resize')}
       collapseLabel={t('mindroomUi.canvas.close')}
@@ -219,5 +199,5 @@ export function RoomCanvasPanel({ event, ...props }: RoomCanvasPanelProps) {
   }, [valid, onClose]);
   if (action?.action !== 'show_canvas') return null;
   // One panel per canvas: its saved and shared state hooks rely on the canvas never changing under them.
-  return <LoadedCanvasPanel key={action.eventId} {...props} request={request} action={action} />;
+  return <LoadedCanvasPanel key={action.eventId} {...props} action={action} />;
 }

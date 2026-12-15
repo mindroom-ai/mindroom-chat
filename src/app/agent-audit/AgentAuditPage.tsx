@@ -22,7 +22,7 @@ export function AgentAuditPage() {
         </Text>
       </PageHeader>
       <PageScroll>
-        <PageContent>
+        <PageContent className={css.Content}>
           <AgentActivityView />
         </PageContent>
       </PageScroll>

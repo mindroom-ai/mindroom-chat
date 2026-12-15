@@ -9,8 +9,41 @@ import {
 } from '../helpers/glassVisual';
 import { DARK_THEME_NAMES, LIGHT_THEME_NAMES } from '../../src/app/preferences/themeNames';
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 
 const THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES];
+
+test.describe('phone approvals', () => {
+  test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
+
+  test('wrapped approval actions keep their full hit height without competing for taps @webkit', async ({
+    page,
+  }) => {
+    await page.goto('/e2e/fixtures/glass-surfaces.html?messages');
+    const approval = page.getByTestId('approval');
+    await approval.scrollIntoViewIfNeeded();
+    const toggle = approval.getByRole('button', { name: /^Show all arguments/ });
+    const deny = approval.getByRole('button', { name: 'Deny', exact: true });
+    const buttons = toggle
+      .or(deny)
+      .or(approval.getByRole('button', { name: 'Approve', exact: true }));
+    const toggleBox = (await toggle.boundingBox())!;
+    expect((await deny.boundingBox())!.y - toggleBox.y - toggleBox.height).toBe(12);
+    await expectNoCompetingHits(buttons);
+    expect(
+      await buttons.evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node, '::after').height)
+      )
+    ).toEqual(['44px', '44px', '44px']);
+    expect(await measureHitAreas(page, buttons)).toEqual({ checked: 3, misses: [] });
+
+    await deny.tap();
+    const reason = approval.getByRole('textbox');
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveCSS('height', '44px');
+    await expectNoCompetingHits(approval.getByRole('button').or(reason));
+  });
+});
 
 for (const theme of ['light', 'dark']) {
   test(`chat controls and attachment shells have top and bottom rim highlights in ${theme}`, async ({

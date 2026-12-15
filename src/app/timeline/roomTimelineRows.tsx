@@ -19,17 +19,25 @@ import {
   type SecretRequestRowScope,
 } from '../messages/inlineSecretRequests';
 import { useTranslation } from 'react-i18next';
+import dayjs from 'dayjs';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
+import { RoomDayDivider } from './RoomTimeline.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import { inSameDay, today, timeDayMonthYear, yesterday } from '../lib/time';
+import { today, timeDayMonthYear, yesterday } from '../lib/time';
+import { localDigits } from '../lib/localDigits';
+import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
+import { settingsAtom } from '../preferences/settings';
+import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
+import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import {
   getRenderableEventEntries,
   type TimelineEventEntry,
@@ -55,6 +63,7 @@ import {
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
   rowOwnsDate,
+  startsTimelineDay,
 } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
@@ -189,9 +198,14 @@ const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 /** A turn's break (`TurnBreak`): its pill and the padding around it. */
 const TURN_BREAK_ESTIMATE_PX = 42;
 const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
-const estimateSilentBreak = (event: MatrixEvent, above: MatrixEvent | undefined) =>
-  SILENT_BREAK_ESTIMATE_PX +
-  (above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0);
+const estimateDayDivider = (
+  event: MatrixEvent,
+  above: MatrixEvent | undefined,
+  chronologicalRoom = false
+) =>
+  startsTimelineDay(event, above, chronologicalRoom)
+    ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
+    : 0;
 const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
@@ -223,15 +237,20 @@ const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASUR
 
 type SharedRowSizingOptions = Omit<
   MessageRowEstimateOptions,
-  'compact' | 'expandAll' | 'timelineSet'
+  'compact' | 'expandAll' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
 > & {
   compactLayout: boolean;
-  inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
+  manualExpansionState?: ReadonlyMap<string, boolean>;
+  pasteAttachments?: TimelineMessageData['pasteAttachments'];
+  attachmentSendsByAnchor?: AttachmentSendRows['byAnchor'];
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
 };
 
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
+  chronologicalRoom?: boolean;
+  /** Extra rows to look past for dates, without changing their usual size estimates. */
+  isHiddenForDate?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
   /** Whether index 0 of the room virtualizer is the room start intro. */
   hasRoomIntro?: boolean;
@@ -244,7 +263,7 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   membershipFoldsRef?: MutableRefObject<MembershipFoldView>;
   /** The room's list as it last rendered (`useMembershipFoldRowSizes`). */
   renderedRoomRowsRef?: MutableRefObject<RenderedRoomRows>;
-  timelineSet?: MessageRowEstimateOptions['timelineSet'];
+  timelineSet?: EventTimelineSet;
   expandAll?: boolean;
 };
 
@@ -255,7 +274,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
-  getRowTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+  getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
 };
 
 export type TimelineRowSizing = {
@@ -263,13 +282,11 @@ export type TimelineRowSizing = {
   getItemKey: (index: number) => string | number;
 };
 
-const inlinePastePx = (
-  byCaption: SharedRowSizingOptions['inlinePastesByCaption'],
-  id: string
-): number => (byCaption?.get(id)?.size ?? 0) * 155;
+const INLINE_PASTE_ESTIMATE_PX = 155;
 
 const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   wrapChars: o.wrapChars,
+  foldedBodyPx: o.foldedBodyPx,
   readingLayout: o.readingLayout,
   coarsePointer: o.coarsePointer,
   showToolCalls: o.showToolCalls,
@@ -278,12 +295,61 @@ const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   matchMessageLink: o.matchMessageLink,
 });
 
+const rowContentSizing = (
+  o: SharedRowSizingOptions,
+  id: string,
+  timelineSet: EventTimelineSet | undefined,
+  priceCaption = true
+) => {
+  const send = o.attachmentSendsByAnchor?.get(id);
+  const caption = send?.caption;
+  const captionId = caption?.getId() ?? id;
+  const pastes = o.pasteAttachments?.byCaption.get(captionId);
+  let attachmentCaption: MessageRowEstimateOptions['attachmentCaption'];
+  let anchorSet = timelineSet;
+  if (priceCaption && send && caption && caption !== send.anchor) {
+    const setFor = (event: MatrixEvent) =>
+      timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
+    // Keep a single media allowance, but not for a file already drawn inline in the caption.
+    const file = send.members.find(
+      (member) =>
+        member !== caption &&
+        !captionShowsHiddenPaste(o.pasteAttachments, captionId, member.getId() ?? '')
+    );
+    attachmentCaption = {
+      event: caption,
+      timelineSet: setFor(caption),
+      file: file && { event: file, timelineSet: setFor(file) },
+    };
+    anchorSet = setFor(send.anchor);
+  }
+  return {
+    pastePx: (pastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX,
+    contentOpts: {
+      timelineSet: anchorSet,
+      manualExpanded: o.manualExpansionState?.get(captionId),
+      hasInlinePastes: !!pastes,
+      attachmentCaption,
+    },
+  };
+};
+
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
   const leadingOffset = o.hasRoomIntro ? 1 : 0;
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     expandAll: o.expandAll,
-    timelineSet: o.timelineSet,
+    chronologicalRoom: o.chronologicalRoom,
+  };
+  const skipsDate = (row: MatrixEvent): boolean => {
+    const id = row.getId() ?? '';
+    const fold = o.membershipFoldsRef?.current.breaks.get(id);
+    return (
+      !rowOwnsDate(row, isUndatedBreak(fold)) ||
+      (!!o.chronologicalRoom &&
+        !isDatedFold(fold) &&
+        !!(o.hiddenIds?.has(id) || o.isHiddenForDate?.(row)))
+    );
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
@@ -292,39 +358,43 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const position =
       rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
     const event = position === undefined ? undefined : rows[position];
-    const id = event?.getId() ?? '';
-    const breaks = o.membershipFoldsRef?.current.breaks;
-    const membershipFold = event && breaks?.get(id);
-    if (event && position !== undefined && membershipFold?.open === false) {
+    if (!event || position === undefined) {
+      return o.compactLayout
+        ? ROOM_ROW_ESTIMATE_PX.compact
+        : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
+    }
+    const id = event.getId() ?? '';
+    const membershipFold = o.membershipFoldsRef?.current.breaks.get(id);
+    const dayPx = () =>
+      estimateDayDivider(
+        event,
+        previousVisible((i) => rows[i], position, skipsDate),
+        o.chronologicalRoom
+      );
+    if (membershipFold?.open === false) {
       const heldPx = o.renderedRoomRowsRef
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
       if (!isDatedFold(membershipFold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      return estimateSilentBreak(
-        event,
-        previousVisible(
-          (i) => rows[i],
-          position,
-          (candidate) =>
-            !rowOwnsDate(candidate, isUndatedBreak(breaks?.get(candidate.getId() ?? '')))
-        )
-      );
+      return SILENT_BREAK_ESTIMATE_PX + dayPx();
     }
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-    if (o.compactLayout)
-      return ROOM_ROW_ESTIMATE_PX.compact + breakPx + inlinePastePx(o.inlinePastesByCaption, id);
-    if (!event || position === undefined) {
-      return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
-    }
+    const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
+    const extraPx =
+      breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
+    if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
     return (
-      estimateRoomRowHeight(event, rows[position - 1], { ...estimateOpts, threadBadge }) +
+      estimateRoomRowHeight(event, rows[position - 1], {
+        ...estimateOpts,
+        ...contentOpts,
+        threadBadge,
+      }) +
       ROOM_ROW_UNMEASURED_PX +
-      breakPx +
-      inlinePastePx(o.inlinePastesByCaption, id)
+      extraPx
     );
   };
   const getItemKey = (index: number): string | number => {
@@ -369,17 +439,10 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         );
       }
     );
-    if (silentFold) return estimateSilentBreak(event, above);
-    const row = estimateThreadRowHeight(event, above, {
-      ...estimateOpts,
-      timelineSet: o.getRowTimelineSet?.(event),
-    });
-    return (
-      row +
-      inlinePastePx(o.inlinePastesByCaption, id) +
-      (open ? TURN_BREAK_ESTIMATE_PX : 0) +
-      boundaryPx
-    );
+    if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
+    const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
+    const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
+    return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
@@ -402,8 +465,10 @@ function DividerLabel({
   label,
   unread = false,
   separatorRef,
+  className,
 }: {
   label: string;
+  className?: string;
   unread?: boolean;
   separatorRef?: Ref<HTMLDivElement>;
 }) {
@@ -411,7 +476,13 @@ function DividerLabel({
   const rule = <span style={{ height: 1, background: lineColor }} />;
   const labelColor = unread ? color.Success.OnContainer : color.SurfaceVariant.OnContainer;
   return (
-    <div ref={separatorRef} role="separator" style={{ ...dividerStyle, color: labelColor }}>
+    <div
+      ref={separatorRef}
+      role="separator"
+      aria-label={label}
+      className={className}
+      style={{ ...(!className && dividerStyle), color: labelColor }}
+    >
       {rule}
       <Text size="L400">{label}</Text>
       {rule}
@@ -420,11 +491,20 @@ function DividerLabel({
 }
 
 function DayDivider({ ts }: { ts: number }) {
-  const { t } = useTranslation();
-  let label = timeDayMonthYear(ts);
+  const { t, i18n } = useTranslation();
+  const chronological = useContext(ChronologicalRoom);
+  const format = useSettingValue(settingsAtom, 'dateFormatString');
+  let label = timeDayMonthYear(ts, i18n.language);
   if (today(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.today');
   else if (yesterday(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.yesterday');
-  return <DividerLabel label={label} />;
+  else if (chronological) {
+    // Dividers must identify the calendar date, not just the weekday or time.
+    const tokens = format.replace(/\[[^\]]*\]/g, ' ');
+    if (tokens.includes('D') && tokens.includes('M') && /YYYY|(?<!Y)YY(?!Y)/.test(tokens)) {
+      label = localDigits(dayjs(ts).format(format), i18n.language);
+    }
+  }
+  return <DividerLabel label={label} className={RoomDayDivider} />;
 }
 
 /** The "New messages" line above the first row the reader has not read. */
@@ -519,7 +599,7 @@ export const isTimelineRowHidden = (
   }
   const sender = event.getSender();
   if (sender && ignoredUsersSet.has(sender)) return true;
-  if (event.isRedacted()) return !showHiddenEvents;
+  if (event.isRedacted() && !showHiddenEvents) return true;
   return isHiddenByPlugin(event);
 };
 
@@ -578,6 +658,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
 
 function TimelineRowContent(p: TimelineRowContentProps) {
   const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const chronologicalRoom = useContext(ChronologicalRoom);
   const [rowScope] = useState<SecretRequestRowScope>(() => ({ mounted: true }));
   useLayoutEffect(() => {
     rowScope.mounted = true;
@@ -595,14 +676,16 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       );
     }
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
+  const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const renderMessage = (message: TimelineMessageRow) => {
     const rendered = p.renderEvent(message, p.messageData);
-    if (rendered === null) return null;
+    // A row waiting for its first decryption still owns its day in a chronological room.
+    if (rendered === null) return chronologicalRoom ? dayDivider : null;
     return (
       <>
         {p.forkDividerNode}
         {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
-        {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
+        {dayDivider}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
             {rendered}
@@ -617,7 +700,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
     <>
-      {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
+      {dayDivider}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
     </>
   ) : row ? (
@@ -684,6 +767,9 @@ export const renderTimelineTiles = (p: {
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
+  /** Real state notices and view-only annotations that stay inside their owning tile. */
+  renderAfterRoomRow?: (eventId: string) => ReactNode;
+  hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
@@ -718,6 +804,7 @@ export const renderTimelineTiles = (p: {
   forkingDivider?: { index: number; node: ReactNode };
   /** In a fork draft, class styling each read-only parent context row above the fork divider. */
   forkDraftPrefixClassName?: string;
+  showFirstDate?: boolean;
   /** The open thread's folded turns (`threadTurnFolds.ts`) and what their breaks do on a click. */
   turnFolds?: { view: ThreadTurnFoldView; toggle: (fold: ThreadTurnFold) => void };
   /** The room's folded membership runs (`membershipFolds.ts`) and what their breaks do on a click. */
@@ -778,6 +865,7 @@ export const renderTimelineTiles = (p: {
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -794,6 +882,7 @@ export const renderTimelineTiles = (p: {
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
+    showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),
     joinsQuietRun: p.joinsQuietMarkerRun
       ? (event) => p.joinsQuietMarkerRun!(event, messageData, timelineSet)
@@ -881,6 +970,7 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
+        {!threadId && (row || fold?.open === false) && p.renderAfterRoomRow?.(id)}
         {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
           <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
             {p.threadLoadOlderNode}

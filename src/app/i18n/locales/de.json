@@ -2039,8 +2039,8 @@
         },
         "verification": {
           "enable": "Aktivieren",
-          "findDevice": "Suche dieses Gerät im Abschnitt <section>Geräte/Sitzungen</section>.",
-          "initiateVerification": "Starte die Verifizierung.",
+          "findDevice": "Gehe in MindRoom Chat zu <section>Datenschutz & Sicherheit → Andere</section> und suche diese Sitzung. In einem anderen Matrix-Client suche in den Geräte- oder Sitzungseinstellungen.",
+          "initiateVerification": "Wähle für diese Sitzung „Verifizieren“.",
           "openSettings": "Öffne die <settings>Einstellungen</settings>.",
           "openVerifiedDevice": "Öffne dein anderes verifiziertes Gerät.",
           "reset": "Zurücksetzen",
@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Interaktives Panel",
       "fromAgent": "Interaktives Panel von {{agent}}",
-      "expand": "Panel vergrößern",
       "close": "Panel schließen",
       "resize": "Panelgröße ändern",
       "updated": "{{agent}} hat dieses Panel aktualisiert.",

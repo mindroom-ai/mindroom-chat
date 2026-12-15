@@ -2038,8 +2038,8 @@
         },
         "verification": {
           "enable": "사용",
-          "findDevice": "<section>기기/세션</section>에서 이 기기를 찾으세요.",
-          "initiateVerification": "인증을 시작하세요.",
+          "findDevice": "MindRoom Chat에서는 <section>개인정보 및 보안 → 기타</section>로 이동해 이 세션을 찾으세요. 다른 Matrix 클라이언트에서는 기기 또는 세션 설정을 확인하세요.",
+          "initiateVerification": "해당 세션의 ‘인증’을 선택하세요.",
           "openSettings": "<settings>설정</settings>을 여세요.",
           "openVerifiedDevice": "인증된 다른 기기를 여세요.",
           "reset": "초기화",
@@ -2930,7 +2930,6 @@
     "canvas": {
       "panelLabel": "대화형 패널",
       "fromAgent": "{{agent}}의 대화형 패널",
-      "expand": "패널 확대",
       "close": "패널 닫기",
       "resize": "패널 크기 조절",
       "updated": "{{agent}} 에이전트가 이 패널을 업데이트했습니다.",

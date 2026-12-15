@@ -169,7 +169,10 @@ export const inSameDay = (ts1: number, ts2: number): boolean => {
 
 export const today = (ts: number): boolean => inSameDay(ts, Date.now());
 
-export const yesterday = (ts: number): boolean => inSameDay(ts, Date.now() - daysToMs(1));
+export const yesterday = (ts: number): boolean => {
+  const day = new Date();
+  return inSameDay(ts, day.setDate(day.getDate() - 1));
+};
 
 /** Whole minutes between two timestamps, whichever comes first. */
 export const minuteDifference = (ts1: number, ts2: number): number =>

@@ -5,8 +5,12 @@ import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
+import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import {
+  CardComposerGutter,
+  composerGutter,
+  Footer,
   headerInset,
   Overview as FilterSlot,
   overviewInset,
@@ -107,7 +111,7 @@ export const ThreadPage = style([
     paddingBlockStart: overviewInset,
   },
 ]);
-// Scroll the list behind the filters without giving their space back to the composer.
+// Scroll behind the filters while the page still gives the composer a measured top limit.
 export const ThreadListHost = style([
   ThreadRegion,
   { minBlockSize: overviewInset, marginBlockStart: `calc(-1 * ${overviewInset})` },
@@ -125,46 +129,49 @@ export const RoomBadge = style([
   },
 ]);
 
-export const ComposerDock = style({
-  position: 'relative',
-  flexShrink: 0,
-  display: 'flex',
-  flexDirection: 'column',
-  rowGap: config.space.S100,
-  paddingBlockStart: config.space.S200,
-  paddingBlockEnd: config.space.S300,
-  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  backgroundColor: color.Surface.Container,
-  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
-  '@container': { [shortRoomArea]: { paddingBlock: 0 } },
-});
+export const ComposerDock = style([
+  Footer,
+  CardComposerGutter,
+  {
+    display: 'flex',
+    flexDirection: 'column',
+    // The absolute dock is sized against the page's padding box, which includes the filter slot.
+    maxBlockSize: `max(0px, calc(100% - ${overviewInset}))`,
+    rowGap: config.space.S100,
+    '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+  },
+]);
+
+export const ComposerStatusCard = style([
+  Editor,
+  glassDenseOverBackdrop,
+  { marginInline: composerGutter, overflowY: 'auto' },
+]);
 
 const shrinkableColumn = { display: 'flex', flexDirection: 'column', minBlockSize: 0 } as const;
 export const ComposerEditorSlot = style({
-  selectors: { '&:not([hidden])': shrinkableColumn },
+  selectors: { '&:not([hidden])': { ...shrinkableColumn, pointerEvents: 'none' } },
 });
 
-const liveEditor = `${ComposerEditorSlot}:not([hidden])`;
-// The page's content box already excludes the filters. Only constrain the live editor.
-globalStyle(`${ComposerDock}:has(> ${liveEditor})`, {
-  maxBlockSize: '100%',
-});
-
-// Reserve the two size-300 controls, destination/controls padding, and dock border.
-const compactComposer = `calc(2 * ${toRem(32)} + 3 * ${config.space.S200} + ${config.borderWidth.B300})`;
-const liveFilters = `${ThreadPage}:has(> ${ComposerDock} > ${liveEditor}) > ${FilterSlot}`;
-globalStyle(liveFilters, {
+// Keep a minimum room for composer controls independently of the measured dock height.
+const compactComposer = `calc(2 * ${toRem(32)} + 2 * ${config.space.S200} + max(${config.space.S300}, env(safe-area-inset-bottom, 0px)))`;
+const dockFilters = `${ThreadPage}:has(> ${ComposerDock}) > ${FilterSlot}`;
+globalStyle(dockFilters, {
   display: 'flex',
   flexDirection: 'column',
   maxBlockSize: `max(0px, calc(100% - ${headerInset} - ${compactComposer}))`,
 });
-const filterOverview = `${liveFilters} > [data-room-thread-overview]`;
+const filterOverview = `${dockFilters} > [data-room-thread-overview]`;
 globalStyle(filterOverview, { minBlockSize: 0 });
 // Toolbar popovers render inline and must be able to extend beyond the capped bar.
 globalStyle(`${filterOverview}:not(:has([data-toolbar-popover]))`, { overflowY: 'auto' });
+globalStyle(`${ThreadPage} > ${FilterSlot}:has([data-toolbar-popover])`, {
+  zIndex: overviewZIndex + 1,
+});
 
 const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
 const composerEditor = `${composerInput} > ${Editor}`;
+globalStyle(composerInput, { pointerEvents: 'auto' });
 globalStyle(`${composerInput}, ${composerEditor}`, shrinkableColumn);
 // The grid can give back text height to the controls; the textarea's own scrollport handles it.
 globalStyle(`${composerEditor} > ${EditorGrid}`, { minBlockSize: 0 });
@@ -175,12 +182,8 @@ globalStyle(`${dockAiEditAnchor}:has(> ${PhoneSelection})`, { position: 'static'
 globalStyle(`${dockAiEditAnchor} > ${PhoneSelection}`, {
   insetInlineStart: config.space.S400,
   maxInlineSize: `calc(100% - 2 * ${config.space.S400})`,
-  // Draw after the filters at the same level when a short viewport leaves no room for the list.
   zIndex: overviewZIndex,
 });
-
-// A zero-height anchor over the list, immediately above the in-flow composer.
-export const ComposerNoticeAnchor = style({ position: 'relative', flexShrink: 0 });
 
 export const ComposerTargetBar = style({
   display: 'flex',
@@ -188,7 +191,8 @@ export const ComposerTargetBar = style({
   flexWrap: 'wrap',
   columnGap: config.space.S100,
   rowGap: config.space.S100,
-  paddingInline: config.space.S400,
+  paddingInline: config.space.S200,
+  paddingBlockEnd: config.space.S200,
   minInlineSize: 0,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300, columnGap: config.space.S200 } },
 });

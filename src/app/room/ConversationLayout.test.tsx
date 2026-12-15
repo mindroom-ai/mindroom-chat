@@ -323,7 +323,7 @@ it('keeps observing overlay insets on the same dock when keep-alive changes', ()
 });
 
 it.each([false, true])(
-  'publishes the measured header before timeline layout effects on Back (keep-alive %s)',
+  'publishes the measured insets before timeline layout effects on Back (keep-alive %s)',
   (keepAliveOnCollapse) => {
     // The timeline's first placement cannot rely on resize notifications.
     vi.stubGlobal(
@@ -334,19 +334,27 @@ it.each([false, true])(
       }
     );
     let headerHeight = 54;
+    let composerHeight = 86;
+    let dockHeight = 24;
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
       this: HTMLElement
     ) {
-      return this.hasAttribute('data-room-header') ? headerHeight : 0;
+      if (this.hasAttribute('data-room-header')) return headerHeight;
+      if (this.hasAttribute('data-room-footer')) return composerHeight;
+      if (this.hasAttribute('data-room-dock')) return dockHeight;
+      return 0;
     });
     const areaRef = createRef<HTMLDivElement>();
-    const inset = (area: HTMLElement) => area.style.getPropertyValue('--room-header-height');
-    const timelineInsets: string[] = [];
+    const insets = (area: HTMLElement) =>
+      ['--room-header-height', '--room-composer-height', '--room-footer-height'].map((name) =>
+        area.style.getPropertyValue(name)
+      );
+    const timelineInsets: string[][] = [];
     function TimelineProbe() {
       const timelineRef = useRef<HTMLDivElement>(null);
       useLayoutEffect(() => {
         const area = timelineRef.current!.closest<HTMLElement>('[data-page-panel-sibling]')!;
-        timelineInsets.push(inset(area));
+        timelineInsets.push(insets(area));
       }, []);
       return <div ref={timelineRef} />;
     }
@@ -358,11 +366,18 @@ it.each([false, true])(
     };
     const { rerender } = render(layout(props));
     rerender(layout({ ...props, collapsed: true }));
-    expect(inset(areaRef.current!)).toBe(keepAliveOnCollapse ? '54px' : '0px');
+    expect(insets(areaRef.current!)).toEqual(
+      keepAliveOnCollapse ? ['54px', '86px', '110px'] : ['0px', '0px', '0px']
+    );
 
     headerHeight = 72;
+    composerHeight = 98;
+    dockHeight = 33;
     rerender(layout(props));
-    expect(timelineInsets).toEqual(['54px', '72px']);
+    expect(timelineInsets).toEqual([
+      ['54px', '86px', '110px'],
+      ['72px', '98px', '131px'],
+    ]);
   }
 );
 

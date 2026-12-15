@@ -17,9 +17,10 @@ import {
   rememberManualExpansionState,
 } from '../messages/manualExpansionState';
 import { useFindReveal } from '../messages/findReveal';
+import { MESSAGE_COLLAPSED_MAX_HEIGHT_EM } from '../messages/layout/config';
 import * as css from './CollapsibleMessage.css';
 
-const MAX_HEIGHT = '11em';
+const MAX_HEIGHT = `${MESSAGE_COLLAPSED_MAX_HEIGHT_EM}em`;
 /** How far up from its bottom a folded message fades out, in em (the mask in its CSS). */
 const FADE_EM = 4;
 /** What keeps its own click in a folded message's faded lines. */
@@ -50,19 +51,9 @@ export function CollapsibleMessageStateProvider({
 }
 
 const getCollapsedMaxHeight = (el: HTMLDivElement): number | undefined => {
-  if (MAX_HEIGHT.endsWith('px')) {
-    const pixelHeight = Number.parseFloat(MAX_HEIGHT);
-    return Number.isFinite(pixelHeight) ? pixelHeight : undefined;
-  }
-
-  if (!MAX_HEIGHT.endsWith('em') || typeof globalThis.getComputedStyle !== 'function') {
-    return undefined;
-  }
-
+  if (typeof globalThis.getComputedStyle !== 'function') return undefined;
   const fontSize = Number.parseFloat(globalThis.getComputedStyle(el).fontSize);
-  if (!Number.isFinite(fontSize)) return undefined;
-
-  return Number.parseFloat(MAX_HEIGHT) * fontSize;
+  return Number.isFinite(fontSize) ? MESSAGE_COLLAPSED_MAX_HEIGHT_EM * fontSize : undefined;
 };
 
 /**

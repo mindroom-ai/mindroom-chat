@@ -43,7 +43,7 @@ test('clears app cache from Settings > Storage & offline without signing the use
   expect(originalSession?.deviceId).toBeTruthy();
 
   await openSettingsFromAccountRail(page);
-  await expect(page.getByText('Settings', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Storage & offline', exact: true }).click();
   await expect(page.getByText('Clear Cache & Reload', { exact: true })).toBeVisible();

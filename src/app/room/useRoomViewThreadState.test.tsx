@@ -622,7 +622,6 @@ describe('useRoomViewThreadState', () => {
         primarySummaryText: undefined,
         recentThreadSummaryText: undefined,
       },
-      cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
       absoluteIndex: 0,
       status: {
         isKnownThreadRoot: true,
@@ -986,6 +985,29 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     });
     completeLiveSlideHandoff();
     expect(exit).toHaveBeenCalledWith(true);
+  });
+
+  it('passes an approval review destination to the live Back peek', () => {
+    const { page } = mountPhoneStage('Thread');
+    const { liveStage, under, over } = makeLiveLayers(page);
+    const enterLiveRoomPeek = vi.fn(() => ({ stage: liveStage, under, over, exit: vi.fn() }));
+    mountThreadState({
+      threadId: '$thread',
+      enterLiveRoomPeek,
+      locationState: withRoomThreadExitTargetState(undefined, {
+        roomId: ROOM_ID,
+        threadId: '$thread',
+        exitPath: `/home/${encodeURIComponent(ROOM_ID)}/%24approval/?focusEvent=1&focusRoomTimeline=1`,
+      }),
+    });
+    const begin = vi.mocked(useEdgeSwipeBack).mock.lastCall?.[2]?.begin;
+    const scene = begin?.({ axisSign: 1, dirSign: 1 });
+    expect(scene).not.toBeNull();
+    scene!.cleanup(false);
+    expect(enterLiveRoomPeek).toHaveBeenCalledWith({
+      eventId: '$approval',
+      focusRoomTimeline: true,
+    });
   });
 
   it('passes exact peek focus targets for room exits, routes Space returns through SpaceUnderLayerContext, and falls back to neutral backdrop on cold reload', () => {

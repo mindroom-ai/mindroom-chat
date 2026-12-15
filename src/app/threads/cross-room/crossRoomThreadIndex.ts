@@ -8,7 +8,10 @@ import {
 } from '../../event-store/threads/threadScheduledStatus';
 import { getMemberDisplayName } from '../../matrix/room';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
-import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
+import {
+  roomThreadBackgroundJobs,
+  type ThreadBackgroundState,
+} from '../../matrix/protocol/threadBackgroundJobs';
 import { atom } from 'jotai';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
@@ -25,7 +28,10 @@ import {
 } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
+import {
+  getLoadedThreadEvents,
+  getPreferredVisibleThreadReplyEvents,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';
@@ -47,6 +53,8 @@ export type CrossRoomThreadIndexEntry = {
   /** When the root was sent, while it is loaded; unlike `lastActivityTs`, replies leave it. */
   rootTs?: number;
   lastActivityTs: number;
+  /** Live SDK history can add a relation that changes Activity signals without changing the card. */
+  loadedSdkEventCount?: number;
   /** A view-local checkpoint projection's selected detached sources; absent on the live index. */
   threadBundle?: ThreadBundleEvidence;
   isUnread: boolean;
@@ -248,17 +256,28 @@ export const getCrossRoomThreadRootsForEvent = (
 export const normalizeThreadSearchText = (value: string): string =>
   value.toLowerCase().replace(/\s+/g, ' ').trim();
 
+type ThreadEntryRoomMetadata = {
+  tags: ReadonlyMap<string, ThreadTagSnapshot>;
+  activeRuns: ReadonlySet<string>;
+  jobs: ReadonlyMap<string, ThreadBackgroundState>;
+};
+
 /** Room-wide state read once per synchronous batch of entry builds. */
 export const createCrossRoomThreadEntrySnapshot = (
   room: Room,
-  schedules: Map<string, ThreadScheduledStatus>
+  schedules: ReadonlyMap<string, ThreadScheduledStatus>,
+  metadata?: ThreadEntryRoomMetadata
 ) => {
-  const tags = getRoomThreadTagSnapshotMap(room);
-  const activeRunThreads = roomActiveRuns(room).threads;
+  const tags = metadata?.tags ?? getRoomThreadTagSnapshotMap(room);
+  const activeRunThreads = metadata?.activeRuns ?? roomActiveRuns(room).threads;
+  // Standalone and live batches can prepare metadata before an entry needs jobs.
+  let jobs = metadata?.jobs;
+  const getBackgroundJobs = () => (jobs ??= roomThreadBackgroundJobs(room));
   return (threadRootId: string) => ({
     tagSnapshot: tags.get(threadRootId) ?? null,
     scheduledStatus: getThreadScheduledStatus(schedules, threadRootId),
     activeRunThreads,
+    getBackgroundJobs,
   });
 };
 
@@ -309,6 +328,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot,
   scheduledStatus,
   activeRunThreads,
+  getBackgroundJobs,
   bundledPreviews: previews,
   evidence,
 }: {
@@ -321,6 +341,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot?: ThreadTagSnapshot | null;
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
+  getBackgroundJobs?: () => ReadonlyMap<string, ThreadBackgroundState>;
   bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
@@ -351,13 +372,8 @@ export const buildCrossRoomThreadIndexEntry = ({
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
-    ...(evidence && {
-      cacheCoverage: {
-        eventCount: 0,
-        tailLoaded: false,
-        relationSnapshotComplete: false,
-      },
-    }),
+    // Live records also get a root revision, but only checkpoint evidence suppresses SDK bounds.
+    eventBounds: evidence ? {} : undefined,
     threadResolution:
       evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {
@@ -391,7 +407,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     ...record,
     status: {
       ...record.status,
-      ...roomThreadBackgroundJobs(room).get(threadRootId),
+      ...(getBackgroundJobs?.() ?? roomThreadBackgroundJobs(room)).get(threadRootId),
       ...(pendingOwnFirstReplyTs !== undefined && { hasPendingSend: true }),
     },
   };
@@ -435,6 +451,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootSenderId,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
+    ...(!evidence && { loadedSdkEventCount: getLoadedThreadEvents(thread)?.length ?? 0 }),
     isUnread: threadRecord.status.isUnread,
     isResolved,
     ...(threadRecord.status.snoozedUntilTs !== undefined

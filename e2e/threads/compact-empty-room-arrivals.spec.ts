@@ -91,6 +91,9 @@ test('Compact reads none of the first messages that arrive in an open, empty roo
   await expect(page.locator('[data-compact-room-without-threads]')).toBeVisible({
     timeout: 30_000,
   });
+  const filter = page.locator('[data-room-thread-overview]');
+  const composer = page.locator('[data-footer-of="room"] [data-composer-expanded]');
+  expect((await composer.boundingBox())!.x).toBeCloseTo((await filter.boundingBox())!.x, 0);
 
   const bodies = [
     'The riverside hall has the date free, but only until six.',

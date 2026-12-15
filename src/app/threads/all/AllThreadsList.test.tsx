@@ -7,7 +7,11 @@ import {
   bindHomeserverReachability,
   createHomeserverReachability,
 } from '../../matrix/client/homeserverReachability';
-import { stubCompactLayout, tickFrames } from '../overview/compactBlocks.test.shared';
+import {
+  stubColumnLayout,
+  stubCompactLayout,
+  tickFrames,
+} from '../overview/compactBlocks.test.shared';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import {
   effectiveIgnoredThreadsAtom,
@@ -83,7 +87,9 @@ const bandAndCardOrder = (container: HTMLElement) =>
 const pendingRestore = { firstReadPending: true, countPending: true, isSettled: false };
 const settledRestore = { firstReadPending: false, countPending: false, isSettled: true };
 
+let restoreColumns: () => void;
 beforeEach(() => {
+  restoreColumns = stubColumnLayout();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -91,6 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreColumns();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

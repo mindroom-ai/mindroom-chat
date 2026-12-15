@@ -25,7 +25,7 @@ export const useThreadTimelineState = ({
   forkAt,
   ignoredUsersSet,
 }: UseThreadTimelineStateOptions) => {
-  const thread = threadId ? room.getThread(threadId) : null;
+  const thread = room.getThread(threadId);
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => {
     if (!thread) return undefined;

@@ -2038,8 +2038,8 @@
         },
         "verification": {
           "enable": "Aktifkan",
-          "findDevice": "Temukan perangkat ini di bagian <section>Perangkat/Sesi</section>.",
-          "initiateVerification": "Mulai verifikasi.",
+          "findDevice": "Di MindRoom Chat, buka <section>Privasi & keamanan → Lainnya</section> dan cari sesi ini. Jika menggunakan klien Matrix lain, cari di pengaturan perangkat atau sesinya.",
+          "initiateVerification": "Pilih “Verifikasi” untuk sesi itu.",
           "openSettings": "Buka <settings>Pengaturan</settings>.",
           "openVerifiedDevice": "Buka perangkat terverifikasi Anda yang lain.",
           "reset": "Reset",
@@ -2930,7 +2930,6 @@
     "canvas": {
       "panelLabel": "Panel interaktif",
       "fromAgent": "Panel interaktif dari {{agent}}",
-      "expand": "Perluas panel",
       "close": "Tutup panel",
       "resize": "Ubah ukuran panel",
       "updated": "{{agent}} memperbarui panel ini.",

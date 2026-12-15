@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "自訂"
+    }
+  },
   "threadFilter": {
     "layout": "討論串版面",
     "list": "清單",
@@ -433,14 +438,14 @@
     },
     "recoveryPassword": {
       "setupTitle": "設定復原密碼",
-      "setupIntro": "如果你清除此瀏覽器的資料或在其他地方登入，復原密碼是讀取加密訊息的唯一方式。沒有人能替你重設它。",
+      "setupIntro": "在新裝置上，或清除此瀏覽器的資料後，復原密碼可協助你閱讀已備份的加密訊息。請妥善保管，沒有人能替你重設它。",
       "passwordLabel": "復原密碼",
       "confirmLabel": "確認復原密碼",
       "hint": "至少 12 個字元。請勿重複使用登入密碼：你的伺服器看得到登入密碼。",
       "tooShort": "請至少使用 12 個字元。",
       "mismatch": "兩次輸入的密碼不一致。",
       "notNow": "暫不設定",
-      "savedIntro": "請寫下復原密碼並妥善保管。在新裝置上或清除此瀏覽器後讀取訊息時需要它。",
+      "savedIntro": "請寫下復原密碼並妥善保管。沒有人能替你重設它。如果遺失密碼，仍可使用的其他已驗證裝置或許能協助你復原已備份的訊息。",
       "savedCheckbox": "我已儲存復原密碼",
       "keyToggle": "供其他應用程式使用的復原金鑰",
       "done": "完成",
@@ -1641,9 +1646,11 @@
       "allRooms": "所有房間",
       "agent": "代理程式名稱",
       "search": "搜索活動",
+      "searchScope": "代理、工具或記錄文字",
       "category": "類別",
       "allCategories": "所有類別",
       "status": "狀態",
+      "recordedStatus": "記錄狀態",
       "allStatuses": "所有狀態",
       "since": "起始時間",
       "until": "結束時間",
@@ -1695,7 +1702,53 @@
         "failed": "失敗",
         "running": "執行中"
       },
-      "milliseconds": "{{value, digits}} 毫秒"
+      "milliseconds": "{{value, digits}} 毫秒",
+      "toolNames": {
+        "useScheduler": "使用排程器",
+        "delegate": "使用受委派的代理",
+        "readEmail": "查看電子郵件",
+        "sendEmail": "傳送電子郵件",
+        "readCalendar": "查看日曆",
+        "changeCalendar": "變更 Google 日曆"
+      },
+      "timeline": {
+        "everyCall": "顯示每次呼叫",
+        "approvals": "核准",
+        "writes": "寫入",
+        "activeFilters": "篩選（{{count, digits}}）",
+        "review": "審查",
+        "actionId": "動作 ID",
+        "roomId": "房間 ID",
+        "threadId": "討論串 ID",
+        "eventId": "事件 ID",
+        "redacted": "動作詳細資料已隱藏",
+        "command": "執行了一個指令",
+        "unsandboxedCommand": "在沙箱外執行了一個指令",
+        "readFile": "讀取了檔案",
+        "searchFiles": "搜尋了檔案",
+        "requestedEmail": "請求核准傳送電子郵件",
+        "delivered": "已傳送排程工作",
+        "deliveryFailed": "無法傳送排程工作",
+        "automation": "自動化執行",
+        "delegated": "委派工作",
+        "calendarFailed": "Google 日曆變更失敗",
+        "requested": "請求核准：{{operation}}",
+        "approved": "已核准：{{operation}}",
+        "denied": "已拒絕：{{operation}}",
+        "expired": "核准請求已過期：{{operation}}",
+        "completed": "執行了工具：{{operation}}",
+        "gmailDraft": "儲存了 Gmail 草稿",
+        "sendEmail": "提交了待傳送的郵件",
+        "readEmail": "查看了郵件",
+        "readCalendar": "查看了行事曆",
+        "calendarCall": "完成了一次行事曆工具呼叫",
+        "readFiles": "讀取了檔案",
+        "searchWeb": "搜尋了網頁",
+        "readWeb": "讀取了網頁內容",
+        "failed": "工具執行失敗：{{operation}}",
+        "commands_other": "執行了 {{count, digits}} 個指令",
+        "calls_other": "{{operation}}（呼叫 {{count, digits}} 次）"
+      }
     }
   },
   "mindroomUi": {
@@ -1737,6 +1790,15 @@
       },
       "messageReactionActions": {
         "reactionFailed": "無法變更你的反應，請再試一次。"
+      },
+      "pinHistory": {
+        "pinnedBy": "{{name}} 釘選了一則訊息",
+        "pinned": "一則訊息已釘選",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "來自 {{author}} 的訊息",
+        "loading": "正在載入訊息…",
+        "unavailable": "無法取得訊息",
+        "pinListUpdated": "已更新釘選訊息"
       },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "跳至 {{name}} 的訊息"
@@ -2174,6 +2236,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已繼續",
+      "jobAge": "工作歷時",
+      "turnElapsed": "本輪",
+      "previousModel": "先前出現過的模型：{{model}}",
+      "requestedModel": "最初請求的模型：{{model}}",
       "serviceRunning": "服務執行中",
       "serviceRunningFor": "服務執行中：{{tool}}",
       "serviceCount_other": "{{count}} 個服務",
@@ -3195,7 +3262,6 @@
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
-    "showMoreInColumn": "再顯示 {{count}} 項",
     "live": {
       "title": "活躍討論串",
       "resize": "調整活躍討論串面板大小",
@@ -3294,7 +3360,6 @@
     "hideDetails": "隱藏詳細資訊",
     "copyId": "複製 ID",
     "copied": "已複製",
-    "edit": "編輯",
     "cancel": "取消",
     "cancelConfirm": "確定要取消此排程任務嗎？",
     "keep": "保留",
@@ -3302,7 +3367,6 @@
     "cancelling": "正在取消...",
     "cancelError": "無法取消任務，請再試一次。",
     "cancellationSent": "已傳送取消請求",
-    "editDraftBusy": "編輯此排程任務前，請先清除目前的草稿。",
     "copyFailed": "無法複製。請在詳細資訊中手動選取任務 ID。"
   },
   "roomTriggers": {

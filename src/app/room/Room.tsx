@@ -61,6 +61,7 @@ import {
 import { RoomPanelEdgeSwipeContext } from '../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
+import { focusedRoomViewMode, isRoomTimelineFocus } from '../navigation/roomViewMode';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
@@ -106,6 +107,7 @@ import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileCon
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
 import { RoomView } from './RoomView';
+import { removeRecentThread } from '../event-store/threads/recentThreads';
 import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
@@ -114,7 +116,6 @@ import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/thre
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
-import { useRoomThreadRouteGuards } from '../threads/useRoomThreadRouteGuards';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { isReturnToRoom } from '../routes/historyStack';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
@@ -231,14 +232,16 @@ type PanelEntry = RoomPanel & {
  * whether the router pushed that entry, and whether the app's Back put it in a thread's place.
  */
 const useRoomRoute = () => {
-  const { eventId } = useRoomRouteParams();
+  const { eventId, roomIdOrAlias } = useRoomRouteParams();
   const [search] = useSearchParams();
   const location = useLocation();
   return {
     eventId,
+    roomIdOrAlias,
     hasThreadId: search.has('threadId'),
     routedThreadId: search.get('threadId') ?? undefined,
     focusEventInRoom: search.get('focusEvent') === '1',
+    search,
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
@@ -266,9 +269,11 @@ function RoomContent() {
   const room = useRoom();
   const {
     eventId,
+    roomIdOrAlias,
     hasThreadId,
     routedThreadId,
     focusEventInRoom,
+    search,
     entryKey,
     entryPushed,
     entryReturned,
@@ -327,10 +332,14 @@ function RoomContent() {
   // The Full view shows no thread routes, so a link to a thread brings the threads back, as an
   // action from a thread does. A direct chat between people always shows Threads.
   const threadLinkInFullView =
-    (!!routedThreadId || !!crossRoomFork) &&
-    chosenViewMode === 'classic' &&
-    !!availableViewModes?.includes('threaded');
-  const viewMode = threadLinkInFullView ? 'threaded' : chosenViewMode;
+    (!!routedThreadId || !!crossRoomFork) && chosenViewMode === 'classic';
+  const roomTimelineFocus =
+    availableViewModes?.includes('compact') &&
+    !!eventId &&
+    isRoomTimelineFocus(client, roomId, roomIdOrAlias, search);
+  const viewMode = threadLinkInFullView
+    ? 'threaded'
+    : focusedRoomViewMode(chosenViewMode, roomTimelineFocus);
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
@@ -547,8 +556,6 @@ function RoomContent() {
               requestedAgent={computer.requestedAgent}
               onInteractionChange={reportInteraction}
               onClose={closeComputer}
-              expanded={layout === 'filled'}
-              onToggleExpanded={mobile ? undefined : () => toggleFilled('computer')}
             />
           </ResizablePanel>
         ),
@@ -566,8 +573,7 @@ function RoomContent() {
             room={room}
             event={canvas.event}
             onClose={closeCanvas}
-            expanded={layout === 'filled'}
-            onToggleExpanded={() => toggleFilled('canvas')}
+            fullWidth={layout === 'filled'}
             libraries={clientConfig.mindroom?.canvas?.libraries === true}
             remote={clientConfig.mindroom?.canvas?.remoteAssets === true}
           />
@@ -848,9 +854,6 @@ function RoomContent() {
     };
   }, [navigateRoom, navigateRoomThread, request, roomId, store, subagentsShown]);
   const folded = layout === 'folded';
-  function toggleFilled(id: string) {
-    setLayout(id, layout === 'filled' ? 'beside' : 'filled');
-  }
   // What a plugin's code may do with its panels here (useRoomSidePanel). It may call long after it
   // got these, once a save ends, say: they act on the room and the panel shown then, and not at all
   // once this page has gone.
@@ -1367,17 +1370,26 @@ function RoomContent() {
     begin: beginPanelClose,
   });
 
-  const onThreadLoadError = useRoomThreadRouteGuards({
-    eventId,
-    roomId,
-    threadId: routedThreadId,
-    viewMode,
-  });
+  const onThreadLoadError = useCallback(
+    (failedThreadId: string) => {
+      removeRecentThread(roomId, failedThreadId);
+    },
+    [roomId]
+  );
   useRoomEscapeReadReceipts({ hideActivity, roomId, threadId });
 
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
+    viewOverride: roomTimelineFocus
+      ? {
+          viewMode,
+          setViewMode: (mode) => {
+            if (mode !== chosenViewMode) setViewMode(mode);
+            navigateRoom(roomId, undefined, { replace: true });
+          },
+        }
+      : undefined,
     computerAvailable: !!computerTarget.apiUrl,
     computerOpen,
     computerShown,

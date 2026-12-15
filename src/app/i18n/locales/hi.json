@@ -830,8 +830,8 @@
         "toVerifyDeviceIdentityAndGrantAccess": "डिवाइस की पहचान सत्यापित करने और एन्क्रिप्टेड संदेशों तक पहुंच प्रदान करने के लिए।",
         "verification": {
           "enable": "सक्षम करें",
-          "findDevice": "यह डिवाइस <section>डिवाइस/सत्र</section> अनुभाग में खोजें।",
-          "initiateVerification": "सत्यापन आरंभ करें.",
+          "findDevice": "MindRoom Chat में <section>गोपनीयता और सुरक्षा → अन्य</section> पर जाएँ और यह सत्र खोजें। किसी दूसरे Matrix क्लाइंट में उसकी डिवाइस या सत्र सेटिंग्स में देखें।",
+          "initiateVerification": "उस सत्र के लिए “सत्यापित करें” चुनें।",
           "openSettings": "<settings>सेटिंग्स</settings> खोलें।",
           "openVerifiedDevice": "अपना अन्य सत्यापित उपकरण खोलें.",
           "reset": "रीसेट करें",
@@ -1715,7 +1715,6 @@
     "canvas": {
       "panelLabel": "इंटरैक्टिव पैनल",
       "fromAgent": "{{agent}} का इंटरैक्टिव पैनल",
-      "expand": "पैनल बड़ा करें",
       "close": "पैनल बंद करें",
       "resize": "पैनल का आकार बदलें",
       "updated": "{{agent}} ने यह पैनल अपडेट किया।",

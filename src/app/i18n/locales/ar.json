@@ -2151,8 +2151,8 @@
         },
         "verification": {
           "enable": "تفعيل",
-          "findDevice": "ابحث عن هذا الجهاز ضمن قسم <section>الأجهزة/الجلسات</section>.",
-          "initiateVerification": "ابدأ التحقق.",
+          "findDevice": "في MindRoom Chat، انتقل إلى <section>الخصوصية والأمان ← أخرى</section> وابحث عن هذه الجلسة. إذا كنت تستخدم تطبيق Matrix آخر، فابحث في إعدادات الأجهزة أو الجلسات فيه.",
+          "initiateVerification": "اختر «تحقق» لهذه الجلسة.",
           "openSettings": "افتح <settings>الإعدادات</settings>.",
           "openVerifiedDevice": "افتح جهازك الآخر الذي تم التحقق منه.",
           "reset": "إعادة ضبط",
@@ -3204,7 +3204,6 @@
     "canvas": {
       "panelLabel": "لوحة تفاعلية",
       "fromAgent": "لوحة تفاعلية من ⁨{{agent}}⁩",
-      "expand": "توسيع اللوحة",
       "close": "إغلاق اللوحة",
       "resize": "تغيير حجم اللوحة",
       "updated": "حدّث ⁨{{agent}}⁩ هذه اللوحة.",

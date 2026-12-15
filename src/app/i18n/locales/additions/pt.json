@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Layout das conversas",
     "list": "Lista",
@@ -453,14 +458,14 @@
     },
     "recoveryPassword": {
       "setupTitle": "Defina sua senha de recuperação",
-      "setupIntro": "Se você limpar os dados deste navegador ou entrar em outro lugar, sua senha de recuperação é a única forma de ler suas mensagens criptografadas. Ninguém pode redefini-la por você.",
+      "setupIntro": "Em um novo dispositivo ou depois de limpar os dados deste navegador, sua senha de recuperação pode ajudar você a ler as mensagens criptografadas que têm backup. Guarde-a em um lugar seguro: ninguém pode redefini-la por você.",
       "passwordLabel": "Senha de recuperação",
       "confirmLabel": "Confirmar senha de recuperação",
       "hint": "Pelo menos 12 caracteres. Não reutilize sua senha de login: seu servidor a vê.",
       "tooShort": "Use pelo menos 12 caracteres.",
       "mismatch": "As senhas não coincidem.",
       "notNow": "Agora não",
-      "savedIntro": "Anote sua senha de recuperação e guarde-a em um lugar seguro. Você precisa dela para ler suas mensagens em um novo dispositivo ou depois de limpar este navegador.",
+      "savedIntro": "Anote sua senha de recuperação e guarde-a em um lugar seguro. Ninguém pode redefini-la por você. Se você perder a senha, outro dispositivo verificado ao qual você ainda tenha acesso pode ajudar a recuperar as mensagens que têm backup.",
       "savedCheckbox": "Salvei minha senha de recuperação",
       "keyToggle": "Chave de recuperação para outros apps",
       "done": "Concluir",
@@ -1697,9 +1702,11 @@
       "allRooms": "Todas as salas",
       "agent": "Nome do agente",
       "search": "Buscar atividade",
+      "searchScope": "Agente, ferramenta ou texto do registro",
       "category": "Categoria",
       "allCategories": "Todas as categorias",
       "status": "Estado",
+      "recordedStatus": "Status registrado",
       "allStatuses": "Todos os status",
       "since": "Desde",
       "until": "Até",
@@ -1751,7 +1758,57 @@
         "failed": "Falhou",
         "running": "Em execução"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Usar o agendador",
+        "delegate": "Usar um agente delegado",
+        "readEmail": "Verificar e-mails",
+        "sendEmail": "Enviar um e-mail",
+        "readCalendar": "Consultar o calendário",
+        "changeCalendar": "Alterar o Google Agenda"
+      },
+      "timeline": {
+        "everyCall": "Mostrar cada chamada",
+        "approvals": "Aprovações",
+        "writes": "Gravações",
+        "activeFilters": "Filtros ({{count, digits}})",
+        "review": "Revisar",
+        "actionId": "ID da ação",
+        "roomId": "ID da sala",
+        "threadId": "ID da conversa",
+        "eventId": "ID do evento",
+        "redacted": "Ação ocultada",
+        "command": "Executou um comando",
+        "unsandboxedCommand": "Executou um comando fora da sandbox",
+        "readFile": "Leu um arquivo",
+        "searchFiles": "Pesquisou nos arquivos",
+        "requestedEmail": "Pediu aprovação para enviar um e-mail",
+        "delivered": "Entregou uma tarefa agendada",
+        "deliveryFailed": "Não conseguiu entregar uma tarefa agendada",
+        "automation": "Execução de uma automação",
+        "delegated": "Tarefa delegada",
+        "calendarFailed": "Falha ao alterar o Google Agenda",
+        "requested": "Pediu aprovação: {{operation}}",
+        "approved": "Aprovação concedida: {{operation}}",
+        "denied": "Aprovação negada: {{operation}}",
+        "expired": "O pedido de aprovação expirou: {{operation}}",
+        "completed": "Executou uma ferramenta: {{operation}}",
+        "gmailDraft": "Salvou um rascunho do Gmail",
+        "sendEmail": "Submeteu um e-mail para envio",
+        "readEmail": "Consultou os e-mails",
+        "readCalendar": "Consultou o calendário",
+        "calendarCall": "Concluiu uma chamada à ferramenta de calendário",
+        "readFiles": "Leu arquivos",
+        "searchWeb": "Pesquisou na web",
+        "readWeb": "Leu conteúdo da web",
+        "failed": "Falha na ferramenta: {{operation}}",
+        "commands_one": "Executou {{count, digits}} comando",
+        "calls_one": "{{operation}} ({{count, digits}} chamada)",
+        "commands_many": "Executou {{count, digits}} comandos",
+        "calls_many": "{{operation}} ({{count, digits}} chamadas)",
+        "commands_other": "Executou {{count, digits}} comandos",
+        "calls_other": "{{operation}} ({{count, digits}} chamadas)"
+      }
     }
   },
   "mindroomUi": {
@@ -1793,6 +1850,15 @@
       },
       "messageReactionActions": {
         "reactionFailed": "Não foi possível alterar sua reação. Tente novamente."
+      },
+      "pinHistory": {
+        "pinnedBy": "{{name}} fixou uma mensagem",
+        "pinned": "Uma mensagem foi fixada",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Mensagem de {{author}}",
+        "loading": "Carregando mensagem…",
+        "unavailable": "Mensagem indisponível",
+        "pinListUpdated": "Mensagens fixadas atualizadas"
       },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Ir para a mensagem de {{name}}"
@@ -2286,6 +2352,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Retomado",
+      "jobAge": "Idade da tarefa",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Serviço em execução",
       "serviceRunningFor": "Serviço em execução: {{tool}}",
       "serviceCount_one": "{{count}} serviço",
@@ -3413,7 +3484,6 @@
     "collapseColumn": "Recolher {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Recolher",
-    "showMoreInColumn": "Mostrar mais {{count}}",
     "live": {
       "title": "Tópicos ativos",
       "resize": "Redimensionar tópicos ativos",
@@ -3536,7 +3606,6 @@
     "hideDetails": "Ocultar detalhes",
     "copyId": "Copiar ID",
     "copied": "Copiado",
-    "edit": "Editar",
     "cancel": "Cancelar",
     "cancelConfirm": "Cancelar esta tarefa agendada?",
     "keep": "Manter",
@@ -3544,7 +3613,6 @@
     "cancelling": "Cancelando...",
     "cancelError": "Não foi possível cancelar a tarefa. Tente novamente.",
     "cancellationSent": "Cancelamento enviado",
-    "editDraftBusy": "Limpe o rascunho atual antes de editar este agendamento.",
     "copyFailed": "Não foi possível copiar. Selecione o ID da tarefa em Detalhes."
   },
   "roomTriggers": {

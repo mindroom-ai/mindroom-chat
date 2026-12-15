@@ -43,7 +43,6 @@ import {
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
-import { inSameDay } from '../lib/time';
 import {
   isPollRelationEventType,
   isPollStartEventType,
@@ -62,13 +61,18 @@ import {
   MINDROOM_TOOL_REF_ICON as TOOL_ICON,
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
+import { readCanvasResponse } from '../messages/canvas/canvasMessages';
 import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
 import i18n from '../i18n/i18n';
-import { MESSAGE_AVATAR_WIDTH_PX, MESSAGE_LAYOUT_GAP_PX } from '../messages/layout/config';
+import {
+  MESSAGE_AVATAR_WIDTH_PX,
+  MESSAGE_COLLAPSED_MAX_HEIGHT_EM,
+  MESSAGE_LAYOUT_GAP_PX,
+} from '../messages/layout/config';
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
+import { genuineReplyEventId, startsAuthorGroup, startsTimelineDay } from './timelineRowFold';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
  * SenderLine 22/44 px, ModelBadge 94/114 px, ReadingLayout stacked header 64/68 px,
@@ -81,11 +85,13 @@ const COL = {
   // ReadingLayout's body spans the avatar column and its gap.
   readingChromePx: COLUMN_CHROME_PX - (MESSAGE_AVATAR_WIDTH_PX + MESSAGE_LAYOUT_GAP_PX),
   charPx: 8,
-  fold: 9,
   gap: 0.4,
 } as const;
 const LINE_PX = 22;
+const FOLDED_BODY_PX = MESSAGE_COLLAPSED_MAX_HEIGHT_EM * 16; // Default 16px font size.
+const FOLDED_BODY_MAX_LINES = Math.ceil(FOLDED_BODY_PX / LINE_PX);
 const MAX_LINES = 240;
+const MEDIA_BODY_MAX_LINES = 9; // Media uses a separate caption estimate.
 const BODY_SCAN_CHARS = 16_384;
 const CODE = { wrap: 80, collapseLines: 16, collapsedPx: 270, linePx: 19.5 } as const;
 const CODE_HEAD = { collapsed: { fine: 36, coarse: 53 }, open: { fine: 52, coarse: 71 } } as const;
@@ -140,8 +146,7 @@ const recordOf = (v: unknown) => (isRecord(v) ? v : undefined);
 const keysOf = (obj: ContentRecord | undefined) => (obj ? Object.keys(obj).length : 0);
 const sameItems = (a: readonly unknown[], b: readonly unknown[]) => a.every((v, i) => v === b[i]);
 
-const plainBodyPx = (text: string, wrap: number, inFull: boolean): number => {
-  const maxLines = inFull ? MAX_LINES : COL.fold;
+const plainBodyPx = (text: string, wrap: number, maxLines: number): number => {
   const lines =
     text.length > BODY_SCAN_CHARS ? maxLines : countWrappedLines(text, wrap, { maxLines });
   return lines * LINE_PX;
@@ -244,6 +249,9 @@ type Layout = {
   coarse: boolean;
   showToolCalls: boolean;
   expandAll: boolean;
+  bodyExpanded: boolean;
+  foldedBodyPx: number;
+  hasInlinePastes: boolean;
 };
 
 const estimateToolWorkPx = (
@@ -281,7 +289,7 @@ const estimateToolWorkPx = (
     return controls(runs) + fragPx(cleaned);
   }
   if (!body.includes(TOOL_ICON)) return undefined;
-  const plainPx = (text: string) => plainBodyPx(trimReplyFromBody(text), wrap, true);
+  const plainPx = (text: string) => plainBodyPx(trimReplyFromBody(text), wrap, MAX_LINES);
   const lines = body.split('\n');
   const idxs = lines.flatMap((l, i) => (TOOL_REF_TEXT.test(l) ? [i] : []));
   if (idxs.length === 0) return undefined;
@@ -302,13 +310,23 @@ const estimateToolWorkPx = (
   return controls(runs) + (cleaned ? plainPx(cleaned) : 0);
 };
 
+type AttachmentMember = {
+  event: MatrixEvent;
+  timelineSet?: MessageRowEstimateOptions['timelineSet'];
+};
+
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  chronologicalRoom?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
   showToolCalls?: boolean;
   expandAll?: boolean;
+  manualExpanded?: boolean;
+  foldedBodyPx?: number;
+  hasInlinePastes?: boolean;
+  attachmentCaption?: AttachmentMember & { file?: AttachmentMember };
   timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
   longTextCacheOwner?: object;
   urlPreviewCacheOwner?: object;
@@ -396,10 +414,11 @@ type RowPricingFacts = {
   event: MatrixEvent;
   content: ContentRecord;
   layout: Layout;
-  hasSidecar: boolean;
+  previewsInsideFold: boolean;
   previewPx: number;
   isAgent: boolean;
   isSummaryMarker: boolean;
+  isCanvasReceipt: boolean;
   hasSummary: boolean;
   question?: { total: number; shown: number };
   poll?: ParsedPollStart;
@@ -410,10 +429,11 @@ const priceMessageRow = ({
   event,
   content,
   layout,
-  hasSidecar,
+  previewsInsideFold,
   previewPx,
   isAgent,
   isSummaryMarker,
+  isCanvasReceipt,
   hasSummary,
   question,
   poll,
@@ -427,28 +447,32 @@ const priceMessageRow = ({
     isPollRelationEventType(type)
   )
     return 0;
-  const { compact, wrapChars: wrap, coarse, expandAll } = layout;
+  const { compact, wrapChars: wrap, coarse, bodyExpanded, foldedBodyPx, hasInlinePastes } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (isPollStartEventType(type)) {
     if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
     return base + estimatePollPx(poll, wrap, pollState);
   }
   if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted)) return base + LINE_PX;
+  if (isCanvasReceipt) return base + LINE_PX; // Its native details stay closed under Expand All.
   const alwaysExpanded = isAgent || hasSummary;
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const mediaPx = estimateMediaPx(content, type);
-  if (mediaPx !== undefined)
-    return base + Math.max(plainBodyPx(body, wrap, alwaysExpanded), mediaPx);
+  if (mediaPx !== undefined) {
+    const captionLines = alwaysExpanded ? MAX_LINES : MEDIA_BODY_MAX_LINES;
+    return base + Math.max(plainBodyPx(body, wrap, captionLines), mediaPx);
+  }
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
   if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
-  const inFull = alwaysExpanded || (hasSidecar && expandAll);
+  const inFull = alwaysExpanded || bodyExpanded || hasInlinePastes;
+  const maxLines = inFull ? MAX_LINES : FOLDED_BODY_MAX_LINES;
   const html =
     customHtml(content) ??
     (alwaysExpanded && body ? formatMarkdownTextBodyAsHtml(body) || undefined : undefined);
   let innerPx =
     (isAgent ? estimateToolWorkPx(content, html, body, layout) : undefined) ??
     (isAgent && hasReasoning(content) ? ROW.work : 0) +
-      ((html && estimateRichHtmlPx(html, wrap, coarse)) || plainBodyPx(body, wrap, inFull));
+      ((html && estimateRichHtmlPx(html, wrap, coarse)) || plainBodyPx(body, wrap, maxLines));
 
   if (question) {
     const hasFb =
@@ -463,10 +487,12 @@ const priceMessageRow = ({
         )
       : innerPx + minCard;
   }
-  const cap = (inFull ? MAX_LINES : COL.fold) * LINE_PX;
-  // Sidecars put both the body and its previews inside the same fold.
-  if (hasSidecar) return base + Math.min(innerPx + previewPx, cap);
-  return base + Math.min(innerPx, cap) + previewPx;
+  const cap = inFull ? MAX_LINES * LINE_PX : foldedBodyPx;
+  // Sidecars and grouped captions can put their previews inside the body fold.
+  if (previewsInsideFold) innerPx += previewPx;
+  // Saturating the bounded line scan reaches the fold even when zoom makes it taller.
+  if (!inFull && innerPx >= FOLDED_BODY_PX) innerPx = cap;
+  return base + Math.min(innerPx, cap) + (previewsInsideFold ? 0 : previewPx);
 };
 
 type RowEstimate = PollEstimateState & {
@@ -502,6 +528,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const {
     compact,
     wrapChars = COL.wrap,
+    foldedBodyPx = FOLDED_BODY_PX,
+    hasInlinePastes = false,
     timelineSet,
     longTextCacheOwner,
     urlPreviewCacheOwner,
@@ -510,6 +538,9 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const coarse = opts.coarsePointer ?? false;
   const showToolCalls = opts.showToolCalls ?? false;
   const expandAll = opts.expandAll ?? false;
+  // A remembered outer fold overrides the bulk baseline, not the agent work controls.
+  const bodyExpanded = opts.manualExpanded ?? expandAll;
+  const previewsInCaptionFold = !hasInlinePastes && opts.attachmentCaption?.event === event;
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
   const replContent = recordOf(repl?.getContent());
@@ -539,7 +570,17 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     typeRelCount,
     bundledEdit,
   ];
-  const layoutKey = [compact, wrapChars, coarse, showToolCalls, expandAll];
+  const layoutKey = [
+    compact,
+    wrapChars,
+    coarse,
+    showToolCalls,
+    expandAll,
+    bodyExpanded,
+    foldedBodyPx,
+    hasInlinePastes,
+    previewsInCaptionFold,
+  ];
   const key = [...messageKey, ...editKey, ...layoutKey, urlPreviewCacheOwner, matchMessageLink];
   const sender = event.getSender() ?? undefined;
   const cachedSidecar = (src: LongTextSource | undefined) =>
@@ -579,9 +620,9 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     !!repl || msgRelCount > 0 || typeRelCount > 0 || !!syncedEdit || bundledEdit !== undefined;
   const resolvedEdit = hasEdit ? getEditedEvent(id ?? '', event, timelineSet) : undefined;
   const isPoll = isPollStartEventType(type);
-  // An unreadable applied edit can mask the original poll in the SDK's getContent().
+  // An unreadable applied edit can mask the original content in the SDK's getContent().
   const base: ContentRecord =
-    resolvedEdit || (isPoll && repl) ? getLatestMessageContent(event, resolvedEdit) : raw;
+    resolvedEdit || repl ? getLatestMessageContent(event, resolvedEdit) : raw;
   const longTextSource = hasLongTextTag(base) ? getLongTextSource(base) : undefined;
   const hydratedContent = cachedSidecar(longTextSource);
   const content: ContentRecord = hydratedContent
@@ -597,6 +638,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const answered = !!q && isAnswered(q);
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
+  const isCanvasReceipt =
+    matchesEnum(type, EventType.RoomMessage) && !longTextSource && !!readCanvasResponse(base);
   const hasSummary = hasThreadSummary(content);
   const poll =
     isPoll && !redacted && !decryptionFailed ? parsePollStartContent(content) : undefined;
@@ -604,6 +647,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const previewUrls =
     urlPreviewCacheOwner &&
     !isPoll &&
+    !isCanvasReceipt &&
     type !== 'm.sticker' &&
     hasMessageBodyUrlHint(content) &&
     !hasSummary &&
@@ -612,15 +656,25 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       : NO_PREVIEWS;
   const previewRaws = cachedPreviews(previewUrls);
   const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
-  const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
+  const layout: Layout = {
+    compact,
+    wrapChars,
+    coarse,
+    showToolCalls,
+    expandAll,
+    bodyExpanded,
+    foldedBodyPx,
+    hasInlinePastes,
+  };
   const px = priceMessageRow({
     event,
     content,
     layout,
-    hasSidecar: !!longTextSource,
+    previewsInsideFold: previewsInCaptionFold || !!longTextSource,
     previewPx,
     isAgent,
     isSummaryMarker,
+    isCanvasReceipt,
     hasSummary,
     question: qCounts,
     poll,
@@ -660,15 +714,32 @@ export const estimateThreadRowHeight = (
   const entry = resolveRowEstimate(event, opts);
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
-  const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
-  const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0;
-  if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
-    return bodyPx + dayPx;
+  let bodyPx = entry.px;
+  const caption = opts.attachmentCaption;
+  if (caption) {
+    const memberPx = ({ event, timelineSet }: AttachmentMember) =>
+      resolveRowEstimate(event, { ...opts, timelineSet }).px;
+    // Only the anchor owns the row chrome. The caption price already includes the row base.
+    const { file } = caption;
+    const base = opts.compact ? ROW.compact : ROW.base;
+    const filePx = file ? (file.event === event ? entry.px : memberPx(file)) - base : 0;
+    bodyPx = memberPx(caption) + filePx;
+  }
+  if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
+  // Chronological rooms price dividers separately: a day can also start with a notice or fold.
+  const dayPx =
+    !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
+  if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
+  // The chronological room trims 2 px on each side of the body and halves the default
+  // 16 px author-group gap. The same sender's rows already had no gap to halve.
+  const rowPx = bodyPx - (opts.chronologicalRoom ? 4 : 0);
+  if (!startsAuthorGroup(above, event) && !entry.ownRun) return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
+  const gapSaved = opts.chronologicalRoom ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
-  if (opts.readingLayout) return bodyPx + PTR.readingHeader[ptr] + dayPx;
+  if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
   const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
-  return Math.max(minPx, bodyPx + PTR.header[ptr]) + dayPx;
+  return Math.max(minPx, rowPx + PTR.header[ptr]) + dayPx - gapSaved;
 };
 
 /** A room row in Modern/Bubble layout: state notices, messages with header/ModelBadge/badge/day divider. */

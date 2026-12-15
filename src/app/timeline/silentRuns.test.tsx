@@ -819,8 +819,8 @@ describe('silent scheduled audits', () => {
       const audit = run('$day-fold', new Date(2026, 10, 12, 12).getTime() - now);
       const previous = (day: number) =>
         event('$previous-day', new Date(2026, 10, day, 10).getTime() - now);
-      const estimate = (day: number) => {
-        const rows = [previous(day), audit];
+      const estimate = (day?: number, chronologicalRoom = false) => {
+        const rows = day === undefined ? [audit] : [previous(day), audit];
         const view = viewMembershipFolds(
           [],
           () => false,
@@ -835,14 +835,17 @@ describe('silent scheduled audits', () => {
               })
             : roomTimelineRowSizing({
                 compactLayout: false,
+                chronologicalRoom,
                 roomRowsRef: { current: rows },
                 membershipFoldsRef: { current: view },
               })
-        ).estimateSize(1);
+        ).estimateSize(rows.length - 1);
       };
       const sameDay = estimate(12);
       expect(sameDay).toBe(26.5);
       expect(estimate(11)).toBe(sameDay + DAY_DIVIDER_ESTIMATE_PX);
+      expect(estimate()).toBe(sameDay);
+      if (surface === 'room') expect(estimate(undefined, true)).toBe(sameDay + 26);
     }
   );
 

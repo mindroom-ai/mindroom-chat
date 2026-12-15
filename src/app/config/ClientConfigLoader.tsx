@@ -45,6 +45,9 @@ const cacheKey = (basePath: string) => `io.mindroom.client-config:${basePath}/co
 const isConfigObject = (value: unknown): value is ClientConfig =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
+// Startup and the theme atoms can read the same cached JSON before the loader mounts.
+let lastCachedConfig: { raw: string; config: ClientConfig } | undefined;
+
 /** The last configuration fetched successfully for this base path, if any. */
 export const readCachedClientConfig = (
   basePath: string = DEFAULT_BASE_PATH
@@ -52,8 +55,11 @@ export const readCachedClientConfig = (
   try {
     const raw = localStorage.getItem(cacheKey(basePath));
     if (!raw) return undefined;
+    if (raw === lastCachedConfig?.raw) return lastCachedConfig.config;
     const parsed: unknown = JSON.parse(raw);
-    return isConfigObject(parsed) ? parsed : undefined;
+    if (!isConfigObject(parsed)) return undefined;
+    lastCachedConfig = { raw, config: parsed };
+    return parsed;
   } catch {
     return undefined;
   }

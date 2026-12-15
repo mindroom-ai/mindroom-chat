@@ -5,10 +5,13 @@ import {
   type RefObject,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import classNames from 'classnames';
+import { atom } from 'jotai';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
@@ -79,16 +82,29 @@ const SELECTION_STOP_STYLE: CSSProperties = {
 const NOTICE_GAP = config.space.S400;
 const NOTICE_STYLE: CSSProperties = {
   background: color.SurfaceVariant.Container,
-  margin: `0 ${NOTICE_GAP} ${NOTICE_GAP}`,
+  margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
   borderRadius: config.radii.R400,
 };
 
-const setHeaderInset = (area: HTMLElement, height: number) => {
+const setInset = (area: HTMLElement, property: string, height: number) => {
   const value = `${height}px`;
-  if (area.style.getPropertyValue('--room-header-height') !== value)
-    area.style.setProperty('--room-header-height', value);
+  if (area.style.getPropertyValue(property) !== value) area.style.setProperty(property, value);
+};
+
+const measureOverlayInsets = (
+  area: HTMLElement,
+  header: HTMLElement | null,
+  footer: HTMLElement | null,
+  dock: HTMLElement | null
+) => {
+  const headerHeight = header?.offsetHeight ?? 0;
+  const composerHeight = footer?.offsetHeight ?? 0;
+  const footerHeight = composerHeight + (dock?.offsetHeight ?? 0);
+  setInset(area, '--room-header-height', headerHeight);
+  setInset(area, '--room-composer-height', composerHeight);
+  setInset(area, '--room-footer-height', footerHeight);
 };
 
 /**
@@ -109,9 +125,16 @@ const useOverlayInsets = (
   const attachHeader = useCallback(
     (header: HTMLDivElement | null) => {
       headerRef.current = header;
-      // The header attaches before the timeline restores; areaRef may not be attached yet.
       // On detach, leave the last inset for a warm collapsed timeline.
-      if (header?.parentElement) setHeaderInset(header.parentElement, header.offsetHeight);
+      if (!header?.parentElement) return;
+      // The DOM is in place before the timeline restores, even though later refs are not.
+      const conversation = header.nextElementSibling;
+      measureOverlayInsets(
+        header.parentElement,
+        header,
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null,
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-dock="true"]') ?? null
+      );
     },
     [headerRef]
   );
@@ -121,19 +144,8 @@ const useOverlayInsets = (
     if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
-    let lastComposer: number | undefined;
-    let lastFooter: number | undefined;
-    const measure = () => {
-      const header = headerRef.current?.offsetHeight ?? 0;
-      const composer = footerRef.current?.offsetHeight ?? 0;
-      const footer = composer + (dockRef.current?.offsetHeight ?? 0);
-      setHeaderInset(area, header);
-      if (composer !== lastComposer)
-        area.style.setProperty('--room-composer-height', `${composer}px`);
-      if (footer !== lastFooter) area.style.setProperty('--room-footer-height', `${footer}px`);
-      lastComposer = composer;
-      lastFooter = footer;
-    };
+    const measure = () =>
+      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
     measure();
     const observer = new ResizeObserver(measure);
     [headerRef, footerRef, dockRef].forEach((ref) => {
@@ -178,6 +190,7 @@ export type ConversationLayoutProps = {
   /** The thread it shows; none for the room's own messages. */
   threadId?: string;
   threadOverview?: boolean;
+  compact?: boolean;
   /** The box: positions the header, dock and footer, measures their insets, takes `useInert`. */
   areaRef: RefObject<HTMLDivElement | null>;
   /** The floating header's contents, given the header's element (for the plugins' slot). */
@@ -278,6 +291,7 @@ export function ConversationLayout({
   room,
   threadId,
   threadOverview = false,
+  compact = false,
   areaRef,
   header,
   timeline,
@@ -322,6 +336,10 @@ export function ConversationLayout({
     collapsed && keepTimelineMounted
   );
 
+  const loadedRows = useMemo(
+    () => (threadId && !readOnly ? atom<LoadedThreadRows | undefined>(undefined) : undefined),
+    [threadId, readOnly]
+  );
   const timelineWithDock = (
     <ThreadApprovalProvider
       room={room}
@@ -359,7 +377,7 @@ export function ConversationLayout({
       <PassivePeekContext.Provider value={panePassive}>
         <div
           ref={areaRef}
-          className={css.RoomArea}
+          className={classNames(css.RoomArea, compact && overlay.CardComposerGutter)}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >
@@ -381,7 +399,11 @@ export function ConversationLayout({
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
           <div ref={conversationRef} style={CONVERSATION_STYLE}>
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
-              {keepTimelineMounted ? timelineWithDock : null}
+              {keepTimelineMounted && (
+                <LoadedThreadRowsContext.Provider value={loadedRows}>
+                  {timelineWithDock}
+                </LoadedThreadRowsContext.Provider>
+              )}
             </Activity>
             {(!collapsed || keepComposerMounted) && (
               <>

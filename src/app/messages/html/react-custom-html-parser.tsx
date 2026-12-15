@@ -29,6 +29,7 @@ import * as taskListCss from '../../rich-text/TaskList.css';
 import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
 import { InlineImage } from './InlineImage';
+import { renderRoomMentions } from './roomMentions';
 import { MermaidBlock } from './MermaidBlock';
 import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
@@ -157,10 +158,17 @@ export const renderTextWithLatex = (
     linkifyOpts?: LinkifyOpts;
     highlightRegex?: RegExp;
     keyPrefix?: string;
+    roomMention?: boolean;
   }
 ): ReactNode => {
   const shown = revealDirectionControls(text);
-  const render = () => renderTextWithMatrixMath(shown, { ...params, renderStyledText });
+  const { roomMention } = params;
+  const render = () =>
+    renderTextWithMatrixMath(shown, {
+      ...params,
+      renderStyledText,
+      renderProse: roomMention ? renderRoomMentions : undefined,
+    });
   // Only text with a dollar sign can hold math, which typesets once KaTeX has loaded.
   return shown.includes('$') ? <WithKatex render={render} /> : render();
 };

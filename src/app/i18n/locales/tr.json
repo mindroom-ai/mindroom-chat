@@ -2039,8 +2039,8 @@
         },
         "verification": {
           "enable": "Etkinleştir",
-          "findDevice": "Bu cihazı <section>Cihazlar/Oturumlar</section> bölümünde bulun.",
-          "initiateVerification": "Doğrulamayı başlatın.",
+          "findDevice": "MindRoom Chat’te <section>Gizlilik ve güvenlik → Diğerleri</section> bölümüne gidin ve bu oturumu bulun. Başka bir Matrix istemcisi kullanıyorsanız cihaz veya oturum ayarlarına bakın.",
+          "initiateVerification": "O oturum için “Doğrula” düğmesine basın.",
           "openSettings": "<settings>Ayarlar</settings>'ı açın.",
           "openVerifiedDevice": "Doğrulanmış diğer cihazınızı açın.",
           "reset": "Sıfırla",
@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Etkileşimli panel",
       "fromAgent": "Etkileşimli panel · {{agent}}",
-      "expand": "Paneli genişlet",
       "close": "Paneli kapat",
       "resize": "Paneli yeniden boyutlandır",
       "updated": "{{agent}} bu paneli güncelledi.",

@@ -24,7 +24,12 @@ for (const width of [390, 1280]) {
     await page.addInitScript(() => {
       localStorage.setItem(
         'settings',
-        JSON.stringify({ useSystemTheme: false, themeId: 'dark-theme', isPeopleDrawer: false })
+        JSON.stringify({
+          useSystemTheme: false,
+          themeId: 'dark-theme',
+          isPeopleDrawer: false,
+          hideThreadFilterBar: false,
+        })
       );
     });
     const homeserver = getHomeserver();
@@ -104,16 +109,11 @@ for (const width of [390, 1280]) {
         roomId,
         userId,
         viewMode: 'compact',
-        filterState: {
-          ...createDefaultThreadFilterState(),
-          resolved: 'exclude',
-          snoozed: 'exclude',
-        },
+        filterState: { ...createDefaultThreadFilterState(), snoozed: 'exclude' },
       });
       await page.goto(`/home/${encodeURIComponent(roomId)}`);
       const filters = page.locator('[data-room-thread-overview="true"]');
       const toolbar = filters.getByRole('toolbar');
-      // Compact List hides done threads by default; the spec needs all 14 cards.
       await showResolvedThreads(filters);
       const scroll = page.locator('[data-compact-room-view="true"]');
       const header = page.locator('header').filter({ hasText: 'Project notes' });
@@ -136,6 +136,18 @@ for (const width of [390, 1280]) {
       const filtersBox = (await filters.boundingBox())!;
       const footerBox = (await footer.boundingBox())!;
       const scrollBox = (await scroll.boundingBox())!;
+      const glass = footer.locator('[data-composer-expanded] > :has(> [data-editor-layout])');
+      const glassBox = (await glass.boundingBox())!;
+      const cardBox = (await cards.first().boundingBox())!;
+      if (width === 1280) {
+        for (const { x, width: surfaceWidth } of [filtersBox, cardBox]) {
+          expect(glassBox.x).toBeCloseTo(x, 0);
+          expect(glassBox.x + glassBox.width).toBeCloseTo(x + surfaceWidth, 0);
+        }
+      } else {
+        expect(glassBox.x - footerBox.x).toBeCloseTo(16, 0);
+        expect(footerBox.x + footerBox.width - glassBox.x - glassBox.width).toBeCloseTo(16, 0);
+      }
       expect(scrollBox.y).toBeLessThanOrEqual(headerBox.y);
       expect(scrollBox.y + scrollBox.height).toBeGreaterThanOrEqual(
         footerBox.y + footerBox.height - 1

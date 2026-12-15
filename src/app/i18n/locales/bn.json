@@ -830,8 +830,8 @@
         "toVerifyDeviceIdentityAndGrantAccess": "ডিভাইসের পরিচয় যাচাই করতে এবং এনক্রিপ্ট করা বার্তাগুলিতে অ্যাক্সেস মঞ্জুর করতে।",
         "verification": {
           "enable": "সক্রিয় করুন",
-          "findDevice": "<section>ডিভাইস/সেশন</section> বিভাগে এই ডিভাইসটি খুঁজুন।",
-          "initiateVerification": "যাচাইকরণ শুরু করুন।",
+          "findDevice": "MindRoom Chat-এ <section>গোপনীয়তা ও নিরাপত্তা → অন্যরা</section>-এ গিয়ে এই সেশনটি খুঁজুন। অন্য কোনো Matrix ক্লায়েন্টে তার ডিভাইস বা সেশনের সেটিংসে খুঁজুন।",
+          "initiateVerification": "এই সেশনের জন্য «যাচাই করুন» বেছে নিন।",
           "openSettings": "<settings>সেটিংস</settings> খুলুন।",
           "openVerifiedDevice": "আপনার অন্য যাচাইকৃত ডিভাইস খুলুন.",
           "reset": "রিসেট করুন",
@@ -1715,7 +1715,6 @@
     "canvas": {
       "panelLabel": "ইন্টারঅ্যাকটিভ প্যানেল",
       "fromAgent": "{{agent}}-এর ইন্টারঅ্যাকটিভ প্যানেল",
-      "expand": "প্যানেল বড় করুন",
       "close": "প্যানেল বন্ধ করুন",
       "resize": "প্যানেলের আকার পরিবর্তন করুন",
       "updated": "{{agent}} এই প্যানেলটি আপডেট করেছে।",

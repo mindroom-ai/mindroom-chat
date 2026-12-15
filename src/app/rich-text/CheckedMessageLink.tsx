@@ -89,6 +89,7 @@ export function CheckedMessageLink({
     <>
       <MessageLink
         {...props}
+        data-checked-message-link=""
         data-message-link={host}
         title={href}
         onClick={handleClick}

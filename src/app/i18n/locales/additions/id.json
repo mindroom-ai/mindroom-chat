@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Kustom"
+    }
+  },
   "threadFilter": {
     "layout": "Tata letak utas",
     "list": "Daftar",
@@ -433,14 +438,14 @@
     },
     "recoveryPassword": {
       "setupTitle": "Atur kata sandi pemulihan Anda",
-      "setupIntro": "Jika Anda menghapus data browser ini atau masuk di tempat lain, kata sandi pemulihan adalah satu-satunya cara membaca pesan terenkripsi Anda. Tidak ada yang bisa meresetnya untuk Anda.",
+      "setupIntro": "Di perangkat baru atau setelah menghapus data browser ini, kata sandi pemulihan dapat membantu Anda membaca pesan terenkripsi yang telah dicadangkan. Simpan di tempat aman: tidak ada yang bisa meresetnya untuk Anda.",
       "passwordLabel": "Kata sandi pemulihan",
       "confirmLabel": "Konfirmasi kata sandi pemulihan",
       "hint": "Minimal 12 karakter. Jangan gunakan ulang kata sandi login Anda: server Anda melihatnya.",
       "tooShort": "Gunakan minimal 12 karakter.",
       "mismatch": "Kata sandi tidak cocok.",
       "notNow": "Nanti saja",
-      "savedIntro": "Tulis kata sandi pemulihan Anda dan simpan di tempat aman. Anda memerlukannya untuk membaca pesan di perangkat baru atau setelah menghapus browser ini.",
+      "savedIntro": "Catat kata sandi pemulihan Anda dan simpan di tempat aman. Tidak ada yang bisa meresetnya untuk Anda. Jika kata sandi itu hilang, perangkat terverifikasi lain yang masih bisa Anda akses mungkin membantu memulihkan pesan yang telah dicadangkan.",
       "savedCheckbox": "Saya sudah menyimpan kata sandi pemulihan saya",
       "keyToggle": "Kunci pemulihan untuk aplikasi lain",
       "done": "Selesai",
@@ -1641,9 +1646,11 @@
       "allRooms": "Semua ruang",
       "agent": "Nama agen",
       "search": "Cari aktivitas",
+      "searchScope": "Agen, alat, atau teks log",
       "category": "Kategori",
       "allCategories": "Semua kategori",
       "status": "Status",
+      "recordedStatus": "Status tercatat",
       "allStatuses": "Semua status",
       "since": "Sejak",
       "until": "Hingga",
@@ -1695,7 +1702,53 @@
         "failed": "Gagal",
         "running": "Berjalan"
       },
-      "milliseconds": "{{value, digits}} md"
+      "milliseconds": "{{value, digits}} md",
+      "toolNames": {
+        "useScheduler": "Gunakan penjadwal",
+        "delegate": "Gunakan agen yang diberi tugas",
+        "readEmail": "Periksa email",
+        "sendEmail": "Kirim email",
+        "readCalendar": "Periksa kalender",
+        "changeCalendar": "Ubah Google Kalender"
+      },
+      "timeline": {
+        "everyCall": "Tampilkan setiap panggilan",
+        "approvals": "Persetujuan",
+        "writes": "Operasi tulis",
+        "activeFilters": "Filter ({{count, digits}})",
+        "review": "Tinjau",
+        "actionId": "ID tindakan",
+        "roomId": "ID ruang",
+        "threadId": "ID utas",
+        "eventId": "ID peristiwa",
+        "redacted": "Tindakan disamarkan",
+        "command": "Menjalankan satu perintah",
+        "unsandboxedCommand": "Menjalankan satu perintah di luar sandbox",
+        "readFile": "Membaca satu berkas",
+        "searchFiles": "Mencari di berkas",
+        "requestedEmail": "Meminta persetujuan untuk mengirim email",
+        "delivered": "Menyampaikan tugas terjadwal",
+        "deliveryFailed": "Gagal menyampaikan tugas terjadwal",
+        "automation": "Eksekusi otomatisasi",
+        "delegated": "Tugas yang didelegasikan",
+        "calendarFailed": "Perubahan di Google Kalender gagal",
+        "requested": "Meminta persetujuan: {{operation}}",
+        "approved": "Persetujuan diberikan: {{operation}}",
+        "denied": "Persetujuan ditolak: {{operation}}",
+        "expired": "Permintaan persetujuan kedaluwarsa: {{operation}}",
+        "completed": "Menjalankan alat: {{operation}}",
+        "gmailDraft": "Menyimpan draf Gmail",
+        "sendEmail": "Mengajukan email untuk dikirim",
+        "readEmail": "Memeriksa email",
+        "readCalendar": "Memeriksa kalender",
+        "calendarCall": "Menyelesaikan panggilan alat kalender",
+        "readFiles": "Membaca file",
+        "searchWeb": "Menelusuri web",
+        "readWeb": "Membaca konten web",
+        "failed": "Alat gagal: {{operation}}",
+        "commands_other": "Menjalankan {{count, digits}} perintah",
+        "calls_other": "{{operation}} ({{count, digits}} panggilan)"
+      }
     }
   },
   "mindroomUi": {
@@ -1737,6 +1790,15 @@
       },
       "messageReactionActions": {
         "reactionFailed": "Reaksi Anda tidak dapat diubah. Coba lagi."
+      },
+      "pinHistory": {
+        "pinnedBy": "{{name}} menyematkan pesan",
+        "pinned": "Sebuah pesan disematkan",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Pesan dari {{author}}",
+        "loading": "Memuat pesan…",
+        "unavailable": "Pesan tidak tersedia",
+        "pinListUpdated": "Pesan yang disematkan diperbarui"
       },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Lompat ke pesan dari {{name}}"
@@ -2174,6 +2236,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Dilanjutkan",
+      "jobAge": "Umur tugas",
+      "turnElapsed": "Giliran ini",
+      "previousModel": "Model yang pernah terlihat: {{model}}",
+      "requestedModel": "Model yang awalnya diminta: {{model}}",
       "serviceRunning": "Layanan berjalan",
       "serviceRunningFor": "Layanan berjalan: {{tool}}",
       "serviceCount_other": "{{count}} layanan",
@@ -3195,7 +3262,6 @@
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
-    "showMoreInColumn": "Tampilkan {{count}} lainnya",
     "live": {
       "title": "Utas aktif",
       "resize": "Ubah ukuran panel utas aktif",
@@ -3294,7 +3360,6 @@
     "hideDetails": "Sembunyikan detail",
     "copyId": "Salin ID",
     "copied": "Disalin",
-    "edit": "Edit",
     "cancel": "Batalkan",
     "cancelConfirm": "Batalkan tugas terjadwal ini?",
     "keep": "Simpan",
@@ -3302,7 +3367,6 @@
     "cancelling": "Membatalkan...",
     "cancelError": "Tidak dapat membatalkan tugas. Coba lagi.",
     "cancellationSent": "Pembatalan dikirim",
-    "editDraftBusy": "Hapus draf saat ini sebelum mengedit jadwal ini.",
     "copyFailed": "Tidak dapat menyalin. Pilih ID Tugas di Detail."
   },
   "roomTriggers": {

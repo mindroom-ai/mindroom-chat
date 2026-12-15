@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personnalisé"
+    }
+  },
   "threadFilter": {
     "layout": "Disposition des fils",
     "list": "Liste",
@@ -453,14 +458,14 @@
     },
     "recoveryPassword": {
       "setupTitle": "Définir votre mot de passe de récupération",
-      "setupIntro": "Si vous effacez les données de ce navigateur ou vous connectez ailleurs, votre mot de passe de récupération est le seul moyen de lire vos messages chiffrés. Personne ne peut le réinitialiser pour vous.",
+      "setupIntro": "Sur un nouvel appareil ou après avoir effacé les données de ce navigateur, votre mot de passe de récupération peut vous aider à lire les messages chiffrés sauvegardés. Gardez-le en lieu sûr : personne ne peut le réinitialiser pour vous.",
       "passwordLabel": "Mot de passe de récupération",
       "confirmLabel": "Confirmer le mot de passe de récupération",
       "hint": "Au moins 12 caractères. Ne réutilisez pas votre mot de passe de connexion : votre serveur le voit.",
       "tooShort": "Utilisez au moins 12 caractères.",
       "mismatch": "Les mots de passe ne correspondent pas.",
       "notNow": "Pas maintenant",
-      "savedIntro": "Notez votre mot de passe de récupération et conservez-le en lieu sûr. Il vous faut pour lire vos messages sur un nouvel appareil ou après avoir effacé ce navigateur.",
+      "savedIntro": "Notez votre mot de passe de récupération et gardez-le en lieu sûr. Personne ne peut le réinitialiser pour vous. Si vous le perdez, un autre appareil vérifié auquel vous avez encore accès peut vous aider à récupérer les messages sauvegardés.",
       "savedCheckbox": "J'ai enregistré mon mot de passe de récupération",
       "keyToggle": "Clé de récupération pour d'autres applis",
       "done": "Terminé",
@@ -1697,9 +1702,11 @@
       "allRooms": "Toutes les salles",
       "agent": "Nom de l’agent",
       "search": "Rechercher dans l’activité",
+      "searchScope": "Agent, outil ou texte du journal",
       "category": "Catégorie",
       "allCategories": "Toutes les catégories",
       "status": "État",
+      "recordedStatus": "État enregistré",
       "allStatuses": "Tous les états",
       "since": "Depuis",
       "until": "Jusqu’à",
@@ -1751,7 +1758,57 @@
         "failed": "Échec",
         "running": "En cours"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Utiliser le planificateur",
+        "delegate": "Faire appel à un agent délégué",
+        "readEmail": "Consulter les e-mails",
+        "sendEmail": "Envoyer un e-mail",
+        "readCalendar": "Consulter le calendrier",
+        "changeCalendar": "Modifier Google Agenda"
+      },
+      "timeline": {
+        "everyCall": "Afficher chaque appel",
+        "approvals": "Approbations",
+        "writes": "Écritures",
+        "activeFilters": "Filtres ({{count, digits}})",
+        "review": "Examiner",
+        "actionId": "Identifiant de l’action",
+        "roomId": "Identifiant du salon",
+        "threadId": "Identifiant du fil",
+        "eventId": "Identifiant de l’événement",
+        "redacted": "Action masquée",
+        "command": "A exécuté une commande",
+        "unsandboxedCommand": "A exécuté une commande en dehors du bac à sable",
+        "readFile": "A lu un fichier",
+        "searchFiles": "A effectué une recherche dans les fichiers",
+        "requestedEmail": "A demandé l’autorisation d’envoyer un e-mail",
+        "delivered": "A livré une tâche planifiée",
+        "deliveryFailed": "N’a pas pu livrer une tâche planifiée",
+        "automation": "Exécution d’une automatisation",
+        "delegated": "Tâche déléguée",
+        "calendarFailed": "Échec de la modification dans Google Agenda",
+        "requested": "A demandé une autorisation : {{operation}}",
+        "approved": "Autorisation accordée : {{operation}}",
+        "denied": "Autorisation refusée : {{operation}}",
+        "expired": "Demande d’autorisation expirée : {{operation}}",
+        "completed": "A exécuté un outil : {{operation}}",
+        "gmailDraft": "A enregistré un brouillon Gmail",
+        "sendEmail": "A soumis un e-mail pour envoi",
+        "readEmail": "A consulté les e-mails",
+        "readCalendar": "A consulté le calendrier",
+        "calendarCall": "A terminé un appel à l’outil d’agenda",
+        "readFiles": "A lu des fichiers",
+        "searchWeb": "A fait une recherche sur le Web",
+        "readWeb": "A lu du contenu Web",
+        "failed": "Échec de l’outil : {{operation}}",
+        "commands_one": "A exécuté {{count, digits}} commande",
+        "calls_one": "{{operation}} ({{count, digits}} appel)",
+        "commands_many": "A exécuté {{count, digits}} commandes",
+        "calls_many": "{{operation}} ({{count, digits}} appels)",
+        "commands_other": "A exécuté {{count, digits}} commandes",
+        "calls_other": "{{operation}} ({{count, digits}} appels)"
+      }
     }
   },
   "mindroomUi": {
@@ -1793,6 +1850,15 @@
       },
       "messageReactionActions": {
         "reactionFailed": "Impossible de modifier votre réaction. Réessayez."
+      },
+      "pinHistory": {
+        "pinnedBy": "{{name}} a épinglé un message",
+        "pinned": "Un message a été épinglé",
+        "previewBy": "{{author}} : {{preview}}",
+        "messageBy": "Message de {{author}}",
+        "loading": "Chargement du message…",
+        "unavailable": "Message indisponible",
+        "pinListUpdated": "Messages épinglés mis à jour"
       },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Aller au message de {{name}}"
@@ -2286,6 +2352,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reprise",
+      "jobAge": "Âge de la tâche",
+      "turnElapsed": "Ce tour",
+      "previousModel": "Modèle vu plus tôt : {{model}}",
+      "requestedModel": "Modèle demandé à l’origine : {{model}}",
       "serviceRunning": "Service en cours d’exécution",
       "serviceRunningFor": "Service en cours d’exécution : {{tool}}",
       "serviceCount_one": "{{count}} service",
@@ -3413,7 +3484,6 @@
     "collapseColumn": "Replier {{section}} ({{count}})",
     "expandColumn": "Déplier {{section}} ({{count}})",
     "foldColumn": "Replier",
-    "showMoreInColumn": "Afficher {{count}} de plus",
     "live": {
       "title": "Fils actifs",
       "resize": "Redimensionner les fils actifs",
@@ -3536,7 +3606,6 @@
     "hideDetails": "Masquer les détails",
     "copyId": "Copier l'ID",
     "copied": "Copié",
-    "edit": "Modifier",
     "cancel": "Annuler",
     "cancelConfirm": "Annuler cette tâche planifiée ?",
     "keep": "Conserver",
@@ -3544,7 +3613,6 @@
     "cancelling": "Annulation...",
     "cancelError": "Impossible d'annuler la tâche. Réessayez.",
     "cancellationSent": "Annulation envoyée",
-    "editDraftBusy": "Effacez votre brouillon actuel avant de modifier cette tâche planifiée.",
     "copyFailed": "Impossible de copier. Sélectionnez l'ID de la tâche dans Détails."
   },
   "roomTriggers": {

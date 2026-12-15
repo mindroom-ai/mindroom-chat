@@ -2039,8 +2039,8 @@
         },
         "verification": {
           "enable": "Inschakelen",
-          "findDevice": "Zoek dit apparaat in het gedeelte <section>Apparaten/sessies</section>.",
-          "initiateVerification": "Start de verificatie.",
+          "findDevice": "Ga in MindRoom Chat naar <section>Privacy & beveiliging → Anderen</section> en zoek deze sessie. Kijk in een andere Matrix-client bij de instellingen voor apparaten of sessies.",
+          "initiateVerification": "Kies ‘Verifiëren’ voor die sessie.",
           "openSettings": "Open de <settings>Instellingen</settings>.",
           "openVerifiedDevice": "Open je andere geverifieerde apparaat.",
           "reset": "Opnieuw instellen",
@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Interactief paneel",
       "fromAgent": "Interactief paneel van {{agent}}",
-      "expand": "Paneel uitklappen",
       "close": "Paneel sluiten",
       "resize": "Paneel vergroten of verkleinen",
       "updated": "{{agent}} heeft dit paneel bijgewerkt.",

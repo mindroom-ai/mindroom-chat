@@ -5,7 +5,7 @@ import slot from '../protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../protocol/scheduledTaskContract';
 import { dropSettledScheduledTasks } from './savedSyncScheduledTasks';
 
-const ROOM = '!room:example.org';
+const ROOM = '!example:example.org';
 
 const stateEvent = (type: string, stateKey: string, content: unknown) => ({
   type,
@@ -85,7 +85,7 @@ describe('dropSettledScheduledTasks', () => {
     expect(() => dropSettledScheduledTasks({})).not.toThrow();
   });
 
-  it('leaves only pending tasks in the state the SDK saves, under both state keys', () => {
+  it('keeps pending state and settlements that still have a pending source under both state keys', () => {
     const accumulator = new SyncAccumulator({ maxTimelineEntries: 500 });
     accumulator.accumulate(
       syncOf([
@@ -96,7 +96,15 @@ describe('dropSettledScheduledTasks', () => {
           ...slot.content,
           task_id: 's1_ABCD-EFGHIJKLMNO_ABC_DEFGHIJKLMNO',
           status: 'completed',
+          legacy_id: 'retired',
         }),
+        stateEvent(slot.type, 'v1:1753hxDAa4oSMUeD', {
+          ...slot.content,
+          task_id: 's1_1753hxDAa4oSMUeD_uI5F7SITGCcz4s9p',
+          legacy_id: 'legacy-🌱',
+          status: 'cancelled',
+        }),
+        task('legacy-🌱', { status: 'pending' }),
         stateEvent('m.room.name', '', { name: 'Room' }),
       ])
     );
@@ -104,12 +112,19 @@ describe('dropSettledScheduledTasks', () => {
     dropSettledScheduledTasks(accumulator as unknown as { joinRooms: Record<string, object> });
 
     const room = accumulator.getJSON(true).roomsData.join[ROOM];
-    expect(stateKeysOf(room?.state?.events, MINDROOM_SCHEDULED_TASK_EVENT)).toEqual(['pending']);
+    expect(stateKeysOf(room?.state?.events, MINDROOM_SCHEDULED_TASK_EVENT)).toEqual([
+      'legacy-🌱',
+      'pending',
+    ]);
     expect(
       stateKeysOf(room?.['org.matrix.msc4222.state_after']?.events, MINDROOM_SCHEDULED_TASK_EVENT)
-    ).toEqual(['pending']);
-    expect(stateKeysOf(room?.state?.events, slot.type)).toEqual([slot.state_key]);
+    ).toEqual(['legacy-🌱', 'pending']);
+    expect(stateKeysOf(room?.state?.events, slot.type)).toEqual([
+      'v1:1753hxDAa4oSMUeD',
+      slot.state_key,
+    ]);
     expect(stateKeysOf(room?.['org.matrix.msc4222.state_after']?.events, slot.type)).toEqual([
+      'v1:1753hxDAa4oSMUeD',
       slot.state_key,
     ]);
     expect(stateKeysOf(room?.state?.events, 'm.room.name')).toEqual(['']);

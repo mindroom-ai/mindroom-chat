@@ -17,7 +17,10 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
-import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
+import {
+  useThreadOverviewCachedMetadata,
+  type ThreadOverviewCachedMetadataController,
+} from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -147,7 +150,7 @@ const mount = async ({
   );
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
-  let replyPreviews: ReadonlyMap<string, string> = new Map();
+  let latestRows: ThreadOverviewCachedMetadataController['rows'] = new Map();
   function Harness({
     records = initial,
     activeRoom = room,
@@ -166,11 +169,7 @@ const mount = async ({
       [overviewRefreshCounter, records]
     );
     const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom, sessionId);
-    replyPreviews = new Map(
-      [...cachedMetadata.rows].flatMap(([id, row]) =>
-        row.reply?.text ? [[id, row.reply.text] as const] : []
-      )
-    );
+    latestRows = cachedMetadata.rows;
     const size = cachedMetadata.rows.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
@@ -197,7 +196,13 @@ const mount = async ({
     publishedSizes,
     roots,
     storeSummary,
-    getReplyPreviews: () => replyPreviews,
+    getReplyPreviews: () =>
+      new Map(
+        [...latestRows].flatMap(([id, row]) =>
+          row.reply?.text ? [[id, row.reply.text] as const] : []
+        )
+      ),
+    getRootPreview: (id: string) => latestRows.get(id)?.root?.text,
     refresh: async (
       records = new Map(initial),
       scope: { sessionId?: string; roomId?: string; hidden?: boolean } = {}
@@ -269,6 +274,33 @@ describe('overview cache publication', () => {
       expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
     }
   );
+
+  it('continues a Compact preview retry when only the cache token advances', async () => {
+    let reads = 0;
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      reads += 1;
+      const result = pages(ids);
+      const page = result.get('$root-0')!;
+      page.beforeToken = `page-${reads}`;
+      if (reads === 3) {
+        page.rootEvent = {
+          event_id: '$root-0',
+          room_id: '!room:example.org',
+          sender: '@agent:example.org',
+          origin_server_ts: 100,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Recovered root' },
+        };
+      }
+      return result;
+    });
+    const { refresh, roots, getRootPreview } = await mount({ rootCount: 1 });
+    await refresh(
+      new Map([[roots[0]!, { presentation: { rootPreviewText: 'Thinking...' } } as ThreadRecord]])
+    );
+    expect(loadBatch).toHaveBeenCalledTimes(3);
+    expect(getRootPreview('$root-0')).toBe('Recovered root');
+  });
 
   it('reads each cold root exactly once in four-root chunks, even when derivation is slow', async () => {
     vi.useFakeTimers();

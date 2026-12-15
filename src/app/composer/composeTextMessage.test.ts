@@ -198,8 +198,8 @@ describe('composeTextMessage', () => {
       '/`compact`'
     );
     expect(
-      compose([line({ text: '/schedule ' }, { text: 'in an hour', code: true })], false)?.body
-    ).toBe('/schedule in an hour');
+      compose([line({ text: '/cancel_schedule ' }, { text: 'abc123', code: true })], false)?.body
+    ).toBe('/cancel_schedule abc123');
     expect(compose([line({ text: '/plain ' }, code)], false)?.body).toBe('/compact');
   });
 
@@ -213,15 +213,13 @@ describe('composeTextMessage', () => {
     );
     expect(compose([line({ text: '🎤 /compact', code: true })], false)?.body).toBe('`🎤 /compact`');
     expect(compose([line({ text: '🎤 /compact' })], false)?.body).toBe('🎤 /compact');
-    expect(compose([line({ text: '🎤 /schedule ' }, code)], false)?.body).toBe(
-      '🎤 /schedule /compact'
-    );
+    expect(compose([line({ text: '🎤 /help ' }, code)], false)?.body).toBe('🎤 /help /compact');
   });
 
   it("sends a MindRoom command as typed, for the room's agents to answer", () => {
     for (const text of [
-      '/schedule in 5 min do x',
-      '/Schedule in 5 min do x',
+      '/cancel_schedule abc123',
+      '/Cancel_schedule abc123',
       '/list_schedules',
       '/reload-plugins',
       '/room_model reset',

@@ -36,7 +36,6 @@ const makeRecord = (
     tags: [],
     ...status,
   },
-  cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
   absoluteIndex: 0,
 });
 

@@ -117,16 +117,22 @@ function BackgroundJobsBarActive({
   // Only rows on show follow the jobs' calls (a tool job's in its reply, a sub-agent's current one):
   // the listed ones, or the folded bar's one job, and only with the usage details, as only they show
   // a call.
-  const lookups = useJobLookups(room, jobs, details && (expanded || !several));
+  const showRows = expanded || !several;
+  const lookups = useJobLookups(room, jobs, details && showRows, showRows);
   // When the bar first showed each job ended, so a held job's time stays as its rows fold and open.
   const ended = useRef(new Map<string, number>()).current;
-  const endedAt = ({ finished, run, workflowRun, jobId }: BackgroundJobsBarItem) => {
-    if (finished && !ended.has(jobId))
+  // A restarted job can go live again without its individual row being shown.
+  for (const { jobId } of viewJobs) ended.delete(jobId);
+  const endedAt = ({ finished, run, workflowRun, jobId, elapsedKind }: BackgroundJobsBarItem) => {
+    // An exact turn's terminal frame can arrive before or after the job leaves the state.
+    if (elapsedKind === 'turnElapsed' && run?.meta.endedAt != null) return run.meta.endedAt * 1000;
+    if (!finished) return undefined;
+    if (!ended.has(jobId))
       ended.set(
         jobId,
         (workflowRun?.meta.endedAt ?? run?.meta.endedAt ?? Date.now() / 1000) * 1000
       );
-    return finished ? ended.get(jobId) : undefined;
+    return ended.get(jobId);
   };
   const anchor = useRef<HTMLDivElement>(null);
   // While listed, the bar keeps its one-line place in the footer and grows over the timeline,
@@ -206,7 +212,8 @@ function BackgroundJobsBarActive({
     total,
     lookups,
     details,
-    threadId === null ? roomPassiveTotal : undefined
+    threadId === null ? roomPassiveTotal : undefined,
+    room
   );
   const { dialog: reviewDialog, reviewApproval } = useJobApprovalReview({
     room,
@@ -256,7 +263,7 @@ function BackgroundJobsBarActive({
     const failure =
       item.plainName !== undefined
         ? t('mindroomUi.backgroundJobs.stopStepFailed', { step: item.plainName })
-        : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.name });
+        : t('mindroomUi.backgroundJobs.stopFailed', { tool: item.headline });
     void cancel({ jobId: item.jobId }, [item.jobId], failure);
   };
   const stopAllLabel = t('mindroomUi.backgroundJobs.stopAll');
@@ -285,7 +292,7 @@ function BackgroundJobsBarActive({
     // A task runs on apart from the reply, whose own Stop stops only the reply. It names the job as
     // its row does.
     const label = t('mindroomUi.backgroundJobs.stopTaskFor', {
-      tool: item.plainName ?? item.name,
+      tool: item.headline,
     });
     return (
       <button

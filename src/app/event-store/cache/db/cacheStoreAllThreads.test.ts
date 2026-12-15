@@ -116,7 +116,8 @@ describe('All threads checkpoint', () => {
       columns: {
         left: -72,
         panels: [
-          { id: 'needsYou', top: 910, limit: 80, note: GATE },
+          { id: 'needsYou', top: 910, limit: 80, row: { index: 14, offset: -12, note: GATE } },
+          { id: 'done', top: 30, row: { index: 2.5, offset: 0 } },
           { id: GATE, top: 1 },
         ],
       },
@@ -128,7 +129,13 @@ describe('All threads checkpoint', () => {
     expect((await load(GARDEN)).location).toEqual({
       scrollTop: 0,
       anchors: [{ roomId: GARDEN, rootId: '$bench', offset: -8 }],
-      columns: { left: -72, panels: [{ id: 'needsYou', top: 910, limit: 80 }] },
+      columns: {
+        left: -72,
+        panels: [
+          { id: 'needsYou', top: 910, limit: 80, row: { index: 14, offset: -12 } },
+          { id: 'done', top: 30 },
+        ],
+      },
     });
     expect(
       JSON.stringify(await readMetaRecord(SESSION, ALL_THREADS_LOCATION_ROOM, SCOPE))

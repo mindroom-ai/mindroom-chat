@@ -171,7 +171,7 @@ export const buildCompactThreadSections = ({
   const byFinished = newestFirst((item) => finishedTs.get(item) ?? 0);
   const compares: Record<CompactThreadSectionId, Compare> = {
     working: newestFirst(
-      (item) => entryOf(item.threadRootId)?.rootTs ?? item.cache.oldestTs ?? activityOf(item)
+      (item) => entryOf(item.threadRootId)?.rootTs ?? item.eventBounds?.oldestTs ?? activityOf(item)
     ),
     needsYou: byFinished,
     later: (left, right) =>

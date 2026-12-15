@@ -4,7 +4,7 @@ import { dateTimeFormat } from '../lib/time';
 import {
   isPendingScheduledTaskStatus,
   parseScheduleTimestamp,
-  parseScheduledTaskStateEvent,
+  projectScheduledTasks,
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 
@@ -43,7 +43,7 @@ export const getRoomScheduleCount = (
     ? tasks.length
     : tasks.filter((task) => isScheduleInThread(task, threadId)).length;
 
-/** Whether a task ID can safely be interpolated into a `!cancel_schedule` / `!edit_schedule` command. */
+/** Whether a task ID can safely be interpolated into a `!cancel_schedule` command. */
 export const isCommandSafeTaskId = (taskId: string): boolean =>
   /^[A-Za-z0-9_-]+$/.test(taskId) && taskId.toLowerCase() !== 'all';
 
@@ -54,12 +54,8 @@ export const getScheduleTimestamp = (task: ParsedScheduledTask): number | undefi
   task.scheduleType === 'cron' ? undefined : parseScheduleTimestamp(task.executeAt);
 
 export const getPendingRoomSchedules = (events: readonly MatrixEvent[]): ParsedScheduledTask[] =>
-  events
-    .map(parseScheduledTaskStateEvent)
-    .filter(
-      (task): task is ParsedScheduledTask =>
-        task !== null && isPendingScheduledTaskStatus(task.status)
-    )
+  projectScheduledTasks(events)
+    .filter((task) => isPendingScheduledTaskStatus(task.status))
     .map((task) => (task.threadId === 'main' ? { ...task, threadId: null } : task))
     .sort((left, right) => {
       const leftTime = getScheduleTimestamp(left) ?? Infinity;

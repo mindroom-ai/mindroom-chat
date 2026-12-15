@@ -67,7 +67,7 @@ const hasStructuredThreadFilters = (state: ThreadFilterState): boolean =>
   isRestrictedTriState(state.agent);
 
 export const getThreadRecordActivityTs = (record: ThreadRecord): number | undefined =>
-  record.status.lastActivityTs ?? record.cache.oldestTs;
+  record.status.lastActivityTs ?? record.eventBounds?.oldestTs;
 
 export const matchesThreadTimeFilter = (
   ts: number | undefined,
