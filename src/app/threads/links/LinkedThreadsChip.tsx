@@ -101,7 +101,6 @@ function ConnectionRow({
             title={t('threadLinks.unlink')}
             size="300"
             variant="SurfaceVariant"
-            fill="None"
             disabled={busy}
             onClick={() => void unlink()}
           >

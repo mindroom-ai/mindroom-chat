@@ -181,6 +181,13 @@ test.describe('phone thread links', () => {
       await shot(page, 'phone-started-marker');
       await page.locator('[data-thread-origin="started"]').click();
       await checkJump(page, branch, branch);
+      await page
+        .getByTestId('thread-column')
+        .getByRole('button', { name: 'Back', exact: true })
+        .click();
+      await checkJump(page, launch, anchor);
+      await page.locator('[data-thread-origin="started"]').click();
+      await checkJump(page, branch, branch);
       await page.locator('[data-thread-origin="startedFrom"]').click();
       await checkJump(page, launch, anchor);
 

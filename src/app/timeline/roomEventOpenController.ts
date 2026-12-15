@@ -410,6 +410,12 @@ export const useRoomEventOpenController = (opts: {
         return;
       }
 
+      if (threadId && evtId === threadId && o.threadTargets) {
+        // A fresh root can be opened as a thread before it has an SDK Thread or replies. The
+        // session will render the root; let its existing pending-target ledger focus that row.
+        o.threadTargets.queue({ threadId, eventId: evtId, highlight, onScroll });
+        return;
+      }
       if (threadId) {
         let currentThreadTimelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
         if (!currentThreadTimelineSet) {

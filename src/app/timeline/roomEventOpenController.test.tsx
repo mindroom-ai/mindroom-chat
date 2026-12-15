@@ -19,6 +19,7 @@ describe('useRoomEventOpenController thread scrub options', () => {
     const scrollEl = document.createElement('div');
     if (mountedTarget) scrollEl.appendChild(mountedTarget);
     const setFocusItem = vi.fn();
+    const queueTarget = vi.fn();
     const scrollToElement = vi.fn(() => true);
     const scrollThreadEventIntoView = vi.fn(() => true);
     let controller!: ReturnType<typeof useRoomEventOpenController>;
@@ -43,6 +44,7 @@ describe('useRoomEventOpenController thread scrub options', () => {
         threadEventIndexMapRef: { current: new Map([['$m1', 1]]) },
         threadFilteredEvents: [],
         threadId: '$root',
+        threadTargets: { queue: queueTarget },
       } as unknown as ControllerOptions);
       return null;
     }
@@ -50,8 +52,26 @@ describe('useRoomEventOpenController thread scrub options', () => {
     act(() => {
       renderer = create(createElement(Probe));
     });
-    return { controller, scrollEl, setFocusItem, scrollToElement, scrollThreadEventIntoView };
+    return {
+      controller,
+      scrollEl,
+      setFocusItem,
+      scrollToElement,
+      scrollThreadEventIntoView,
+      queueTarget,
+    };
   };
+
+  it('queues a requested root even before a standalone thread has a rendered row or SDK Thread', async () => {
+    const { controller, queueTarget } = mount(null);
+    await act(() => controller.openRoomEventRoute('$root', () => true));
+    expect(queueTarget).toHaveBeenCalledWith({
+      threadId: '$root',
+      eventId: '$root',
+      highlight: true,
+      onScroll: undefined,
+    });
+  });
 
   it('applies instant, stopInView: false, and updateFocus: false for mounted and virtualized thread targets', async () => {
     const mounted = document.createElement('div');

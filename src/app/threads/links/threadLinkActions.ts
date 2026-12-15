@@ -168,11 +168,15 @@ export async function startLinkedThread(
   if (!index.root(source)) throw new Error('Unavailable source root');
   const id = source.event.getId();
   const anchor = id && index.locate(source.roomId, id, source.threadId);
-  if (!anchor) throw new Error('Unavailable source message');
+  if (!anchor && id && index.event(source.roomId, id)) throw new Error('Wrong source thread');
   const content = {
     msgtype: MsgType.Text as const,
     body: body.trim(),
-    [MINDROOM_THREAD_ORIGIN]: { v: 1, thread_id: source.threadId, event_id: anchor.eventId },
+    [MINDROOM_THREAD_ORIGIN]: {
+      v: 1,
+      thread_id: source.threadId,
+      event_id: anchor?.eventId ?? source.threadId,
+    },
   };
   return mx.sendMessage(source.roomId, content);
 }
