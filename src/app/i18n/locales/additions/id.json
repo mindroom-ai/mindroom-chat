@@ -781,6 +781,10 @@
       "threadLayout": {
         "title": "Buka utas di samping pesan",
         "description": "Di layar lebar, buka utas dalam kolom di samping pesan ruang, bukan memenuhi seluruh halaman."
+      },
+      "stickyPrompt": {
+        "title": "Pertahankan pertanyaan di layar",
+        "description": "Tampilkan pratinjau pesan Anda saat membaca jawaban agen jika pesan telah tergulir dari tampilan."
       }
     },
     "createChat": {
@@ -2980,7 +2984,8 @@
     "image": "Gambar",
     "video": "Video",
     "file": "File",
-    "you": "Anda"
+    "you": "Anda",
+    "jumpToPrompt": "Lompat ke pesan Anda: {{prompt}}"
   },
   "threadsPage": {
     "title": "Utas",

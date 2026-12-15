@@ -120,6 +120,7 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isTurnAnswer, useThreadTurnFolds } from './useThreadTurnFolds';
+import { useStickyThreadPrompt } from './useStickyThreadPrompt';
 import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
@@ -128,6 +129,7 @@ import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import {
   focusReplyAboveTarget,
   ReplyAboveAction,
+  StickyPrompt,
   ThreadLoadOlderLine,
   ThreadLoadingLines,
   threadViewStyle,
@@ -1234,6 +1236,46 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
     [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
   );
+  const isStickyPromptRowHidden = useCallback(
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      return (
+        event === displayOnlyEvent ||
+        forkPrefixEventIds.has(id) ||
+        threadHiddenIds.has(id) ||
+        closedBreakKeys.has(id) ||
+        isReplyAboveRowHidden(event) ||
+        !!pluginGroups?.byAnchor.has(id)
+      );
+    },
+    [
+      displayOnlyEvent,
+      forkPrefixEventIds,
+      threadHiddenIds,
+      closedBreakKeys,
+      isReplyAboveRowHidden,
+      pluginGroups,
+    ]
+  );
+  const stickyPrompt = useStickyThreadPrompt({
+    enabled:
+      settings.stickyThreadPrompt &&
+      !!props.threadHeader &&
+      !hideOpeningThreadRows &&
+      !forkAt &&
+      !findSearching,
+    room,
+    viewerId,
+    events: threadEvents,
+    getContent: getRowContent,
+    isHidden: isStickyPromptRowHidden,
+    isQuietMarker: isTurnQuietMarker,
+    wakeBreaksBefore: collectBreakBeforeEventIds,
+    list,
+    scrollElement,
+    indexOffset: threadLeadingOffset,
+    trustVersion: turnFolds.trustVersion,
+  });
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]
@@ -1561,6 +1603,17 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             scrollRef={scrollRef}
           >
             {props.threadHeader}
+            {stickyPrompt && (
+              <StickyPrompt
+                text={stickyPrompt.text}
+                onView={() => {
+                  scrollElement?.focus({ preventScroll: true });
+                  void handleOpenEvent(stickyPrompt.id, true, (scrolled) => {
+                    if (scrolled) focusReplyAboveTarget(scrollElement, stickyPrompt.id);
+                  });
+                }}
+              />
+            )}
           </ThreadTimelineHeader>
         )
       }

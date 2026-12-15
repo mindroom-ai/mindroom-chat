@@ -4,6 +4,7 @@ import { color, config, toRem } from 'folds';
 import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { rowSpacingScale } from '../messages/layout/layout.css';
 import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
@@ -105,6 +106,28 @@ export const FloatingAction = style([
     },
   },
 ]);
+
+// Outside the measured header, so showing the prompt neither moves rows nor changes its trigger.
+export const StickyPromptSlot = style({
+  position: 'absolute',
+  insetBlockStart: '100%',
+  insetInlineStart: config.space.S300,
+  maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
+});
+
+export const StickyPrompt = style([
+  FloatingAction,
+  glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
+  glassFloating,
+  glassDenseOverBackdrop,
+]);
+
+export const StickyPromptText = style({
+  display: 'block',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+});
 
 export const ReplyAboveFloat = style({
   bottom: `calc(${footerInset} + ${config.space.S400})`,

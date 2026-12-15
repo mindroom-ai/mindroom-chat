@@ -193,6 +193,27 @@ export const focusReplyAboveTarget = (scroll: HTMLElement | null, replyId: strin
   reply.focus({ preventScroll: true });
 };
 
+export function StickyPrompt({ text, onView }: { text: string; onView: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className={css.StickyPromptSlot}>
+      <Chip
+        className={css.StickyPrompt}
+        data-timeline-overlay=""
+        onClick={onView}
+        aria-label={t('threadPreview.jumpToPrompt', { prompt: text })}
+        variant="SurfaceVariant"
+        radii="Pill"
+        before={<Icon src={Icons.ArrowTop} size="50" aria-hidden />}
+      >
+        <Text as="span" size="L400" className={css.StickyPromptText}>
+          {t('threadPreview.you')} <bdi>{text}</bdi>
+        </Text>
+      </Chip>
+    </div>
+  );
+}
+
 export function ReplyAboveAction({
   kind,
   agent,

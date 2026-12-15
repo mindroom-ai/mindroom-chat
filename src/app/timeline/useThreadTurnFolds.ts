@@ -110,6 +110,15 @@ export const turnAnswerRank = (
 const WAKE_UP_KINDS =
   /^(scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch)$/;
 
+export const isTurnWake = (event: MatrixEvent): boolean => {
+  const content = event.getOriginalContent();
+  const kind = content['com.mindroom.source_kind'];
+  return (
+    typeof kind === 'string' &&
+    (WAKE_UP_KINDS.test(kind) || (kind === 'hook' && 'com.mindroom.original_sender' in content))
+  );
+};
+
 /**
  * Whether a row starts its turn (`ThreadTurnRules.startsTurn`): a person's message, or MindRoom's
  * wake-up, rowless or hidden too: a schedule, an external trigger, a hook's dispatch, a plugin's
@@ -122,13 +131,10 @@ export const startsTurn = (
 ): boolean => {
   // As sent: an edit does not move a turn's start, nor start one.
   if (reactionOrEditEvent(event)) return false;
-  const content = event.getOriginalContent();
-  const kind = content['com.mindroom.source_kind'];
-  if (typeof kind === 'string') {
-    const relay = kind === 'hook' && 'com.mindroom.original_sender' in content;
-    if (relay || WAKE_UP_KINDS.test(kind)) return true;
-  }
-  return !isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person';
+  return (
+    isTurnWake(event) ||
+    (!isRowlessTimelineEvent(event) && threadRowAuthor(event, viewerId, room) === 'person')
+  );
 };
 
 /**
@@ -203,6 +209,7 @@ export const useThreadTurnFolds = ({
   toggle: (fold: ThreadTurnFold) => void;
   openForEvent: (eventId: string) => void;
   foldIntent: ReadonlySet<string>;
+  trustVersion: number;
 } => {
   const pendingApprovalIds = useThreadApprovals()?.pendingEventIds;
   const config = usePluginClientConfig();
@@ -266,5 +273,5 @@ export const useThreadTurnFolds = ({
     },
     [folds]
   );
-  return { view, toggle, openForEvent, foldIntent: openKeys };
+  return { view, toggle, openForEvent, foldIntent: openKeys, trustVersion };
 };

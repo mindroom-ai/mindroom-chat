@@ -813,6 +813,10 @@
       "threadLayout": {
         "title": "Abrir tópicos ao lado das mensagens",
         "description": "Em telas largas, abra os tópicos em uma coluna ao lado das mensagens da sala, em vez de ocupar a página inteira."
+      },
+      "stickyPrompt": {
+        "title": "Manter a pergunta visível",
+        "description": "Mostra uma prévia da sua mensagem quando ela sai da tela enquanto você lê a resposta do agente."
       }
     },
     "createChat": {
@@ -3190,7 +3194,8 @@
     "image": "Imagem",
     "video": "Vídeo",
     "file": "Ficheiro",
-    "you": "Você"
+    "you": "Você",
+    "jumpToPrompt": "Ir para sua mensagem: {{prompt}}"
   },
   "threadsPage": {
     "title": "Tópicos",

@@ -1,0 +1,81 @@
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { expect, it } from 'vitest';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
+
+const VIEWER = '@sam:example.org';
+const AGENT = '@mindroom_ops:example.org';
+const OTHER = '@pat:example.org';
+const ROOM = '!room:example.org';
+trustAgentsOfViewer(VIEWER);
+
+const message = (id: string, sender = AGENT, content: Record<string, unknown> = {}) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: ROOM,
+    sender,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: id, ...content },
+  });
+
+it('does not pair past a different human, a removed prompt, or a wake, even if hidden', () => {
+  const removed = message('$removed', VIEWER);
+  removed.setUnsigned({ redacted_because: { type: 'm.room.redaction' } } as never);
+  const pairs = indexStickyPrompts({
+    room: { roomId: ROOM } as Room,
+    viewerId: VIEWER,
+    events: [
+      message('$first', VIEWER),
+      message('$answer1'),
+      message('$other', OTHER),
+      message('$other-answer'),
+      message('$second', VIEWER),
+      message('$folded'),
+      message('$answer2'),
+      message('$wake', AGENT, { 'com.mindroom.source_kind': 'scheduled' }),
+      message('$wake-answer'),
+      message('$third', VIEWER),
+      message('$silent-wake-answer'),
+      message('$fourth', VIEWER),
+      removed,
+      message('$removed-answer'),
+      message('$hidden-prompt', VIEWER),
+      message('$hidden-answer'),
+      message('$fifth', VIEWER),
+      message('$impostor', '@mindroom_ops:elsewhere.org'),
+      message('$no-pair'),
+    ],
+    getContent: (event) =>
+      event.getId() === '$second'
+        ? { msgtype: 'm.text', body: 'Edited question' }
+        : event.getContent(),
+    isQuietMarker: () => false,
+    isHidden: (event) =>
+      ['$wake', '$other', '$folded', '$hidden-prompt'].includes(event.getId() ?? ''),
+    wakeBreaksBefore: () => new Set(['$silent-wake-answer']),
+  });
+  expect([...pairs]).toEqual([
+    ['$answer1', { id: '$first', index: 0, text: '$first' }],
+    ['$answer2', { id: '$second', index: 4, text: 'Edited question' }],
+  ]);
+});
+
+it('reads the prompt rather than the Matrix reply fallback', () => {
+  expect(
+    stickyPromptBody({
+      msgtype: 'm.text',
+      body: '> <@pat:example.org> Quoted\r\n> quote\r\n\r\nActual prompt',
+    })
+  ).toBe('Actual prompt');
+  expect(
+    stickyPromptBody({ msgtype: 'm.text', body: '> <@pat:example.org> Truncated fallback' })
+  ).toBeUndefined();
+});
+
+it.each([
+  { body: 'Hide ||secret||' },
+  { body: 'Plaintext secret', formatted_body: '<span DATA-MX-SPOILER="reason">secret</span>' },
+  { body: 'A filename', msgtype: 'm.image' },
+])('does not expose spoilers or attachment bodies: %j', (content) => {
+  expect(stickyPromptBody({ msgtype: 'm.text', ...content })).toBeUndefined();
+});

@@ -163,6 +163,12 @@ export function Chats({ requestClose }: SettingsPageProps) {
           title={t('settings.general.messages.urlPreview')}
         />
         <ThreadLayoutTile />
+        <SettingSwitchTile
+          focusId="stickyThreadPrompt"
+          setting="stickyThreadPrompt"
+          title={t('featureUi.settings.stickyPrompt.title')}
+          description={t('featureUi.settings.stickyPrompt.description')}
+        />
       </SettingsSection>
       <UserPack onViewPack={setViewPack} />
       <GlobalPacks onViewPack={setViewPack} />

@@ -797,6 +797,10 @@
       "threadLayout": {
         "title": "Threads naast de berichten openen",
         "description": "Op brede schermen worden threads geopend in een kolom naast de berichten in de kamer, in plaats van op de hele pagina."
+      },
+      "stickyPrompt": {
+        "title": "Vraag in beeld houden",
+        "description": "Toon een voorbeeld van je bericht als het uit beeld is gescrold terwijl je het antwoord van de agent leest."
       }
     },
     "createChat": {
@@ -3085,7 +3089,8 @@
     "image": "Afbeelding",
     "video": "Video",
     "file": "Bestand",
-    "you": "Jij"
+    "you": "Jij",
+    "jumpToPrompt": "Naar je bericht springen: {{prompt}}"
   },
   "threadsPage": {
     "title": "Threads",
