@@ -4,7 +4,7 @@ import { composer, expect, openLobby, signIn, test as agentTest } from '../helpe
 import { matrixFetch } from '../helpers/matrix';
 
 const test = agentTest.extend<{ connectionsPage: Page }>({
-  connectionsPage: async ({ browser, baseURL, stack }, use) => {
+  connectionsPage: async ({ browser, baseURL, stack }, runWithPage) => {
     const context = await browser.newContext({ baseURL, storageState: undefined });
     try {
       const page = await context.newPage();
@@ -21,7 +21,7 @@ const test = agentTest.extend<{ connectionsPage: Page }>({
         }
       );
       await signIn(page, stack);
-      await use(page);
+      await runWithPage(page);
     } finally {
       await context.close();
     }

@@ -2,13 +2,14 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentConnectLinkFeature, agentLinkTarget } from './AgentConnectLinks';
+import { AgentConnectLinkFeature, personalOAuthPath } from './AgentConnectLinks';
 
 const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
   openPortal: vi.fn(() => 'opened'),
   urls: ['https://app.example.org'],
   trusted: ['https://app.example.org'],
+  discovered: false,
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -17,7 +18,7 @@ vi.mock('@capacitor/core', () => ({
 vi.mock('../computer/useComputerApiUrl', () => ({
   useComputerApiUrls: () => ({
     urls: mocks.urls,
-    discovered: false,
+    discovered: mocks.discovered,
     pending: false,
     unavailable: false,
   }),
@@ -33,26 +34,23 @@ vi.mock('./useConnectionsTransport', () => ({
 const CONNECT_PATH =
   '/api/oauth/slack/authorize?connect_token=t&agent_name=mind_alice&execution_scope=user';
 
-describe('agentLinkTarget', () => {
+describe('personalOAuthPath', () => {
   const app = (path: string) => `https://app.example.org${path}`;
   const agentPath = '/api/oauth/slack/authorize?connect_token=t&execution_scope=user_agent';
   const resetPath =
     '/api/oauth/google_gmail/reset?agent_name=mind&execution_scope=user&reset_token=t';
-  const backendUrl = 'https://app.example.org/';
   it.each([
     [app(CONNECT_PATH), CONNECT_PATH],
     [app(agentPath), agentPath],
     [app(resetPath), resetPath],
-    [`https://other.example.org${CONNECT_PATH}`, undefined],
     [app('/api/oauth/slack/authorize?connect_token=t&execution_scope=shared'), undefined],
     [app('/api/oauth/google_gmail/reset?reset_token=t&execution_scope=shared'), undefined],
     [app('/api/oauth/slack/authorize?agent_name=mind'), undefined],
     [app('/api/oauth/slack/authorize?execution_scope=user'), undefined],
     [app('/api/oauth/slack/reset?connect_token=t&execution_scope=user'), undefined],
     [app('/api/oauth/slack/callback?code=c&execution_scope=user'), undefined],
-    ['not a url', undefined],
   ])('maps %s to OAuth next=%s', (href, next) => {
-    expect(agentLinkTarget(href, [backendUrl])).toEqual(next ? { backendUrl, next } : undefined);
+    expect(personalOAuthPath(new URL(href))).toBe(next);
   });
 });
 
@@ -85,6 +83,7 @@ describe('AgentConnectLinkFeature', () => {
     mocks.openPortal.mockReset().mockReturnValue('opened');
     mocks.urls = ['https://app.example.org'];
     mocks.trusted = ['https://app.example.org'];
+    mocks.discovered = false;
     anchor = document.createElement('a');
     anchor.href = `https://app.example.org${CONNECT_PATH}`;
     anchor.target = '_blank';
@@ -114,6 +113,7 @@ describe('AgentConnectLinkFeature', () => {
     ['/connections/egress/#egress-agent-%73hared_dev', '?view=keys&agent=shared_dev'],
     ['/connections/contacts', '?view=contacts'],
   ])('opens %s in Chat at %s on bundled and web platforms', (path, search) => {
+    mocks.discovered = true;
     mocks.isNativePlatform.mockReturnValue(path.endsWith('contacts'));
     render();
     anchor.href = `https://app.example.org${path}`;
@@ -138,12 +138,17 @@ describe('AgentConnectLinkFeature', () => {
     }
   );
 
-  it('leaves personal OAuth to the browser when the signed-in popup is blocked', () => {
-    mocks.openPortal.mockReturnValue('blocked');
-    render();
-    expect(click().defaultPrevented).toBe(false);
-    expect(mocks.openPortal).toHaveBeenCalledTimes(1);
-  });
+  it.each([CONNECT_PATH, '/connections/#model-accounts'])(
+    'leaves %s to the browser when the signed-in popup is blocked',
+    (path) => {
+      mocks.trusted = [];
+      mocks.openPortal.mockReturnValue('blocked');
+      render();
+      anchor.href = `https://app.example.org${path}`;
+      expect(click().defaultPrevented).toBe(false);
+      expect(mocks.openPortal).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it.each([
     { button: 1 },
@@ -191,8 +196,28 @@ describe('AgentConnectLinkFeature', () => {
     expect(click().defaultPrevented).toBe(true);
   });
 
-  it('does not intercept portal links from servers discovered but not trusted', () => {
+  it.each([
+    ['/connections', '/connections/'],
+    ['/connections/#model-accounts', '/connections/#model-accounts'],
+    [
+      '/connections/egress#egress-agent-%73hared_dev',
+      '/connections/egress#egress-agent-%73hared_dev',
+    ],
+  ])('opens a signed-in web popup for the discovered %s link', (path, portalPath) => {
     mocks.trusted = [];
+    mocks.discovered = true;
+    render();
+    anchor.href = `https://app.example.org${path}`;
+    expect(click().defaultPrevented).toBe(true);
+    expect(mocks.openPortal).toHaveBeenCalledExactlyOnceWith('https://app.example.org', {
+      portalPath,
+    });
+  });
+
+  it('leaves discovered portal links to the browser in bundled apps', () => {
+    mocks.trusted = [];
+    mocks.discovered = true;
+    mocks.isNativePlatform.mockReturnValue(true);
     render();
     anchor.href = 'https://app.example.org/connections/#model-accounts';
     expect(click().defaultPrevented).toBe(false);

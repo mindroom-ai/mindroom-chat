@@ -5,6 +5,7 @@ import { linkTextMisleads } from '../rich-text/linkDestination';
 import { decodeRouteParam, type ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnections } from '../routes/useOpenConnections';
 import { useConnectionsServerOrigins } from './useConnectionsTransport';
+import { connectionsPortalPathname } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const AGENT_LINK_PATH = /^\/api\/oauth\/[^/]+\/(authorize|reset)$/;
@@ -23,12 +24,7 @@ const linkUrl = (href: string): URL | undefined => {
 };
 
 /** Match only personal connect/reset actions; shared links and other OAuth routes stay external. */
-export function agentLinkTarget(
-  href: string,
-  backendUrls: string[]
-): { backendUrl: string; next: string } | undefined {
-  const url = linkUrl(href);
-  if (!url) return undefined;
+export function personalOAuthPath(url: URL): string | undefined {
   const action = AGENT_LINK_PATH.exec(url.pathname)?.[1] as keyof typeof LINK_TOKEN | undefined;
   if (
     !action ||
@@ -37,35 +33,33 @@ export function agentLinkTarget(
   ) {
     return undefined;
   }
-  const backendUrl = backendUrls.find((backend) => linkUrl(backend)?.origin === url.origin);
-  return backendUrl ? { backendUrl, next: `${url.pathname}${url.search}` } : undefined;
+  return `${url.pathname}${url.search}`;
 }
 
-/** Translate the known standalone pages and anchors, not arbitrary paths under /connections. */
-function nativeLinkTarget(
-  href: string,
-  origins: string[]
-): { view: ConnectionsView; server: string; agent?: string } | undefined {
-  const url = linkUrl(href);
-  if (!url || url.search || !origins.includes(url.origin)) return undefined;
-  const server = url.origin;
-  const pathname = url.pathname.replace(/\/$/, '');
+/** Match known standalone pages and anchors for both Chat and browser handoff. */
+function portalLinkTarget(
+  url: URL
+): { view: ConnectionsView; portalPath: string; agent?: string } | undefined {
+  const portalPathname = connectionsPortalPathname(url);
+  if (!portalPathname) return undefined;
+  const pathname = portalPathname.replace(/\/$/, '');
   const { hash } = url;
+  const portalPath = `${portalPathname}${hash}`;
   if (pathname === '/connections') {
-    if (!hash) return { view: 'agents', server };
-    if (hash === '#model-accounts') return { view: 'models', server };
+    if (!hash) return { view: 'agents', portalPath };
+    if (hash === '#model-accounts') return { view: 'models', portalPath };
   }
-  if (pathname === '/connections/contacts' && !hash) return { view: 'contacts', server };
+  if (pathname === '/connections/contacts' && !hash) return { view: 'contacts', portalPath };
   if (pathname === '/connections/egress') {
-    if (!hash) return { view: 'keys', server };
+    if (!hash) return { view: 'keys', portalPath };
     const prefix = '#egress-agent-';
     const agent = hash.startsWith(prefix) ? decodeRouteParam(hash.slice(prefix.length)) : '';
-    if (/^[a-zA-Z0-9_]+$/.test(agent)) return { view: 'keys', server, agent };
+    if (/^[a-zA-Z0-9_]+$/.test(agent)) return { view: 'keys', portalPath, agent };
   }
   return undefined;
 }
 
-/** Known, trusted portal links go to Chat; explicit personal OAuth retains the browser flow. */
+/** Prefer Chat for trusted portal links; otherwise keep the web sign-in popup. */
 export function AgentConnectLinkFeature() {
   const { urls, discovered } = useComputerApiUrls();
   const origins = useConnectionsServerOrigins();
@@ -80,20 +74,24 @@ export function AgentConnectLinkFeature() {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute('download')) return;
-      const current = latest.current;
-      const native = nativeLinkTarget(anchor.href, current.origins);
-      const oauth =
-        !native && !isBundledApp() ? agentLinkTarget(anchor.href, current.urls) : undefined;
-      if (!native && !oauth) return;
+      const url = linkUrl(anchor.href);
       // Leave misleading links to CheckedMessageLink's confirmation dialog.
-      if (linkTextMisleads(anchor.textContent ?? '', anchor.href)) return;
-      if (native) {
+      if (!url || linkTextMisleads(anchor.textContent ?? '', url.href)) return;
+      const current = latest.current;
+      const portal = portalLinkTarget(url);
+      if (portal && current.origins.includes(url.origin)) {
         event.preventDefault();
-        current.openConnections(native.view, { server: native.server, agent: native.agent });
-      } else if (oauth && current.openPortal(oauth.backendUrl, { next: oauth.next }) === 'opened') {
-        // A blocked popup leaves the click to the browser.
-        event.preventDefault();
+        current.openConnections(portal.view, { server: url.origin, agent: portal.agent });
+        return;
       }
+      if (isBundledApp()) return;
+      const next = portal ? undefined : personalOAuthPath(url);
+      if (!portal && !next) return;
+      const backendUrl = current.urls.find((backend) => linkUrl(backend)?.origin === url.origin);
+      const options = portal ? { portalPath: portal.portalPath } : { next };
+      // A blocked popup leaves the click to the browser.
+      if (backendUrl && current.openPortal(backendUrl, options) === 'opened')
+        event.preventDefault();
     };
     // Capture runs before message renderers, which may stop the click from bubbling.
     document.addEventListener('click', onClick, true);
