@@ -1275,17 +1275,17 @@ it.each([
   [
     'agent_name=dev, title=Draft plan, model=not-metadata, background_after=0, task=Text',
     { title: 'Draft plan' },
+    false,
   ],
   [
     'model=asked-model, task=Compare, model=not-metadata, title=Not a title',
     { requestedModel: 'asked-model' },
+    false,
   ],
-  ['task=Compare, model=not-metadata, title=Not a title', undefined],
+  ['task=Compare, model=not-metadata, title=Not a title', undefined, false],
   ['title=An incomplete ti', undefined, true],
 ] as const)('uses only the intact receipt prefix: %s', (args_preview, expected, truncated) => {
-  expect(
-    readSubagentReceipt(receipt({ args_preview, truncated: truncated ?? false }))?.hint
-  ).toEqual(expected);
+  expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(expected);
 });
 
 it.each([
