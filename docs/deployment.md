@@ -39,7 +39,7 @@ Every release publishes `ghcr.io/mindroom-ai/mindroom-chat` for `linux/amd64` an
 | `YYYY.M.N`, for example `2026.11.0` | release `v2026.11.0`                                                                     |
 | `vYYYY.M.N`                         | the same image, under the release's Git tag                                              |
 | `sha-<commit>`                      | the same image, under the first 7 characters of the release's commit                     |
-| `latest`                            | moving tag updated by the image publishing workflow                                      |
+| `latest`                            | moving tag for the newest release once its image is published                            |
 | `dev`, `commit-<sha>`, branch names | the earlier MindRoom Chat app, from its own repository; this repository never moves them |
 
 A release's own tags never move to another image. The image reports its release everywhere: `version.json` holds `{"version":"v2026.11.0","release":"v2026.11.0"}`, Settings > About shows `v2026.11.0`, and the labels `org.opencontainers.image.version` and `org.opencontainers.image.revision` name the release and its commit.

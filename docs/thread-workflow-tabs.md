@@ -20,11 +20,11 @@ Unread replies and pending foreground approvals or questions keep otherwise idle
 threads in Needs you (Open on the Board), unless the thread is snoozed.
 Later sorts by the active snooze's end, otherwise by the next scheduled run. Threads with only
 triggers have no known return time, so they follow timed entries. A trigger is not a schedule:
-it does not match the Scheduled filter. The explicit Waiting filter in All Threads still finds
+it does not match the Scheduled filter. The explicit Waiting filter in All threads still finds
 waiting threads across the selected rooms, independently of workflow grouping.
 A foreground approval after resolve still appears in Waiting and Activity, but the thread stays in Done.
 
-All four views use active thread-targeted triggers from the same client trigger cache. All Threads
+All four views use active thread-targeted triggers from the same client trigger cache. All threads
 also shows them on standalone threads with no replies. A trigger is attributed only to a room
 served by the responding MindRoom server. The room header and thread banner share this cache.
 Older servers fall back to per-room triggers for room views and contribute no cross-room triggers.
@@ -93,18 +93,18 @@ Time is active, the list refreshes at the next cutoff even if no new events arri
 
 ## Updates and cost
 
-Room Overview overlays live jobs, active runs and triggers onto memoized base records. Live-only
+Compact overlays live jobs, active runs and triggers onto memoized base records. Live-only
 updates do not rebuild base records or reread timeline history, and unchanged overlays keep their
 identity. Thread Board reads live jobs, active runs and schedules from the same cross-room index
-as All Threads and Sidebar. Background-job and membership state events refresh only cross-room
-entries whose job flags changed; repeated lazy membership state does not rebuild records.
+as All threads and the Live threads sidebar. Background-job and membership state events refresh
+only cross-room entries whose job flags changed. Repeated lazy membership state does not rebuild records.
 
 Scheduled tasks use the same trusted sender rule as the room schedule controls. The cross-room
 index reads schedules once per room per flush, not per root. State changes refresh only roots
 whose scheduled status changed, including a task's former root if it moved. One-time schedules
 stop contributing at their execution time even without a state event, including when a recurring
-task or more one-time tasks remain on the same thread. Room Overview and standalone All Threads
-entries also refresh at schedule deadlines.
+task or more one-time tasks remain on the same thread. Compact and standalone entries in All threads
+also refresh at schedule deadlines.
 
 All four views share the room signal cache to check foreground requests on threads that would
 otherwise go to Later. Background-job approval is included independently. In grouped layouts,

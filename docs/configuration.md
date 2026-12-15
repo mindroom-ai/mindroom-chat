@@ -150,7 +150,7 @@ Other app preferences, such as language, theme, zoom, layout, media loading, lin
 
 | Key                               | Type    | Default | Effect                                                                                          |
 | --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `createRoom.defaultEncryption`    | boolean | `true`  | Initial state of the encryption switch for new private rooms. Chat creates public rooms without encryption. |
+| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted.       |
 | `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                           |
 | `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                                |
 | `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                       |
@@ -159,9 +159,11 @@ With `showEncryptionOption: false` and `defaultEncryption: false` together, the 
 
 ### Encryption
 
-| Key                                | Type    | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `encryptionRecovery.promptAtStart` | boolean | `true`  | Prompts an unverified session to set up or unlock recovery once per account per app start, when the account is in an encrypted room. `false` turns off the prompt, as does the combination of `createRoom` settings above. Dismissing the prompt before verification pauses it for 7 days for that account on this browser. Verification or signing out clears the delay. You can still open recovery in Settings. |
+| Key                                | Type    | Default | Effect                                                                  |
+| ---------------------------------- | ------- | ------- | ----------------------------------------------------------------------- |
+| `encryptionRecovery.promptAtStart` | boolean | `true`  | Automatically prompts unverified sessions to set up or unlock recovery. |
+
+The prompt appears once per account per app start when the account is in an encrypted room. Setting both `createRoom.defaultEncryption` and `createRoom.showEncryptionOption` to `false` also turns off the prompt. Dismissing it before verification pauses it for 7 days for that account on this browser. Verification or signing out clears the delay. Recovery is still available in Settings.
 
 ### Tour
 
@@ -272,7 +274,7 @@ Each account's pusher also puts the account's random tag on the device into its 
 | `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                                       |
 | `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                                               |
 | `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                                                    |
-| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Other values request `event_id_only`, with no message content and a generic "New message" alert. |
+| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message".                        |
 | `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                                                      |
 
 Publishing a Cloudflare Access advert does not change push behavior on a fresh Chat install: the app does not discover it. The override applies only if Chat already has a saved policy for the homeserver. In that case, `"push": false` hides the push switch and blocks registration; otherwise new or updated pushers use `event_id_only` even when configured for `"full"`.
@@ -298,6 +300,8 @@ The shipped `config/mindroom.json` enables Android push with app ID `com.mindroo
 | `push.android.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                          |
 | `push.android.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Other values request `event_id_only`, without message content. |
 | `push.android.lang`              | string             | the app language                               | The pusher's `lang`.                                                                            |
+
+The [saved Cloudflare Access override](#push-notifications-ios-app) applies to Android push as well.
 
 ## runtime-config.js
 
