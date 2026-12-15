@@ -454,6 +454,21 @@ describe('thread session opening', () => {
     expect(view.session.snapshot.open.latestPending).toBe(false);
   });
 
+  it('queues a cached root permalink once without waiting for the network', async () => {
+    const { runtime, route, context, cache, timeline } = missingContextFixture();
+    const pending = deferred<typeof timeline>();
+    context.mockReturnValue(pending.promise);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(cache());
+    const view = renderOpen(runtime, { ...route, eventId: route.threadId });
+    await act(async () => undefined);
+    expect(context).toHaveBeenCalledOnce();
+    const target = view.session.targets.getPending();
+    expect(target).toMatchObject({ eventId: route.threadId, highlight: true });
+    act(() => view.session.targets.discard(target!.requestId));
+    await act(async () => pending.resolve(timeline));
+    expect(view.session.targets.getPending()).toBeUndefined();
+  });
+
   it.each(['cached root', 'cache miss'] as const)(
     'only focuses an offline root permalink when the pending cache supplies it (%s)',
     async (mode) => {

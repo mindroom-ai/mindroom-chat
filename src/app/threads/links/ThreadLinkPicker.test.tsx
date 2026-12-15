@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import { MemoryRouter } from 'react-router-dom';
 import { useState } from 'react';
 import { createClient, MatrixError, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  getPowersLevelFromMatrixEvent,
+  PowerLevelsContextProvider,
+} from '../../matrix/hooks/usePowerLevels';
+import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { allRoomsAtom } from '../../matrix/state/roomList';
+import { LinkedThreadsChip } from './LinkedThreadsChip';
 import '../../ui/__tests__/kitSetup';
 import { deferred } from '../open/test-utils/deferred';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
@@ -25,32 +34,55 @@ const setup = () => {
   const room = new Room(roomId, mx, userId);
   room.updateMyMembership('join');
   mx.store.storeRoom(room);
-  threadLinkIndex(mx).record(
-    new MatrixEvent({
-      event_id: '$source',
-      room_id: roomId,
-      sender: userId,
-      type: 'm.room.message',
-      content: { msgtype: 'm.text', body: 'Source thread' },
-    })
-  );
+  for (const [id, body] of [
+    ['$source', 'Source thread'],
+    ['$target', 'Target thread'],
+  ]) {
+    threadLinkIndex(mx).record(
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        sender: userId,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body },
+      })
+    );
+  }
   return { mx, room };
 };
 
-const openPicker = ({ mx, room }: ReturnType<typeof setup>, size = ScreenSize.Desktop) => {
+const mount = (
+  { mx, room }: ReturnType<typeof setup>,
+  child: React.ReactNode,
+  size = ScreenSize.Desktop
+) => {
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+  render(
+    <MemoryRouter>
+      <Provider store={store}>
+        <ScreenSizeProvider value={size}>
+          <MatrixClientProvider value={mx}>
+            <PowerLevelsContextProvider value={getPowersLevelFromMatrixEvent()}>
+              {child}
+            </PowerLevelsContextProvider>
+          </MatrixClientProvider>
+        </ScreenSizeProvider>
+      </Provider>
+    </MemoryRouter>
+  );
+};
+
+const openPicker = (fixture: ReturnType<typeof setup>, size = ScreenSize.Desktop) => {
   function Harness() {
     const [open, setOpen] = useState(true);
     return (
-      open && <ThreadLinkPicker room={room} threadId="$source" onClose={() => setOpen(false)} />
+      open && (
+        <ThreadLinkPicker room={fixture.room} threadId="$source" onClose={() => setOpen(false)} />
+      )
     );
   }
-  render(
-    <ScreenSizeProvider value={size}>
-      <MatrixClientProvider value={mx}>
-        <Harness />
-      </MatrixClientProvider>
-    </ScreenSizeProvider>
-  );
+  mount(fixture, <Harness />, size);
 };
 
 const submitPaste = (href: string) => {
@@ -130,4 +162,61 @@ it.each([
   });
   expect(read).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each(['lookup', 'write'] as const)(
+  'disables editing the picked target during %s',
+  async (stage) => {
+    const fixture = setup();
+    const directory = deferred<Response>();
+    const write = deferred<{ event_id: string }>();
+    const lookup = vi.spyOn(fixture.mx.http, 'fetch').mockReturnValue(directory.promise);
+    const send = vi.spyOn(fixture.mx, 'sendEvent').mockReturnValue(write.promise);
+    openPicker(fixture);
+    const option = screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /Target thread/ });
+    const search = screen.getByRole<HTMLInputElement>('searchbox');
+    if (stage === 'lookup') {
+      submitPaste(aliasLink);
+      await waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    } else {
+      fireEvent.click(option);
+      fireEvent.click(screen.getByRole('button', { name: 'Link thread' }));
+      await waitFor(() => expect(send).toHaveBeenCalled());
+    }
+    expect(search.disabled).toBe(true);
+    expect(option.disabled).toBe(true);
+  }
+);
+
+it('labels opposite manual halves once for their shared destination', async () => {
+  const fixture = setup();
+  const index = threadLinkIndex(fixture.mx);
+  for (const [digit, roots] of [
+    ['a', ['$source', '$target']],
+    ['b', ['$target', '$source']],
+  ] as const) {
+    roots.forEach((threadId, i) =>
+      index.record(
+        new MatrixEvent({
+          room_id: fixture.room.roomId,
+          sender: fixture.mx.getUserId()!,
+          event_id: `$half-${digit}-${i}`,
+          type: MINDROOM_THREAD_LINK,
+          content: {
+            v: 1,
+            op: 'link',
+            id: digit.repeat(64),
+            threadId,
+            'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
+          },
+        })
+      )
+    );
+  }
+  index.flush();
+  mount(fixture, <LinkedThreadsChip room={fixture.room} threadId="$source" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+  expect(
+    await screen.findAllByRole('button', { name: 'Manually linked', exact: true })
+  ).toHaveLength(1);
 });

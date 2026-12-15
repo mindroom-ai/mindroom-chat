@@ -436,6 +436,47 @@ describe('previously observed links on a cold destination', () => {
     ]);
   });
 
+  it.each(['truncated', 'offline', 'abort'] as const)(
+    'publishes trusted sync citations when an incomplete check ends (%s)',
+    async (failure) => {
+      await observeWarm();
+      const next = cold();
+      const point = deferred<IEvent>();
+      const fetch = next.pointRead.getMockImplementation()!;
+      next.pointRead.mockImplementation((...args) =>
+        args[1] === cite ? point.promise : fetch(...args)
+      );
+      if (failure === 'truncated') {
+        const relations = next.relations.getMockImplementation()!;
+        next.relations.mockImplementation((...args) =>
+          args[1] === cite && args[2] === 'm.replace'
+            ? Promise.resolve({ chunk: [], next_batch: 'more' })
+            : relations(...args)
+        );
+      }
+      next.sync(citation);
+      next.open();
+      await vi.waitFor(() =>
+        expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+      );
+      // The source root has now arrived but the earlier unresolved citation is still being checked.
+      await vi.waitFor(() =>
+        expect(threadLinkIndex(next.mx).root({ roomId, threadId: origin })).toBeDefined()
+      );
+      expect(next.evidence(destination)?.some(({ kind }) => kind === 'reference')).not.toBe(true);
+      if (failure === 'offline') point.reject(new Error('Offline'));
+      else {
+        if (failure === 'abort') next.controller.abort();
+        point.resolve(citation);
+      }
+      await vi.waitFor(() =>
+        expect(next.evidence(destination)).toEqual(
+          expect.arrayContaining([expect.objectContaining(expected[1])])
+        )
+      );
+    }
+  );
+
   it('does not restore a removed citation on an SDK reply after detached history is evicted', async () => {
     const next = cold({ edits: [edit] });
     const legacyEdit = {

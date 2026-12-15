@@ -230,6 +230,41 @@ describe('connected conversations', () => {
     }
   );
 
+  it.each([false, true])(
+    'keeps a detached citation edit through eviction (SDK applied: %s)',
+    (applied) => {
+      const { index, event, rooms, read, text, redact } = setup();
+      index.record(rooms[1]!.addKnownEvent(index.root(notes)!));
+      const original = rooms[0]!.addKnownEvent(
+        event({
+          event_id: '$citation',
+          type: 'm.room.message',
+          content: { body: `https://matrix.to/#/${remote}/$notes`, msgtype: 'm.text' },
+        })
+      );
+      index.record(original);
+      expect(read(notes)).toHaveLength(1);
+      const removed = event({
+        event_id: '$removeCitation',
+        type: 'm.room.message',
+        origin_server_ts: 2,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$citation' },
+          'm.new_content': { body: 'Removed', msgtype: 'm.text' },
+        },
+      });
+      index.recordFetchedReplacement(original, [removed]);
+      if (applied) original.makeReplaced(removed);
+      expect(read(notes)).toHaveLength(0);
+      for (let i = 0; i < 1024; i += 1) text(`$detached${i}`);
+      expect(index.event(local, '$citation')).toBe(original);
+      index.record(original);
+      expect(read(notes)).toHaveLength(0);
+      redact('$removeCitation');
+      expect(read(notes)).toHaveLength(1);
+    }
+  );
+
   it('recomputes actual references through backfill, edits, replacement redaction and deletion, preserving other evidence', () => {
     const { put, text, read, redact } = setup();
     fixture.manualHalves.forEach(put);
