@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, Icons, Switch } from 'folds';
 import { IconAdjustmentsHorizontal, IconRefresh } from '@tabler/icons-react';
 import { isComposingKey } from '../lib/keyboard';
@@ -69,6 +69,7 @@ export function AgentActivityFilters({
   const { t } = useTranslation();
   const errorId = useId();
   const filtersId = useId();
+  const filtersButtonRef = useRef<HTMLButtonElement>(null);
   const [showFilters, setShowFilters] = useState(false);
   const serverLabel = t('featureUi.agentAudit.server');
   const active = [
@@ -86,6 +87,10 @@ export function AgentActivityFilters({
     if (event.key !== 'Enter' || isComposingKey(event)) return;
     event.preventDefault();
     applyText();
+  };
+  const resetFilters = () => {
+    filtersButtonRef.current?.focus();
+    reset();
   };
   return (
     <div className={css.Filters}>
@@ -134,6 +139,7 @@ export function AgentActivityFilters({
         </div>
         <div className={css.Inline}>
           <KitButton
+            ref={filtersButtonRef}
             className={css.WrapButton}
             aria-expanded={showFilters}
             aria-controls={filtersId}
@@ -144,7 +150,7 @@ export function AgentActivityFilters({
             {filtersLabel}
           </KitButton>
           {(active > 0 || !!draft.q) && (
-            <KitButton className={css.WrapButton} fill="None" onClick={reset}>
+            <KitButton className={css.WrapButton} fill="None" onClick={resetFilters}>
               {t('featureUi.agentAudit.reset')}
             </KitButton>
           )}
