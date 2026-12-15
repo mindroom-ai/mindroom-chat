@@ -160,23 +160,47 @@ function readNavHeader(element: Element, matchRail: boolean) {
     panelFill: panel ? fill(panel) : null,
     railFill: matchRail ? fill(document.querySelector('nav[aria-label="Main"]')!) : null,
     controlsTint: matchRail ? fill(element.nextElementSibling!) : null,
+    controlsFilter: matchRail ? getComputedStyle(element.nextElementSibling!).backdropFilter : null,
   };
 }
 
-export async function expectRoomListToMatchRail(header: Locator) {
-  const { panelFill, railFill, titleTint, controlsTint } = await header.evaluate(
+export async function expectRoomListToMatchRail(header: Locator, opaqueAtRest = false) {
+  await expect(header).toBeVisible();
+  const { panelFill, railFill, titleTint, controlsTint, controlsFilter } = await header.evaluate(
     readNavHeader,
     true
   );
   expect(railFill?.alpha).toBe(1);
   expect(panelFill, 'Room list background').toEqual(railFill);
+  if (opaqueAtRest) {
+    // Inset from the edges but outside the title, buttons and controls.
+    const points = await header.evaluate((element) => {
+      const rail = document.querySelector('nav[aria-label="Main"]')!.getBoundingClientRect();
+      const title = element.getBoundingClientRect();
+      const controls = element.nextElementSibling!.getBoundingClientRect();
+      return [
+        { x: rail.left + 4, y: title.top + title.height / 2 },
+        { x: title.right - 5, y: title.top + title.height / 2 },
+        { x: controls.right - 5, y: controls.top + controls.height / 2 },
+      ];
+    });
+    const [rail, title, controls] = await sampleScreenshot(header.page(), points);
+    expect([title, controls], 'Rendered title and controls match the rail').toEqual([rail, rail]);
+    expect(controlsFilter, 'Controls backdrop at rest').toBe('none');
+  } else {
+    expect(controlsFilter).toContain('blur(');
+    expect(controlsFilter).not.toContain('url(');
+  }
   for (const [label, tint] of [
     ['Title glass', titleTint],
     ['Controls glass', controlsTint!],
   ] as const) {
     expect(tint.rgb, label).toEqual(railFill?.rgb);
-    expect(tint.alpha, label).toBeGreaterThan(0);
-    expect(tint.alpha, label).toBeLessThan(1);
+    if (opaqueAtRest) expect(tint.alpha, label).toBe(1);
+    else {
+      expect(tint.alpha, label).toBeGreaterThanOrEqual(0.9);
+      expect(tint.alpha, label).toBeLessThan(1);
+    }
   }
 }
 
@@ -184,7 +208,7 @@ export async function expectRoomListToMatchRail(header: Locator) {
 // it, an opaque material, or raised edges reappearing between navigation sections.
 export async function expectFloatingNavHeader(
   header: Locator,
-  { inheritsPanelTint = false }: { inheritsPanelTint?: boolean } = {}
+  { inheritsPanelTint = false, opaqueAtRest = false } = {}
 ) {
   await expect(header).toBeVisible();
   const scroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
@@ -208,18 +232,22 @@ export async function expectFloatingNavHeader(
   expect(material.border).toEqual(['0px', '0px', '0px', '0px']);
   expect(material.shadow).toBe('none');
   expect(material.highlight).toBe('none');
-  expect(material.filter).toContain('blur(');
+  if (opaqueAtRest) {
+    expect(material.scrolled).toBe(false);
+    expect(material.filter).toBe('none');
+  } else expect(material.filter).toContain('blur(');
   expect(material.filter).not.toContain('url(');
   // Content scrolling beneath a title takes the dense tint (94%, 90% in dark themes) under it. A
   // title inside a panel has the panel's color, and no tint of its own until its list scrolls.
   const { titleTint, panelFill } = material;
-  if (!inheritsPanelTint) expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
+  if (opaqueAtRest) expect(titleTint.alpha).toBe(1);
+  else if (!inheritsPanelTint) expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
   else if (!material.scrolled) expect(titleTint.alpha).toBe(0);
   else {
     expect(titleTint.alpha).toBeGreaterThanOrEqual(0.9);
     expect(titleTint.rgb).toEqual(panelFill?.rgb);
   }
-  expect(titleTint.alpha).toBeLessThan(1);
+  if (!opaqueAtRest) expect(titleTint.alpha).toBeLessThan(1);
   const scrollbar = scroll.getByRole('scrollbar', { includeHidden: true });
   await expect(scrollbar).toHaveCount(1);
   expect(await scroll.evaluate((el) => getComputedStyle(el).scrollbarWidth)).toBe('none');
