@@ -185,7 +185,11 @@ describe("a thread's recorded return address", () => {
       expect(address()).toBe(replyAddress);
       expect(target()).toEqual(opening);
       expect(window.history.state).toMatchObject({ idx: 2 });
-      expect(openRoomEventRoute).toHaveBeenCalledExactlyOnceWith(REPLY, expect.any(Function), false);
+      expect(openRoomEventRoute).toHaveBeenCalledExactlyOnceWith(
+        REPLY,
+        expect.any(Function),
+        false
+      );
 
       click('Open pinned reply');
       expect(address()).toBe(replyAddress);

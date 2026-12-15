@@ -541,9 +541,15 @@ test.describe('desktop All Threads browser history', () => {
         .locator(`[data-pinned-event-id="${pinnedReply}"]`)
         .getByText('The pinned sample strips.')
         .click();
-      await expectThread(page, sameRoom.rootId, pinnedReply, `${jump} jump opens the pinned reply`, {
-        replyInPath: true,
-      });
+      await expectThread(
+        page,
+        sameRoom.rootId,
+        pinnedReply,
+        `${jump} jump opens the pinned reply`,
+        {
+          replyInPath: true,
+        }
+      );
       await expect(stagedFile).toBeVisible();
     }
     await back(page).press('Alt+ArrowLeft');
