@@ -349,9 +349,11 @@ describe('ImageViewer paging', () => {
       onStep: vi.fn(),
     };
     const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
+    const status = screen.getByRole('status');
     openMenu();
     zoomIn(5);
     expect(screen.getByRole('menuitem', { name: 'Fit image (200%)' })).toBeTruthy();
+    expect(screen.getByRole('status')).toBe(status);
 
     rerender(<ImageViewer {...props} src="blob:b" position={{ index: 1, count: 2 }} />);
     expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' })).toBeTruthy();

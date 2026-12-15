@@ -82,7 +82,7 @@ const useImageViewerOpenFlag = (open: boolean) => {
   }, [open, setImageViewerOpen]);
 };
 
-type ImageOverlayProps = ComponentProps<typeof ImageViewer> & {
+type ImageOverlayProps = Omit<ComponentProps<typeof ImageViewer>, 'dismissMenuRef'> & {
   /** Opens before `src` is there, with the viewer's spinner; otherwise nothing opens until it is. */
   openWhileLoading?: boolean;
 };
@@ -105,6 +105,7 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
   // The entire screen, safe-area gutters included.
   const screenRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const dismissMenuRef = useRef<() => boolean>(null);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const open = openWhileLoading || !!src;
   useViewerHistoryEntry(open, requestClose);
@@ -125,10 +126,12 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
             screenRef.current?.querySelector<HTMLButtonElement>('[data-corner="close"]') ?? false,
           clickOutsideDeactivates: shouldDeactivateOnOutsideInteraction,
           fallbackFocus: () => screenRef.current!,
-          escapeDeactivates: (event) =>
-            !(
-              event.target instanceof Element && event.target.closest('[data-image-viewer-menu]')
-            ) && stopPropagation(event),
+          escapeDeactivates: (event) => {
+            if (!stopPropagation(event)) return false;
+            if (!dismissMenuRef.current?.()) return true;
+            event.preventDefault();
+            return false;
+          },
         }}
       >
         <ImageViewer
@@ -140,6 +143,7 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
           tabIndex={-1}
           aria-label={revealDirectionControls(alt)}
           onContextMenu={keepContextMenu}
+          dismissMenuRef={dismissMenuRef}
           edgeSwipeArea={phone ? screenRef : undefined}
           pinchSurfaceRef={phone ? overlayRef : undefined}
         />

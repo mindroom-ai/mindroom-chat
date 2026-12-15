@@ -240,7 +240,7 @@ test('the desktop viewer is unframed and its chrome never moves the picture', as
   await page.goto('/e2e/fixtures/image-viewer.html?theme=dark');
   const dialog = page.getByRole('dialog', { name: 'Test image' });
   const image = dialog.getByRole('img');
-  const count = dialog.getByRole('status');
+  const count = dialog.locator('[data-gallery-position]');
   await expect(count).toHaveText('2 / 3');
   await image.evaluate((element: HTMLImageElement) => element.decode());
   const bounds = (await image.boundingBox())!;
@@ -259,10 +259,47 @@ test('the desktop viewer is unframed and its chrome never moves the picture', as
   await image.click();
   await expect(close(page)).toBeVisible();
   await more(page).click();
-  await expect(zoomFit(page)).toBeVisible();
+  const zoomIn = dialog.getByRole('menuitem', { name: 'Zoom In' });
+  await expect(zoomIn).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(more(page)).toBeFocused();
+  await expect(zoomIn).toBeHidden();
+  await expect(dialog).toBeVisible();
+
+  await more(page).click();
+  await expect(zoomIn).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(more(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(zoomIn).toBeHidden();
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });
+
+for (const dir of ['ltr', 'rtl']) {
+  test(`keeps the viewer chrome and stage below the windowed macOS titlebar in ${dir}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 500 });
+    await page.goto('/e2e/fixtures/image-viewer.html');
+    await page.locator('html').evaluate((root, direction) => {
+      root.setAttribute('data-shell', 'desktop');
+      root.setAttribute('data-custom-titlebar', '');
+      root.setAttribute('dir', direction);
+    }, dir);
+
+    const image = page.getByRole('img', { name: 'Test image' });
+    await image.evaluate((element: HTMLImageElement) => element.decode());
+    const imageBounds = (await image.boundingBox())!;
+    for (const action of [close(page), more(page), page.getByRole('button', { name: 'Download' })]) {
+      const box = (await action.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(36);
+      expect(imageBounds.y).toBeGreaterThanOrEqual(box.y + box.height);
+    }
+    await more(page).click();
+    const menu = (await page.getByRole('menu').boundingBox())!;
+    const trigger = (await more(page).boundingBox())!;
+    expect(menu.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  });
+}

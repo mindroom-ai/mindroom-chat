@@ -5,7 +5,7 @@ import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
 const safeInline = 'max(env(safe-area-inset-left), env(safe-area-inset-right))';
 const safeBlock = 'max(env(safe-area-inset-top), env(safe-area-inset-bottom))';
-const cornerTop = 'max(5px, env(safe-area-inset-top))';
+const cornerTop = 'max(5px, env(safe-area-inset-top), var(--app-inset-top, 0px))';
 const cornerInset = `max(6px, ${safeInline})`;
 const gutter = `max(54px, 5.8dvh, calc(${safeBlock} + 49px))`;
 
@@ -31,7 +31,8 @@ export const GestureArea = style({ position: 'absolute', inset: 0, touchAction: 
 // The chrome does not participate in image layout. Reserve the same space when it is hidden.
 export const ImageViewerStage = style({
   position: 'absolute',
-  insetBlock: gutter,
+  insetBlockStart: `max(${gutter}, calc(${cornerTop} + 49px))`,
+  insetBlockEnd: gutter,
   insetInline: safeInline,
   display: 'grid',
   placeItems: 'center',
@@ -93,17 +94,18 @@ export const GalleryPosition = style({
 export const PositionText = style({
   '@media': {
     [phone]: {
-      selectors: {
-        '[data-dotted] > &': {
-          position: 'absolute',
-          inlineSize: 1,
-          blockSize: 1,
-          overflow: 'hidden',
-          clipPath: 'inset(50%)',
-        },
-      },
+      selectors: { '[data-dotted] > &': { display: 'none' } },
     },
   },
+});
+
+export const GalleryStatus = style({
+  position: 'absolute',
+  inlineSize: 1,
+  blockSize: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
 });
 
 export const Dots = style({ display: 'none', '@media': { [phone]: { display: 'flex', gap: 7 } } });

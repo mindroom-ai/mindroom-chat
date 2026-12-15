@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -92,6 +92,8 @@ type ImageViewerProps = {
   uncappedDownload?: UncappedDownload;
   maxZoom?: number;
   requestClose: () => void;
+  /** Closes More if open, so the overlay can give it first refusal on Escape. */
+  dismissMenuRef?: Ref<() => boolean>;
   /** Set when the picture failed to load: the image area offers Retry in its place. */
   onRetry?: () => void;
   /** The picture downloaded but does not decode. */
@@ -146,6 +148,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       maxZoom,
       onRetry,
       onImageError,
+      dismissMenuRef,
       position,
       onStep,
       edgeSwipeArea,
@@ -313,20 +316,21 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     });
     const imageTransform = `translate(${pan.translateX}px, ${pan.translateY}px) scale(${zoom})`;
     const showDots = paging && position.count <= MAX_DOTS;
+    const positionText = paging ? `${position.index + 1} / ${position.count}` : undefined;
     const floatingPosition = zoom !== 1 || !src || !!onRetry;
     const indicator = paging && (!quiet || onRetry) && (
       <div
         className={css.GalleryPosition}
         data-dotted={showDots || undefined}
         data-floating={floatingPosition || undefined}
-        role="status"
+        data-gallery-position=""
+        aria-hidden="true"
       >
-        <span
-          className={css.PositionText}
-          dir="ltr"
-        >{`${position.index + 1} / ${position.count}`}</span>
+        <span className={css.PositionText} dir="ltr">
+          {positionText}
+        </span>
         {showDots && (
-          <span className={css.Dots} aria-hidden="true" data-gallery-dots="">
+          <span className={css.Dots} data-gallery-dots="">
             {Array.from({ length: position.count }, (_, index) => (
               <span
                 key={index}
@@ -362,6 +366,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           fit={() => setZoom(1)}
           canZoom={!!src && !onRetry}
           requestClose={requestClose}
+          dismissMenuRef={dismissMenuRef}
           download={
             allowDownload
               ? {
@@ -432,6 +437,12 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           </div>
           {floatingPosition && indicator}
         </div>
+        {paging && (
+          // Keep the live region mounted while the visual indicator moves or is hidden.
+          <span className={css.GalleryStatus} dir="ltr" role="status">
+            {positionText}
+          </span>
+        )}
         {onRetry && (
           // Outside the gesture area, whose pointer capture would take Retry's click.
           <Box className={css.Error} direction="Column" alignItems="Center" gap="300">

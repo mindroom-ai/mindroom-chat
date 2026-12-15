@@ -236,6 +236,25 @@ describe('ImageOverlay interactive edge close', () => {
     return { store, onClose, requestCloseSpy, modal, backdrop: backdrop! };
   };
 
+  it.each(['menu row', 'More button'])('dismisses only More on Escape from the %s', (from) => {
+    const { onClose, requestCloseSpy } = mountViewer();
+    const more = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(more);
+    const row = screen.getByRole('menuitem', { name: 'Zoom In' });
+    expect(document.activeElement).toBe(row);
+    // JSDOM does not perform the default Tab action. Move focus as Shift+Tab would.
+    if (from === 'More button') more.focus();
+
+    fireEvent.keyDown(from === 'More button' ? more : row, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(requestCloseSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(more, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('translates the modal and fades the backdrop proportionally during a left-edge drag, and restores cleanly on cancel', async () => {
     const { store, onClose, modal, backdrop } = mountViewer();
     expect(backdrop).toBeInstanceOf(HTMLElement);

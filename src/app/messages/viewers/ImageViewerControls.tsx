@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Spinner, Text } from 'folds';
@@ -34,6 +34,7 @@ type Props = {
   fit: () => void;
   canZoom: boolean;
   requestClose: () => void;
+  dismissMenuRef?: Ref<() => boolean>;
   download?: { state: DownloadState; enabled: boolean; save: () => Promise<void> };
   gallery?: { canStep: (delta: StepDelta) => boolean; step: (delta: StepDelta) => void };
 };
@@ -47,6 +48,7 @@ export function ImageViewerControls({
   fit,
   canZoom,
   requestClose,
+  dismissMenuRef,
   download,
   gallery,
 }: Props) {
@@ -63,6 +65,11 @@ export function ImageViewerControls({
     setMenuOpen(false);
     moreRef.current?.focus({ preventScroll: true });
   };
+  useImperativeHandle(dismissMenuRef, () => () => {
+    if (!menuOpen) return false;
+    closeMenu();
+    return true;
+  });
   useEffect(() => {
     if (menuOpen)
       menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
@@ -123,13 +130,6 @@ export function ImageViewerControls({
             className={classNames(ScrollableMenu, css.ActionsMenu)}
             ref={menuRef}
             aria-label={more}
-            data-image-viewer-menu=""
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation();
-                closeMenu();
-              }
-            }}
           >
             <div className={ScrollableMenuRows}>
               <Text as="div" size="T300" className={css.Filename} {...ownDirectionBlock}>
