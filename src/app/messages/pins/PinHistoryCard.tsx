@@ -30,9 +30,9 @@ export function PinHistoryCard({
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
   const preview = getPinPreview(room, event, ignored);
-  // A failed fetch should not offer a jump to a known ignored message.
-  const canOpenUnavailable =
-    event === null && !ignored.has(room.findEventById(target)?.getSender() ?? '');
+  // A failed fetch can use the local sender and thread for the jump, never the preview body.
+  const jumpEvent = event === null ? room.findEventById(target) : event;
+  const canOpenUnavailable = event === null && !ignored.has(jumpEvent?.getSender() ?? '');
   const canOpen = canOpenUnavailable || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
@@ -65,7 +65,7 @@ export function PinHistoryCard({
       aria-disabled={!canOpen}
       tabIndex={canOpen ? undefined : -1}
       onClick={() => {
-        if (canOpen) open(target, event?.threadRootId);
+        if (canOpen) open(target, jumpEvent?.threadRootId);
       }}
     >
       <Icon src={Icons.Pin} size="100" aria-hidden />
