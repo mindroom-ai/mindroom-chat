@@ -264,9 +264,8 @@ test('returns keyboard focus to Agent actions when redaction removes the opener'
         },
       };
     // This search only matched the now-masked summary, not the tool or agent name.
-    if (masked && url.searchParams.has('q'))
-      return { json: { items: [], has_more: false, next_cursor: null } };
-    return successfulAudit(url, record);
+    const items = masked && url.searchParams.has('q') ? [] : [record];
+    return { json: { items, has_more: false, next_cursor: null } };
   });
 
   await page.goto('/audit/');
