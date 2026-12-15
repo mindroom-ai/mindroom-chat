@@ -9,7 +9,7 @@ import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { keepUnthreadedReceiptEvents, rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -262,6 +262,7 @@ it.each([
     expect(!!cold.getThread('$root')).toBe(partial);
     expect(thread?.findEventById('$text')).toBeUndefined();
     expect(cold.findEventById('$text')).toBeUndefined();
+    if (scope === 'threaded') rememberReceiptTargetTs(cold, '$approval', 300, '$root');
     read('$approval', 600);
     expect(project().entry?.isUnread).toBe(false);
   } finally {

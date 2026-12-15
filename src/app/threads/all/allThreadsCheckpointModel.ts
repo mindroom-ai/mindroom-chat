@@ -520,6 +520,7 @@ export const createCheckpointRoomReader = (
     const eventId = latest?.getId();
     let unreadReply =
       latest && eventId && !gone(eventId) ? unreadPoint(eventId, latest, thread) : undefined;
+    const detachedFinish = detached && getFinishingEdit(detached, thread ?? undefined);
     const previousUnread = fact?.unreadReply;
     if (
       previousUnread &&
@@ -535,14 +536,14 @@ export const createCheckpointRoomReader = (
         thread ?? room,
         receipts,
         id,
-        detached
+        detached,
+        detachedFinish
       );
       unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
     }
     // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
     const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
-    const finish =
-      detached && detached !== latest && getFinishingEdit(detached, thread ?? undefined);
+    const finish = detached !== latest && detachedFinish;
     if (
       detached &&
       finish &&

@@ -16,6 +16,8 @@ import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
+import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
+import { trustSavedReceiptEvents } from './savedSyncReceipts';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
@@ -188,16 +190,23 @@ const stopCounts: (() => void)[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (keep: boolean) => {
+const fixture = async (keep: boolean, saved?: ISavedSync) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
   let batch = 0;
+  const store = new MemoryStore();
+  if (saved) {
+    for (const room of Object.values(saved.roomsData.join ?? {}))
+      trustSavedReceiptEvents(room.ephemeral.events);
+    vi.spyOn(store, 'getSavedSync').mockResolvedValue(saved);
+    vi.spyOn(store, 'getSavedSyncToken').mockResolvedValue(saved.nextBatch);
+  }
   const mx = createClient({
     baseUrl: 'https://example.org',
     userId: ME,
     accessToken: 'token',
-    store: new MemoryStore(),
+    store,
     fetchFn: async (input) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       if (path.endsWith('/versions')) return json({ versions: ['v1.4'], unstable_features: {} });
@@ -233,6 +242,7 @@ const fixture = async (keep: boolean) => {
   (mx as MatrixClient & { serverVersionsPromise?: Promise<unknown> }).serverVersionsPromise =
     Promise.resolve({ versions: ['v1.4'], unstable_features: {} });
   if (keep) {
+    keepBundledEditsInTheirRoom(mx);
     keepSyncedEdits(mx);
     keepUnthreadedReceiptEvents(mx);
     stopCounts.push(keepEncryptedRoomCounts(mx));
@@ -574,7 +584,7 @@ describe('unread counts of an encrypted room', () => {
     expect(f.threadCount()).toBe(0);
   });
 
-  it('count nothing a new session cannot decrypt before the receipt on a terminal edit', async () => {
+  it('counts only the encrypted event after the exact receipt on a terminal edit', async () => {
     const f = await fixture(true);
     await f.deliver(
       [
@@ -586,8 +596,8 @@ describe('unread counts of an encrypted room', () => {
       [readTerminalEdit(7)]
     );
     for (const id of [ROOT, REPLY, '$edit-done', '$title']) await f.decrypt(f.find(id), undefined);
-    expect(f.threadCount()).toBe(0);
-    expect(f.totalCount()).toBe(0);
+    expect(f.threadCount()).toBe(1);
+    expect(f.totalCount()).toBe(1);
   });
 
   it('count no reply a new session cannot decrypt while it still streams', async () => {
@@ -1164,7 +1174,7 @@ describe('unread counts of an encrypted room', () => {
           true
         );
         if (trim) trimSavedSyncTimelines(reloaded as unknown as SavedTimelineSync);
-        return reloaded.getJSON().roomsData.join[ROOM]!;
+        return reloaded.getJSON();
       };
 
       for (const [trim, expectedEvents] of [
@@ -1172,13 +1182,11 @@ describe('unread counts of an encrypted room', () => {
         [true, 20],
       ] as const) {
         const saved = loadSaved(trim);
-        expect(saved.timeline.events).toHaveLength(expectedEvents);
+        const timeline = saved.roomsData.join[ROOM]!.timeline.events;
+        expect(timeline).toHaveLength(expectedEvents);
 
-        const f = await fixture(true);
-        await f.deliver(saved.timeline.events as unknown as IEvent[], saved.ephemeral.events, {
-          counts: { room: saved.unread_notifications?.notification_count ?? 0 },
-        });
-        for (const event of saved.timeline.events) {
+        const f = await fixture(true, saved);
+        for (const event of timeline) {
           const content =
             event.event_id === '$msg-55'
               ? { msgtype: 'm.text', body: 'ping @me', 'm.mentions': { user_ids: [ME] } }

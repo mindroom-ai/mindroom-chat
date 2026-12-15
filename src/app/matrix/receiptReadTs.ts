@@ -46,7 +46,7 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
       if (receipt.thread_id === undefined) unthreadedReceiptEvents.set(receipt, eventId);
       const savedEventTs = isSavedReceiptEvent(receiptEvent.event)
         ? readSavedReceiptEventTs(receipt)
-        : observedReceiptTargetTs(room.roomId, eventId);
+        : observedReceiptTargetTs(room.roomId, eventId, room.client);
       if (savedEventTs !== undefined) {
         const known = savedReceiptEventTs.get(room) ?? new Map<string, number>();
         savedReceiptEventTs.set(room, known);
@@ -135,8 +135,9 @@ export const rememberReceiptTargetTs = (
 ): void => {
   if (!eventId.startsWith('$') || !Number.isFinite(ts)) return;
   const known = savedReceiptEventTs.get(room);
-  const previous = known?.get(eventId) ?? observedReceiptTargetTs(room.roomId, eventId);
-  rememberObservedReceiptTargetTs(room.roomId, eventId, ts);
+  const previous =
+    known?.get(eventId) ?? observedReceiptTargetTs(room.roomId, eventId, room.client);
+  rememberObservedReceiptTargetTs(room.roomId, eventId, ts, room.client);
   const kept = namedEvents.get(room);
   if (!kept?.asked.has(eventId)) return;
   const targets = known ?? new Map<string, number>();
@@ -277,7 +278,7 @@ export const receiptTargetTs = (
   return (
     named?.getTs() ??
     savedReceiptEventTs.get(room)?.get(eventId) ??
-    (room && observedReceiptTargetTs(room.roomId, eventId)) ??
+    (room && observedReceiptTargetTs(room.roomId, eventId, room.client)) ??
     target?.getTs()
   );
 };
@@ -366,7 +367,8 @@ export const contextReceiptReadTs = (
   context: Room | Thread = room,
   lookup?: RoomReceiptLookup,
   threadId = context === room ? MAIN_ROOM_TIMELINE : (context as Thread).id,
-  detached?: MatrixEvent
+  detached?: MatrixEvent,
+  detachedFinish?: MatrixEvent
 ): number | undefined =>
   maxOf(
     unthreadedReceiptReadTs(room, userId, context, lookup, detached),
@@ -380,7 +382,8 @@ export const exactThreadContextReceiptReadTs = (
   context: Room | Thread,
   lookup: RoomReceiptLookup | undefined,
   threadId: string,
-  detached?: MatrixEvent
+  detached?: MatrixEvent,
+  detachedFinish?: MatrixEvent
 ): number | undefined =>
   maxOf(
     unthreadedReceiptReadTs(room, userId, context, lookup, detached),
@@ -391,6 +394,14 @@ export const exactThreadContextReceiptReadTs = (
         threadId,
         context === room ? undefined : (context as Thread)
       ),
-      (id) => receiptTargetTs(room, context, id, lookup, detached, threadId)
+      (id) =>
+        receiptTargetTs(
+          room,
+          context,
+          id,
+          lookup,
+          detachedFinish?.getId() === id ? detachedFinish : detached,
+          threadId
+        )
     )
   );

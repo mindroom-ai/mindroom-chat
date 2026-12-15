@@ -1,5 +1,6 @@
 import { createClient, Room } from 'matrix-js-sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { receiptTargetTs } from '../../matrix/receiptReadTs';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
@@ -10,7 +11,11 @@ vi.mock('../cache/eventRepository', () => ({
   loadCachedThreadEvent: vi.fn(),
 }));
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(loadCachedThreadEvent).mockResolvedValue(undefined);
+  vi.mocked(loadCachedRoomEvent).mockResolvedValue(undefined);
+});
 
 const setup = () => {
   const userId = '@reader:example.org';
@@ -51,8 +56,8 @@ it('takes exact timestamps from thread and room caches without requesting or dec
 
 it('bounds and deduplicates requests and does not retry missing targets', async () => {
   const { fetchEvent, room, resolve, scheduler } = setup();
-  const first = Promise.withResolvers<ReturnType<typeof raw>>();
-  const second = Promise.withResolvers<ReturnType<typeof raw>>();
+  const first = deferred<ReturnType<typeof raw>>();
+  const second = deferred<ReturnType<typeof raw>>();
   fetchEvent
     .mockReturnValueOnce(first.promise)
     .mockReturnValueOnce(second.promise)
@@ -72,7 +77,7 @@ it('bounds and deduplicates requests and does not retry missing targets', async 
 
 it('cancels pending and active requests when leaving the room', async () => {
   const { fetchEvent, owner, resolve, room, scheduler } = setup();
-  const pending = Promise.withResolvers<ReturnType<typeof raw>>();
+  const pending = deferred<ReturnType<typeof raw>>();
   fetchEvent.mockReturnValue(pending.promise);
   resolve('$cancelled-one', '$cancelled-two', '$queued');
   await vi.waitFor(() => expect(fetchEvent).toHaveBeenCalledTimes(2));

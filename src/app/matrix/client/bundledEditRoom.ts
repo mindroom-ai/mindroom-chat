@@ -37,7 +37,7 @@ const observeThreadTargets = (mx: MatrixClient, raw: RawEvent) => {
     if (typeof id !== 'string' || typeof ts !== 'number') return;
     const room = mx.getRoom(roomId);
     if (room) rememberReceiptTargetTs(room, id, ts);
-    else rememberObservedReceiptTargetTs(roomId, id, ts);
+    else rememberObservedReceiptTargetTs(roomId, id, ts, mx);
   };
   const observeBundle = (event: unknown) => {
     if (!isRecord(event) || !isRecord(event.unsigned)) return;

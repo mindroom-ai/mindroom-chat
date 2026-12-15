@@ -1,4 +1,4 @@
-import { ReceiptType } from 'matrix-js-sdk';
+import { ReceiptType, type MatrixClient } from 'matrix-js-sdk';
 import { ReceiptAccumulator } from 'matrix-js-sdk/lib/receipt-accumulator';
 import { SyncAccumulator, type IMinimalEvent } from 'matrix-js-sdk/lib/sync-accumulator';
 import { isRecord } from '../../lib/isRecord';
@@ -33,7 +33,8 @@ const savedTargets = new WeakMap<ReceiptAccumulator, Map<string, Set<SavedReceip
 let trustingSavedEventTs = false;
 
 // Event observations may precede /sync, or arrive after its receipts have been accumulated.
-const observedTargets = new Map<string, Map<string, number>>();
+type Observation = { ts: number; source?: WeakRef<MatrixClient> };
+const observedTargets = new Map<string, Map<string, Observation>>();
 const syncs = new Set<WeakRef<SyncAccumulator>>();
 const registeredSyncs = new WeakSet<SyncAccumulator>();
 const storedRooms = (sync: SyncAccumulator) =>
@@ -43,21 +44,29 @@ const storedRooms = (sync: SyncAccumulator) =>
     }
   ).joinRooms;
 
-export const observedReceiptTargetTs = (roomId: string, eventId: string): number | undefined =>
-  observedTargets.get(roomId)?.get(eventId);
+export const observedReceiptTargetTs = (
+  roomId: string,
+  eventId: string,
+  client: MatrixClient
+): number | undefined => {
+  const observation = observedTargets.get(roomId)?.get(eventId);
+  return client && observation?.source?.deref() === client ? observation.ts : undefined;
+};
 
 export const rememberObservedReceiptTargetTs = (
   roomId: string,
   eventId: string,
-  ts: number
+  ts: number,
+  client?: MatrixClient
 ): void => {
   if (!eventId.startsWith('$') || !Number.isFinite(ts)) return;
-  const targets = observedTargets.get(roomId) ?? new Map<string, number>();
-  if (targets.get(eventId) === ts) return;
+  const targets = observedTargets.get(roomId) ?? new Map<string, Observation>();
+  const previous = targets.get(eventId);
+  if (previous?.ts === ts && previous.source?.deref() === client) return;
   observedTargets.delete(roomId);
   observedTargets.set(roomId, targets);
   targets.delete(eventId);
-  targets.set(eventId, ts);
+  targets.set(eventId, { ts, ...(client && { source: new WeakRef(client) }) });
   if (targets.size > 512) targets.delete(targets.keys().next().value!);
   if (observedTargets.size > 256) observedTargets.delete(observedTargets.keys().next().value!);
   for (const ref of syncs) {
@@ -247,7 +256,7 @@ export const keepEveryReceiptInSavedSync = (): void => {
       const targets = observedTargets.get(roomId);
       if (targets) {
         for (const entry of receiptsOf(room._receipts).values())
-          stampTarget(entry, targets.get(entry.eventId));
+          stampTarget(entry, targets.get(entry.eventId)?.ts);
       }
     }
   };
