@@ -1,29 +1,10 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import type { ComponentProps, CSSProperties } from 'react';
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { UNSAFE_LocationContext } from 'react-router-dom';
-import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
-import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
-import { finishOverviewCardReturn, overviewCardReturnAt } from '../../routes/historyStack';
-import { openOverlay } from '../../shortcuts/shortcutDom';
-import {
-  findCompactCard,
-  focusCompactCard,
-  isActiveCompactCard,
-  navigationIn,
-} from '../overview/compactCardKeys';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
@@ -167,51 +148,6 @@ export function AllThreadsList({
   const store = useStore();
   const myUserId = mx.getSafeUserId();
   const passive = useIsAllThreadsPassive();
-  const paused = usePanePaused();
-  const location = useContext(UNSAFE_LocationContext)?.location;
-  const cardReturn =
-    !passive && !paused && location
-      ? overviewCardReturnAt(mx, scrollMemoryKey, location)
-      : undefined;
-  useEffect(() => {
-    if (!cardReturn) return undefined;
-    // A new reader action ends the return, even when it leaves focus on the body.
-    const listen = new AbortController();
-    const cancel = () => {
-      finishOverviewCardReturn(cardReturn);
-      listen.abort();
-    };
-    const options = { capture: true, passive: true, signal: listen.signal };
-    for (const type of ['keydown', 'pointerdown', 'wheel']) {
-      window.addEventListener(type, cancel, options);
-    }
-    return () => listen.abort();
-  }, [cardReturn]);
-  const restoreCardFocus =
-    cardReturn && location
-      ? (view: HTMLElement) => {
-          if (
-            !view.isConnected ||
-            overviewCardReturnAt(mx, scrollMemoryKey, location) !== cardReturn
-          )
-            return;
-          const { activeElement, body } = view.ownerDocument;
-          if (
-            (activeElement && activeElement !== body) ||
-            store.get(phoneLayerOpenAtom) ||
-            openOverlay() !== 'none' ||
-            (isSettled && navigationIn(view)?.ids.includes(cardReturn.id) === false)
-          ) {
-            finishOverviewCardReturn(cardReturn);
-            return;
-          }
-          // Let the ordinary scroll/anchor restore mount the card. This never asks the
-          // virtualizer to materialize a card or moves the list to a different place.
-          const card = findCompactCard(view, cardReturn.id);
-          if (isActiveCompactCard(card, view) && focusCompactCard(card, { preventScroll: true }))
-            finishOverviewCardReturn(cardReturn);
-        }
-      : undefined;
   const roomsByIdRef = useRef(roomsById);
   useLayoutEffect(() => {
     roomsByIdRef.current = roomsById;
@@ -338,7 +274,6 @@ export function AllThreadsList({
       indexPending={!isSettled && !checkpointRestored}
       unreachable={unreachable}
       onViewport={onViewport}
-      restoreCardFocus={restoreCardFocus}
       pinError={pinError}
       passive={passive}
       notice={notice}

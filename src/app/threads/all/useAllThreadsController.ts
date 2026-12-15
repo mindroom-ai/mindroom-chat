@@ -425,12 +425,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     (roomId: string, threadRootId: string) =>
       navigateRoomThread(roomId, threadRootId, undefined, {
         returnToOrigin: true,
-        overviewCard: {
-          scopeKey: outsideView ? `${scopeKey}:needsYouOutside` : scopeKey,
-          id: getCrossRoomThreadIndexKey(roomId, threadRootId),
-        },
+        overviewCard: getCrossRoomThreadIndexKey(roomId, threadRootId),
       }),
-    [navigateRoomThread, outsideView, scopeKey]
+    [navigateRoomThread]
   );
   const handleThreadCreated = useCallback(
     (roomId: string, eventId: string) => {

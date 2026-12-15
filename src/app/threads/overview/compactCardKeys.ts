@@ -142,14 +142,26 @@ export const isActiveCompactCard = (
   !card.closest('[inert], [hidden], [aria-hidden="true"]') &&
   card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
 
-/** A focused card can stay mounted beyond the scrollport for Tab navigation. */
+/** The area that scrollIntoView aims for, clear of the measured floating bars. */
+export const compactScrollBounds = (view: HTMLElement) => {
+  const { top, right, bottom, left } = view.getBoundingClientRect();
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(view);
+  return {
+    top: top + (Number.parseFloat(scrollPaddingTop) || 0),
+    right,
+    bottom: bottom - (Number.parseFloat(scrollPaddingBottom) || 0),
+    left,
+  };
+};
+
+/** A focused card can stay mounted behind glass or outside a column's scrollport. */
 export const isCompactCardInView = (card: HTMLElement, view: HTMLElement): boolean => {
   const rects = [
-    card,
-    view,
-    card.closest('[data-compact-column-body]'),
-    card.closest('[data-compact-columns-board]'),
-  ].flatMap((element) => (element ? [element.getBoundingClientRect()] : []));
+    compactScrollBounds(view),
+    card.getBoundingClientRect(),
+    card.closest('[data-compact-column-body]')?.getBoundingClientRect(),
+    card.closest('[data-compact-columns-board]')?.getBoundingClientRect(),
+  ].filter((rect) => rect !== undefined);
   return (
     Math.max(...rects.map(({ top }) => top)) < Math.min(...rects.map(({ bottom }) => bottom)) &&
     Math.max(...rects.map(({ left }) => left)) < Math.min(...rects.map(({ right }) => right))
@@ -168,8 +180,7 @@ export const focusedCompactCard = (root?: Node | null): HTMLElement | undefined 
 const firstCardInView = (cards: readonly HTMLElement[]): HTMLElement | undefined => {
   const view = cards[0]?.closest(VIEW_SELECTOR);
   if (!view) return cards[0];
-  const top =
-    view.getBoundingClientRect().top + (parseFloat(getComputedStyle(view).scrollPaddingTop) || 0);
+  const { top } = compactScrollBounds(view);
   return cards.find((card) => card.getBoundingClientRect().top >= top - 1) ?? cards[0];
 };
 

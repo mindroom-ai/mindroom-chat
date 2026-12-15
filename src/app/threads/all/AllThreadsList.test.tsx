@@ -119,8 +119,10 @@ describe('AllThreadsList', () => {
     { settled: true, wheel: false, restore: false },
     { settled: false, wheel: false, restore: true },
     { settled: false, wheel: true, restore: false },
-  ])('bounds a missing keyboard return (settled: $settled, wheel: $wheel)', async (testCase) => {
+  ])('bounds a missing keyboard return (settled: $settled, wheel: $wheel)', (testCase) => {
     const { settled, wheel, restore } = testCase;
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list' });
     const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
     const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW);
     render(
@@ -128,7 +130,7 @@ describe('AllThreadsList', () => {
         <RecordHistory />
       </MemoryRouter>
     ).unmount();
-    requestOverviewCardReturn(mx, '/threads/', { scopeKey: 'all-threads', id: origin.key });
+    requestOverviewCardReturn(mx, '/threads/', origin.key);
     const view = renderAllThreadsList({
       mx,
       rooms: [new Room(ROOM_A, mx, ME)],
@@ -136,11 +138,11 @@ describe('AllThreadsList', () => {
       initialPath: '/threads/',
       props: { scrollMemoryKey: 'all-threads', entryKeys: [], isSettled: settled },
     });
-    await act(async () => {});
     if (wheel) fireEvent.wheel(view.container.querySelector('[data-space-threads-list]')!);
     view.rerenderProps({ entryKeys: [origin.key], isSettled: true });
-    await act(async () => {});
     const card = screen.getByRole('button', { name: /^Open thread: Origin card/ });
+    stubVisibleCompactCard(card);
+    tickFrames(12);
     expect(document.activeElement).toBe(restore ? card : document.body);
   });
 

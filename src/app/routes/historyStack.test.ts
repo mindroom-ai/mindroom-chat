@@ -148,15 +148,14 @@ describe('useHistoryStackRecorder', () => {
     const client = {};
     const path = '/threads/';
     await router.go('/home/!room:example.org/?threadId=%24root');
-    requestOverviewCardReturn(client, path, { scopeKey: 'all', id: 'card-a' });
-    expect(overviewCardReturnAt(client, 'all', router.location())).toBeUndefined();
+    requestOverviewCardReturn(client, path, 'card-a');
+    expect(overviewCardReturnAt(client, router.location())).toBeUndefined();
     await router.go(path, { replace: true });
-    expect(overviewCardReturnAt({}, 'all', router.location())).toBeUndefined();
-    expect(overviewCardReturnAt(client, 'space', router.location())).toBeUndefined();
-    expect(overviewCardReturnAt(client, 'all', router.location())?.id).toBe('card-a');
+    expect(overviewCardReturnAt({}, router.location())).toBeUndefined();
+    expect(overviewCardReturnAt(client, router.location())?.id).toBe('card-a');
     await router.go('/home/');
     await router.go(path);
-    expect(overviewCardReturnAt(client, 'all', router.location())).toBeUndefined();
+    expect(overviewCardReturnAt(client, router.location())).toBeUndefined();
     router.unmount();
   });
 

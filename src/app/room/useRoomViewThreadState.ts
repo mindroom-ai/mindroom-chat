@@ -354,10 +354,7 @@ export const useRoomViewThreadState = ({
     (byKey?: true) => {
       if (!effectiveThreadId) return;
       setLastExitedThread({ roomId, threadId: effectiveThreadId });
-      leaveThread(
-        () => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }),
-        byKey
-      );
+      leaveThread(() => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }), byKey);
     },
     [effectiveThreadId, leaveThread, navigateRoomFocusEvent, roomId, setLastExitedThread]
   );
@@ -429,9 +426,8 @@ export const useRoomViewThreadState = ({
   const handleExitThread = useCallback(
     (byKey?: true) => {
       if (!effectiveThreadId) return;
-      const commit = byKey === true ? () => commitExitThread(true) : commitExitThread;
-      if (startAnimatedBack(commit)) return;
-      commit();
+      const commit = () => commitExitThread(byKey);
+      if (!startAnimatedBack(commit)) commit();
     },
     [commitExitThread, effectiveThreadId, startAnimatedBack]
   );

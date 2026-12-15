@@ -6,9 +6,6 @@ export const ROOM_THREAD_EXIT_TARGET_STATE_KEY = '__roomThreadExitTarget';
 const PENDING_THREAD_ORIGIN_STATE_KEY = '__pendingThreadOrigin';
 const ROOM_THREAD_EXIT_TARGET_STORAGE_PREFIX = 'mindroom.roomThreadExitTarget:';
 
-/** A list's existing scroll-anchor identity, including the room in a cross-room list. */
-export type OverviewCardOrigin = { scopeKey: string; id: string };
-
 export type RoomThreadExitTarget = {
   roomId: string;
   threadId: string;
@@ -20,7 +17,8 @@ export type RoomThreadExitTarget = {
   returnToOrigin?: boolean;
   /** The router index of the overview, which survives a reload of the thread. */
   overviewHistoryIndex?: number;
-  overviewCard?: OverviewCardOrigin;
+  /** The opening overview card's scroll-anchor key, which includes the room. */
+  overviewCard?: string;
 };
 
 /** Carries the overview only while a room event URL is being resolved. Never cached. */
@@ -29,7 +27,7 @@ export type PendingThreadOrigin = {
   eventId: string;
   exitPath: string;
   overviewHistoryIndex?: number;
-  overviewCard?: OverviewCardOrigin;
+  overviewCard?: string;
   useHistoryBack?: boolean;
   sessionId?: string;
 };
@@ -64,11 +62,6 @@ const readOverviewHistoryIndex = (state: Record<string, unknown>) => {
   return index === undefined ? {} : { overviewHistoryIndex: index };
 };
 
-const readOverviewCard = (value: unknown) =>
-  isRecord(value) && typeof value.scopeKey === 'string' && typeof value.id === 'string'
-    ? { overviewCard: { scopeKey: value.scopeKey, id: value.id } }
-    : {};
-
 const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefined => {
   if (!isRecord(value)) return undefined;
   const { roomId, threadId } = value;
@@ -81,7 +74,7 @@ const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefi
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
     ...(value.returnToOrigin === true ? { returnToOrigin: true } : {}),
     ...readOverviewHistoryIndex(value),
-    ...readOverviewCard(value.overviewCard),
+    ...(typeof value.overviewCard === 'string' && { overviewCard: value.overviewCard }),
   };
 };
 
@@ -190,7 +183,7 @@ export const getPendingThreadOriginFromHistoryState = (
     useHistoryBack: typeof useHistoryBack === 'boolean' ? useHistoryBack : undefined,
     sessionId: typeof sessionId === 'string' ? sessionId : undefined,
     ...readOverviewHistoryIndex(origin),
-    ...readOverviewCard(origin.overviewCard),
+    ...(typeof origin.overviewCard === 'string' && { overviewCard: origin.overviewCard }),
   };
 };
 

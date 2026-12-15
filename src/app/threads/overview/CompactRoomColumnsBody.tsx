@@ -49,7 +49,6 @@ export function CompactRoomColumnsBody({
   quietStaleAction,
   onToggleFold,
   onViewport,
-  restoreCardFocus,
   onReorder,
 }: CompactRoomColumnsBodyProps) {
   const passive = usePassivePeek();
@@ -95,11 +94,6 @@ export function CompactRoomColumnsBody({
     });
   }, [focusRequest, isMountRequest, memory, focusSection, requestKey, placeCard]);
 
-  useLayoutEffect(() => {
-    // A fully folded board has no column window to report layout.
-    if (board.allOpenIds.length === 0 && viewRef.current) restoreCardFocus?.(viewRef.current);
-  }, [board.allOpenIds.length, restoreCardFocus]);
-
   return (
     <Box
       ref={viewRef}
@@ -122,20 +116,7 @@ export function CompactRoomColumnsBody({
         scopeKey={scopeKey}
         placers={board.placers}
         positions={board.positions}
-        onWindowLayout={
-          restoreCardFocus
-            ? () => {
-                if (onViewport) board.onWindowLayout();
-                // Column windows commit separately. Wait for the board's scroller and the
-                // active layer to be attached before trying the just-mounted cards.
-                queueMicrotask(() => {
-                  if (viewRef.current) restoreCardFocus(viewRef.current);
-                });
-              }
-            : onViewport
-              ? board.onWindowLayout
-              : undefined
-        }
+        onWindowLayout={onViewport ? board.onWindowLayout : undefined}
         menuProtectedId={menuProtectedId}
         bucketMotion={bucketMotion}
         countPending={countPending}
