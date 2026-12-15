@@ -36,7 +36,9 @@ describe('initial thread reading place', () => {
       return null;
     }
     let reader: ReactTestRenderer;
-    act(() => { reader = create(createElement(Reader, {})); });
+    act(() => {
+      reader = create(createElement(Reader, {}));
+    });
     expect(place).toBe(memory.place);
     if (action === 'permalink') {
       act(() => reader.update(createElement(Reader, { eventId: '$link' })));

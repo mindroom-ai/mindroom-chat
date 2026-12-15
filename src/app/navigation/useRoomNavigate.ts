@@ -230,9 +230,14 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
    */
   const navigateRoomThread = useCallback(
     (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
-      const route = opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin ? overviewRoute() : undefined;
-      const startsAtOverview = keptOverviewLinks && opts?.preserveOverviewOrigin && !opts.replace &&
-        route && currentThreadOverviewPath(route, roomId);
+      const route =
+        opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin ? overviewRoute() : undefined;
+      const startsAtOverview =
+        keptOverviewLinks &&
+        opts?.preserveOverviewOrigin &&
+        !opts.replace &&
+        route &&
+        currentThreadOverviewPath(route, roomId);
       navigateToRoomThread({
         navigateRoomThreadDirect,
         roomId,
@@ -258,14 +263,20 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
           ? resolveInheritableOverviewOrigin(overviewRoute(), roomId, activeSessionId)
           : undefined;
       const path = roomPath(roomId, eventId);
-      const overviewPath = !inherited && eventId && preserveOverviewOrigin && keptOverviewLinks &&
-        !routerOpts.replace ? currentThreadOverviewPath(overviewRoute(), roomId) : undefined;
-      const origin = inherited ?? (overviewPath ? {
-        exitPath: overviewPath,
-        useHistoryBack: !isNativeIOS(),
-        sessionId: activeSessionId,
-        overviewHistoryIndex: getRouterHistoryIndex(window.history.state),
-      } : undefined);
+      const overviewPath =
+        !inherited && eventId && preserveOverviewOrigin && keptOverviewLinks && !routerOpts.replace
+          ? currentThreadOverviewPath(overviewRoute(), roomId)
+          : undefined;
+      const origin =
+        inherited ??
+        (overviewPath
+          ? {
+              exitPath: overviewPath,
+              useHistoryBack: !isNativeIOS(),
+              sessionId: activeSessionId,
+              overviewHistoryIndex: getRouterHistoryIndex(window.history.state),
+            }
+          : undefined);
       if (!eventId || !origin) {
         void navigate(path, opts ? routerOpts : undefined);
         return;
@@ -289,7 +300,9 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       };
       const sameRoom = inherited?.roomId === roomId;
       const replace =
-        routerOpts.replace || (!!inherited && !desktopThreadHistory) || (sameRoom && eventId === inherited.threadId);
+        routerOpts.replace ||
+        (!!inherited && !desktopThreadHistory) ||
+        (sameRoom && eventId === inherited.threadId);
       const room = sameRoom ? client.getRoom(roomId) : null;
       if (replace || !room) {
         openEventRoute(replace);

@@ -148,9 +148,16 @@ export const useInitialThreadReadingPlace = (
   eventId: string | undefined,
   memory: ThreadReadingMemory | undefined
 ) => {
-  const [place, setPlace] = useViewScopedState(viewKey, () => eventId ? undefined : memory?.place);
+  const [place, setPlace] = useViewScopedState(viewKey, () =>
+    eventId ? undefined : memory?.place
+  );
   if (eventId && place) setPlace(undefined);
-  return [eventId ? undefined : place, () => { if (place) setPlace(undefined); }] as const;
+  return [
+    eventId ? undefined : place,
+    () => {
+      if (place) setPlace(undefined);
+    },
+  ] as const;
 };
 
 /** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */

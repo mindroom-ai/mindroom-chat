@@ -20,7 +20,11 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { sameThread, type SecondThreadControl, type ThreadDragData } from '../navigation/secondThread';
+import {
+  sameThread,
+  type SecondThreadControl,
+  type ThreadDragData,
+} from '../navigation/secondThread';
 import {
   getResolvingOverviewOrigin,
   isRoomInThreadOverview,
@@ -173,7 +177,10 @@ export const useSecondThread = ({
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
   // In transit the new pick is still the mounted main view. Lease the outgoing side until the
   // address changes, then lease the new side. The promoted view claims its draft in that commit.
-  useRetainKeptThread(mx, retainDrafts && !invalid ? (inTransit && isMain ? picked?.previous : selected) : undefined);
+  useRetainKeptThread(
+    mx,
+    retainDrafts && !invalid ? (inTransit && isMain ? picked?.previous : selected) : undefined
+  );
 
   useLayoutEffect(() => {
     if (!enabled || !picked) return;
@@ -189,30 +196,45 @@ export const useSecondThread = ({
     }
   }, [enabled, invalid, isMain, persist, rootId, sourceRoomId, verified]);
 
-  const allowedRoom = useCallback((target: ThreadDragData) => {
-    const room = enabled ? mx.getRoom(target.roomId) : undefined;
-    return room && isJoinedRoom(room) && eligible(room) ? room : undefined;
-  }, [eligible, enabled, mx]);
+  const allowedRoom = useCallback(
+    (target: ThreadDragData) => {
+      const room = enabled ? mx.getRoom(target.roomId) : undefined;
+      return room && isJoinedRoom(room) && eligible(room) ? room : undefined;
+    },
+    [eligible, enabled, mx]
+  );
   // A cold saved pick can be promoted by the narrow recovery control, like opening a link.
-  const allows = useCallback((target: ThreadDragData) => {
-    const room = allowedRoom(target);
-    return !!room && secondThreadRootStatus(room, target.rootId) !== 'invalid';
-  }, [allowedRoom]);
+  const allows = useCallback(
+    (target: ThreadDragData) => {
+      const room = allowedRoom(target);
+      return !!room && secondThreadRootStatus(room, target.rootId) !== 'invalid';
+    },
+    [allowedRoom]
+  );
   const mainRoomId = main?.roomId;
   const mainRootId = main?.rootId;
-  const matchesMain = useCallback(({roomId: targetRoomId, rootId: targetRootId}: ThreadDragData) =>
-    targetRoomId === mainRoomId && targetRootId === mainRootId, [mainRoomId, mainRootId]);
-  const offers = useCallback((target: ThreadDragData) =>
-    !matchesMain(target) && !sameThread(selected, target) && allows(target), [allows, matchesMain, selected]);
+  const matchesMain = useCallback(
+    ({ roomId: targetRoomId, rootId: targetRootId }: ThreadDragData) =>
+      targetRoomId === mainRoomId && targetRootId === mainRootId,
+    [mainRoomId, mainRootId]
+  );
+  const offers = useCallback(
+    (target: ThreadDragData) =>
+      !matchesMain(target) && !sameThread(selected, target) && allows(target),
+    [allows, matchesMain, selected]
+  );
   const canMove = (target: ThreadDragData) => {
     const room = allowedRoom(target);
     return (
       !!room && sameThread(main, target) && secondThreadRootStatus(room, target.rootId) === 'ready'
     );
   };
-  const open = useCallback((target: ThreadDragData) => {
-    if (offers(target)) update({ thread: target, focus: true });
-  }, [offers, update]);
+  const open = useCallback(
+    (target: ThreadDragData) => {
+      if (offers(target)) update({ thread: target, focus: true });
+    },
+    [offers, update]
+  );
   const move = (target: ThreadDragData) => {
     if (!canMove(target)) return;
     persist(target);
@@ -237,20 +259,21 @@ export const useSecondThread = ({
 
 /** The card capability is shared by both hosts. A room's cards (including plugins) stay local. */
 export const useSecondThreadControl = (
-  { controlEnabled, offers, open }:  ReturnType<typeof useSecondThread>,
+  { controlEnabled, offers, open }: ReturnType<typeof useSecondThread>,
   roomId?: string,
   request?: (id: string, show: () => void) => void
-): SecondThreadControl | undefined => useMemo(() => {
-  if (!controlEnabled) return undefined;
-  const canOpen = (target: string, rootId: string) =>
-    (roomId === undefined || target === roomId) && offers({ roomId: target, rootId });
-  return {
-    offers: canOpen,
-    open: (target, rootId) => {
-      if (!canOpen(target, rootId)) return;
-      const show = () => open({ roomId: target, rootId });
-      if (request) request('thread', show);
-      else show();
-    },
-  };
-}, [controlEnabled, offers, open, request, roomId]);
+): SecondThreadControl | undefined =>
+  useMemo(() => {
+    if (!controlEnabled) return undefined;
+    const canOpen = (target: string, rootId: string) =>
+      (roomId === undefined || target === roomId) && offers({ roomId: target, rootId });
+    return {
+      offers: canOpen,
+      open: (target, rootId) => {
+        if (!canOpen(target, rootId)) return;
+        const show = () => open({ roomId: target, rootId });
+        if (request) request('thread', show);
+        else show();
+      },
+    };
+  }, [controlEnabled, offers, open, request, roomId]);

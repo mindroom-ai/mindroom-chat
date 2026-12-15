@@ -23,11 +23,22 @@ export function SecondThreadRecovery({
   const { t } = useTranslation();
   const name = useThreadTitle(room, threadId, undefined, undefined);
   return (
-    <Box className={css.Recovery} data-testid="second-thread-recovery" alignItems="Center" direction="Column">
-      <button type="button" className={`${Tab} ${css.Open}`} onClick={onOpen}
-        aria-label={t('thread.restoreSide', { name })}>
+    <Box
+      className={css.Recovery}
+      data-testid="second-thread-recovery"
+      alignItems="Center"
+      direction="Column"
+    >
+      <button
+        type="button"
+        className={`${Tab} ${css.Open}`}
+        onClick={onOpen}
+        aria-label={t('thread.restoreSide', { name })}
+      >
         <Icon src={SplitIcon} size="100" />
-        <Text className={TabLabel} size="T200"><bdi>{name}</bdi></Text>
+        <Text className={TabLabel} size="T200">
+          <bdi>{name}</bdi>
+        </Text>
       </button>
       <IconTooltip label={t('thread.close')}>
         {(ref) => (

@@ -191,7 +191,9 @@ const renderHookHarness = (
       React.createElement(
         ScreenSizeProvider,
         { value: size },
-        React.createElement(KeptOverviewLinksContext.Provider, { value: keptOverviewLinks },
+        React.createElement(
+          KeptOverviewLinksContext.Provider,
+          { value: keptOverviewLinks },
           React.createElement(Harness, {
             onRender: (value) => {
               latestValue = value;
@@ -263,22 +265,31 @@ describe('useRoomNavigate', () => {
     };
     const lastOptions = () => mocks.navigate.mock.lastCall?.[1] as NavigateOptions | undefined;
 
-    it.each([ScreenSize.Desktop, ScreenSize.Mobile])('does not inherit the overview for a plain navigation (%s)', (size) => {
-      mocks.memberships.set(roomB, 'join');
-      openFrom('/threads/');
-      const { getSnapshot, renderer } = renderHookHarness(size);
-      const { navigateRoom, navigateRoomThread } = getSnapshot();
-      navigateRoomThread(roomB, '$b');
-      expect(lastOptions()?.replace).not.toBe(true);
-      expect(getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })).toMatchObject({
-        exitPath: '/home/!room:example.org?threadId=%24a',
-      });
-      expect(getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })?.returnToOrigin).toBeUndefined();
-      navigateRoom(roomB, '$event');
-      expect(lastOptions()?.replace).not.toBe(true);
-      expect(getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state })).toBeUndefined();
-      act(() => renderer.unmount());
-    });
+    it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+      'does not inherit the overview for a plain navigation (%s)',
+      (size) => {
+        mocks.memberships.set(roomB, 'join');
+        openFrom('/threads/');
+        const { getSnapshot, renderer } = renderHookHarness(size);
+        const { navigateRoom, navigateRoomThread } = getSnapshot();
+        navigateRoomThread(roomB, '$b');
+        expect(lastOptions()?.replace).not.toBe(true);
+        expect(
+          getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })
+        ).toMatchObject({
+          exitPath: '/home/!room:example.org?threadId=%24a',
+        });
+        expect(
+          getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })?.returnToOrigin
+        ).toBeUndefined();
+        navigateRoom(roomB, '$event');
+        expect(lastOptions()?.replace).not.toBe(true);
+        expect(
+          getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state })
+        ).toBeUndefined();
+        act(() => renderer.unmount());
+      }
+    );
 
     it.each([
       ['/threads/', true, false, true],
@@ -287,28 +298,38 @@ describe('useRoomNavigate', () => {
       [spaceThreads(space), true, true, false],
       [spaceThreads(space), false, true, false],
       [spaceThreads(space), true, false, false],
-    ] as const)('seeds the overview only for eligible side links (%s, in Space=%s, outside=%s, enabled=%s)', (path, inSpace, outside, active) => {
-      mocks.historyState.idx = 4;
-      mocks.location.pathname = path;
-      mocks.location.search = outside ? '?needsYouOutside=1' : '?search=ink';
-      mocks.memberships.set(roomB, 'join');
-      if (inSpace) mocks.roomToParents.set(roomB, new Set([space]));
-      const { getSnapshot, renderer } = renderHookHarness(ScreenSize.Desktop, active || !inSpace || outside);
-      const { navigateRoom, navigateRoomThread } = getSnapshot();
-      navigateRoomThread(roomB, '$b', '$reply', optIn);
-      expect(lastOptions()?.replace).not.toBe(true);
-      const target = getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state });
-      expect(target?.returnToOrigin === true).toBe(active);
-      navigateRoom(roomB, '$reply', optIn);
-      const pending = getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state });
-      if (active) {
-        expect(target).toMatchObject({ exitPath: `${path}?search=ink`, overviewHistoryIndex: 4 });
-        expect(pending).toMatchObject({ exitPath: `${path}?search=ink`, overviewHistoryIndex: 4,
-          eventId: '$reply', roomId: roomB });
+    ] as const)(
+      'seeds the overview only for eligible side links (%s, in Space=%s, outside=%s, enabled=%s)',
+      (path, inSpace, outside, active) => {
+        mocks.historyState.idx = 4;
+        mocks.location.pathname = path;
+        mocks.location.search = outside ? '?needsYouOutside=1' : '?search=ink';
+        mocks.memberships.set(roomB, 'join');
+        if (inSpace) mocks.roomToParents.set(roomB, new Set([space]));
+        const { getSnapshot, renderer } = renderHookHarness(
+          ScreenSize.Desktop,
+          active || !inSpace || outside
+        );
+        const { navigateRoom, navigateRoomThread } = getSnapshot();
+        navigateRoomThread(roomB, '$b', '$reply', optIn);
         expect(lastOptions()?.replace).not.toBe(true);
-      } else expect(pending).toBeUndefined();
-      act(() => renderer.unmount());
-    });
+        const target = getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state });
+        expect(target?.returnToOrigin === true).toBe(active);
+        navigateRoom(roomB, '$reply', optIn);
+        const pending = getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state });
+        if (active) {
+          expect(target).toMatchObject({ exitPath: `${path}?search=ink`, overviewHistoryIndex: 4 });
+          expect(pending).toMatchObject({
+            exitPath: `${path}?search=ink`,
+            overviewHistoryIndex: 4,
+            eventId: '$reply',
+            roomId: roomB,
+          });
+          expect(lastOptions()?.replace).not.toBe(true);
+        } else expect(pending).toBeUndefined();
+        act(() => renderer.unmount());
+      }
+    );
 
     it.each([
       ['/threads/', true, true, 'join', true],

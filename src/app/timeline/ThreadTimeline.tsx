@@ -168,7 +168,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canCompose: canComposeDraft = true,
   } = props;
   const viewKey = `${room.roomId}|${threadId}`;
-  const [restore, discardReadingPlace] = useInitialThreadReadingPlace(viewKey, explicitEventId, threadReadingMemory);
+  const [restore, discardReadingPlace] = useInitialThreadReadingPlace(
+    viewKey,
+    explicitEventId,
+    threadReadingMemory
+  );
   const eventId = explicitEventId ?? restore?.eventId;
   const restoreOffset = restore?.offset;
   const [restored, setRestored] = useState<ThreadReadingPlace>();

@@ -49,8 +49,11 @@ const replyContent = (root: string, body: string) => ({
 
 const threadLink = (label: string, roomId: string, eventId: string) => {
   const href = `https://matrix.to/#/${roomId}/${eventId}`;
-  return { body: `[${label}](${href})`, format: 'org.matrix.custom.html',
-    formatted_body: `<a href="${href}">${label}</a>` };
+  return {
+    body: `[${label}](${href})`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${href}">${label}</a>`,
+  };
 };
 
 const replyTo = async (target: Locator) => {
@@ -95,8 +98,12 @@ for (const scope of ['global', 'space'] as const) {
       await addRoomToSpace(homeserver, accessToken, spaceId, roomB);
       path = `/${encodeURIComponent(spaceId)}/threads/`;
     }
-    const makeThread = async (roomId: string, title: string, length: number,
-      link?: ReturnType<typeof threadLink>) => {
+    const makeThread = async (
+      roomId: string,
+      title: string,
+      length: number,
+      link?: ReturnType<typeof threadLink>
+    ) => {
       const root = await sendRoomMessage(homeserver, accessToken, roomId, {
         msgtype: 'm.text',
         body: title,
@@ -104,23 +111,24 @@ for (const scope of ['global', 'space'] as const) {
       const ids = [];
       for (let i = 1; i <= length; i += 1) {
         ids.push(
-          await sendRoomMessage(
-            homeserver,
-            accessToken,
-            roomId,
-            {
-              ...replyContent(root,
-                `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`),
-              ...(i === length && link),
-            }
-          )
+          await sendRoomMessage(homeserver, accessToken, roomId, {
+            ...replyContent(
+              root,
+              `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`
+            ),
+            ...(i === length && link),
+          })
         );
       }
       return { root, ids };
     };
     const b = await makeThread(roomB, 'Mix blue ink', 2);
-    const a = await makeThread(roomA, 'Fold a paper lantern', scope === 'global' ? 20 : 1,
-      threadLink('Jump to the ink thread', roomB, b.ids[0]!));
+    const a = await makeThread(
+      roomA,
+      'Fold a paper lantern',
+      scope === 'global' ? 20 : 1,
+      threadLink('Jump to the ink thread', roomB, b.ids[0]!)
+    );
     const linkedLanternReply = a.ids[3];
     if (linkedLanternReply) {
       await sendRoomMessage(homeserver, accessToken, roomB, {
@@ -146,8 +154,10 @@ for (const scope of ['global', 'space'] as const) {
       await card(page, id).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Open in second column' }).click();
     };
-    const back = () => banner(main(page)).getByRole('button', { name: 'Back', exact: true }).click();
-    const addressed = (rootId: string) => expect(page).toHaveURL(url => url.searchParams.get('threadId') === rootId);
+    const back = () =>
+      banner(main(page)).getByRole('button', { name: 'Back', exact: true }).click();
+    const addressed = (rootId: string) =>
+      expect(page).toHaveURL((url) => url.searchParams.get('threadId') === rootId);
 
     // Start on a fresh wide room entry so a default Members drawer cannot hide the selection.
     await openBeside(a.root);
@@ -362,7 +372,9 @@ for (const scope of ['global', 'space'] as const) {
       await page.setViewportSize({ width: 790, height: 840 });
       await expect(side(page)).toHaveCount(0);
       const recovery = page.getByTestId('second-thread-recovery');
-      await expect(recovery.getByRole('button', { name: 'Open side thread: Mix blue ink' })).toBeVisible();
+      await expect(
+        recovery.getByRole('button', { name: 'Open side thread: Mix blue ink' })
+      ).toBeVisible();
       const strip = (await recovery.boundingBox())!;
       const list = (await card(page, a.root).boundingBox())!;
       expect(strip.width).toBeLessThanOrEqual(44);
