@@ -627,7 +627,6 @@ describe('dictationSendHandoff', () => {
         release: vi.fn(async () => undefined),
       };
       const load = deferred<typeof vad>();
-      const stopped = deferred<void>();
       const quiet = new Float32Array(DICTATION_FRAME_SAMPLES).fill(0.01);
       const transcribe = vi.fn(async () => ({ text: 'Quiet speech.', seconds: 0.2 }));
       const journal: DictationJournalHandle = {
@@ -648,7 +647,6 @@ describe('dictationSendHandoff', () => {
             dispose: vi.fn(),
             stopAndFlush: async () => {
               onFrame(quiet);
-              stopped.resolve();
             },
           };
         },
@@ -670,8 +668,12 @@ describe('dictationSendHandoff', () => {
           restoreText: (_ctx, fragment) => restoreTextToDraft(store, input.ownerKey, fragment),
         },
       });
-      await stopped.promise;
+      await vi.waitFor(() => expect(journal.appendTail).toHaveBeenCalledOnce());
+      // Let Finish enqueue the segmenter barrier after checkpointing the short tail.
+      await Promise.resolve();
       expect(getDetached(store, input.ownerKey)?.status).toBe('sending');
+      expect(vad.score).not.toHaveBeenCalled();
+      expect(transcribe).not.toHaveBeenCalled();
       expect(startSendSession).not.toHaveBeenCalled();
       if (action === 'cancel') {
         await entry.discard();

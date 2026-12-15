@@ -61,6 +61,7 @@ type FlushBarrier = {
   kind: 'flush';
   onBoundary?: () => void;
   resolve: () => void;
+  reject: (error: unknown) => void;
   cancelled?: boolean;
 };
 
@@ -271,7 +272,7 @@ export class DictationSegmenter {
       return;
     }
 
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
       const barrier: FlushBarrier = {
         kind: 'flush',
         onBoundary,
@@ -279,9 +280,15 @@ export class DictationSegmenter {
           signal?.removeEventListener('abort', onAbort);
           resolve();
         },
+        reject: (error) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(error);
+        },
       };
       const onAbort = () => {
         barrier.cancelled = true;
+        const idx = this.pending.indexOf(barrier);
+        if (idx !== -1) this.pending.splice(idx, 1);
         barrier.resolve();
       };
       this.pending.push(barrier);
@@ -320,9 +327,13 @@ export class DictationSegmenter {
       if (!next) break;
       if (next.kind === 'flush') {
         if (!next.cancelled) {
-          this.finishBoundary();
-          if (!this.cleared && !next.cancelled) next.onBoundary?.();
-          next.resolve();
+          try {
+            this.finishBoundary();
+            if (!this.cleared && !next.cancelled) next.onBoundary?.();
+            next.resolve();
+          } catch (error) {
+            next.reject(error);
+          }
         }
         continue;
       }
