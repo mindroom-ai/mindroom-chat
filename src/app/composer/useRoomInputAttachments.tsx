@@ -14,7 +14,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Transforms, type Descendant, type Editor } from 'slate';
 import { moveCursor } from '../editor/utils';
 import { toMatrixCustomHTML, toPlainText } from '../editor/output';
-import { insertSmartPaste } from '../editor/smartPaste';
+import { insertLinkPaste, insertSmartPaste } from '../editor/smartPaste';
 import { UploadBoard, UploadBoardContent, UploadBoardHeader } from './upload/UploadBoard';
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
@@ -946,9 +946,21 @@ export const useRoomInputAttachments = ({
         attachText();
         return;
       }
-      const bridge = desktopBridge();
-      if (stagedListKey || !bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim())
+      if (stagedListKey) return;
+      const exceedsBudget = (body: string, html: string) =>
+        shouldConvertPasteToAttachment({
+          currentPlainText: `${plainText}\n${body}`,
+          currentFormattedBody: formattedBody + html,
+          pastedText: '',
+        });
+      const link = insertLinkPaste(activeEditor, text, isMarkdown, exceedsBudget);
+      if (link) {
+        if (link === 'attachment') attachText();
+        else event.preventDefault();
         return;
+      }
+      const bridge = desktopBridge();
+      if (!bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim()) return;
       const source = bridge.getPasteSource();
       if (source === 'none') return;
       const result = insertSmartPaste(
@@ -958,12 +970,7 @@ export const useRoomInputAttachments = ({
         clipboardData,
         isMarkdown,
         (payload) =>
-          shouldConvertPasteToAttachment({
-            currentPlainText: `${plainText}\n${toPlainText(payload)}`,
-            currentFormattedBody:
-              formattedBody + toMatrixCustomHTML(payload, { markdown: isMarkdown }),
-            pastedText: '',
-          })
+          exceedsBudget(toPlainText(payload), toMatrixCustomHTML(payload, { markdown: isMarkdown }))
       );
       if (result === 'attachment') attachText();
       else if (result === 'inserted') event.preventDefault();

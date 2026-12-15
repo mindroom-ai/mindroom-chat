@@ -6,6 +6,7 @@ import { withHistory } from 'slate-history';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
+import { withWordUndo } from '../editor/history';
 import { toPlainText } from '../editor/output';
 import {
   estimateTextMessageContentBytes,
@@ -132,7 +133,7 @@ const renderHarness = (
   }
 ) => {
   const store = createStore();
-  const editor = withHistory(createEditor());
+  const editor = withWordUndo(withHistory(createEditor()));
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
   const mx = {
     cancelUpload: vi.fn(),
@@ -223,6 +224,64 @@ describe('smart paste routing', () => {
     kick: { name: 'kick', source: 'app', description: '', run: vi.fn() },
     leave: { name: 'leave', source: 'app', description: '', runBare: vi.fn() },
   } satisfies Record<string, SlashCommand>;
+
+  it.each([true, false])(
+    'pastes a web URL onto the selected label (Markdown: %s)',
+    (isMarkdown) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', isMarkdown ? {} : { mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness(undefined, { isMarkdown });
+      if (!isMarkdown) harness.changeThread('$thread');
+      const { editor, feature } = harness;
+      withInlineElements(editor);
+      const text = 'Read the guide (v2), please.';
+      editor.insertText(text);
+      Transforms.select(editor, {
+        anchor: { path: [0, 0], offset: text.indexOf(',') },
+        focus: { path: [0, 0], offset: text.indexOf('guide') },
+      });
+      const url = 'https://example.org/Guide_(v2)?source=chat&lang=en';
+      const event = paste(`  ${url}\n`);
+      act(() => feature.onPaste(event as never));
+
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(getPasteSource).not.toHaveBeenCalled();
+      const html =
+        'Read the <a href="https://example.org/Guide_(v2)?source=chat&amp;lang=en">guide (v2)</a>, please.';
+      expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+        body: isMarkdown ? `Read the [guide (v2)](${url}), please.` : text,
+        formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+      });
+      editor.insertText('!');
+      expect(toPlainText(editor.children)).toContain('!, please.');
+      editor.undo();
+      editor.undo();
+      expect(toPlainText(editor.children)).toBe(text);
+    }
+  );
+
+  it.each(['file', 'oversized URL'])(
+    'gives attachment handling priority for a pasted %s',
+    async (kind) => {
+      const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
+        async () => []
+      );
+      const { editor, feature } = renderHarness(prepare);
+      editor.insertText('label');
+      Transforms.select(editor, Editor.range(editor, []));
+      const url = `https://example.org/${kind === 'file' ? 'docs' : 'x'.repeat(MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES)}`;
+      const event = paste(url);
+      const file = new File(['content'], 'notes.txt');
+      if (kind === 'file') Object.assign(event.clipboardData, { files: [file] });
+      await act(async () => feature.onPaste(event as never));
+
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      const attached = prepare.mock.calls[0]?.[0][0];
+      if (kind === 'file') expect(attached).toBe(file);
+      else expect(await attached?.text()).toBe(url);
+      expect(toPlainText(editor.children)).toBe('label');
+    }
+  );
 
   it.each([undefined, '$thread'])(
     'handles native code paste in room and thread drafts (%s)',

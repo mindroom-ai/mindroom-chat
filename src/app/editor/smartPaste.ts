@@ -11,12 +11,19 @@ import {
   type NodeEntry,
 } from 'slate';
 import { HistoryEditor } from 'slate-history';
+import { find as findLinks } from 'linkifyjs';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
+import { parseHttpUrl } from '../lib/httpUrl';
+import { stripBidiControls } from '../rich-text/linkDestination';
 import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
+import { findInlineMDSpans } from '../rich-text/markdown/inline/parser';
+import { LinkRule } from '../rich-text/markdown/inline/rules';
+import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
+import { linkTags } from './output';
 import { BlockType } from './types';
-import { createParagraphElement, rangeTouchesCode } from './utils';
+import { createLinkElement, createParagraphElement, rangeTouchesCode } from './utils';
 
 // Only languages loaded by ReactPrism. VS Code mode IDs need not be Prism grammar names.
 const vscodeModes = new Set([
@@ -233,6 +240,96 @@ const startsWithPlainCommandPrefix = (editor: Editor): boolean => {
     return /^[!/]/.test(first) && !rangeTouchesCode(editor, Editor.range(editor, path));
   }
   return false;
+};
+
+const markdownLinkDestination = (href: string): string => {
+  const escaped = href.replace(new RegExp(HTML_ENTITY_START, 'gi'), '\\&');
+  // Keep ordinary URLs readable, including balanced parentheses. Escape delimiters only when
+  // the composer would not recognize the whole destination as written.
+  return LinkRule.match(`[label](${escaped})`)?.[2] === escaped
+    ? escaped
+    : escaped.replace(/[()[\]]/g, '\\$&');
+};
+
+/** Pasting a single web address over words gives those words a link without changing their marks. */
+export const insertLinkPaste = (
+  editor: Editor,
+  rawText: string,
+  markdown: boolean,
+  exceedsBudget: (extraBody: string, extraHtml: string) => boolean
+): 'inserted' | 'attachment' | undefined => {
+  const { selection } = editor;
+  if (!selection || Range.isCollapsed(selection)) return undefined;
+  const href = rawText.trim();
+  // URL accepts missing or extra slashes and strips some controls. Those aren't clipboard URLs.
+  // eslint-disable-next-line no-control-regex
+  if (!/^https?:\/\/[^/]/i.test(href) || /[\s\x00-\x1f\x7f\\<>"]/.test(href)) return undefined;
+  const url = parseHttpUrl(href);
+  if (!url || url.username || url.password || stripBidiControls(href) !== href) return undefined;
+
+  const [start, end] = Range.edges(selection);
+  const line = Path.parent(start.path);
+  const block = Node.get(editor, line);
+  if (
+    !Path.equals(line, Path.parent(end.path)) ||
+    !Element.isElement(block) ||
+    editor.isInline(block) ||
+    !Editor.nodes(editor, {
+      at: selection,
+      match: (node) => Element.isElement(node) && editor.isInline(node),
+    }).next().done ||
+    rangeTouchesCode(editor, selection) ||
+    startsWithPlainCommandPrefix(editor)
+  )
+    return undefined;
+
+  const source = Node.string(block);
+  const from = Editor.string(editor, { anchor: Editor.start(editor, line), focus: start }).length;
+  const text = Editor.string(editor, selection);
+  const to = from + text.length;
+  const overlaps = (a: number, b: number) => a < to && b > from;
+  if (
+    !text.trim() ||
+    text.includes('\n') ||
+    findLinks(source, 'url').some(({ start: a, end: b }) => overlaps(a, b))
+  )
+    return undefined;
+  if (
+    markdown &&
+    (markdownSelectionBypassesPaste(editor, selection, true) ||
+      (source[from - 1] === '!' && !hasEscapingBackslash(source, from - 1)) ||
+      findInlineMDSpans(source, [LinkRule]).some((span) => overlaps(span.start, span.end)))
+  )
+    return undefined;
+
+  let escapes = '';
+  const label = Array.from(
+    Editor.nodes<Text>(editor, { at: selection, match: Text.isText }),
+    ([node, path]) => {
+      const part = node.text.slice(
+        Path.equals(path, start.path) ? start.offset : 0,
+        Path.equals(path, end.path) ? end.offset : undefined
+      );
+      const escaped = markdown
+        ? part.replace(/\\[\s\S]|[[\]\\]/g, (character) => {
+            if (character.length > 1) return character;
+            escapes += '\\';
+            return `\\${character}`;
+          })
+        : part;
+      return { ...node, text: escaped };
+    }
+  );
+  const link = { ...createLinkElement(href, text), children: label };
+  const { open, close } = linkTags(link);
+  const suffix = markdown ? `](${markdownLinkDestination(href)})` : '';
+  if (exceedsBudget(markdown ? '[' + escapes + suffix : '', open + close)) return 'attachment';
+  HistoryEditor.withNewBatch(editor, () => {
+    Transforms.insertNodes(editor, markdown ? [{ text: '[' }, ...label, { text: suffix }] : link);
+    if (!markdown) Transforms.move(editor, { unit: 'offset' });
+  });
+  sealUndoBatch(editor);
+  return 'inserted';
 };
 
 export const insertSmartPaste = (
