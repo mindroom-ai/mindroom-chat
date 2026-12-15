@@ -210,7 +210,8 @@ for (const scope of ['global', 'space'] as const) {
       await expect(side(page).getByRole('button', { name: 'Cancel reply' })).toBeVisible();
 
       const jump = side(page).getByRole('button', { name: 'Jump to Latest', exact: true });
-      await jump.click();
+      // The staged file and reply make the dock tall; use the button's keyboard action.
+      await jump.press('Enter');
       await expect(page).toHaveURL(listUrl);
       await expect(row(side(page), reply)).toBeInViewport();
       await expect(jump).toBeHidden();
