@@ -162,7 +162,7 @@ const countTimelineRows = (timeline: EventTimeline, opts: RecalibrateFilterOpts)
     opts.showThreadRepliesInRoom
   ).length;
 
-const recordPageStart = (
+export const recordPageStart = (
   chain: EventTimeline[],
   filterOpts: RecalibrateFilterOpts | undefined
 ): PageStart => ({

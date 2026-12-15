@@ -856,6 +856,7 @@ describe('eventRepository latest room cache hydration snapshots', () => {
           { event_id: '$before-gap', origin_server_ts: 100 },
           { event_id: '$earlier-run', origin_server_ts: 300 },
           { event_id: '$after-gap', origin_server_ts: 500 },
+          { event_id: '$same-ms-after-gap', origin_server_ts: 500 },
           { event_id: '$cached-newer', origin_server_ts: 600 },
         ],
         hasMoreBefore: false,
@@ -879,6 +880,7 @@ describe('eventRepository latest room cache hydration snapshots', () => {
         events: [
           { event_id: '$older', origin_server_ts: 100 },
           { event_id: '$before-gap', origin_server_ts: 200 },
+          { event_id: '$tied-across-gap', origin_server_ts: 200 },
         ],
         hasMoreBefore: false,
       }),
