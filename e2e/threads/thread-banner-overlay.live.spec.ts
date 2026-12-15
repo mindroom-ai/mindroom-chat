@@ -148,7 +148,7 @@ for (const viewport of [
       await expect
         .poll(async () => (await banner.boundingBox())!.y)
         .toBeCloseTo(initialBanner!.y, 0);
-      const rowsBehindBanner = await page.locator('[data-message-item]').evaluateAll(
+      const rowsBehindBanner = await thread.locator('[data-message-item]').evaluateAll(
         (rows, box) =>
           rows.filter((row) => {
             const rect = row.getBoundingClientRect();
@@ -163,8 +163,29 @@ for (const viewport of [
         page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
       ).toHaveCount(0);
       const emptyFooterHeight = (await footer.boundingBox())!.height;
+      const draft = 'Draft line one\nDraft line two\nDraft line three\nDraft line four';
       const clearComposer = async () => {
-        await composer.fill('');
+        // Wait for the browser to deliver the full editor selection before deleting it.
+        const handoff = await composer.evaluateHandle((editor, expected) => {
+          const doc = editor.ownerDocument;
+          const watch = new AbortController();
+          const onSelection = () => {
+            const range = doc.getSelection();
+            if (doc.activeElement !== editor || !range || range.isCollapsed) return;
+            if (!editor.contains(range.anchorNode) || !editor.contains(range.focusNode)) return;
+            if (range.toString().replace(/\s+/g, '') === expected) watch.abort();
+          };
+          doc.addEventListener('selectionchange', onSelection, { signal: watch.signal });
+          return watch;
+        }, draft.replace(/\s+/g, ''));
+        try {
+          await composer.press('ControlOrMeta+a');
+          await expect.poll(() => handoff.evaluate((watch) => watch.signal.aborted)).toBe(true);
+          await composer.press('Backspace');
+        } finally {
+          await handoff.evaluate((watch) => watch.abort());
+          await handoff.dispose();
+        }
         // Slate's placeholder is not draft text. Check deletion before leaving the editor.
         await expect
           .poll(async () =>
@@ -178,7 +199,7 @@ for (const viewport of [
       };
       const growComposer = async () => {
         const previousHeight = (await footer.boundingBox())!.height;
-        await composer.fill('Draft line one\nDraft line two\nDraft line three\nDraft line four');
+        await composer.fill(draft);
         await expect(composer).toContainText('Draft line four');
         await expect
           .poll(async () => (await footer.boundingBox())!.height)
