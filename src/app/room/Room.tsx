@@ -107,6 +107,7 @@ import { DockAttachmentButton, ViewerOverlay } from '../messages/content/FileCon
 import { AttachmentSidePanel } from './AttachmentSidePanel';
 import { useAttachmentTabs } from './useAttachmentTabs';
 import { RoomView } from './RoomView';
+import { removeRecentThread } from '../event-store/threads/recentThreads';
 import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
@@ -115,7 +116,6 @@ import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/thre
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
-import { useRoomThreadRouteGuards } from '../threads/useRoomThreadRouteGuards';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { isReturnToRoom } from '../routes/historyStack';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
@@ -1372,12 +1372,12 @@ function RoomContent() {
     begin: beginPanelClose,
   });
 
-  const onThreadLoadError = useRoomThreadRouteGuards({
-    eventId,
-    roomId,
-    threadId: routedThreadId,
-    viewMode,
-  });
+  const onThreadLoadError = useCallback(
+    (failedThreadId: string) => {
+      removeRecentThread(roomId, failedThreadId);
+    },
+    [roomId]
+  );
   useRoomEscapeReadReceipts({ hideActivity, roomId, threadId });
 
   const powerLevels = usePowerLevels(room);

@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { CanvasListEntry } from '../../canvas/canvasIndexStore';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
+import { ROOM_VIEW_MODES } from '../../navigation/roomViewMode';
 import { markRoomAndThreadsAsRead, markThreadAsRead } from '../../notifications/readReceipts';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -353,7 +354,11 @@ vi.mock('../../subagents/workflow/WorkflowPanelPart', () => ({
 }));
 
 vi.mock('../../navigation/useRoomViewMode', () => ({
-  useRoomViewMode: () => ({ viewMode: roomState.viewMode, setViewMode: roomState.setViewMode }),
+  useRoomViewMode: () => ({
+    availableViewModes: ROOM_VIEW_MODES,
+    viewMode: roomState.viewMode,
+    setViewMode: roomState.setViewMode,
+  }),
 }));
 
 // A window swipe listener; this suite renders without a DOM.
@@ -466,6 +471,7 @@ describe('Room', { timeout: 30_000 }, () => {
     const { Room } = await import('../Room');
 
     // Valid tuple with joined source room opens crossRoomFork and leaves threadId unset.
+    roomState.viewMode = 'classic';
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     await act(async () => {
       create(React.createElement(Room));
@@ -477,6 +483,9 @@ describe('Room', { timeout: 30_000 }, () => {
       threadId: '$parent',
       forkAt: '$point',
     });
+    expect(roomState.setViewMode).toHaveBeenCalledExactlyOnceWith('threaded');
+    expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
 
     // Invalid/partial/mixed/same-room/unjoined params never open a broken draft.
     const invalidSearches = [
@@ -558,9 +567,10 @@ describe('Room', { timeout: 30_000 }, () => {
     }
   });
 
-  it("hands the room view the router's key of the entry whose address focuses an event, and how it came", async () => {
+  it.each(['', '?focusEvent=1'])('keeps Classic for an event-only entry (%j)', async (search) => {
+    roomState.viewMode = 'classic';
     roomState.eventId = '$root';
-    roomState.search = '?focusEvent=1';
+    roomState.search = search;
     const { Room } = await import('../Room');
 
     await act(async () => {
@@ -569,10 +579,13 @@ describe('Room', { timeout: 30_000 }, () => {
 
     expect(roomState.roomViewProps).toMatchObject({
       eventId: '$root',
-      focusEventInRoom: true,
+      focusEventInRoom: search !== '',
       entryKey: 'entry',
       entryPushed: true,
     });
+    expect(roomState.setViewMode).not.toHaveBeenCalled();
+    expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
   });
 
   it.each(['Desktop', 'Tablet', 'Mobile'])(
@@ -1637,14 +1650,27 @@ describe('Room', { timeout: 30_000 }, () => {
     await act(async () => renderer!.unmount());
   });
 
-  it('leaves an explicit thread in the URL untouched', async () => {
+  it.each([
+    { from: 'classic', to: 'threaded', eventId: undefined },
+    { from: 'classic', to: 'threaded', eventId: '$reply' },
+    { from: 'compact', to: 'compact', eventId: '$reply' },
+    { from: 'threaded', to: 'threaded', eventId: '$reply' },
+  ])('opens a thread from $from in $to (event: $eventId)', async ({ from, to, eventId }) => {
+    roomState.viewMode = from;
     roomState.search = '?threadId=%24explicit';
+    roomState.eventId = eventId;
     const { Room } = await import('../Room');
 
     await act(async () => {
       create(React.createElement(Room));
     });
 
+    expect(roomState.roomViewProps).toMatchObject({
+      threadId: '$explicit',
+      eventId,
+      entryKey: 'entry',
+    });
+    expect(roomState.setViewMode.mock.calls).toEqual(from === to ? [] : [[to]]);
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
     expect(navigateRoomMock).not.toHaveBeenCalled();
   });
@@ -1668,8 +1694,8 @@ describe('Room', { timeout: 30_000 }, () => {
     expect(navigateRoomMock).not.toHaveBeenCalled();
   });
 
-  it('drops a thread from recent threads when it fails to load', async () => {
-    roomState.search = '?threadId=%24saved';
+  it('removes only the failed recent thread from this room without navigating', async () => {
+    roomState.search = '?threadId=%24address';
     const { Room } = await import('../Room');
 
     await act(async () => {
@@ -1680,8 +1706,9 @@ describe('Room', { timeout: 30_000 }, () => {
       roomState.roomViewProps?.onThreadLoadError?.('$saved');
     });
 
-    expect(removeRecentThreadMock).toHaveBeenCalledWith('!room:example.org', '$saved');
+    expect(removeRecentThreadMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$saved');
     expect(navigateRoomMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
   });
 
   it('does not render a duplicate room header around RoomView in non-call rooms', async () => {
