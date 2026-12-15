@@ -18,7 +18,8 @@ import { useSettingsSearchValues } from '../settings/useSettingsSearchValues';
 import { SHORTCUTS, type ShortcutId } from '../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut } from '../shortcuts/useShortcut';
 import {
-  THEMES,
+  availableThemesAtom,
+  customThemeAtom,
   deploymentThemeAtom,
   themePreviewAtom,
   themeSettingsAtom,
@@ -145,8 +146,9 @@ export const useCommandPaletteCommands = ({
     [searchValues, settings, shownSettings, store, t]
   );
 
+  const availableThemes = useAtomValue(availableThemesAtom);
   const themePage = useMemo<CommandPalettePage>(() => {
-    const choices = THEMES.map((theme): Choice => ({
+    const choices = availableThemes.map((theme): Choice => ({
       value: theme.id,
       title: t(`options.themeName.${theme.name}`),
       current: theme.id === themeId,
@@ -177,7 +179,8 @@ export const useCommandPaletteCommands = ({
           withSystemTheme(
             store.get(settingsAtom),
             store.get(deploymentThemeAtom),
-            !store.get(themeSettingsAtom).useSystemTheme
+            !store.get(themeSettingsAtom).useSystemTheme,
+            store.get(customThemeAtom)
           )
         ),
     };
@@ -185,7 +188,7 @@ export const useCommandPaletteCommands = ({
       title: t('settings.general.appearance.theme'),
       items: [systemTheme, ...choiceRows('theme', choices)],
     };
-  }, [store, t, themeId, useSystemTheme]);
+  }, [availableThemes, store, t, themeId, useSystemTheme]);
 
   const { messageLayout } = settings;
   const messageLayoutPage = useMemo<CommandPalettePage>(

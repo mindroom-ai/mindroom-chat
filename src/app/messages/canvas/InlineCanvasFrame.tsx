@@ -46,7 +46,7 @@ const useInlineCanvasTheme = () => {
     // The app applies its theme in an effect, so re-read the tokens one frame later.
     const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
     return () => cancelAnimationFrame(frame);
-  }, [colorScheme, appTheme.id]);
+  }, [colorScheme, appTheme.id, appTheme.paletteOverrides, appTheme.fonts]);
   return { colorScheme, theme } as const;
 };
 

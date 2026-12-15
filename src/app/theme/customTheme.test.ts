@@ -1,0 +1,166 @@
+import { color } from 'folds';
+import { describe, expect, it, vi } from 'vitest';
+import type { ClientConfig } from '../config/useClientConfig';
+import { basePalettes, themeClasses, themePalettes } from './colors.css';
+import { roundedRadii } from './config.css';
+import { resolveCustomTheme } from './customTheme';
+import { paletteSchema } from './themePalette';
+
+const resolve = (customTheme: unknown, warn = vi.fn<(message: string) => void>()) =>
+  resolveCustomTheme({ customTheme } as ClientConfig, warn);
+
+const invalidFields = (warn: ReturnType<typeof vi.fn<(message: string) => void>>) =>
+  warn.mock.calls.map(([message]) => /customTheme[.\w]*/.exec(message)?.[0]);
+
+describe('resolveCustomTheme', () => {
+  it('has exactly the Folds groups and tokens, and can override all 68', () => {
+    const palette = Object.fromEntries(
+      Object.entries(paletteSchema).map(([group, tokens]) => [
+        group,
+        Object.fromEntries(Object.keys(tokens).map((token) => [token, '#123'])),
+      ])
+    );
+    expect(Object.keys(palette).sort()).toEqual(Object.keys(color).sort());
+    const expected = Object.entries(color).flatMap(([group, tokens]) => {
+      expect(Object.keys(palette[group] ?? {}).sort()).toEqual(Object.keys(tokens).sort());
+      return Object.values<string>(tokens).map((ref) => [ref.slice(4, -1), '#112233'] as const);
+    });
+    expect(expected).toHaveLength(68);
+    expect(new Map(resolve({ palette })?.paletteOverrides)).toEqual(new Map(expected));
+  });
+
+  it('merges only valid fields onto the selected base and snapshots its SDK colors', () => {
+    const warn = vi.fn<(message: string) => void>();
+    const theme = resolve(
+      {
+        dark: true,
+        palette: {
+          Background: { Container: '  #aBc  ' },
+          Primary: { Main: '#ab012c', OnMain: '#0123' },
+        },
+        fonts: { body: ` '游ゴシック' ,Avenir Next, sans-serif `, mono: ' Menlo , monospace ' },
+      },
+      warn
+    );
+    expect(theme).toMatchObject({
+      name: 'custom',
+      id: 'custom-theme',
+      kind: 'dark',
+      classNames: ['custom-theme', themeClasses.dark, 'prism-dark', roundedRadii],
+      pageColor: '#AABBCC',
+      primaryColor: '#AB012C',
+      themePalette: { ...themePalettes.dark, background: '#AABBCC', primary: '#AB012C' },
+      fonts: { body: "'游ゴシック', Avenir Next, sans-serif", mono: 'Menlo, monospace' },
+    });
+    expect(Object.isFrozen(theme?.themePalette)).toBe(true);
+    expect(theme?.paletteOverrides).toHaveLength(2);
+    expect(basePalettes.dark.Primary.Main).toBe(themePalettes.dark.primary);
+    expect(invalidFields(warn)).toEqual(['customTheme.palette.Primary.OnMain']);
+  });
+
+  it('rejects unknown and prototype keys at every level without losing valid siblings', () => {
+    const warn = vi.fn<(message: string) => void>();
+    const input: unknown = JSON.parse(`{
+      "__proto__": {}, "base": "ocean", "dark": "true",
+      "palette": { "__proto__": {}, "constructor": {}, "toString": {}, "Surface": [],
+        "Primary": { "constructor": "#000", "__proto__": "#000", "Bogus": 5, "Main": "#345" } },
+      "fonts": { "toString": "serif", "mono": 5 }
+    }`);
+    expect(resolve(input, warn)).toMatchObject({ kind: 'light', primaryColor: '#334455' });
+    expect(invalidFields(warn)).toEqual([
+      'customTheme.__proto__',
+      'customTheme.base',
+      'customTheme.dark',
+      'customTheme.palette.__proto__',
+      'customTheme.palette.constructor',
+      'customTheme.palette.toString',
+      'customTheme.palette.Surface',
+      'customTheme.palette.Primary.constructor',
+      'customTheme.palette.Primary.__proto__',
+      'customTheme.palette.Primary.Bogus',
+      'customTheme.fonts.toString',
+      'customTheme.fonts.mono',
+    ]);
+  });
+
+  it('offers fonts-only themes, but not absent, malformed, or no-op configurations', () => {
+    const warn = vi.fn();
+    expect(resolveCustomTheme(undefined, warn)).toBeUndefined();
+    expect(resolve(undefined, warn)).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    expect(resolve({ fonts: { mono: 'monospace' } }, warn)).toMatchObject({
+      kind: 'light',
+      themePalette: themePalettes.light,
+      paletteOverrides: [],
+    });
+    for (const input of [
+      null,
+      [],
+      new Date(),
+      Object.create({ fonts: { body: 'serif' } }),
+      {},
+      { dark: true },
+    ]) {
+      expect(resolve(input, warn)).toBeUndefined();
+    }
+    expect(warn).toHaveBeenCalledTimes(6);
+  });
+
+  it.each([
+    '#1234',
+    '#abcdef90',
+    'rgb(0, 255, 99)',
+    'rgba(0, 255, 99, 1)',
+    'rgb(0 255 99 / 100%)',
+    'rgba(0 255 99 / .25)',
+  ])('accepts %s for Other, never for an opaque token', (value) => {
+    const theme = resolve({
+      palette: { Other: { FocusRing: value }, Surface: { Container: value } },
+    });
+    expect(theme?.paletteOverrides).toEqual([
+      [color.Other.FocusRing.slice(4, -1), value.startsWith('#') ? value.toUpperCase() : value],
+    ]);
+  });
+
+  it.each([
+    'rgb(0 256 99)',
+    'rgba(0, 0, 0, 1.01)',
+    'rgb(0 0 0 / 100.1%)',
+    'rgba(0, 0, -1, 1)',
+    'rgb(0 0 0 / -1%)',
+    'rgb(1.5 1 1)',
+    'rgb(0, 0, 0 / 0.5)',
+    'rgb(0 0 0 /)',
+    'rgb(0 0 0) ; background: red',
+    'var(--token)',
+    'url(example)',
+    'color-mix(in srgb, red, blue)',
+    '{ red }',
+    42,
+  ])('refuses unsupported or out-of-range colors: %s', (value) => {
+    expect(resolve({ palette: { Other: { Overlay: value } } })).toBeUndefined();
+  });
+
+  it.each([
+    '',
+    'Menlo,, monospace',
+    'Menlo, Revert-Layer',
+    'NONE',
+    'initial',
+    'Menlo\nNext',
+    '"A; B"',
+    '"A, B"',
+    '"A\\ B"',
+    '"A\'B"',
+    'A/B',
+    'url(foo)',
+    'var(--foo)',
+    'a'.repeat(241),
+  ])('refuses invalid font stacks: %j', (body) => {
+    const warn = vi.fn<(message: string) => void>();
+    expect(resolve({ fonts: { body, mono: 'monospace' } }, warn)?.fonts).toEqual({
+      mono: 'monospace',
+    });
+    expect(invalidFields(warn)).toEqual(['customTheme.fonts.body']);
+  });
+});

@@ -12,9 +12,10 @@ import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
 import {
   ThemeContextProvider,
-  deploymentDefaultTheme,
+  customThemeAtom,
   deploymentThemeAtom,
   getThemeById,
+  resolveDeploymentThemes,
   themePreviewAtom,
   useSignedOutTheme,
   useTheme,
@@ -86,11 +87,12 @@ export function AppTheme({ children }: { children: ReactNode }) {
   const signedIn = !!useActiveSession();
   const settingsTheme = useTheme();
   const signedOutTheme = useSignedOutTheme();
-  const preview = getThemeById(useAtomValue(themePreviewAtom));
+  const customTheme = useAtomValue(customThemeAtom);
+  const preview = getThemeById(useAtomValue(themePreviewAtom), customTheme);
   const theme = preview ?? (signedIn ? settingsTheme : signedOutTheme);
   usePageZoom();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyAppTheme(theme);
   }, [theme]);
 
@@ -121,10 +123,12 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
   }, [pageTitle]);
   // The configured default theme, which the theme above had from the configuration loaded last.
   const setDeploymentTheme = useSetAtom(deploymentThemeAtom);
-  const deploymentTheme = deploymentDefaultTheme(clientConfig);
+  const setCustomTheme = useSetAtom(customThemeAtom);
+  const { customTheme, deploymentTheme } = resolveDeploymentThemes(clientConfig);
   useLayoutEffect(() => {
+    setCustomTheme(customTheme);
     setDeploymentTheme(deploymentTheme);
-  }, [setDeploymentTheme, deploymentTheme]);
+  }, [setCustomTheme, customTheme, setDeploymentTheme, deploymentTheme]);
   return (
     <ScreenSizeProvider value={screenSize}>
       {/* Each new location renders at once, as before React Router 7, which would otherwise make

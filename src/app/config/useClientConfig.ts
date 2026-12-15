@@ -5,6 +5,7 @@ import {
   useInsertionEffect,
   type ReactNode,
 } from 'react';
+import type { color } from 'folds';
 
 const configContext = createContext<ClientConfig | undefined>(undefined);
 configContext.displayName = 'ClientConfig';
@@ -144,6 +145,17 @@ export type NativePushClientConfig = {
   lang?: string;
 };
 
+/** Overrides for any of Folds' palette tokens. Omitted tokens use the light or dark base. */
+export type CustomThemePaletteConfig = {
+  [Group in keyof typeof color]?: { [Token in keyof (typeof color)[Group]]?: string };
+};
+
+export type CustomThemeConfig = {
+  dark?: boolean;
+  palette?: CustomThemePaletteConfig;
+  fonts?: { body?: string; mono?: string };
+};
+
 /**
  * The deployment's `config.json`. Every field is optional: a missing field means the built-in
  * default, so an empty object is a valid configuration.
@@ -159,10 +171,11 @@ export type ClientConfig = {
   branding?: BrandingConfig;
   /**
    * The theme people see until they pick one in Settings, Appearance, and on the signed-out pages:
-   * a theme's name, such as `green`; any other value keeps the light or dark theme the system's
-   * preference picks.
+   * a built-in name such as `green`, or `custom` when `customTheme` is valid. Any other value
+   * keeps the light or dark theme the system preference picks.
    */
   defaultTheme?: string;
+  customTheme?: CustomThemeConfig;
 
   hashRouter?: HashRouterConfig;
   featuredCommunities?: FeaturedCommunitiesConfig;

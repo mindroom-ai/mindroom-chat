@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Kustom"
+    }
+  },
   "threadFilter": {
     "layout": "Tata letak utas",
     "list": "Daftar",

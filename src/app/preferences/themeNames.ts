@@ -35,10 +35,14 @@ export const ALL_THEME_NAMES = [...LIGHT_THEME_NAMES, ...DARK_THEME_NAMES] as co
 
 export type ThemeName = (typeof LIGHT_THEME_NAMES)[number] | (typeof DARK_THEME_NAMES)[number];
 
-const carriesOneOf = (names: readonly ThemeName[]): string =>
-  `:is(${names.map((name) => `.${name}-theme`).join(', ')})`;
+export const CUSTOM_THEME_NAME = 'custom' as const;
+export const CUSTOM_THEME_ID = 'custom-theme' as const;
+export type AppThemeName = ThemeName | typeof CUSTOM_THEME_NAME;
+
+const carriesOneOf = (names: readonly ThemeName[], kind: 'light' | 'dark'): string =>
+  `:is(${names.map((name) => `.${name}-theme`).join(', ')}, .${CUSTOM_THEME_ID}:where([data-theme-kind="${kind}"]))`;
 
 /** Selects an element that carries a light theme's ID class. */
-export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES);
+export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES, 'light');
 /** Selects an element that carries a dark theme's ID class. */
-export const DARK_THEMES = carriesOneOf(DARK_THEME_NAMES);
+export const DARK_THEMES = carriesOneOf(DARK_THEME_NAMES, 'dark');

@@ -3,9 +3,17 @@ import { atom, useAtomValue } from 'jotai';
 import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
-import { DARK_THEME_NAMES, LIGHT_THEME_NAMES, type ThemeName } from '../preferences/themeNames';
+import {
+  CUSTOM_THEME_NAME,
+  DARK_THEME_NAMES,
+  LIGHT_THEME_NAMES,
+  type AppThemeName,
+  type ThemeName,
+} from '../preferences/themeNames';
 import { pageColors, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
+import { deploymentCustomTheme } from './customTheme';
+import type { ThemePalette } from './themePalette';
 
 /** Whether a theme is a light or a dark one; picks the system default and the code colors. */
 export const ThemeKind = {
@@ -15,7 +23,7 @@ export const ThemeKind = {
 export type ThemeKind = (typeof ThemeKind)[keyof typeof ThemeKind];
 
 export interface Theme {
-  name: ThemeName;
+  name: AppThemeName;
   id: string;
   kind: ThemeKind;
   /** The colour the document shows behind the app: the palette's Background.Container. */
@@ -25,6 +33,10 @@ export interface Theme {
    * radii every theme shares.
    */
   classNames: string[];
+  paletteOverrides?: ReadonlyArray<readonly [string, string]>;
+  themePalette?: ThemePalette;
+  primaryColor?: string;
+  fonts?: { readonly body?: string; readonly mono?: string };
 }
 
 /** Builds the theme `<name>-theme` on top of its palette class and page colour from `colors.css`. */
@@ -41,10 +53,10 @@ const defineTheme = (name: ThemeName, kind: ThemeKind): Theme => {
 };
 
 /** Every theme, in the order Settings offers them: the light ones, then the dark ones. */
-export const THEMES: Theme[] = [
+export const THEMES = Object.freeze([
   ...LIGHT_THEME_NAMES.map((name) => defineTheme(name, ThemeKind.Light)),
   ...DARK_THEME_NAMES.map((name) => defineTheme(name, ThemeKind.Dark)),
-];
+]);
 
 const themesByName = Object.fromEntries(THEMES.map((theme) => [theme.name, theme])) as Record<
   ThemeName,
@@ -57,16 +69,58 @@ export const DarkTheme = themesByName.dark;
 export const MidnightTheme = themesByName.midnight;
 export const GreenTheme = themesByName.green;
 
-export const getThemeById = (themeId: string | undefined): Theme | undefined =>
-  THEMES.find((theme) => theme.id === themeId);
+export const getThemeById = (
+  themeId: string | undefined,
+  customTheme?: Theme
+): Theme | undefined =>
+  customTheme?.id === themeId ? customTheme : THEMES.find((theme) => theme.id === themeId);
 
-/** The theme `config.json` names as `defaultTheme` (`"green"` for `green-theme`), if there is one. */
-export const deploymentDefaultTheme = (config: ClientConfig | undefined): Theme | undefined => {
-  const name: unknown = config?.defaultTheme;
-  return typeof name === 'string' ? getThemeById(`${name}-theme`) : undefined;
+type DeploymentThemes = { customTheme: Theme | undefined; deploymentTheme: Theme | undefined };
+const noDeploymentThemes: DeploymentThemes = { customTheme: undefined, deploymentTheme: undefined };
+const checked = new WeakMap<ClientConfig, DeploymentThemes>();
+
+export const resolveDeploymentThemes = (config: ClientConfig | undefined): DeploymentThemes => {
+  if (!config) return noDeploymentThemes;
+  const cached = checked.get(config);
+  if (cached) return cached;
+  const customTheme = deploymentCustomTheme(config);
+  const name: unknown = config.defaultTheme;
+  if (name === CUSTOM_THEME_NAME && !customTheme) {
+    console.warn('[theme] defaultTheme is "custom" without a valid customTheme; ignoring it.');
+  }
+  const deploymentTheme =
+    typeof name === 'string' ? getThemeById(`${name}-theme`, customTheme) : undefined;
+  const themes = { customTheme, deploymentTheme };
+  checked.set(config, themes);
+  return themes;
 };
 
+/** The theme `config.json` names as `defaultTheme`, if there is one. */
+export const deploymentDefaultTheme = (config: ClientConfig | undefined): Theme | undefined =>
+  resolveDeploymentThemes(config).deploymentTheme;
+
 type ThemeSettings = Pick<Settings, 'useSystemTheme' | 'themeId' | 'lightThemeId' | 'darkThemeId'>;
+
+const themeOfKind = (
+  id: string | undefined,
+  kind: ThemeKind,
+  customTheme?: Theme
+): Theme | undefined => {
+  const theme = getThemeById(id, customTheme);
+  return theme?.kind === kind ? theme : undefined;
+};
+
+// A removed custom theme or one whose kind changed doesn't count as a pick. Don't rewrite storage.
+const validPicks = <T extends ThemeSettings>(settings: T, customTheme?: Theme): T => {
+  const themeId = getThemeById(settings.themeId, customTheme)?.id;
+  const lightThemeId = themeOfKind(settings.lightThemeId, ThemeKind.Light, customTheme)?.id;
+  const darkThemeId = themeOfKind(settings.darkThemeId, ThemeKind.Dark, customTheme)?.id;
+  return themeId === settings.themeId &&
+    lightThemeId === settings.lightThemeId &&
+    darkThemeId === settings.darkThemeId
+    ? settings
+    : { ...settings, themeId, lightThemeId, darkThemeId };
+};
 
 /**
  * The theme settings in effect under the deployment's default theme. Without a theme pick (no
@@ -76,8 +130,10 @@ type ThemeSettings = Pick<Settings, 'useSystemTheme' | 'themeId' | 'lightThemeId
  */
 export const effectiveThemeSettings = <T extends ThemeSettings>(
   settings: T,
-  deploymentTheme: Theme | undefined
+  deploymentTheme: Theme | undefined,
+  customTheme?: Theme
 ): T => {
+  settings = validPicks(settings, customTheme);
   if (!deploymentTheme) return settings;
   if (!settings.themeId && !settings.lightThemeId && !settings.darkThemeId) {
     return { ...settings, useSystemTheme: false, themeId: deploymentTheme.id };
@@ -91,23 +147,32 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
 };
 
 const NOT_SET = Symbol('not set');
-const setDeploymentThemeAtom = atom<Theme | undefined | typeof NOT_SET>(NOT_SET);
 
-/**
- * The deployment's default theme: from the configuration this browser loaded last until the app
- * shell sets the fresh one, so the first screens already show it.
- */
-export const deploymentThemeAtom = atom(
-  (get) => {
-    const set = get(setDeploymentThemeAtom);
-    return set === NOT_SET ? deploymentDefaultTheme(readCachedClientConfig()) : set;
-  },
-  (_get, set, theme: Theme | undefined) => set(setDeploymentThemeAtom, theme)
-);
+// Start with the cached configuration until the app shell supplies the fresh one.
+const deploymentThemeSlot = (key: keyof DeploymentThemes) => {
+  const slot = atom<Theme | undefined | typeof NOT_SET>(NOT_SET);
+  return atom(
+    (get) => {
+      const stored = get(slot);
+      return stored === NOT_SET ? resolveDeploymentThemes(readCachedClientConfig())[key] : stored;
+    },
+    (_get, set, theme: Theme | undefined) => set(slot, theme)
+  );
+};
+
+export const deploymentThemeAtom = deploymentThemeSlot('deploymentTheme');
+export const customThemeAtom = deploymentThemeSlot('customTheme');
+
+export const availableThemesAtom = atom((get) => {
+  const customTheme = get(customThemeAtom);
+  if (!customTheme) return THEMES;
+  const end = customTheme.kind === ThemeKind.Light ? LIGHT_THEME_NAMES.length : THEMES.length;
+  return [...THEMES.slice(0, end), customTheme, ...THEMES.slice(end)];
+});
 
 /** The settings with the theme settings in effect (`effectiveThemeSettings`). */
 export const themeSettingsAtom = atom((get) =>
-  effectiveThemeSettings(get(settingsAtom), get(deploymentThemeAtom))
+  effectiveThemeSettings(get(settingsAtom), get(deploymentThemeAtom), get(customThemeAtom))
 );
 
 /**
@@ -129,11 +194,15 @@ export const resolveSignedOutTheme = (deploymentTheme?: Theme, systemKind?: Them
   deploymentTheme ??
   ((systemKind ?? readSystemThemeKind()) === ThemeKind.Dark ? DarkTheme : LightTheme);
 
-export const resolveChosenTheme = (settings: ThemeSettings, systemKind?: ThemeKind): Theme => {
-  if (!settings.useSystemTheme) return getThemeById(settings.themeId) ?? LightTheme;
+export const resolveChosenTheme = (
+  settings: ThemeSettings,
+  systemKind?: ThemeKind,
+  customTheme?: Theme
+): Theme => {
+  if (!settings.useSystemTheme) return getThemeById(settings.themeId, customTheme) ?? LightTheme;
   return (systemKind ?? readSystemThemeKind()) === ThemeKind.Dark
-    ? (getThemeById(settings.darkThemeId) ?? DarkTheme)
-    : (getThemeById(settings.lightThemeId) ?? LightTheme);
+    ? (themeOfKind(settings.darkThemeId, ThemeKind.Dark, customTheme) ?? DarkTheme)
+    : (themeOfKind(settings.lightThemeId, ThemeKind.Light, customTheme) ?? LightTheme);
 };
 
 /** The operating system's light or dark preference, following changes. */
@@ -170,11 +239,17 @@ export const useSignedOutTheme = (): Theme => {
  */
 export const useChosenTheme = (): Theme => {
   const systemKind = useSystemThemeKind();
+  const customTheme = useAtomValue(customThemeAtom);
   const { themeId, useSystemTheme, lightThemeId, darkThemeId } = useAtomValue(themeSettingsAtom);
 
   return useMemo(
-    () => resolveChosenTheme({ themeId, useSystemTheme, lightThemeId, darkThemeId }, systemKind),
-    [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId]
+    () =>
+      resolveChosenTheme(
+        { themeId, useSystemTheme, lightThemeId, darkThemeId },
+        systemKind,
+        customTheme
+      ),
+    [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId, customTheme]
   );
 };
 
@@ -198,12 +273,19 @@ export const useTheme = (): Theme => {
 export const withSystemTheme = <T extends ThemeSettings>(
   settings: T,
   deploymentTheme: Theme | undefined,
-  on: boolean
+  on: boolean,
+  customTheme?: Theme
 ): T => {
   const kindPick = deploymentTheme?.kind === ThemeKind.Dark ? 'darkThemeId' : 'lightThemeId';
   return {
     ...settings,
     useSystemTheme: on,
-    ...(on && deploymentTheme ? { [kindPick]: settings[kindPick] ?? deploymentTheme.id } : {}),
+    ...(on && deploymentTheme
+      ? {
+          [kindPick]:
+            themeOfKind(settings[kindPick], deploymentTheme.kind, customTheme)?.id ??
+            deploymentTheme.id,
+        }
+      : {}),
   };
 };

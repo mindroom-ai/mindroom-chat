@@ -66,7 +66,7 @@ export const Diff = style({
   overflow: 'auto',
   borderRadius: config.radii.R300,
   background: color.Surface.Container,
-  fontFamily: "'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace",
+  fontFamily: 'var(--font-mono)',
   fontSize: toRem(12),
   lineHeight: 1.5,
   selectors: {

@@ -1,12 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { createStore } from 'jotai';
+import { describe, expect, it, vi } from 'vitest';
 import { roundedRadii } from './config.css';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
+  DarkTheme,
   GreenTheme,
+  LightTheme,
   SilverTheme,
   THEMES,
+  availableThemesAtom,
+  customThemeAtom,
   deploymentDefaultTheme,
   effectiveThemeSettings,
+  resolveChosenTheme,
+  resolveDeploymentThemes,
   withSystemTheme,
 } from './useTheme';
 
@@ -88,5 +95,72 @@ describe('withSystemTheme', () => {
     expect(withSystemTheme({ useSystemTheme: false }, undefined, true)).toEqual({
       useSystemTheme: true,
     });
+  });
+});
+
+describe('the configured theme', () => {
+  const config = (dark: boolean): ClientConfig => ({
+    defaultTheme: 'custom',
+    customTheme: { dark, fonts: { mono: 'Menlo' } },
+  });
+  const light = resolveDeploymentThemes(config(false)).customTheme;
+  const dark = resolveDeploymentThemes(config(true)).customTheme;
+
+  it('inserts at the end of its kind without touching the built-in catalog', () => {
+    const store = createStore();
+    expect(store.get(availableThemesAtom)).toBe(THEMES);
+    store.set(customThemeAtom, light);
+    expect(store.get(availableThemesAtom)).toEqual([
+      ...THEMES.filter((theme) => theme.kind === 'light'),
+      light,
+      ...THEMES.filter((theme) => theme.kind === 'dark'),
+    ]);
+    store.set(customThemeAtom, dark);
+    expect(store.get(availableThemesAtom)).toEqual([...THEMES, dark]);
+    store.set(customThemeAtom, undefined);
+    expect(store.get(availableThemesAtom)).toBe(THEMES);
+    expect(THEMES).toHaveLength(23);
+  });
+
+  it('reuses the checked configuration and warns only once for an unavailable custom default', () => {
+    const good = config(false);
+    const themes = resolveDeploymentThemes(good);
+    expect(themes.deploymentTheme).toBe(themes.customTheme);
+    expect(resolveDeploymentThemes(good)).toBe(themes);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const bad = { defaultTheme: 'custom', customTheme: {} };
+      expect(deploymentDefaultTheme(bad)).toBeUndefined();
+      expect(resolveDeploymentThemes(bad).customTheme).toBeUndefined();
+      expect(warn.mock.calls).toEqual([
+        ['[theme] customTheme has no valid palette or font overrides; ignoring it.'],
+        ['[theme] defaultTheme is "custom" without a valid customTheme; ignoring it.'],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('ignores removed and wrong-kind picks before deciding if a user has made a choice', () => {
+    const saved = Object.freeze({ useSystemTheme: true, darkThemeId: 'custom-theme' });
+    expect(effectiveThemeSettings(saved, undefined, dark)).toBe(saved);
+    expect(effectiveThemeSettings(saved, GreenTheme)).toMatchObject({
+      useSystemTheme: false,
+      themeId: GreenTheme.id,
+    });
+    expect(effectiveThemeSettings(saved, GreenTheme, light)).toMatchObject({
+      useSystemTheme: false,
+      themeId: GreenTheme.id,
+    });
+    expect(resolveChosenTheme(saved, 'dark', light)).toBe(DarkTheme);
+    expect(resolveChosenTheme({ useSystemTheme: false, themeId: saved.darkThemeId })).toBe(
+      LightTheme
+    );
+    expect(
+      resolveChosenTheme({ useSystemTheme: false, themeId: saved.darkThemeId }, 'dark', light)
+    ).toBe(light);
+    expect(withSystemTheme(saved, GreenTheme, true, light).darkThemeId).toBe(GreenTheme.id);
+    expect(withSystemTheme(saved, GreenTheme, true, dark).darkThemeId).toBe('custom-theme');
+    expect(saved.darkThemeId).toBe('custom-theme');
   });
 });

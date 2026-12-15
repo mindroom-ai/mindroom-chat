@@ -11,12 +11,14 @@ import {
   LightTheme,
   MidnightTheme,
   SilverTheme,
+  customThemeAtom,
   deploymentThemeAtom,
   themePreviewAtom,
   useTheme,
 } from '../theme/useTheme';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { putSession, removeSession } from '../matrix/session/sessions';
+import { deploymentCustomTheme } from '../theme/customTheme';
 import { applyAppTheme } from '../theme/appliedTheme';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
@@ -152,6 +154,31 @@ describe('AppTheme', () => {
     act(() => store.set(themePreviewAtom, undefined));
     expect(lastApplied()).toBe(DarkTheme);
     expect(providedTheme(renderer)).toBe(DarkTheme.id);
+  });
+
+  it('reapplies a chosen or previewed Custom on same-ID config updates', () => {
+    installColorScheme(false);
+    signIn();
+    const store = createStore();
+    const first = deploymentCustomTheme({ customTheme: { fonts: { mono: 'Menlo' } } });
+    const next = deploymentCustomTheme({ customTheme: { fonts: { mono: 'Consolas' } } });
+    store.set(customThemeAtom, first);
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: 'custom-theme' });
+    const renderer = renderTheme(store);
+    expect(lastApplied()).toBe(first);
+    act(() => store.set(customThemeAtom, next));
+    expect(lastApplied()).toBe(next);
+    expect(providedTheme(renderer)).toBe('custom-theme');
+
+    act(() => {
+      store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+      store.set(themePreviewAtom, 'custom-theme');
+    });
+    expect(lastApplied()).toBe(next);
+    act(() => store.set(customThemeAtom, first));
+    expect(lastApplied()).toBe(first);
+    act(() => store.set(customThemeAtom, undefined));
+    expect(lastApplied()).toBe(DarkTheme);
   });
 
   it('follows the system switching between light and dark', () => {

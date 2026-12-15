@@ -10,7 +10,8 @@ import type { RoomCommand } from '../navigation/roomCommands';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
 import type { SettingsContext } from '../preferences/settingsRegistry';
 import type { SettingsSearchValues } from '../settings/settingsSearchIndex';
-import { THEMES, themePreviewAtom } from '../theme/useTheme';
+import { deploymentCustomTheme } from '../theme/customTheme';
+import { THEMES, customThemeAtom, themePreviewAtom } from '../theme/useTheme';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
@@ -219,6 +220,32 @@ describe('useCommandPaletteCommands pages', () => {
     expect(new Set(items.map((item) => item.icon))).toEqual(new Set([Icons.Sun]));
     const ranks = items.map((item) => item.sortRank ?? 0);
     expect(ranks).toEqual([...ranks].sort((left, right) => right - left));
+  });
+
+  it('adds a custom choice live, previews without saving, and removes the row when unavailable', () => {
+    const { store, result } = render();
+    const custom = deploymentCustomTheme({ customTheme: { fonts: { body: 'Georgia' } } });
+    const rows = () => result.current.pages.theme.items;
+    const id = 'theme:custom-theme';
+    expect(rows().some((item) => item.id === id)).toBe(false);
+    const before = store.get(settingsAtom);
+    act(() => store.set(customThemeAtom, custom));
+    const row = find(rows(), id);
+    expect(row.title).toBe('Custom');
+    let end: (() => void) | undefined;
+    act(() => {
+      end = row.preview?.();
+    });
+    expect(store.get(themePreviewAtom)).toBe('custom-theme');
+    expect(store.get(settingsAtom)).toBe(before);
+    act(() => end?.());
+    act(() => row.onSelect?.());
+    expect(store.get(settingsAtom)).toMatchObject({
+      themeId: 'custom-theme',
+      useSystemTheme: false,
+    });
+    act(() => store.set(customThemeAtom, undefined));
+    expect(rows().some((item) => item.id === id)).toBe(false);
   });
 
   it('makes a chosen theme the fixed one, and System Theme turns it on again', () => {

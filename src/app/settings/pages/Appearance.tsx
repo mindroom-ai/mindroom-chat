@@ -11,8 +11,9 @@ import {
   settingsAtom,
 } from '../../preferences/settings';
 import {
-  THEMES,
   ThemeKind,
+  availableThemesAtom,
+  customThemeAtom,
   deploymentThemeAtom,
   themeSettingsAtom,
   withSystemTheme,
@@ -119,7 +120,9 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       ...(pick.kind === undefined ? { useSystemTheme: false } : {}),
     });
   const title = t(pick.titleKey);
-  const offered = THEMES.filter((theme) => pick.kind === undefined || theme.kind === pick.kind);
+  const offered = useAtomValue(availableThemesAtom).filter(
+    (theme) => pick.kind === undefined || theme.kind === pick.kind
+  );
 
   return (
     <AppearanceChoiceTile
@@ -128,7 +131,7 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
       description={
         pick.kind === undefined ? t('settings.general.appearance.themeDescription') : undefined
       }
-      value={picked ?? pick.fallback}
+      value={offered.find(({ id }) => id === picked)?.id ?? pick.fallback}
       choices={offered.map((theme) => ({
         value: theme.id,
         label: t(`options.themeName.${theme.name}`),
@@ -145,7 +148,12 @@ function ThemeSection() {
   const setFollowSystem = (on: boolean) =>
     store.set(
       settingsAtom,
-      withSystemTheme(store.get(settingsAtom), store.get(deploymentThemeAtom), on)
+      withSystemTheme(
+        store.get(settingsAtom),
+        store.get(deploymentThemeAtom),
+        on,
+        store.get(customThemeAtom)
+      )
     );
   const systemTitle = t('settings.general.appearance.systemTheme');
 

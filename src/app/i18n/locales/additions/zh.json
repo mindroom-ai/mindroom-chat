@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "自定义"
+    }
+  },
   "threadFilter": {
     "layout": "话题布局",
     "list": "列表",

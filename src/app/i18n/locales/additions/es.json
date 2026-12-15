@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Diseño de hilos",
     "list": "Lista",

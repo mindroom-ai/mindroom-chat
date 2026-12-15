@@ -259,7 +259,7 @@ const expandAllToggleStyle: CSSProperties = {
   position: 'relative',
   isolation: 'isolate',
   cursor: 'pointer',
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  fontFamily: 'var(--font-mono)',
   fontSize: toRem(12),
   // 16 px of text in a 1 px rim: 18 px tall, as thread-light.png shows it.
   lineHeight: toRem(16),

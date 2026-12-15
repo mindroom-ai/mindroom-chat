@@ -113,7 +113,7 @@ function AccountDataViewer() {
                 overflow: 'auto',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
-                fontFamily: 'monospace',
+                fontFamily: 'var(--font-mono)',
               }}
             >
               {JSON.stringify(shown.getContent(), null, 2)}

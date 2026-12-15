@@ -10,10 +10,10 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../app/config/useClientConfig';
 import { replaceMatrixUserIdsWithDisplayNames as replaceInApp } from '../app/event-store/threads/threadMessagePreview';
-import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
+import { ALL_THEME_NAMES, CUSTOM_THEME_NAME, type ThemeName } from '../app/preferences/themeNames';
 import { renderLive } from '../app/rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
-import { subscribeAppliedTheme } from '../app/theme/appliedTheme';
+import { getAppliedCustomPalette, subscribeAppliedTheme } from '../app/theme/appliedTheme';
 import { themePalettes, type ThemePalette } from '../app/theme/colors.css';
 import { ThemeKind } from '../app/theme/useTheme';
 
@@ -113,11 +113,17 @@ const appliedThemeName = (): ThemeName => {
 export const useThemeName = (): ThemeName =>
   useSyncExternalStore(subscribeAppliedTheme, appliedThemeName);
 
+const appliedThemePalette = (): ThemePalette => {
+  if (document.documentElement.dataset.themeName === CUSTOM_THEME_NAME) {
+    return getAppliedCustomPalette() ?? Object.freeze(themePalettes[appliedThemeKind()]);
+  }
+  // Vanilla Extract serializes data without its frozen state.
+  return Object.freeze(themePalettes[appliedThemeName()]);
+};
+
 /** The active theme's resolved colours, frozen and shared by all consumers. */
 export const useThemePalette = (): ThemePalette =>
-  // Vanilla Extract doesn't serialize the frozen state. Freeze here so other SDK exports
-  // don't pull the palette table into the bundle.
-  Object.freeze(themePalettes[useThemeName()]);
+  useSyncExternalStore(subscribeAppliedTheme, appliedThemePalette);
 
 /** `html` with only what the app keeps of a message's HTML, under the app's default policy. */
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);

@@ -53,7 +53,7 @@ function LoadedCanvasPanel({
     // The theme manager applies the new theme in its own effect, after this one; read a frame later.
     const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
     return () => cancelAnimationFrame(frame);
-  }, [colorScheme, appTheme.id]);
+  }, [colorScheme, appTheme.id, appTheme.paletteOverrides, appTheme.fonts]);
   const [attempt, setAttempt] = useState(0);
   const versions = useCanvasVersions(mx, room, action.event, {
     canvas: action.canvas,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ALL_THEME_NAMES, type ThemeName } from '../../preferences/themeNames';
+import { ALL_THEME_NAMES, CUSTOM_THEME_ID, type ThemeName } from '../../preferences/themeNames';
+import { PARTICLE_THEMES, buildParticleTheme, type ParticleTheme } from './particleBackgroundTheme';
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -17,22 +18,45 @@ export const resolveParticleThemeName = (): ThemeName => {
   return prefersDark ? 'dark' : 'light';
 };
 
-/**
- * The active theme name, read from the theme id class on <html> that the particle
- * CSS variables follow too.
- */
-export const useParticleThemeName = (): ThemeName => {
-  const [themeName, setThemeName] = useState<ThemeName>(resolveParticleThemeName);
+const isHexRgb = (value: string | undefined): value is string =>
+  value !== undefined && /^#[\da-f]{6}$/i.test(value);
+
+export const resolveParticleTheme = (): ParticleTheme => {
+  const root = typeof document === 'undefined' ? undefined : document.documentElement;
+  if (!root?.classList.contains(CUSTOM_THEME_ID))
+    return PARTICLE_THEMES[resolveParticleThemeName()];
+  const bg = root.style?.getPropertyValue('--app-bg-color');
+  const primary = root.style?.getPropertyValue('--app-primary-color');
+  const isLight = root.dataset?.themeKind !== 'dark';
+  return isHexRgb(bg) && isHexRgb(primary)
+    ? buildParticleTheme(bg, primary, isLight)
+    : PARTICLE_THEMES[isLight ? 'light' : 'dark'];
+};
+
+export const useParticleTheme = (): ParticleTheme => {
+  const [theme, setTheme] = useState(resolveParticleTheme);
 
   useEffect(() => {
-    const syncTheme = () => setThemeName(resolveParticleThemeName());
+    const syncTheme = () => {
+      const next = resolveParticleTheme();
+      setTheme((current) =>
+        current.backgroundColor === next.backgroundColor &&
+        current.particleColor === next.particleColor &&
+        current.backgroundRadialGradient === next.backgroundRadialGradient
+          ? current
+          : next
+      );
+    };
     // Catch a theme class or scheme change that landed between initial render and effect.
     syncTheme();
 
     let observer: MutationObserver | undefined;
     if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
       observer = new MutationObserver(syncTheme);
-      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme-kind'],
+      });
     }
 
     const mediaQuery =
@@ -47,5 +71,5 @@ export const useParticleThemeName = (): ThemeName => {
     };
   }, []);
 
-  return themeName;
+  return theme;
 };

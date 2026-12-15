@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Özel"
+    }
+  },
   "threadFilter": {
     "layout": "Konuşma dizisi düzeni",
     "list": "Liste",

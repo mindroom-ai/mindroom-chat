@@ -3,16 +3,17 @@ import {
   DarkTheme,
   THEMES,
   type Theme,
-  deploymentDefaultTheme,
   effectiveThemeSettings,
   getThemeById,
   resolveChosenTheme,
+  resolveDeploymentThemes,
   resolveSignedOutTheme,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
+import { CUSTOM_THEME_ID, CUSTOM_THEME_NAME } from '../preferences/themeNames';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
 
@@ -72,18 +73,24 @@ export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): Theme => {
-  const deploymentTheme = deploymentDefaultTheme(readCachedClientConfig());
+  const { customTheme, deploymentTheme } = resolveDeploymentThemes(readCachedClientConfig());
   if (isUnauthRoute(pathname) || isUnauthRoute(hash) || !hasActiveStoredSession()) {
     return resolveSignedOutTheme(deploymentTheme);
   }
 
-  return resolveChosenTheme(effectiveThemeSettings(getSettings(), deploymentTheme));
+  return resolveChosenTheme(
+    effectiveThemeSettings(getSettings(), deploymentTheme, customTheme),
+    undefined,
+    customTheme
+  );
 };
 
-export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
+const appliedOverrides = new WeakMap<HTMLElement, NonNullable<Theme['paletteOverrides']>>();
+
+export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   if (typeof document === 'undefined') return;
 
-  const theme = getThemeById(id) ?? DarkTheme;
+  const theme = 'classNames' in input ? input : (getThemeById(input.id) ?? DarkTheme);
   const html = document.documentElement;
   const body = document.body;
 
@@ -92,8 +99,28 @@ export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
   body.className = '';
   body.classList.add(configClass, varsClass, ...theme.classNames);
 
-  html.classList.remove(...THEMES.map((entry) => entry.id));
+  html.classList.remove(CUSTOM_THEME_ID, ...THEMES.map((entry) => entry.id));
   html.classList.add(theme.id);
+  html.dataset.themeKind = theme.kind;
+
+  for (const [key] of appliedOverrides.get(body) ?? []) body.style.removeProperty(key);
+  if (theme.paletteOverrides) {
+    for (const [key, value] of theme.paletteOverrides) body.style.setProperty(key, value);
+    appliedOverrides.set(body, theme.paletteOverrides);
+  } else {
+    appliedOverrides.delete(body);
+  }
+
+  const setInlineVar = (key: string, value?: string) => {
+    if (value) html.style.setProperty(key, value);
+    else html.style.removeProperty(key);
+  };
+  setInlineVar('--font-body', theme.fonts?.body);
+  setInlineVar('--font-mono', theme.fonts?.mono);
+  setInlineVar(
+    '--app-primary-color',
+    theme.name === CUSTOM_THEME_NAME ? theme.primaryColor : undefined
+  );
   html.style.setProperty('--app-bg-color', theme.pageColor);
   html.style.backgroundColor = theme.pageColor;
   body.style.backgroundColor = theme.pageColor;
