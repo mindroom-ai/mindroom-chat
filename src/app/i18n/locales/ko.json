@@ -2930,7 +2930,6 @@
     "canvas": {
       "panelLabel": "대화형 패널",
       "fromAgent": "{{agent}}의 대화형 패널",
-      "expand": "패널 확대",
       "close": "패널 닫기",
       "resize": "패널 크기 조절",
       "updated": "{{agent}} 에이전트가 이 패널을 업데이트했습니다.",

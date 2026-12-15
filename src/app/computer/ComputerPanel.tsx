@@ -8,7 +8,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Box, Button, Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { Box, Button, Icon, Icons, Spinner, Text } from 'folds';
 import { ConnectionError, type MatrixClient } from 'matrix-js-sdk';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import {
@@ -21,11 +21,8 @@ import type { ComputerScreenHandle, ComputerScreenProps } from './ComputerScreen
 import type { ComputerAgent, ComputerStatus, ComputerStreamConnection } from './types';
 import { sendComputerContinuation } from './continuation';
 import { hasCoarsePointer } from './computerFocus';
-import { IconTooltip } from '../ui/IconTooltip';
 import { Select } from '../ui/kit/Select';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
-import { usePanelFrame } from '../ui/panels/panelFrameContext';
-import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { lazyPart } from '../lib/lazyPart';
 import { ComputerScreenUnavailable } from './ComputerScreenUnavailable';
 import * as css from './ComputerPanel.css';
@@ -98,9 +95,6 @@ export type ComputerPanelProps = {
   ScreenComponent?: ComponentType<ComputerScreenProps & RefAttributes<ComputerScreenHandle>>;
   requestedAgent?: { userId: string };
   onInteractionChange?: (interaction: ComputerInteraction) => void;
-  /** Whether the panel fills the room; with `onToggleExpanded`, shows the Expand toggle. */
-  expanded?: boolean;
-  onToggleExpanded?: () => void;
 };
 
 const getErrorMessage = (error: unknown): string => {
@@ -141,10 +135,7 @@ export function ComputerPanel({
   ScreenComponent = LazyComputerScreen,
   requestedAgent,
   onInteractionChange,
-  expanded = false,
-  onToggleExpanded,
 }: ComputerPanelProps) {
-  const frame = usePanelFrame();
   const [chosenAgentId, setChosenAgentId] = useState<string | undefined>(requestedAgent?.userId);
   const [activeAgentId, setActiveAgentId] = useState<string | undefined>(requestedAgent?.userId);
   const handledRequestRef = useRef(requestedAgent);
@@ -633,26 +624,7 @@ export function ComputerPanel({
               Computer
             </Text>
           </Box>
-          <PanelHeaderControls onClose={handleClose} closeLabel="Close computer">
-            {onToggleExpanded && !frame && (
-              <IconTooltip label="Expand computer">
-                {(triggerRef) => (
-                  <IconButton
-                    ref={triggerRef}
-                    onClick={onToggleExpanded}
-                    aria-label="Expand computer"
-                    aria-pressed={expanded}
-                    size="300"
-                    radii="300"
-                    variant="Surface"
-                    fill="None"
-                  >
-                    <Icon size="200" src={expanded ? ShrinkIcon : ExpandIcon} />
-                  </IconButton>
-                )}
-              </IconTooltip>
-            )}
-          </PanelHeaderControls>
+          <PanelHeaderControls onClose={handleClose} closeLabel="Close computer" />
         </div>
 
         <div className={css.Body}>

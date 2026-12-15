@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Interactief paneel",
       "fromAgent": "Interactief paneel van {{agent}}",
-      "expand": "Paneel uitklappen",
       "close": "Paneel sluiten",
       "resize": "Paneel vergroten of verkleinen",
       "updated": "{{agent}} heeft dit paneel bijgewerkt.",
