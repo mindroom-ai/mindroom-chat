@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { isLoopbackOrigin } from '../computer/agentServer';
+import { parseHttpUrl } from '../lib/httpUrl';
 import { isCapacitorApp } from '../lib/nativeShell';
 
 export async function openConnectionsSystemBrowser(url: string): Promise<void> {
@@ -13,18 +14,13 @@ export function openWorkspaceExternalLink(
   target: string,
   onFailure: () => void
 ): void {
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    event.preventDefault();
-    return;
-  }
+  const url = parseHttpUrl(target);
   if (
+    !url ||
     url.username ||
     url.password ||
     url.href !== event.currentTarget.href ||
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackOrigin(url.origin)))
+    (url.protocol === 'http:' && !isLoopbackOrigin(url.origin))
   ) {
     event.preventDefault();
     return;

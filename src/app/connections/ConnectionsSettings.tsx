@@ -9,6 +9,7 @@ import { SettingTile } from '../ui/SettingTile';
 import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import type { ConnectionsView } from '../routes/pathUtils';
+import { connectionsBrowserPath } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
@@ -97,12 +98,6 @@ export function ConnectionsSettings() {
   );
 }
 
-const legacyPortalPaths: Partial<Record<ConnectionsView, string>> = {
-  models: '/connections/#model-accounts',
-  keys: '/connections/egress',
-  contacts: '/connections/contacts',
-};
-
 /** Manual fallback for the selected eligible origin, never an automatic handoff. */
 export function ConnectionsBrowserFallback(props: {
   origin: string;
@@ -113,11 +108,7 @@ export function ConnectionsBrowserFallback(props: {
   const { t } = useTranslation();
   const openPortal = useOpenConnectionsPortal('handoff');
   const [failure, setFailure] = useState<'blocked' | 'unavailable' | 'browserFailed'>();
-  const agentFragment =
-    view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)
-      ? `#egress-agent-${agentName}`
-      : '';
-  const portalPath = `${legacyPortalPaths[view] ?? '/connections/'}${agentFragment}`;
+  const portalPath = connectionsBrowserPath(view, agentName);
   const url = new URL(portalPath, origin).href;
   const open = () => {
     setFailure(undefined);

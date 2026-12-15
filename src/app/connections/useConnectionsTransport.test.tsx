@@ -39,7 +39,6 @@ const matrixClient = (user: string) =>
 let client: MatrixClient;
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => client,
-  useOptionalMatrixClient: () => client,
 }));
 
 const signIn = (userId: string) => {

@@ -9,19 +9,13 @@ const mocks = vi.hoisted(() => ({
   openPortal: vi.fn(() => 'opened'),
   urls: ['https://app.example.org'],
   trusted: ['https://app.example.org'],
-  discovered: false,
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: mocks.isNativePlatform },
 }));
 vi.mock('./useConnectionsHandoffServers', () => ({
-  useConnectionsHandoffServers: () => ({
-    urls: mocks.urls,
-    discovered: mocks.discovered,
-    pending: false,
-    unavailable: false,
-  }),
+  useConnectionsHandoffServers: () => ({ urls: mocks.urls }),
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({
   useOpenConnectionsPortal: () => mocks.openPortal,
@@ -83,7 +77,6 @@ describe('AgentConnectLinkFeature', () => {
     mocks.openPortal.mockReset().mockReturnValue('opened');
     mocks.urls = ['https://app.example.org'];
     mocks.trusted = ['https://app.example.org'];
-    mocks.discovered = false;
     anchor = document.createElement('a');
     anchor.href = `https://app.example.org${CONNECT_PATH}`;
     anchor.target = '_blank';
@@ -113,7 +106,6 @@ describe('AgentConnectLinkFeature', () => {
     ['/connections/egress/#egress-agent-%73hared_dev', '?view=keys&agent=shared_dev'],
     ['/connections/contacts', '?view=contacts'],
   ])('opens %s in Chat at %s on bundled and web platforms', (path, search) => {
-    mocks.discovered = true;
     mocks.isNativePlatform.mockReturnValue(path.endsWith('contacts'));
     render();
     anchor.href = `https://app.example.org${path}`;
@@ -199,13 +191,13 @@ describe('AgentConnectLinkFeature', () => {
   it.each([
     ['/connections', '/connections/'],
     ['/connections/#model-accounts', '/connections/#model-accounts'],
+    ['/connections/contacts/', '/connections/contacts/'],
     [
       '/connections/egress#egress-agent-%73hared_dev',
       '/connections/egress#egress-agent-%73hared_dev',
     ],
   ])('opens a signed-in web popup for the discovered %s link', (path, portalPath) => {
     mocks.trusted = [];
-    mocks.discovered = true;
     render();
     anchor.href = `https://app.example.org${path}`;
     expect(click().defaultPrevented).toBe(true);
@@ -216,7 +208,6 @@ describe('AgentConnectLinkFeature', () => {
 
   it('leaves discovered portal links to the browser in bundled apps', () => {
     mocks.trusted = [];
-    mocks.discovered = true;
     mocks.isNativePlatform.mockReturnValue(true);
     render();
     anchor.href = 'https://app.example.org/connections/#model-accounts';

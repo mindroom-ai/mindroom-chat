@@ -1,12 +1,12 @@
 import { useEffect } from 'react';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { parseHttpUrl } from '../lib/httpUrl';
 import { isBundledApp } from '../lib/nativeShell';
 import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { linkTextMisleads } from '../rich-text/linkDestination';
-import { decodeRouteParam, type ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnections } from '../routes/useOpenConnections';
 import { useConnectionsServerOrigins } from './useConnectionsTransport';
-import { connectionsPortalPathname } from './openConnections';
+import { parseConnectionsPortalLink } from './openConnections';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const AGENT_LINK_PATH = /^\/api\/oauth\/[^/]+\/(authorize|reset)$/;
@@ -14,14 +14,8 @@ const LINK_TOKEN = { authorize: 'connect_token', reset: 'reset_token' } as const
 const PERSONAL_SCOPES = new Set(['user', 'user_agent']);
 
 const linkUrl = (href: string): URL | undefined => {
-  try {
-    const url = new URL(href);
-    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password)
-      return url;
-  } catch {
-    // The href is not an absolute URL.
-  }
-  return undefined;
+  const url = parseHttpUrl(href);
+  return url && !url.username && !url.password ? url : undefined;
 };
 
 /** Match only personal connect/reset actions; shared links and other OAuth routes stay external. */
@@ -35,29 +29,6 @@ export function personalOAuthPath(url: URL): string | undefined {
     return undefined;
   }
   return `${url.pathname}${url.search}`;
-}
-
-/** Match known standalone pages and anchors for both Chat and browser handoff. */
-function portalLinkTarget(
-  url: URL
-): { view: ConnectionsView; portalPath: string; agent?: string } | undefined {
-  const portalPathname = connectionsPortalPathname(url);
-  if (!portalPathname) return undefined;
-  const pathname = portalPathname.replace(/\/$/, '');
-  const { hash } = url;
-  const portalPath = `${portalPathname}${hash}`;
-  if (pathname === '/connections') {
-    if (!hash) return { view: 'agents', portalPath };
-    if (hash === '#model-accounts') return { view: 'models', portalPath };
-  }
-  if (pathname === '/connections/contacts' && !hash) return { view: 'contacts', portalPath };
-  if (pathname === '/connections/egress') {
-    if (!hash) return { view: 'keys', portalPath };
-    const prefix = '#egress-agent-';
-    const agent = hash.startsWith(prefix) ? decodeRouteParam(hash.slice(prefix.length)) : '';
-    if (/^[a-zA-Z0-9_]+$/.test(agent)) return { view: 'keys', portalPath, agent };
-  }
-  return undefined;
 }
 
 /** Prefer Chat for trusted portal links; otherwise keep the web sign-in popup. */
@@ -78,7 +49,7 @@ export function AgentConnectLinkFeature() {
       // Leave misleading links to CheckedMessageLink's confirmation dialog.
       if (!url || linkTextMisleads(anchor.textContent ?? '', url.href)) return;
       const current = latest.current;
-      const portal = portalLinkTarget(url);
+      const portal = parseConnectionsPortalLink(url);
       if (portal && current.origins.includes(url.origin)) {
         event.preventDefault();
         current.openConnections(portal.view, { server: url.origin, agent: portal.agent });

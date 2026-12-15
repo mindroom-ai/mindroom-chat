@@ -39,9 +39,6 @@ let transports: Record<string, ConnectionsTransport>;
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => native } }));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: browser } }));
-vi.mock('../computer/useComputerApiUrl', () => ({
-  useComputerApiUrls: () => ({ urls: [], discovered: false }),
-}));
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./useConnectionsHandoffServers', () => ({

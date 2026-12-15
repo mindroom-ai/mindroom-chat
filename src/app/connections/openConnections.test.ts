@@ -91,6 +91,7 @@ describe('openConnectionsPortal', () => {
     ['/connections', '/connections/'],
     ['/connections/egress', '/connections/egress'],
     ['connections/egress', '/connections/egress'],
+    ['/connections/unknown/', '/connections/unknown/'],
   ])('opens %s as %s on the backend origin', (portalPath, expectedPath) => {
     const fake = makeWindow(makeTarget());
 
