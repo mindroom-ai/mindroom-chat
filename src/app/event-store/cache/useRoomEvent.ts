@@ -25,6 +25,7 @@ import {
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
 import { collectMessageEdits, getLatestEdit } from '../../matrix/room';
+import { findHistoryReply } from '../timeline/classicHistoryReplies';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
@@ -116,7 +117,12 @@ const isNewerReplacement = (target: MatrixEvent, edit: MatrixEvent, baseline: Ma
   isEventOrderedAfter(edit, target) &&
   isEventOrderedAfter(edit, baseline);
 
-const readCurrentEditHint = (room: Room, event: MatrixEvent, eventId: string) => {
+const readCurrentEditHint = (
+  room: Room,
+  event: MatrixEvent,
+  eventId: string,
+  linkedTimelines?: readonly EventTimeline[]
+) => {
   const bundled = getAppliedEdit(event);
   const bundledId = bundled?.getId();
   const baseline =
@@ -125,7 +131,8 @@ const readCurrentEditHint = (room: Room, event: MatrixEvent, eventId: string) =>
       : event;
   if (event.isRedacted()) return { baseline };
   // Cache restoration can leave the replacement only on the loaded original.
-  const loaded = room.findEventById(eventId);
+  const loaded =
+    room.findEventById(eventId) ?? (linkedTimelines && findHistoryReply(linkedTimelines, eventId));
   const edits = collectMessageEdits(
     eventId,
     loaded && loaded.getSender() === event.getSender() ? loaded : event,
@@ -154,9 +161,10 @@ const verifyUnbundledEdit = async (
   room: Room,
   event: MatrixEvent,
   eventId: string,
-  abortSignal: AbortSignal
+  abortSignal: AbortSignal,
+  linkedTimelines?: readonly EventTimeline[]
 ): Promise<RoomEventObservation> => {
-  const { baseline, hint } = readCurrentEditHint(room, event, eventId);
+  const { baseline, hint } = readCurrentEditHint(room, event, eventId, linkedTimelines);
   const id = hint?.getId();
   if (!hint || !id) return event;
 
@@ -248,7 +256,7 @@ export function useRoomEvent(
       if (isSameSenderEditEvent(event, edit) && edit.getRoomId() === room.roomId) {
         event.makeReplaced(edit);
       }
-      return verifyUnbundledEdit(mx, room, event, eventId, abortSignal);
+      return verifyUnbundledEdit(mx, room, event, eventId, abortSignal, linkedTimelines);
     },
     enabled: !localEvent,
     ...(current
@@ -282,9 +290,9 @@ export function useRoomEvent(
     if (state?.fetchStatus !== 'idle') return;
     const data = state.data;
     const event = observedRoomEvent(data);
-    // /messages can add a replacement just to room.relations, without an onSyncedEdit call.
+    // A history page can add revision hints without an onSyncedEdit call.
     if (!data || !event) return;
-    const hintId = readCurrentEditHint(room, event, eventId).hint?.getId();
+    const hintId = readCurrentEditHint(room, event, eventId, linkedTimelines).hint?.getId();
     if (hintId && (!('unverifiedEditId' in data) || hintId !== data.unverifiedEditId)) refresh();
   }, [current, eventId, linkedTimelines, queryClient, queryKey, refresh, room]);
 
