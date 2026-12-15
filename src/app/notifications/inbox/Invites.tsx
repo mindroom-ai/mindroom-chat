@@ -20,10 +20,8 @@ import dayjs from 'dayjs';
 import {
   RoomStateEvent,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
-  type RoomMember,
-  type RoomState,
+  type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
 import { SequenceCard } from '../../ui/SequenceCard';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -224,6 +222,9 @@ export const hasBadWords = (invite: InviteData): boolean =>
   [invite.roomName, invite.roomTopic, invite.senderDisplayName].some(
     (text) => !!text && BAD_WORDS_REGEX.test(text)
   );
+
+const inviteCategory = (client: MatrixClient, invite: InviteData): InviteCategory =>
+  categorizeInvite(client, invite, hasBadWords(invite));
 
 /** The user's time and date format settings, for when the invite arrived. */
 type InviteTimeFormat = { hour24Clock: boolean; dateFormatString: string };
@@ -455,31 +456,32 @@ export function Invites() {
   const directRooms = useAtomValue(mDirectAtom);
   const joinedRooms = useAtomValue(allRoomsAtom);
   const [memberVersion, refreshCategories] = useForceUpdate();
-  const categories = useMemo(() => {
+  const { categories, counts, pendingSenders } = useMemo(() => {
     // These signal changes; categorizeInvite reads the actual sender mapping and memberships.
     void directRooms;
     void joinedRooms;
     void memberVersion;
-    return invites.map((invite) => categorizeInvite(client, invite, hasBadWords(invite)));
+    const counts: Record<InviteCategory, number> = { primary: 0, public: 0, spam: 0 };
+    const pendingSenders = new Set<string>();
+    const categories = invites.map((invite) => {
+      const category = inviteCategory(client, invite);
+      counts[category] += 1;
+      if (category !== 'spam' && invite.senderId) pendingSenders.add(invite.senderId);
+      return category;
+    });
+    return { categories, counts, pendingSenders };
   }, [client, invites, directRooms, joinedRooms, memberVersion]);
-  const pendingSenders = useMemo(() => {
-    const senders = new Set<string>();
-    for (const invite of invites) {
-      if (invite.senderId && !hasBadWords(invite)) senders.add(invite.senderId);
-    }
-    return senders;
-  }, [invites]);
   useEffect(() => {
     if (pendingSenders.size === 0) return undefined;
     const refreshIfChanged = (senderId?: string) => {
       const stale = invites.some(
         (invite, index) =>
           (senderId === undefined || invite.senderId === senderId) &&
-          categorizeInvite(client, invite, hasBadWords(invite)) !== categories[index]
+          inviteCategory(client, invite) !== categories[index]
       );
       if (stale) refreshCategories();
     };
-    const onMember = (_event: MatrixEvent, state: RoomState, member: RoomMember) => {
+    const onMember: RoomStateEventHandlerMap[RoomStateEvent.Members] = (_event, state, member) => {
       if (!pendingSenders.has(member.userId)) return;
       const room = client.getRoom(state.roomId);
       if (room?.currentState === state && isJoined(room)) refreshIfChanged(member.userId);
@@ -490,13 +492,6 @@ export function Invites() {
     refreshIfChanged();
     return () => void client.off(RoomStateEvent.Members, onMember);
   }, [client, invites, categories, pendingSenders, refreshCategories]);
-  const counts = useMemo(() => {
-    const tally: Record<InviteCategory, number> = { primary: 0, public: 0, spam: 0 };
-    categories.forEach((category) => {
-      tally[category] += 1;
-    });
-    return tally;
-  }, [categories]);
   // Until the user picks a list, the first one holding invites is shown.
   const category =
     pickedCategory ?? INVITE_CATEGORIES.find((candidate) => counts[candidate] > 0) ?? 'primary';
