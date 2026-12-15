@@ -129,7 +129,11 @@ import {
   useInCall,
 } from '../calls/callStore';
 import { CallPanelPart, CallPanelUnavailable } from '../calls/CallPanelPart';
-import { transcriptPanelAtom, useTranscriptPanel } from '../calls/transcription/transcriptPanel';
+import {
+  restoresCallPanel,
+  transcriptPanelAtom,
+  useTranscriptPanel,
+} from '../calls/transcription/transcriptPanel';
 import {
   conversationToShow,
   subagentsPanelAtom,
@@ -1254,9 +1258,7 @@ function RoomContent() {
       const startShownId = currentShown.id;
       const stage = layoutParentOf(host);
       const useBackdrop =
-        startShownId === 'transcript' &&
-        !callFloatsRef.current &&
-        store.get(transcriptPanelAtom)?.replacedCall === true;
+        startShownId === 'transcript' && !callFloatsRef.current && restoresCallPanel(store);
       if (!useBackdrop && !conversation) return null;
 
       const hostParent = stage ?? host.parentElement;

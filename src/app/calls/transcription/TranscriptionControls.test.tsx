@@ -206,7 +206,8 @@ describe('the call controls for transcripts', () => {
 
     // The call panel shows in the conversation the call started from: the transcript takes its place.
     act(() => transcript()?.click());
-    expect(store.get(transcriptPanelAtom)).toEqual({ roomId: ORIGIN_ID, replacedCall: true });
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(ORIGIN_ID);
+    expect(store.get(transcriptPanelAtom)?.replacedCall).toBe(store.get(activeCallAtom)?.call);
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
 
     act(() => store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' }));

@@ -6,7 +6,12 @@ import { AgentCallTranscript } from './AgentCallTranscript';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from '../callStore';
 import type { CallState } from '../RoomCall';
 import { TranscriptionApiError, type LiveCall, type TranscriptCall } from './api';
-import { closeTranscriptPanel, openTranscriptPanel, transcriptPanelAtom } from './transcriptPanel';
+import {
+  closeTranscriptPanel,
+  openTranscriptPanel,
+  restoresCallPanel,
+  transcriptPanelAtom,
+} from './transcriptPanel';
 import { callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
 
 const CALL_ROOM = '!agent-call:example.org';
@@ -225,18 +230,38 @@ describe('AgentCallTranscript', () => {
     expect(store.get(transcriptPanelAtom)).toEqual(external);
   });
 
-  it('does not restore the docked agent call after it ends behind an external transcript', () => {
-    const { store, set } = mount();
-    set('connected');
-    store.set(callPanelRoomAtom, ORIGIN);
-    openTranscriptPanel(store, ORIGIN, false, 'meeting-1');
-    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+  it.each(['connected', 'ended', 'failed', 'replaced'] as const)(
+    'keeps the folded external transcript untouched with the displaced call %s',
+    (phase) => {
+      const { store, set } = mount();
+      set('connected');
+      store.set(callPanelRoomAtom, ORIGIN);
+      openTranscriptPanel(store, ORIGIN, false, 'meeting-1');
+      openTranscriptPanel(store, ORIGIN, false, 'meeting-2');
+      expect(store.get(callPanelRoomAtom)).toBeUndefined();
+      const folded = store.get(transcriptPanelAtom);
+      expect(folded?.externalCallId).toBe('meeting-2');
 
-    set('ended');
-    expect(store.get(transcriptPanelAtom)?.externalCallId).toBe('meeting-1');
-    closeTranscriptPanel(store, ORIGIN);
-    expect(store.get(callPanelRoomAtom)).toBeUndefined();
-  });
+      if (phase === 'replaced') {
+        // A call to the same agent can reuse the same call room and conversation.
+        const next = fakeCall();
+        next.set('connected');
+        act(() =>
+          store.set(activeCallAtom, {
+            ...store.get(activeCallAtom)!,
+            call: next.call as unknown as ActiveCall['call'],
+          })
+        );
+      } else {
+        set(phase);
+      }
+      // Room treats a new atom value as an explicit request to unfold the selected panel.
+      expect(store.get(transcriptPanelAtom)).toBe(folded);
+      expect(restoresCallPanel(store)).toBe(phase === 'connected');
+      closeTranscriptPanel(store, ORIGIN);
+      expect(store.get(callPanelRoomAtom)).toBe(phase === 'connected' ? ORIGIN : undefined);
+    }
+  );
 
   it('leaves room calls to their transcriber', () => {
     const { set } = mount('room');

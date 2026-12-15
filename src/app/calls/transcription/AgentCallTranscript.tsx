@@ -5,7 +5,7 @@ import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { callHomeRoomId, useActiveCall, useCallState, type ActiveCall } from '../callStore';
 import { TranscriptionClient } from './api';
 import { pollLiveCall } from './liveCallPoll';
-import { dismissCallTranscriptPanel, transcriptPanelAtom } from './transcriptPanel';
+import { dismissCallTranscriptPanel } from './transcriptPanel';
 import { applyLiveUpdate, callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
 
 /** The pace of a room call transcriber's reads. */
@@ -56,17 +56,12 @@ function AgentCallReads({ active }: { active: ActiveCall }) {
     };
   }, [transport, roomId, store]);
 
-  // Once the agent call ends, close its transcript. An external transcript stays open, but must
-  // not restore the agent call's panel: it would now show the conversation's own call instead.
+  // Once the call is over here, ended or failed, its transcript leaves the conversation's side
+  // panel, as its call panel does: the panel would go on reading that room's own call.
   const homeRoomId = callHomeRoomId(active);
   useEffect(() => {
     if (!connected) return undefined;
-    return () => {
-      dismissCallTranscriptPanel(store, homeRoomId);
-      const shown = store.get(transcriptPanelAtom);
-      if (shown?.roomId === homeRoomId && shown.replacedCall)
-        store.set(transcriptPanelAtom, { ...shown, replacedCall: false });
-    };
+    return () => dismissCallTranscriptPanel(store, homeRoomId);
   }, [connected, homeRoomId, store]);
   return null;
 }

@@ -1310,7 +1310,8 @@ describe('the live transcript in the window', () => {
     expect(button('Pause transcription')).toBeNull();
 
     press('Live transcript');
-    expect(store.get(transcriptPanelAtom)).toEqual({ roomId: room.roomId, replacedCall: true });
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(room.roomId);
+    expect(store.get(transcriptPanelAtom)?.replacedCall).toBe(store.get(activeCallAtom)?.call);
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
   });
 
