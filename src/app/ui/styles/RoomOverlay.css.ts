@@ -5,11 +5,15 @@ import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
-import { TIMELINE_SELECTION_DRAG_ATTRIBUTE } from './threadHeaderInset';
+import { TIMELINE_SELECTION_DRAG_ATTRIBUTE, UPLOAD_FOOTER_HEIGHT } from './threadHeaderInset';
 
 // Measured once per layout change, shared by scroll padding and floating controls.
 export const headerInset = 'var(--room-header-height, 0px)';
-export const footerInset = 'var(--room-footer-height, 0px)';
+const physicalFooterInset = 'var(--room-footer-height, 0px)';
+const aboveUploadStack = (otherwise: string) => `var(${UPLOAD_FOOTER_HEIGHT}, ${otherwise})`;
+export const footerInset = aboveUploadStack(physicalFooterInset);
+// Jump normally shares the dock's row, but must clear the dock whenever uploads float above it.
+export const jumpInset = aboveUploadStack(`var(--room-composer-height, ${physicalFooterInset})`);
 // Width of the centered Jump to Latest column in `DockRow` when sharing the dock row.
 export const jumpLane = createVar();
 export const overviewInset = 'var(--room-overview-height, 0px)';
@@ -126,7 +130,7 @@ export const Scroll = style([
       // Chromium uses scroll padding for native selection autoscroll. Rows beside a dock pill
       // are still readable; only start native scrolling at the composer while selecting.
       [`&[${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]`]: {
-        scrollPaddingBottom: `var(--room-composer-height, ${footerInset})`,
+        scrollPaddingBottom: `var(--room-composer-height, ${physicalFooterInset})`,
       },
     },
   },

@@ -29,6 +29,8 @@ export const UploadBoardContainer = style([
     insetInline: `calc(-1 * ${panelGutter})`,
     padding: panelGutter,
     boxSizing: 'border-box',
+    // Keep the observer's target mounted without reserving space for an empty stack.
+    selectors: { '&:empty': { display: 'none' } },
     // The room's size container shrinks with the keyboard even when the layout viewport doesn't.
     maxHeight: `min(calc(50dvh + 2 * ${panelGutter}), calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px)))`,
     // The lists shrink first. Scroll the stack only when even the controls don't fit.

@@ -37,6 +37,7 @@ import { RoomViewTyping } from '../timeline/typing/RoomViewTyping';
 import { SurfaceProvider } from '../ui/glass/SurfaceContext';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { UPLOAD_FOOTER_HEIGHT } from '../ui/styles/threadHeaderInset';
 import { RoomTombstone } from './RoomTombstone';
 import * as css from './RoomView.css';
 
@@ -93,11 +94,15 @@ const setInset = (area: HTMLElement, property: string, height: number) => {
   if (area.style.getPropertyValue(property) !== value) area.style.setProperty(property, value);
 };
 
+const getUploadStack = (footer: HTMLElement | null) =>
+  footer?.querySelector<HTMLElement>('[data-room-upload-stack]') ?? null;
+
 const measureOverlayInsets = (
   area: HTMLElement,
   header: HTMLElement | null,
   footer: HTMLElement | null,
-  dock: HTMLElement | null
+  dock: HTMLElement | null,
+  uploadStack = getUploadStack(footer)
 ) => {
   const headerHeight = header?.offsetHeight ?? 0;
   const composerHeight = footer?.offsetHeight ?? 0;
@@ -105,14 +110,18 @@ const measureOverlayInsets = (
   setInset(area, '--room-header-height', headerHeight);
   setInset(area, '--room-composer-height', composerHeight);
   setInset(area, '--room-footer-height', footerHeight);
+  // The stack itself is positioned and capped against the physical footer, not the usable inset.
+  const stackHeight = uploadStack?.offsetHeight ?? 0;
+  if (stackHeight > 0) setInset(area, UPLOAD_FOOTER_HEIGHT, footerHeight + stackHeight);
+  else if (area.style.getPropertyValue(UPLOAD_FOOTER_HEIGHT)) {
+    area.style.removeProperty(UPLOAD_FOOTER_HEIGHT);
+  }
 };
 
 /**
- * Keeps the heights of the floating header, composer and footer on the box, where the scroll
- * areas and overlays read them (`--room-header-height`, `--room-composer-height`,
- * `--room-footer-height`) to pad their content clear of them. The parts mount anew with each
- * `parts` key (another thread, a header that comes or goes), so they are measured again whenever
- * it changes.
+ * Keeps the physical header, composer and footer heights and any upload clearance on the box.
+ * The scroll areas and overlays use them to stay clear of the conversation chrome. Measure anew
+ * when `parts` changes, as a header or composer can mount or unmount.
  */
 const useOverlayInsets = (
   areaRef: RefObject<HTMLElement | null>,
@@ -144,13 +153,15 @@ const useOverlayInsets = (
     if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
+    const stack = getUploadStack(footerRef.current);
     const measure = () =>
-      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
+      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current, stack);
     measure();
     const observer = new ResizeObserver(measure);
     [headerRef, footerRef, dockRef].forEach((ref) => {
       if (ref.current) observer.observe(ref.current);
     });
+    if (stack) observer.observe(stack, { box: 'border-box' });
     return () => observer.disconnect();
   }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
 
@@ -332,7 +343,7 @@ export function ConversationLayout({
     headerRef,
     footerRef,
     dockRef,
-    `${threadId ?? ''}|${collapsed}|${!!shownHeader}`,
+    `${threadId ?? ''}|${collapsed}|${!!shownHeader}|${!!composer}`,
     collapsed && keepTimelineMounted
   );
 

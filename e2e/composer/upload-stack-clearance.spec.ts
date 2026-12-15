@@ -35,7 +35,7 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
     });
   for (let i = 1; i <= 20; i += 1) {
     // eslint-disable-next-line no-await-in-loop
-    await send(`Station note ${i}\n${'The platform needs a painted bench and a light. '.repeat(7)}`);
+    await send(`Station note ${i}\n${'The platform needs a painted bench and lights. '.repeat(7)}`);
   }
   const latest = await send('The new platform drawing is ready to review.');
   await loginWithPassword(page, { homeserver: HS, ...user });
@@ -69,11 +69,8 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
     await page.mouse.wheel(0, -700);
     await expect(jump).toBeVisible();
   };
-  const jumpAndCheck = async (expanded: boolean) => {
-    await jump.click({ timeout: 5_000 });
+  const expectClearLastReply = async () => {
     await atEnd();
-    await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
-    await expect(editor).toHaveText(draft);
     await expect
       .poll(async () => {
         const [row, files] = await Promise.all([last.boundingBox(), board.boundingBox()]);
@@ -82,6 +79,13 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
       .toBeLessThanOrEqual(0);
     await last.hover();
     await expect(last.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  };
+
+  const jumpAndCheck = async (expanded: boolean) => {
+    await jump.click({ timeout: 5_000 });
+    await expectClearLastReply();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+    await expect(editor).toHaveText(draft);
   };
 
   await atEnd();
@@ -98,6 +102,7 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
   await jumpAndCheck(false);
   await toggle.click();
   await expect(composer.getByText(file, { exact: true })).toBeVisible();
+  await expectClearLastReply();
   await composer.getByRole('button', { name: 'Remove All', exact: true }).click();
   await expect(toggle).toHaveCount(0);
   await expect(editor).toHaveText(draft);

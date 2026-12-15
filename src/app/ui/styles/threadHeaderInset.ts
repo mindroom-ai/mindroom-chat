@@ -45,12 +45,16 @@ export const readVisibleTopInset = (scroller: Element): number => {
   return Math.max(0, readTopInset(scroller) - readBottomGap(scroller));
 };
 
-/** Full header and footer (composer plus dock) insets for app scrolling, even during selection. */
+/** The footer plus its floating upload stack, set only while the stack takes up space. */
+export const UPLOAD_FOOTER_HEIGHT = '--room-upload-footer-height';
+
+/** Full chrome insets for app scrolling, even when native selection uses less padding. */
 export const readScrollPadding = (scrollElement: HTMLElement): { top: number; bottom: number } => {
   if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 };
   const style = getComputedStyle(scrollElement);
   const footer = scrollElement.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
-    ? style.getPropertyValue?.('--room-footer-height').trim()
+    ? style.getPropertyValue?.(UPLOAD_FOOTER_HEIGHT).trim() ||
+      style.getPropertyValue?.('--room-footer-height').trim()
     : '';
   const bottom = Number.parseFloat(footer || style.scrollPaddingBottom || '');
   return { top: readTopInset(scrollElement), bottom: Number.isFinite(bottom) ? bottom : 0 };
