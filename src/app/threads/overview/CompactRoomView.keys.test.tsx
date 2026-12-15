@@ -137,6 +137,16 @@ describe('the thread keys on the compact thread list', () => {
     expect(document.activeElement).toBe(card('$b'));
   });
 
+  it('ignores a card that kept focus when its conversation became inert', () => {
+    const { container } = render(<div>{list('!covered:example.org', ['$a', '$b'])}</div>);
+    card('$a').focus();
+    container.firstElementChild!.setAttribute('inert', '');
+    expect(document.activeElement).toBe(card('$a'));
+    expect(resolveKeys()).toBe(false);
+    expect(runShortcut('nextThread', new KeyboardEvent('keydown'))).toBe(false);
+    expect(state.setResolved).not.toHaveBeenCalled();
+  });
+
   it('keeps a saved scroll position when threadRootIds are present but no card view models have rendered', () => {
     state.emptyModels = true;
     const saved = { scrollTop: 360, anchors: [{ key: '$b', offset: 12 }] };

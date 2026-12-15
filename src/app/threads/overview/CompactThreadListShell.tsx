@@ -13,7 +13,6 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'jotai';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
-import { conversationHiddenAtom } from '../../navigation/conversationCover';
 import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -195,9 +194,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const store = useStore();
   const focusedCard = (event: KeyboardEvent) => {
     if (passive || paused || menu || store.get(phoneLayerOpenAtom)) return undefined;
-    if (variant === 'room' && store.get(conversationHiddenAtom)) return undefined;
     const view = resolvedHostRef.current?.querySelector<HTMLElement>(listSelector) ?? null;
     const card = view?.ownerDocument.activeElement;
+    // Covers make the hidden subtree inert, but a side-panel list can still be visible.
     if (!view || (event.target && event.target !== card) || !isActiveCompactCard(card, view))
       return undefined;
     const nav = navigationIn(view);

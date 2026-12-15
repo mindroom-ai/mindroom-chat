@@ -543,6 +543,7 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(container.querySelector('[data-thread-root-id="$t-eng"]')!);
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
+      overviewCard: { scopeKey: SPACE_ID, id: getCrossRoomThreadIndexKey(ROOM_ENG, '$t-eng') },
     });
   });
 

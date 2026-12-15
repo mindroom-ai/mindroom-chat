@@ -4,6 +4,7 @@ import { createStore, Provider } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { conversationUnderThreadAtom } from '../../navigation/conversationCover';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import {
   crossRoomThreadIndexAtom,
@@ -274,7 +275,7 @@ describe("ThreadBoard's onOpenThread", () => {
     ]);
   });
 
-  it('yields resolveThread from an open thread banner to a focused board card, not to a Space card', () => {
+  it('resolves the focused board card beside a full-width primary thread', () => {
     const store = createStore();
     store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
     // Mount the board first, then the open thread banner (matching desktop opening thread A while
@@ -284,15 +285,11 @@ describe("ThreadBoard's onOpenThread", () => {
         <ThreadBoard room={room} />
       </Provider>
     );
+    store.set(conversationUnderThreadAtom, true);
     rerender(
       <Provider store={store}>
         <ThreadBoard room={room} />
         <ThreadContextBanner room={room} threadId="$a" onExitThread={vi.fn()} />
-        <div data-space-threads-list="true">
-          <button type="button" data-thread-root-id="$space-card">
-            Space card
-          </button>
-        </div>
       </Provider>
     );
 
@@ -303,18 +300,23 @@ describe("ThreadBoard's onOpenThread", () => {
     expect(mocks.setResolved).toHaveBeenCalledTimes(1);
     expect(mocks.setResolved).toHaveBeenCalledWith('$b', true);
     expect(mocks.bannerSetResolved).not.toHaveBeenCalled();
+  });
 
-    // A focused Space All-threads card must not suppress the open thread banner's shortcut.
-    mocks.setResolved.mockClear();
-    const spaceCard = document.querySelector<HTMLElement>(
-      '[data-space-threads-list] [data-thread-root-id="$space-card"]'
-    )!;
+  it('does not resolve the banner thread when a Space card owns the shortcut', () => {
+    render(
+      <Provider store={createStore()}>
+        <ThreadContextBanner room={room} threadId="$a" onExitThread={vi.fn()} />
+        <div data-space-threads-list="true">
+          <button type="button" data-thread-root-id="$space-card">
+            Space card
+          </button>
+        </div>
+      </Provider>
+    );
     act(() => {
-      spaceCard.focus();
+      screen.getByRole('button', { name: 'Space card' }).focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));
     });
-    expect(mocks.bannerSetResolved).toHaveBeenCalledTimes(1);
-    expect(mocks.bannerSetResolved).toHaveBeenCalledWith('$a', true);
-    expect(mocks.setResolved).not.toHaveBeenCalled();
+    expect(mocks.bannerSetResolved).not.toHaveBeenCalled();
   });
 });
