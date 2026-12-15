@@ -27,7 +27,7 @@ import {
 } from '../preferences/accountStorageKeys';
 import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
-import { runShortcut } from '../shortcuts/useShortcut';
+import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
 import { panelExit } from '../ui/panels/panelPresence.css';
 import type { RoomViewProps } from './RoomView';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
@@ -49,6 +49,8 @@ const { mx, room, state } = vi.hoisted(() => {
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
+      inMembers: undefined as React.ReactNode,
+      readOnly: false,
       reportUnavailable: undefined as (() => void) | undefined,
       second: undefined as SecondThreadControl | undefined,
       focusComposer: vi.fn(),
@@ -141,23 +143,34 @@ vi.mock('./RoomView', () => ({
       composer.current.focus();
       return true;
     }, !behindPanel);
+    // The room view stub stands in for the header's shortcut registration, not for the arbiter.
+    useShortcut('members', () => {
+      if (behindPanel) return false;
+      props.onPanelToggle?.('members');
+      return true;
+    });
     return (
       <div data-testid="room-view" data-route-thread={props.threadId}>
         <SecondThreadConsumer />
         <button type="button">Elsewhere</button>
+        <button type="button" data-room-more-options="">
+          Room options
+        </button>
         {state.inView}
         {/* A's column: an inline edit of one of its messages above its composer. */}
         <div data-testid="thread-column">
           <div contentEditable role="textbox" tabIndex={0} data-editable-name="MessageEditor" />
           <div data-room-footer="true" data-footer-of="thread">
-            <div
-              ref={composer}
-              contentEditable
-              role="textbox"
-              tabIndex={0}
-              data-editable-name="RoomInput"
-              data-testid="a-composer"
-            />
+            {!state.readOnly && (
+              <div
+                ref={composer}
+                contentEditable
+                role="textbox"
+                tabIndex={0}
+                data-editable-name="RoomInput"
+                data-testid="a-composer"
+              />
+            )}
           </div>
         </div>
       </div>
@@ -227,7 +240,9 @@ vi.mock('../timeline/RoomMessageAnnouncer', () => ({
   ),
 }));
 vi.mock('../threads/fork/ThreadForkDivider', () => ({ useThreadTitle: () => 'Paper notes' }));
-vi.mock('../members/MembersDrawer', () => ({ MembersDrawer: () => <aside /> }));
+vi.mock('../members/MembersDrawer', () => ({
+  MembersDrawer: () => <aside>{state.inMembers}</aside>,
+}));
 vi.mock('../members/useMembersDrawer', async () => {
   const { useState } = await vi.importActual<typeof import('react')>('react');
   return { useMembersDrawer: () => useState(state.defaultMembers) };
@@ -359,6 +374,7 @@ beforeEach(() => {
   state.defaultMembers = false;
   state.pathname = '/home/!r';
   state.second = undefined;
+  state.readOnly = false;
   state.focusComposer.mockClear();
 });
 afterEach(() => {
@@ -369,6 +385,7 @@ afterEach(() => {
   store.set(conversationUnderThreadAtom, false);
   store.set(conversationCoveredAtom, false);
   state.inView = undefined;
+  state.inMembers = undefined;
   clearCallWindowStore('@alice:example.org');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -673,6 +690,50 @@ describe('the second thread beside the open one', () => {
       }
     }
   );
+
+  it.each([false, true])(
+    'the Members shortcut replaces focused narrow recovery without taking focus from Members (%s)',
+    async (membersTakesFocus) => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(680);
+      if (membersTakesFocus) {
+        state.inMembers = (
+          <button type="button" ref={(button) => button?.focus()}>
+            Member options
+          </button>
+        );
+      }
+      render(<ShortcutRoot />);
+      await renderRoom('$a');
+      await openBeside('$b');
+      const recovery = screen.getByTestId('second-thread-recovery');
+      const open = screen.getByRole('button', { name: 'Open side thread: Paper notes' });
+      open.focus();
+      expect(document.activeElement).toBe(open);
+
+      const apple = usesCommandKey();
+      fireEvent.keyDown(open, { key: 'M', shiftKey: true, ctrlKey: !apple, metaKey: apple });
+
+      expect(state.view?.shownPanel).toBe('members');
+      expect(recovery.isConnected).toBe(false);
+      const destination = membersTakesFocus
+        ? screen.getByRole('button', { name: 'Member options' })
+        : screen.getByTestId('a-composer');
+      expect(document.activeElement).toBe(destination);
+    }
+  );
+
+  it('returns focus to room options with no composer and leaves the conversation unfocusable', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(680);
+    state.readOnly = true;
+    await renderRoom('$a');
+    await openBeside('$b');
+    const close = screen.getByRole('button', { name: 'Close thread' });
+    close.focus();
+    await act(async () => close.click());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Room options' }));
+    const conversation = screen.getByTestId('room-view').closest('[data-conversation-behind-panel]');
+    expect(conversation?.hasAttribute('tabindex')).toBe(false);
+  });
 
   it('closing narrow recovery returns focus to the overview list', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480);
