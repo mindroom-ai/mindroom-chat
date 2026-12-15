@@ -13,6 +13,8 @@ import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
+import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
@@ -342,6 +344,17 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
   }
 };
 
+const hasFormattedSpoiler = (content: Record<string, unknown>): boolean => {
+  const html = getFormattedMessageBody(content);
+  if (!html || !/data-mx-spoiler/i.test(html)) return false;
+  try {
+    return containsSpoiler(parseHtmlToDom(html));
+  } catch {
+    // If detection fails, the plain fallback might expose hidden text.
+    return true;
+  }
+};
+
 // Resolve the preview and the origin of any generated copy together.
 const resolvePreview = (
   content: Record<string, unknown> | null | undefined,
@@ -367,9 +380,8 @@ const resolvePreview = (
   const question = readPollQuestionText(previewContent);
   if (question) return { text: tidy(question), localization: undefined };
 
-  // The plain fallback can repeat text hidden by the formatted body. Be conservative rather
-  // than parsing and rendering partially hidden captions in a passive preview.
-  if (/data-mx-spoiler/i.test(getFormattedMessageBody(previewContent) ?? ''))
+  // The plain fallback can repeat text hidden by the formatted body.
+  if (hasFormattedSpoiler(previewContent))
     return (
       getMediaFallbackPreview(previewContent) ?? {
         text: 'Spoiler',
