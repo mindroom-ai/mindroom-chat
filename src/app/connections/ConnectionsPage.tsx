@@ -8,20 +8,18 @@ import { SequenceCard } from '../ui/SequenceCard';
 import { ROOT_PATH } from '../routes/paths';
 import { isConnectionsHandoff } from '../routes/pathUtils';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { ConnectionsHost } from './ConnectionsHost';
 import { ConnectionsSettings } from './ConnectionsSettings';
 import { connectionsHandoffSupported } from './openConnections';
 import { useConnectionsHandoff, useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 export function ConnectionsPage() {
   const { key, search } = useLocation();
+  if (!isConnectionsHandoff(search, isBundledApp())) return <ConnectionsHost />;
   return (
     <Page>
-      <PageContent>
-        {isConnectionsHandoff(search, isBundledApp()) ? (
-          <BrowserHandoff key={key} hasServerHint={new URLSearchParams(search).has('server')} />
-        ) : (
-          <ConnectionsSettings />
-        )}
+      <PageContent data-connections-browser="">
+        <BrowserHandoff key={key} hasServerHint={new URLSearchParams(search).has('server')} />
       </PageContent>
     </Page>
   );

@@ -7,6 +7,8 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { ConnectionsSettings } from './ConnectionsSettings';
 
+vi.mock('../ui/kit/Button', () => ({ KitButton: 'button' }));
+
 const ALICE = '@alice:example.org';
 
 const mocks = vi.hoisted(() => {

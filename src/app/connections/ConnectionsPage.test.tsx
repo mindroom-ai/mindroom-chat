@@ -28,6 +28,7 @@ vi.mock('./useOpenConnectionsPortal', () => ({
   useConnectionsHandoff: () => mocks.handOff,
   useOpenConnectionsPortal: () => mocks.openPortal,
 }));
+vi.mock('./ConnectionsHost', () => ({ ConnectionsHost: () => <section>in-app host</section> }));
 vi.mock('./ConnectionsSettings', () => ({
   ConnectionsSettings: () => <section>settings card</section>,
 }));
@@ -79,6 +80,7 @@ describe('ConnectionsPage', () => {
     mocks.urls = [first];
     mocks.native = native;
     visit(path);
+    expect(screen.getByText('in-app host')).toBeTruthy();
     expect(mocks.handOff).not.toHaveBeenCalled();
   });
 

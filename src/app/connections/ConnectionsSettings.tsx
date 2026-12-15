@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { isBundledApp } from '../lib/nativeShell';
+import { openConnectionsSystemBrowser } from './connectionsExternalBrowser';
+import { externalOpenProps, isBundledApp, isCapacitorApp } from '../lib/nativeShell';
+import { KitButton } from '../ui/kit/Button';
 import { Box, Button, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
@@ -78,5 +80,37 @@ export function ConnectionsSettings({ className }: { className?: string }) {
         <ConnectedAccountsTile />
       </SequenceCard>
     </Box>
+  );
+}
+
+/** Manual fallback for the current trusted origin only, not a connection through another server. */
+export function ConnectionsBrowserFallback({ origin }: { origin: string }) {
+  const { t } = useTranslation();
+  const openPortal = useOpenConnectionsPortal(false);
+  const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
+  const url = new URL('/connections/', origin).href;
+  const open = () => {
+    setFailure(undefined);
+    if (isCapacitorApp()) {
+      void openConnectionsSystemBrowser(url).catch(() => setFailure('browserFailed'));
+    } else if (!isBundledApp() && openPortal(origin) === 'blocked') {
+      setFailure('blocked');
+    }
+  };
+  return (
+    <>
+      <KitButton {...externalOpenProps(url)} onClick={open}>
+        {t('sharedUi.userChips.openInBrowser')}
+      </KitButton>
+      {failure && (
+        <Text size="T200" role="alert">
+          {t(
+            failure === 'blocked'
+              ? 'settings.general.connections.blocked'
+              : 'mindroomUi.connectionsHost.browserFailed'
+          )}
+        </Text>
+      )}
+    </>
   );
 }

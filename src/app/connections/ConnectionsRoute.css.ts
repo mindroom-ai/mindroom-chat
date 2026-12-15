@@ -1,11 +1,44 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { config, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
 
-// No box of its own, so the page inside lays out like any other page of the client.
 export const ConnectionsRoute = style({ display: 'contents' });
 
-// The page passes its card no class; give it the padding of the cards in Settings, at a readable width.
-globalStyle(`${ConnectionsRoute} [data-sequence-card]`, {
+globalStyle(`${ConnectionsRoute} [data-connections-browser] [data-sequence-card]`, {
   padding: config.space.S300,
-  maxWidth: toRem(640),
+  maxInlineSize: toRem(640),
 });
+
+export const HostSurface = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minBlockSize: 0,
+  minInlineSize: 0,
+  overflow: 'auto',
+  vars: {
+    '--mindroom-connections-background': color.Surface.Container,
+    '--mindroom-connections-foreground': color.Surface.OnContainer,
+    '--mindroom-connections-muted': color.SurfaceVariant.OnContainer,
+    '--mindroom-connections-border': color.Surface.ContainerLine,
+    '--mindroom-connections-surface': color.SurfaceVariant.Container,
+    '--mindroom-connections-accent': color.Primary.Main,
+    '--mindroom-connections-accent-foreground': color.Primary.OnMain,
+  },
+});
+
+export const HostStatus = style({
+  display: 'grid',
+  justifyItems: 'start',
+  gap: config.space.S300,
+  padding: config.space.S400,
+});
+
+export const StatusCard = style({
+  inlineSize: '100%',
+  maxInlineSize: toRem(640),
+  padding: config.space.S400,
+  boxSizing: 'border-box',
+});
+
+export const ServerPicker = style({ maxInlineSize: toRem(280), minInlineSize: 0 });
+export const ServerOrigin = style({ overflowWrap: 'anywhere' });
