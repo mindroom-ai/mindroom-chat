@@ -175,6 +175,81 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(await visiblePins(roomWithRoot(true), 'classic')).toEqual(['$lavender', '$basil']);
   });
 
+  it('filters pin targets in ignored threads in Natural without changing batch attribution', async () => {
+    const creator = '@alice:example.org';
+    const reply = makeEvent('$lavender-reply', { threadRootId: '$lavender', ts: 1 });
+    const root = Object.assign(makeEvent('$lavender', { isThreadRoot: true, ts: 1 }), {
+      isState: () => false,
+      isDecryptionFailure: () => false,
+      isRelation: () => false,
+    });
+    const sage = makeEvent('$sage', { ts: 2 });
+    stateEventsByTypeMock.set('m.room.create', [
+      makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: creator }),
+    ]);
+    stateEventsByTypeMock.set('io.mindroom.import_history', [
+      makeEvent('$history', {
+        type: 'io.mindroom.import_history',
+        stateKey: '',
+        sender: creator,
+        content: {
+          version: 1,
+          pins: ['$sage', '$lavender-reply'].map((target) => ({
+            id: target,
+            after: '$sage',
+            target,
+            at: 3,
+            actor: null,
+          })),
+          pin_batches: [],
+          setup: [],
+        },
+      }),
+    ]);
+    const pin = (id: string, sender: string, ts: number, pinned: string[]) =>
+      makeEvent(id, {
+        type: 'm.room.pinned_events',
+        stateKey: '',
+        sender,
+        content: { pinned },
+        ts,
+      });
+    const liveEvents = [
+      root,
+      sage,
+      pin('$native', creator, 4, ['$lavender', '$sage']),
+      pin('$neutral', '@pinner:elsewhere.example.org', 5, ['$lavender-reply', '$sage']),
+    ];
+    const room = makeRoom({
+      liveEvents,
+      findEventById: (id) => [reply, ...liveEvents].find((event) => event.getId() === id),
+    });
+    for (const viewMode of ['threaded', 'classic'] as const) {
+      // eslint-disable-next-line no-await-in-loop
+      const rendered = await renderThreadedView(false, undefined, { room, viewMode });
+      const classic = viewMode === 'classic';
+      try {
+        const row = (id: string) =>
+          rendered.root.findAllByProps({ 'data-message-id': id }).at(-1)!;
+        const targets = (scope: typeof rendered.root) =>
+          scope.findAll((node) => typeof node.props['data-pin-target'] === 'string');
+        const pinIds = (nodes: ReturnType<typeof targets>) =>
+          nodes.map((node) => node.props['data-pin-target']);
+        const imported = targets(rendered.root).filter((node) => node.props['data-pin-time'] === 3);
+        const replyTargets = classic ? ['$sage', '$lavender-reply'] : ['$sage'];
+        expect(pinIds(imported)).toEqual(replyTargets);
+        expect(pinIds(targets(row('$native')))).toEqual(classic ? ['$lavender', '$sage'] : ['$sage']);
+        const neutral = row('$neutral');
+        const disclosure = neutral.findByProps({ 'aria-expanded': false });
+        act(() => (disclosure.props.onClick as () => void)());
+        expect(pinIds(targets(neutral))).toEqual(classic ? [...replyTargets].reverse() : ['$sage']);
+        expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(true);
+      } finally {
+        act(() => rendered.unmount());
+      }
+    }
+  });
+
   it('hides import notices by an ignored pinner but keeps anonymous notices', async () => {
     const creator = '@alice:example.org';
     const ignoredPinner = '@beau:example.org';
