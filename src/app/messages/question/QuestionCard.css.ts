@@ -14,7 +14,7 @@ export const Card = style({
   boxSizing: 'border-box',
   width: 'fit-content',
   minWidth: 0,
-  maxWidth: `min(100%, ${toRem(440)})`,
+  maxWidth: `min(100%, ${toRem(520)})`,
   marginBlock: config.space.S100,
   paddingBlock: toRem(10),
   paddingInline: toRem(12),
