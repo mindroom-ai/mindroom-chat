@@ -631,28 +631,43 @@ it.each([false, true])('bounds skewed global refills (full stale rooms: %s)', as
   });
   expect([...older.facts]).toEqual([[ORCHARD, [hot[count - 1]]]]);
   expect(reads.slice(0, rooms.length)).toEqual(rooms.map(() => 4));
-  expect(reads.length - rooms.length).toBeLessThanOrEqual((stale ? quiet.length : 0) + 4);
+  // Full first pages, even when stale, only need to match main's fixed-size refills.
+  const maxRefills = stale ? quiet.length + Math.floor((count - 1) / 4) : 4;
+  expect(reads.length - rooms.length).toBeLessThanOrEqual(maxRefills);
 });
 
-it('keeps global refill reads bounded when deep rooms interleave evenly', async () => {
-  const rooms = Array.from({ length: 8 }, (_, i) => `!deep${i}:example.org`);
-  const pageSize = 3;
-  const limit = pageSize * rooms.length;
-  const rows = Array.from({ length: 3 * pageSize }, (_, i) => ({
-    ...pointerFact(`$root${i}`, false),
-    activity: 100 - i,
-  }));
-  await Promise.all(rooms.map((roomId) => save(roomId, ...rows)));
-  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
-  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
-  expect([...page.facts]).toEqual(rooms.map((roomId) => [roomId, rows.slice(0, pageSize)]));
-  const fetched = getAll.mock.results.reduce(
-    (sum, read) => sum + (read.type === 'return' ? read.value.result.length : 0),
-    0
-  );
-  // One first page per room and at most one page ahead, except the last room to finish.
-  expect(fetched).toBeLessThanOrEqual(2 * limit - pageSize);
-});
+it.each([0, 8])(
+  'bounds interleaved global refills with %i rooms running out early',
+  async (quietCount) => {
+    const quiet = Array.from({ length: quietCount }, (_, i) => `!quiet${i}:example.org`);
+    const deep = Array.from({ length: 4 }, (_, i) => `!deep${i}:example.org`);
+    const rooms = [...quiet, ...deep];
+    const pageSize = 4;
+    const limit = pageSize * rooms.length;
+    const rows = Array.from({ length: limit }, (_, i) => ({
+      ...pointerFact(`$root${i}`, false),
+      activity: 100 - i,
+    }));
+    const newer = rows.slice(0, pageSize).map((row) => ({ ...row, activity: row.activity + 100 }));
+    const tail = { ...pointerFact('$tail', false), activity: 20 };
+    await Promise.all([
+      ...quiet.map((roomId) => save(roomId, ...newer, tail)),
+      ...deep.map((roomId) => save(roomId, ...rows)),
+    ]);
+    const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+    const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+    expect([...page.facts]).toEqual([
+      ...quiet.map((roomId) => [roomId, newer]),
+      ...deep.map((roomId) => [roomId, rows.slice(0, pageSize)]),
+    ]);
+    const fetched = getAll.mock.results.reduce(
+      (sum, read) => sum + (read.type === 'return' ? read.value.result.length : 0),
+      0
+    );
+    // Main fetches the first pages, one old tail per quiet room, and all but one deep refill.
+    expect(fetched).toBeLessThanOrEqual(limit + quietCount + (deep.length - 1) * pageSize);
+  }
+);
 
 it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {
   const before = fact();

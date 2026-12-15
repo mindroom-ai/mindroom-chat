@@ -401,14 +401,12 @@ export const loadAllThreadsCheckpoint = async (
     }
     if (!leases.size) return;
     const initialSize = Math.ceil(limit / leases.size);
-    const fill = async (lease: Lease, start: IDBValidKey, size = initialSize) => {
+    const fill = async (lease: Lease, start: IDBValidKey, size: number) => {
       const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
       const rows = await requestResult<Row[]>(index.getAll(range, size));
-      if (!rows.length) return false;
+      if (!rows.length) return;
       const valid = await validate(lease, rows);
-      const more = rows.length === size;
-      insert({ lease, rows, valid, i: 0, more });
-      return more;
+      insert({ lease, rows, valid, i: 0, more: rows.length === size });
     };
     type Stream = {
       lease: Lease;
@@ -431,15 +429,19 @@ export const loadAllThreadsCheckpoint = async (
       streams.splice(lo, 0, stream);
     };
     await Promise.all(
-      Array.from(leases.values(), (lease) => fill(lease, startKey(lease.roomId, query.after)))
+      Array.from(leases.values(), (lease) =>
+        fill(lease, startKey(lease.roomId, query.after), initialSize)
+      )
     );
-    // For the global merge, only full pages can need refills.
-    let contenders = query.global ? streams.filter(({ more }) => more).length : streams.length;
+    const refillSize = Math.ceil(limit / Math.max(1, streams.length));
+    // Only full first pages can compete for global refills. Do not grow after a short refill.
+    const skewSize = query.global
+      ? Math.ceil(limit / Math.max(1, streams.filter(({ more }) => more).length))
+      : refillSize;
     // Anchors may also be recent. Allow a second window for duplicates and stale rows,
     // but never scan an arbitrarily large room full of tombstones on reopen.
     let budget = limit * 2;
-    while (streams.length && needed && budget) {
-      budget--;
+    while (streams.length && needed && budget--) {
       const stream = streams.pop()!;
       const [roomId, negativeActivity, id] = head(stream);
       const { metaKey } = stream.rows[stream.i]!;
@@ -452,12 +454,10 @@ export const loadAllThreadsCheckpoint = async (
       }
       next = { roomId, id, activity: -negativeActivity };
       if (stream.i < stream.rows.length) insert(stream);
-      else if (stream.more && needed && budget) {
-        const refillSize = Math.ceil(limit / contenders);
-        const size = query.global ? Math.min(refillSize, budget) : refillSize;
+      else if (stream.more && needed) {
+        const size = Math.max(refillSize, Math.min(skewSize, needed, budget));
         // eslint-disable-next-line no-await-in-loop
-        const more = await fill(stream.lease, startKey(roomId, next), size);
-        if (query.global && !more) contenders--;
+        await fill(stream.lease, startKey(roomId, next), size);
       } else if (!streams.length && !stream.more) next = undefined;
     }
   };
