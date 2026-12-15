@@ -1,0 +1,76 @@
+import { MatrixEvent } from 'matrix-js-sdk';
+import { describe, expect, it } from 'vitest';
+import { addedPinIds, historicalPinsByRow } from './roomPinHistory';
+import { isImportSetup, readImportHistory } from '../../matrix/protocol/importHistory';
+
+const roomId = '!garden:example.org';
+const creator = '@river:example.org';
+const extraCreator = '@fern:example.org';
+const at = 1775639700000;
+const pin = { id: 'note-1', at, actor: creator, target: '$original', after: '$earlier' };
+const content = { version: 1, pins: [pin], pin_batches: ['$batch'], setup: ['$initialJoin', '$initialName'] };
+const create = new MatrixEvent({ event_id: '$create', room_id: roomId, type: 'm.room.create', state_key: '', sender: creator, content: { room_version: '12', additional_creators: [extraCreator] } });
+const metadata = (overrides = {}) => new MatrixEvent({ event_id: '$metadata', room_id: roomId, type: 'io.mindroom.import_history', state_key: '', sender: extraCreator, content, ...overrides });
+const message = (id: string, offset: number, reply = false, room = roomId) => new MatrixEvent({ event_id: id, room_id: room, type: 'm.room.message', sender: creator, origin_server_ts: at + offset, content: { body: 'Water the seedlings', msgtype: 'm.text', ...(reply ? { 'm.relates_to': { rel_type: 'm.thread', event_id: '$earlier' } } : {}) } });
+const pinState = (pinned: string[], unsigned = {}) => new MatrixEvent({ event_id: '$pins', room_id: roomId, type: 'm.room.pinned_events', state_key: '', sender: creator, content: { pinned }, unsigned });
+
+describe('native pin history', () => {
+  it('shows first additions and every distinct addition of a later batch', () => {
+    expect(addedPinIds(pinState(['$first']))).toEqual(['$first']);
+    expect(addedPinIds(pinState(['$first', '$second', '$third', '$second'], { prev_content: { pinned: ['$first'] } }))).toEqual(['$second', '$third']);
+  });
+
+  it('does not mistake a reorder, a removal or an unknown predecessor for an addition', () => {
+    expect(addedPinIds(pinState(['$second', '$first'], { prev_content: { pinned: ['$first', '$second', '$third'] } }))).toEqual([]);
+    expect(addedPinIds(pinState(['$first'], { replaces_state: '$unavailable' }))).toEqual([]);
+    expect(addedPinIds(pinState(['$first'], { prev_content: { pinned: 'unavailable' } }))).toEqual([]);
+  });
+});
+
+describe('import history', () => {
+  it('accepts the fixture from a v12 additional creator and preserves a null actor', () => {
+    expect(readImportHistory(roomId, metadata(), create)?.pins).toEqual([pin]);
+    const anonymous = { ...pin, actor: null };
+    expect(readImportHistory(roomId, metadata({ content: { ...content, pins: [anonymous] } }), create)?.pins).toEqual([anonymous]);
+  });
+
+  it('rejects foreign rooms, unauthorised writers, malformed and oversized snapshots', () => {
+    expect(readImportHistory(roomId, metadata({ room_id: '!elsewhere:example.org' }), create)).toBeUndefined();
+    expect(readImportHistory(roomId, metadata({ sender: '@new:example.org' }), create)).toBeUndefined();
+    expect(readImportHistory(roomId, metadata({ content: { ...content, pins: [{ ...pin, actor: undefined }] } }), create)).toBeUndefined();
+    expect(readImportHistory(roomId, metadata({ content: { ...content, pins: [pin, pin] } }), create)).toBeUndefined();
+    expect(readImportHistory(roomId, metadata({ content: { ...content, pins: [{ ...pin, id: 'é'.repeat(30_000) }] } }), create)).toBeUndefined();
+  });
+
+  it('attaches to the actual anchor page, not the target, a state row, a foreign copy or the tail', () => {
+    const earlier = message('$earlier', -10);
+    const original = message('$original', -20);
+    const live = message('$live', 10);
+    const place = (...events: MatrixEvent[]) => historicalPinsByRow(roomId, events, [pin], false, () => false);
+    expect([...place(original, earlier, live)]).toEqual([['$earlier', [pin]]]);
+    expect(place(original, live).size).toBe(0);
+    expect(place(message('$earlier', -10, true), live).size).toBe(0);
+    expect(place(message('$earlier', -10, false, '!elsewhere:example.org'), live).size).toBe(0);
+  });
+
+  it('lets intervening Classic replies precede a notice without moving other rows', () => {
+    const earlier = message('$earlier', -10);
+    const before = message('$reply-before', -1, true);
+    const after = message('$reply-after', 1, true);
+    const live = message('$live', 10);
+    expect([...historicalPinsByRow(roomId, [earlier, before, after, live], [pin], true, () => false)]).toEqual([['$reply-before', [pin]]]);
+    expect([...historicalPinsByRow(roomId, [earlier, before, after, live], [pin], true, (event) => event === before)]).toEqual([['$earlier', [pin]]]);
+  });
+
+  it('recognises exact setup actions but not a rename, profile update or departure', () => {
+    const history = readImportHistory(roomId, metadata(), create)!;
+    const join = (unsigned = {}, sender = creator, membership = 'join') => new MatrixEvent({ type: 'm.room.member', room_id: roomId, event_id: '$initialJoin', state_key: creator, sender, content: { membership }, unsigned });
+    const name = (unsigned = {}) => new MatrixEvent({ type: 'm.room.name', room_id: roomId, event_id: '$initialName', state_key: '', content: { name: 'Garden' }, unsigned });
+    expect(isImportSetup(roomId, join(), history)).toBe(true);
+    expect(isImportSetup(roomId, name(), history)).toBe(true);
+    expect(isImportSetup(roomId, join({ prev_content: { membership: 'join' } }), history)).toBe(false);
+    expect(isImportSetup(roomId, join({ prev_content: { membership: 'join' } }, extraCreator, 'leave'), history)).toBe(false);
+    expect(isImportSetup(roomId, name({ prev_content: { name: 'Original' } }), history)).toBe(false);
+    expect(isImportSetup(roomId, message('$initialJoin', 0), history)).toBe(false);
+  });
+});
