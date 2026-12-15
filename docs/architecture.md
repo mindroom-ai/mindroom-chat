@@ -125,8 +125,8 @@ src/
     invites/             the page a mailed invitation link opens: claim the code from its issuer, join the room
     local-mindroom/      pairing a Local MindRoom backend (Connect page, settings page, provisioning)
     room/                the open room screen: Room, RoomView, RoomViewHeader, header actions and menu, route, topic viewer,
-                         tombstone; the second thread a card menu's Open beside shows in a side panel (SecondThreadPanel),
-                         remembered per room for the account (useSecondThread), never on phones
+                         tombstone; the kept thread and end-edge drop target shared by rooms and both All Threads
+                         overviews (SecondThreadPanel, SecondThreadOverviewHost), never on phones
     settings/            the Settings dialog: frame, search, menu, deep link, rail buttons; pages/ (app-wide preferences)
     tour/                the interface tour: its steps, the sample room and each step's scene, the stage and its
                          spotlight, the dialog, the offer card after sign-in, the handoff to the room's composer
@@ -153,6 +153,8 @@ Outside `src/` and `e2e/`:
 | `docs/`            | This page, `configuration.md`, `development.md`, `deployment.md`, design reference screenshots, the README screenshots (`screenshots/`), specs and plans                                                                                 |
 
 Unit tests run in Vitest, in Node by default; DOM tests opt in with `// @vitest-environment jsdom`.
+
+The URL names the main conversation. `useSecondThread` remembers one side selection per room or validated overview origin (global All Threads or a canonical Space), with live state on the Matrix client session and identity-only storage for reload. Rooms arbitrate the column with their other panels; overview pages compose the same panel and drop target inside their own row. A narrow row renders only a named recovery control. A live side thread uses the source room's providers, and only its visible view participates in receipts, announcements and composer shortcuts. App-owned thread slots share transient draft and event-relative reading state while either a live view or the active selection holds it. Plugin views still own their individual replies and attachments.
 
 ## Placement and naming
 

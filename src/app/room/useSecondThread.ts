@@ -20,6 +20,8 @@ import { isInSpace } from '../matrix/state/spaceAncestors';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { sameThread, type ThreadDragData } from '../navigation/secondThread';
 import {
+  getResolvingOverviewOrigin,
+  isRoomInThreadOverview,
   resolveInheritableOverviewOrigin,
   threadOverviewIdentity,
   type ThreadOverviewIdentity,
@@ -78,7 +80,12 @@ export const useSecondThreadOrigin = (mx: MatrixClient, roomId: string) => {
     roomId,
     sessionId
   );
-  return origin && threadOverviewIdentity(mx, origin.exitPath);
+  if (origin) return threadOverviewIdentity(mx, origin.exitPath);
+  const pending = getResolvingOverviewOrigin(mx, location, sessionId);
+  return pending?.roomId === roomId &&
+    isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
+    ? threadOverviewIdentity(mx, pending.exitPath)
+    : undefined;
 };
 
 /** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */

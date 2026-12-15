@@ -471,7 +471,8 @@ const useThreadJumpTarget = (o: Options) => {
       if (restoreOffset !== undefined) o.onThreadPlaceRestored?.();
       return;
     }
-    scrollThreadEventIntoView?.(eventId, restoreOffset === undefined ? undefined : 'start');
+    if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
+    else scrollThreadEventIntoView?.(eventId, 'start');
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [

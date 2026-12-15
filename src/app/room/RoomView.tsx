@@ -120,6 +120,7 @@ export type RoomViewProps = Omit<
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
   onKeepThread?: (exit: () => void) => void;
+  allowKeepDrag?: boolean;
   onSwapThreads?: () => void;
 };
 
@@ -148,6 +149,7 @@ export function RoomView(props: RoomViewProps) {
     isAgentDm = false,
     onThreadLoadError,
     onKeepThread,
+    allowKeepDrag,
     onSwapThreads,
     ...headerProps
   } = props;
@@ -629,6 +631,7 @@ export function RoomView(props: RoomViewProps) {
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
             onKeepOnSide={canMoveThread && onKeepThread ? keepThread : undefined}
+            allowKeepDrag={allowKeepDrag}
             onSwap={canMoveThread ? onSwapThreads : undefined}
           />
         )
@@ -643,6 +646,7 @@ export function RoomView(props: RoomViewProps) {
       onShowBeside,
       onShowFull,
       canMoveThread,
+      allowKeepDrag,
       onKeepThread,
       keepThread,
       onSwapThreads,

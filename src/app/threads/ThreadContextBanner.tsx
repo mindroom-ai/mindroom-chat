@@ -99,6 +99,7 @@ export interface ThreadContextBannerProps {
   onClose?: () => void;
   sourceName?: string;
   onKeepOnSide?: () => void;
+  allowKeepDrag?: boolean;
   onSwap?: () => void;
   onExpand?: () => void;
 }
@@ -293,6 +294,7 @@ export function ThreadContextBanner({
   onClose,
   sourceName,
   onKeepOnSide: keepOnSide,
+  allowKeepDrag = true,
   onSwap: swap,
   onExpand: expand,
 }: ThreadContextBannerProps) {
@@ -322,7 +324,8 @@ export function ThreadContextBanner({
   const onSwap = !phone && canOpenMenu ? swap : undefined;
   const onExpand = !phone && canOpenMenu ? expand : undefined;
   const [mousePressed, setMousePressed] = useState(false);
-  const draggable = !!onKeepOnSide && mousePressed;
+  const canDrag = !!onKeepOnSide && allowKeepDrag;
+  const draggable = canDrag && mousePressed;
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -567,7 +570,7 @@ export function ThreadContextBanner({
         data-banner-later={isLater ? 'true' : undefined}
         draggable={draggable || undefined}
         onPointerDown={
-          onKeepOnSide
+          canDrag
             ? (event) => {
                 const target = event.target as Element;
                 setMousePressed(
@@ -622,6 +625,11 @@ export function ThreadContextBanner({
             <ThreadApprovalPermissions />
             {pluginControls}
             {moveActions}
+            {sourceName && (
+              <Text size="T200" priority="300" truncate>
+                {sourceName}
+              </Text>
+            )}
             <IconTooltip label={t('thread.showDetails')}>
               {(triggerRef) => (
                 <IconButton

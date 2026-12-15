@@ -20,6 +20,7 @@ import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
+import { saveThreadReadingPlace } from './threadHandoff';
 import { useOverviewEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { useSecondThread } from './useSecondThread';
 
@@ -71,6 +72,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
 
   const expand = () => {
     if (thread && second.allows(thread)) {
+      saveThreadReadingPlace(mx, thread);
       navigateRoomThread(thread.roomId, thread.rootId, undefined, { returnToOrigin: true });
     }
   };

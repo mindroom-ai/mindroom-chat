@@ -142,6 +142,7 @@ function ThreadOutletProbe() {
 }
 
 const mx = {
+  getSafeUserId: () => '@reader:example.org',
   getRoom: (id: string) => makeSpace(id),
 } as unknown as MatrixClient;
 

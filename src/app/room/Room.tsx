@@ -161,6 +161,7 @@ import { SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
+import { saveThreadReadingPlace } from './threadHandoff';
 import { useSecondThread, useSecondThreadOrigin } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
@@ -838,6 +839,7 @@ function RoomContent() {
       : undefined;
   const navigateKept = () => {
     if (!kept || !second.allows(kept)) return;
+    saveThreadReadingPlace(client, kept);
     navigateRoomThread(kept.roomId, kept.rootId, undefined, {
       replace: !!threadId || isForkDraft,
       preserveOverviewOrigin: true,
@@ -852,7 +854,7 @@ function RoomContent() {
         }
       : undefined;
   const keepMain =
-    liveMain && !kept && secondFits
+    liveMain && !kept
       ? (exit: () => void) => {
           request('thread', () => second.open(liveMain, { moving: true }));
           exit();
@@ -1556,6 +1558,7 @@ function RoomContent() {
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
                     onKeepThread={keepMain}
+                    allowKeepDrag={secondFits}
                     onSwapThreads={secondShown ? swapThreads : undefined}
                     {...headerPanels}
                   />
@@ -1597,7 +1600,7 @@ function RoomContent() {
               )}
             </RoomPanelEdgeSwipeContext>
             {/* A thread card dragged on the page drops at the room's end edge into B. */}
-            {secondThread && secondFits && !behindPanel && (
+            {secondThread && secondFits && (
               <SecondThreadDropZone
                 widthKey={secondThreadWidthStorageKey(ownUserId)}
                 onOpen={secondThread.open}
