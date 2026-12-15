@@ -23,6 +23,7 @@ import { SubagentsIcon } from '../subagents/SubagentsIcon';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { installOverlayFocus, observeLayerHost } from '../lib/overlayFocus';
 import { PhoneMembersSheet } from '../members/PhoneMembersSheet';
+import { ROOM_VIEW_MODES } from '../navigation/roomViewMode';
 import { popOutPx } from '../../test/popOutPlacement';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 
@@ -136,7 +137,7 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({
     viewMode: view.mode,
     setViewMode: () => undefined,
-    availableViewModes: [view.mode],
+    availableViewModes: ROOM_VIEW_MODES,
   }),
 }));
 
@@ -541,6 +542,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     openMenu();
     const actionGroup = renderer?.root.findAllByType(MenuGroup)[0];
     expect(actionGroup?.findAllByType(MenuEntry).map((entry) => entry.props.label)).toEqual([
+      'Compact view',
       'Thread filters',
       'Scheduled tasks (2)',
       'Show Computer',
