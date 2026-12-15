@@ -696,13 +696,14 @@ test.describe.serial('Space Threads overview', () => {
       await expect(clock).toBeHidden();
       await expectOneRow(24 * 1.5);
 
-      await page.setViewportSize({ width: 410, height: 700 });
+      // Leave room below the enlarged headers and filters so only width hides shortcuts.
+      await page.setViewportSize({ width: 480, height: 960 });
       // A 24px browser default at 150% Page Zoom also makes the inline 20px tile exceed 44px.
       await page.evaluate(() => document.documentElement.style.setProperty('font-size', '36px'));
       await expectOneRow(36);
       expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
 
-      await page.setViewportSize({ width: 320, height: 700 });
+      await page.setViewportSize({ width: 320, height: 960 });
       await expect(shortcuts).toBeHidden();
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
       expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
