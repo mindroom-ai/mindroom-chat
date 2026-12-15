@@ -195,7 +195,7 @@ describe('the room header filter button', () => {
     expect(filterButton().props['aria-pressed']).toBe(true);
   });
 
-  it.each(['header', 'phone menu', 'palette'])('dismisses Find from the %s', (surface) => {
+  it.each(['header', 'phone menu', 'palette'])('dismisses Find from the %s', async (surface) => {
     const dismiss = vi.fn();
     if (surface === 'phone menu') screen.size = 'Mobile';
     const hidden = surface === 'phone menu' ? true : undefined;
@@ -215,7 +215,7 @@ describe('the room header filter button', () => {
     } else {
       const { props } = filterButton();
       expect(props[surface === 'header' ? 'aria-pressed' : 'aria-checked']).toBe(true);
-      act(() => props.onClick());
+      await act(() => props.onClick());
     }
     expect(dismiss).toHaveBeenCalledOnce();
     expect(store.get(settingsAtom).hideThreadFilterBar).toBe(hidden);
