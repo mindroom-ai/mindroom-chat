@@ -181,7 +181,7 @@ const replacement = (body: string) => ({
   },
 });
 
-it('withholds a superseded body when an encrypted edit fails and recovers on the same mount', async () => {
+it('keeps a thread jump without edit keys or superseded text and recovers on the same mount', async () => {
   installEventContentGuard();
   const room = new Room(ROOM, mx, USER);
   const edit = replacement('Use the new tray.');
@@ -197,6 +197,7 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
   vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto);
   vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
     ...raw(),
+    content: { ...raw().content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
     unsigned: {
       'm.relations': {
         'm.replace': {
@@ -208,12 +209,20 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
     },
   });
   mount(room);
-  await waitFor(() => expect(decryptEvent).toHaveBeenCalledOnce());
+  const button = await screen.findByRole('button', { name: /Message from/ });
+  expect(button.tabIndex).toBe(0);
+  button.focus();
+  pressEnter(button);
+  expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
   expect(screen.queryByText(STALE, { exact: false })).toBeNull();
   await act(async () => {
     fail(new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key'));
   });
-  await screen.findByText('Message unavailable');
+  expect(screen.getByRole('button', { name: /Message from/ })).toBe(button);
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(openPin).toHaveBeenCalledTimes(2);
+  expect(openPin).toHaveBeenLastCalledWith(TARGET, '$root');
   expect(screen.queryByText(STALE, { exact: false })).toBeNull();
   const [applied] = decryptEvent.mock.calls[0]!;
   await act(async () => {
@@ -221,7 +230,7 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
       crypto as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]
     );
   });
-  await screen.findByText(/Use the new tray/);
+  expect(await screen.findByRole('button', { name: /Use the new tray/ })).toBe(button);
 });
 
 it('drops an in-flight response bundling an edit redacted before the response arrived', async () => {
