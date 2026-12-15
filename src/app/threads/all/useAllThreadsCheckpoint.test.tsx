@@ -22,6 +22,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
@@ -4080,19 +4081,24 @@ const trackCheckpointProjections = () => {
   return projected;
 };
 
+const sectionAgentMember = (room: Room) => {
+  const agent = '@mindroom_gardener:example.org';
+  const member = new MatrixEvent({
+    type: StateEvent.RoomMember,
+    room_id: room.roomId,
+    sender: agent,
+    state_key: agent,
+    content: { membership: KnownMembership.Join },
+  });
+  room.currentState.setStateEvents([member]);
+  return member;
+};
+
 it.each(['thread update', 'sync reset'])(
   'moves a read All Threads card into Quiet when only its SDK highlight count clears (%s)',
   async (source) => {
     const { room, multi, store } = coldVisit();
-    const agent = '@mindroom_gardener:example.org';
-    const member = new MatrixEvent({
-      type: StateEvent.RoomMember,
-      room_id: ORCHARD,
-      sender: agent,
-      state_key: agent,
-      content: { membership: KnownMembership.Join },
-    });
-    room.currentState.setStateEvents([member]);
+    const member = sectionAgentMember(room);
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
     const row = fact('$root', 'Old orchard notes');
     row.activity = Date.now() - QUIET_AFTER_MS - 60_000;
@@ -4114,6 +4120,8 @@ it.each(['thread update', 'sync reset'])(
     const highlighted = current().result;
     act(() => {
       room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Total, 1);
+      room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Highlight, 2);
+      room.setThreadUnreadNotificationCount('$not-listed', NotificationCountType.Highlight, 1);
       room.resetThreadUnreadNotificationCountFromSync([row.id]);
     });
     expect(current().result).toBe(highlighted);
@@ -4125,7 +4133,12 @@ it.each(['thread update', 'sync reset'])(
     expect.soft(sectionOf()).toBe('quiet');
     const { metaVersion, result } = current();
     act(() => {
-      room.client.emit(RoomStateEvent.Members, member, room.currentState, room.getMember(agent)!);
+      room.client.emit(
+        RoomStateEvent.Members,
+        member,
+        room.currentState,
+        room.getMember(member.getStateKey()!)!
+      );
     });
     await waitFor(() => expect(current().metaVersion).toBeGreaterThan(metaVersion));
     expect(sectionOf()).toBe('quiet');
@@ -4134,6 +4147,78 @@ it.each(['thread update', 'sync reset'])(
     expect(current().checkpoint.roots).toBe(roots);
   }
 );
+
+it('keeps Sections highlights current as roots, rooms and visibility change', async () => {
+  const { room, space, store, wrapper: Wrapper } = coldVisit();
+  const sections = getCompactRoomSectionsAtom(ME);
+  store.set(sections, { type: 'SET_LAYOUT', layout: 'group' });
+  sectionAgentMember(room);
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const card = () => new MatrixEvent({ ...root().event, sender: ME });
+  liveBench(room, '$existing');
+  let paused = false;
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+      </Wrapper>
+    ),
+  });
+  const current = () => view.result.current;
+  const bucket = () => current().result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
+  const highlight = (target: Room, count: number) =>
+    target.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, count);
+  await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+  const originalListener = room.listeners(RoomEvent.UnreadNotifications);
+  expect(originalListener).toHaveLength(1);
+  act(() => highlight(room, 1)); // The root's first visible projection must see the existing count.
+  await act(async () => {
+    const event = card();
+    await room.addLiveEvents([event], { addToState: false });
+    room.client.emit(RoomEvent.Timeline, event, room, false, false, {
+      liveEvent: true,
+      timeline: room.getLiveTimeline(),
+    });
+  });
+  await waitFor(() => expect(bucket()).toBe('needsYou'));
+  expect(room.listeners(RoomEvent.UnreadNotifications)).toEqual(originalListener);
+  act(() => highlight(room, 0));
+  expect(bucket()).toBe('quiet');
+
+  paused = true;
+  view.rerender();
+  expect(room.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  act(() => highlight(room, 1));
+  paused = false;
+  view.rerender();
+  expect(bucket()).toBe('needsYou');
+
+  const replacement = new Room(ORCHARD, room.client, ME);
+  replacement.updateMyMembership(KnownMembership.Join);
+  sectionAgentMember(replacement);
+  await replacement.addLiveEvents([card()], { addToState: false });
+  await act(async () => {
+    room.client.store.storeRoom(replacement);
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, GARDEN],
+      chatRoom: false,
+    });
+  });
+  await waitFor(() => expect(bucket()).toBe('quiet'));
+  expect(room.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  expect(replacement.listenerCount(RoomEvent.UnreadNotifications)).toBe(1);
+  act(() => highlight(replacement, 1));
+  expect(bucket()).toBe('needsYou');
+  act(() => store.set(sections, { type: 'SET_LAYOUT', layout: 'list' }));
+  expect(replacement.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  const list = current().result;
+  act(() => replacement.resetThreadUnreadNotificationCountFromSync());
+  expect(current().result).toBe(list);
+  act(() => store.set(sections, { type: 'SET_LAYOUT', layout: 'group' }));
+  expect(bucket()).toBe('quiet');
+});
 
 it('updates All Threads sections when an old question is answered with Waiting unfiltered', async () => {
   const { room, multi, store } = coldVisit();
@@ -4187,7 +4272,9 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   onTestFinished(() => stop.forEach((dispose) => dispose()));
   const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
   const waitingFilter = { ...createDefaultThreadFilterState(), waiting: 'include' as const };
-  store.set(filter, waitingFilter);
+  const sections = getCompactRoomSectionsAtom(ME);
+  store.set(sections, { type: 'SET_LAYOUT', layout: 'group' });
+  sectionAgentMember(room);
   await Promise.all(
     ids.map((id) => {
       const sdk = mx.getRoom(id)!;
@@ -4240,7 +4327,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       },
     };
   });
-  for (const id of ids) {
+  const sectionWork = ids.map((id) => {
     const sdk = mx.getRoom(id)!;
     const count =
       <T,>(read: (eventId: string) => T, i: 0 | 1) =>
@@ -4256,7 +4343,12 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
     const findEvent = count(sdk.findEventById.bind(sdk), 1);
     vi.spyOn(sdk, 'getThread').mockImplementation(getThread);
     vi.spyOn(sdk, 'findEventById').mockImplementation(findEvent);
-  }
+    return {
+      read: vi.spyOn(sdk, 'getThreadUnreadNotificationCount'),
+      add: vi.spyOn(sdk, 'on'),
+      remove: vi.spyOn(sdk, 'removeListener'),
+    };
+  });
   type View = ReturnType<typeof useAllThreadsController>;
   const frames: View['checkpoint'][] = [];
   const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
@@ -4283,12 +4375,18 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const untouched = () => current().checkpoint.entries.find(({ key }) => key === detachedKey);
   const originalSibling = untouched();
   expect(card().isUnread).toBe(true);
-  expect(current().displayKeys).toEqual([live.key]);
+  expect(current().displayKeys).toHaveLength(6000);
+  expect(current().sectionsEnabled).toBe(true);
   const profile = async (name: string, change: () => void) => {
     const before = current().checkpoint;
     projected.length = frames.length = 0;
     filters.mockClear();
     reads.clear();
+    sectionWork.forEach(({ read, add, remove }) => {
+      read.mockClear();
+      add.mockClear();
+      remove.mockClear();
+    });
     const start = performance.now();
     act(change);
     for (const ms of [150, 150, 250]) {
@@ -4310,6 +4408,21 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       entries: changes('entries'),
       roots: changes('roots'),
       filterSort: filters.mock.calls.length,
+      highlightReads: sectionWork.reduce(
+        (n, { read }) =>
+          n + read.mock.calls.filter(([, type]) => type === NotificationCountType.Highlight).length,
+        0
+      ),
+      subscribed: sectionWork.reduce(
+        (n, { add }) =>
+          n + add.mock.calls.filter(([type]) => type === RoomEvent.UnreadNotifications).length,
+        0
+      ),
+      unsubscribed: sectionWork.reduce(
+        (n, { remove }) =>
+          n + remove.mock.calls.filter(([type]) => type === RoomEvent.UnreadNotifications).length,
+        0
+      ),
     };
     console.info(
       'All Threads profile',
@@ -4346,6 +4459,11 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       mx.emit(RoomStateEvent.Members, member, room.currentState, room.getMember(ME)!);
     });
     expect(card().threadRecord.presentation.latestReplyPreviewText).toBe('Pick a cedar tray');
+    expect(current().displayKeys).toHaveLength(6000);
+    act(() => {
+      store.set(sections, { type: 'SET_LAYOUT', layout: 'list' });
+      store.set(filter, waitingFilter);
+    });
     expect(current().displayKeys).toEqual([live.key]);
     const waiting = await profile('waiting answer', () => {
       const answer = new MatrixEvent({
@@ -4401,6 +4519,10 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
     expect.soft(receipt).toMatchObject({ rooms: 1, entries: 1, roots: 1, filterSort: 1 });
     expect.soft(receipt.getThread + receipt.findEventById).toBeLessThan(600);
     expect.soft(edit.filterSort).toBe(1);
+    for (const change of [receipt, edit]) {
+      expect.soft(change).toMatchObject({ subscribed: 0, unsubscribed: 0 });
+      expect.soft(change.highlightReads).toBeLessThan(6100);
+    }
     expect.soft(waiting.filterSort).toBe(1);
     expect.soft(rescan).toMatchObject({ projected: 0, entries: 0, roots: 0, filterSort: 0 });
     expect.soft(skipped.rooms).toBe(ids.length);

@@ -105,7 +105,7 @@ describe('createThreadSignalsReader', () => {
     expect(projectedSignals.pendingQuestion).toBeUndefined();
     expect(read(live)).toBe(liveSignals);
     expect(read(projected)).toBe(projectedSignals);
-    expect(mocks.read.mock.calls.map((call) => call.slice(4))).toEqual([
+    expect(mocks.read.mock.calls.map((call) => call.slice(4, 6))).toEqual([
       [undefined, { threadBundle, repliesRead: false }],
       [NOW - 1, { threadBundle, repliesRead: true }],
     ]);

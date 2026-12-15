@@ -33,6 +33,7 @@ import {
 } from '../../event-store/threads/threadWorkflowOverlay';
 import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -62,7 +63,7 @@ import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
-import { useSectionHighlightVersion } from './useSectionHighlightVersion';
+import { collectSectionHighlights, useSectionHighlightUpdates } from './useSectionHighlights';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
@@ -275,12 +276,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [allEntries, allowedRoomIds, filterState.time]
   );
   const timeNow = useThreadTimeNow(filterState.time, activity, paused);
-  const sectionHighlights = useSectionHighlightVersion(
-    sectionsEnabled && !paused,
-    allEntries,
-    roomById,
-    allowedRoomIds
-  );
   // Without Sections or a Waiting filter, only resting Later threads can move on an answer.
   const signalRoomIds = useMemo(() => {
     if (outsideView) return [];
@@ -339,12 +334,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     invalidateCheckpoint?.();
   }, [invalidateCheckpoint]);
 
-  const result = useMemo(() => {
+  const [highlightVersion, refreshHighlights] = useForceUpdate();
+  const highlightSignal = sectionsEnabled && !paused ? highlightVersion : undefined;
+  const { result, highlights } = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
-    void [filterSignalsVersion, sectionHighlights, waitingDeadline];
+    void [filterSignalsVersion, waitingDeadline];
+    const observation = highlightSignal !== undefined ? collectSectionHighlights() : undefined;
     const filterNow = Math.max(timeNow, Date.now());
-    return measureDeepTracePhase('spaceThreads.filterSort', () =>
+    const result = measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
         entries: allEntries,
         roomsById,
@@ -369,12 +367,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
                 entry,
                 myUserId,
                 filterNow,
-                checkpoint.roots?.get(entry.key)
+                checkpoint.roots?.get(entry.key),
+                observation?.read(room, entry.threadRootId)
               )
             : undefined;
         },
       })
     );
+    return { result, highlights: observation?.highlights };
   }, [
     allEntries,
     checkpoint.roots,
@@ -390,7 +390,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     compactSections.order,
     roomsById,
     sectionsEnabled,
-    sectionHighlights,
+    highlightSignal,
     searchMemberVersion,
     searchMetaVersion,
     snoozeNow,
@@ -398,6 +398,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     timeNow,
   ]);
 
+  useSectionHighlightUpdates(roomById, allowedRoomIds, highlights, refreshHighlights);
   useWorkflowDeadline(
     refreshWaitingSignals,
     paused || outsideView ? undefined : result.nextFilterWakeTs
