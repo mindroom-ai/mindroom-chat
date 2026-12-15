@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
@@ -9,7 +9,7 @@ import { AgentActionTimeline } from './AgentActionTimeline';
 import { useAgentActionContext, useAuditRooms } from './useAgentActionContext';
 import { AgentActivityFilters } from './AgentActivityFilters';
 import { agentAuditErrorKey } from './agentAuditApi';
-import type { AgentAction, AgentActionFilters } from './agentAuditTypes';
+import { isRedactedAction, type AgentAction, type AgentActionFilters } from './agentAuditTypes';
 import { useAgentActionDetail, useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
 import * as css from './agentAudit.css';
 
@@ -81,6 +81,14 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
     q: text.q,
   });
   const detail = useAgentActionDetail(transport, userId, selected?.action.action_id ?? '');
+  const resetStaleFeed = useEffectEvent((actionId: string) => {
+    if (feed.items.some((item) => item.action_id === actionId && !isRedactedAction(item)))
+      void feed.refresh();
+  });
+  const maskedId = detail.data && isRedactedAction(detail.data) ? detail.data.action_id : undefined;
+  useEffect(() => {
+    if (maskedId) resetStaleFeed(maskedId);
+  }, [maskedId]);
   const context = useAgentActionContext(feed.items, rooms, detail.data ?? selected?.action);
   const notice = feed.error
     ? t(agentAuditErrorKey(feed.error))
