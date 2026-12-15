@@ -32,6 +32,7 @@ import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { buildRoomTimelineReplyDraft } from '../../timeline/roomTimelineReplyDraft';
 import {
@@ -40,6 +41,8 @@ import {
   recordThreadLinkHistory,
 } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
+
+installEventContentGuard();
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
@@ -235,6 +238,30 @@ const readCachedEdits = ({ mx, room, sessionId }: ReturnType<typeof start>) =>
     mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false })),
     limit: 20,
   });
+
+it('observes a failed bundled edit when the parent decrypts before the edit key arrives', async () => {
+  const { mx, sync, evidence } = start();
+  sync(a, b, reply);
+  const parent = mx.getEventMapper({ decrypt: false })({
+    ...encrypt(citation),
+    unsigned: { 'm.relations': { 'm.replace': encrypt(edit) } },
+  });
+  const applied = getAppliedEdit(parent)!;
+  await decrypt(applied);
+  expect(applied.isDecryptionFailure()).toBe(true);
+  expect(parent.replacingEvent()).toBeNull();
+  mx.emit(ClientEvent.Event, parent);
+  await decrypt(parent, citation);
+
+  const index = threadLinkIndex(mx);
+  index.flush();
+  expect(evidence(destination)).toMatchObject([incomingReference]);
+
+  await decrypt(applied, edit);
+  expect(parent.getContent().body).toBe('Citation removed');
+  index.flush();
+  expect(evidence(destination)).toBeUndefined();
+});
 
 it.each(['bare', 'bundled edit'] as const)(
   'records a background SDK thread root from /event (%s) without reviving a stale citation',
@@ -839,7 +866,7 @@ describe('previously observed links on a cold destination', () => {
       await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
       expect(room.findEventById(cite)).toBe(saved);
       if (encoding === 'late key') {
-        expect(locked).toBe(saved.replacingEvent());
+        expect(locked).toBe(getAppliedEdit(saved));
         expect(locked?.isDecryptionFailure()).toBe(true);
         await decrypt(locked!, edit);
       }

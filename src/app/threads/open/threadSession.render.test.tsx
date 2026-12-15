@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   createClient,
   Direction,
@@ -12,9 +12,14 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadPagination } from './useThreadPagination';
 import { useThreadSession } from './useThreadSession';
+import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
+import {
+  useRoomFocusScrollController,
+  type RoomTimelineFocusItem,
+} from '../../timeline/roomFocusScrollController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import {
   loadThreadCachedPaginationSnapshot,
@@ -122,10 +127,12 @@ const useRenderedThreadSession = ({
       timeline.getThreadRenderEvents,
     ]
   );
-  useLayoutEffect(
-    () => session.commands.startOpen(runtime, deferWork),
-    [session.commands, runtime, threadId, eventId, deferWork]
-  );
+  useThreadOpenLifecycleController({
+    session,
+    runtime,
+    rowIndexes: timeline.threadEventIndexMapRef,
+    deferWork,
+  });
   return { route, session, timeline, runtime };
 };
 
@@ -267,6 +274,96 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
+
+it('highlights a listed root permalink when its first renderable row arrives', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+    setTimeout(() => frame(16), 16)
+  );
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  const { mx, room } = makeReaderRoom();
+  const root = placeholderRoot(room, 1);
+  const thread = room.createThread('$root', root, [], false, true);
+  expect(thread.rootEvent).toBe(root);
+  expect(thread.events).toEqual([]);
+  expect(room.findEventById('$root')).toBeUndefined();
+  const initialized = deferred<void>();
+  const initialize = vi.spyOn(thread, 'initialize').mockReturnValue(initialized.promise);
+  const cache = deferred<undefined>();
+  vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
+  const context = vi.spyOn(mx, 'getEventTimeline');
+  const scrollThreadEventIntoView = vi.fn(() => false);
+  const noop = () => {};
+  let highlight: string | undefined;
+  let bodies: MatrixEvent[];
+  function Harness() {
+    const { session, timeline } = useRenderedThreadSession({
+      mx,
+      room,
+      threadId: '$root',
+      eventId: '$root',
+    });
+    const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
+    useRoomFocusScrollController({
+      alive: () => true,
+      roomId: room.roomId,
+      threadId: '$root',
+      atBottomAnchorRef: useRef(null),
+      scrollRef: useRef(null),
+      scrollToBottomRef: useRef({ count: 0, smooth: false }),
+      timelineAtLiveEnd: false,
+      focusScrollResetToken: room.roomId,
+      scrollToElement: () => false,
+      scrollThreadEventIntoView,
+      setAtBottom: noop,
+      focusItem,
+      setFocusItem,
+      threadTargets: session.targets,
+      pendingThreadOpenTick: session.snapshot.targetRevision,
+      threadTimelineTick: session.snapshot.timelineRevision,
+      threadEventIndexMapRef: timeline.threadEventIndexMapRef,
+    });
+    bodies = timeline.threadEvents;
+    highlight = focusItem?.highlight ? focusItem.eventId : undefined;
+    return null;
+  }
+
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<Harness />);
+  });
+  rendererCleanup.track(renderer);
+  expect(initialize).toHaveBeenCalledOnce();
+  expect(loadThreadCachedSnapshot).toHaveBeenCalledOnce();
+  expect(bodies!).toEqual([]);
+  for (let i = 0; i < 5; i += 1) {
+    // Flush the viewport commit between frames so its next retry can run.
+    // eslint-disable-next-line no-await-in-loop
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16);
+    });
+  }
+  expect(highlight).toBeUndefined();
+  expect(scrollThreadEventIntoView).not.toHaveBeenCalled();
+
+  await act(async () => cache.resolve(undefined));
+  expect(bodies!).toEqual([root]);
+  expect(highlight).toBe('$root');
+  expect(context).not.toHaveBeenCalled();
+
+  await act(async () => {
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    thread.timelineSet.addEventsToTimeline(
+      [threadMessage(room.roomId, '$reply', 2, { threadId: '$root' })],
+      true,
+      false,
+      thread.liveTimeline,
+      null
+    );
+    initialized.resolve();
+  });
+});
 
 it('renders a permalink from a backward cache page without indexing it as a citation', async () => {
   const { mx, room } = makeReaderRoom();

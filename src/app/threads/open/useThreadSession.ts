@@ -465,7 +465,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const appendOpenRows: typeof render.append = (id, events) => {
           appendThreadHistory(runtime, id, events);
-          focusRootIfPresent();
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
@@ -601,7 +600,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((result) => {
             cacheResult = result;
             if (cacheCompleteForWindow()) firstPaint.ready();
-            focusRootIfPresent();
           });
 
         const targetSession = createThreadOpenTargetSession({
@@ -617,19 +615,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           showDetachedTarget: (event) =>
             publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
         });
-
-        let focusedRoot = false;
-        const focusRootIfPresent = () => {
-          if (
-            focusedRoot ||
-            eventId !== threadId ||
-            !isCurrentThreadOpen() ||
-            !readRows().some((event) => event.getId() === threadId)
-          )
-            return;
-          focusedRoot = true;
-          void targetSession.load();
-        };
 
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
@@ -673,7 +658,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                       start !== undefined ? start : current.confirmedBackwardStart,
                     timelineRevision: current.timelineRevision + 1,
                   }));
-                  focusRootIfPresent();
                 } else if (observation.kind === 'backward-boundary') {
                   sdkBackwardStart = observation.confirmedBackwardStart;
                   publish((current) => ({
@@ -695,7 +679,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
-            focusRootIfPresent();
             if (!shouldContinue) return;
             liveProgressed = true;
             const cachedPage =
@@ -751,7 +734,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (eventId && eventId !== threadId) await targetSession.load();
+            await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
@@ -772,7 +755,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           } else {
             threadOpenSeedSession.applyInitialRoomThreadSeed();
           }
-          focusRootIfPresent();
           void startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );

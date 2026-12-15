@@ -20,12 +20,11 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { SectionLabel } from '../../ui/kit/PropertyList';
-import { useThreadTitle } from '../fork/ThreadForkDivider';
 import { useThreadTags } from '../tags/useThreadTags';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
 import { distinctThreadLinkJumps, originReasonKey } from './threadLinkJumps';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
-import { useLinkedThreadJump, useThreadLinks } from './useThreadLinks';
+import { useLinkedThreadJump, useLinkedThreadTitle, useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
 const reason = (kind: LinkEvidence['kind'], outgoing: boolean) => {
@@ -58,7 +57,7 @@ function ConnectionRow({
   const index = threadLinkIndex(mx);
   const { other, evidence } = connection;
   const root = index.root(other);
-  const title = useThreadTitle(room, other.threadId, root, undefined);
+  const title = useLinkedThreadTitle(room, other.threadId, root);
   const status = useThreadTags(room, other.threadId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);

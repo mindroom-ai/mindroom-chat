@@ -12,7 +12,7 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { isClientClosed } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
-import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
+import { getAppliedEdit, getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import {
   confirmLinkHistoryBody,
   getRawSerializedReplacementEvent,
@@ -354,7 +354,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
       held.editedTargets.set(id, editTarget);
       update(roomId, editTarget, target);
     } else {
-      const applied = incoming.replacingEvent();
+      // The display getter hides a failed edit, but its SDK model can still receive a key.
+      const applied = getAppliedEdit(incoming);
       const bundle = getRawSerializedReplacementEvent(incoming);
       if (
         applied &&

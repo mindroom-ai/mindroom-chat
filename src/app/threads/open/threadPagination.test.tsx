@@ -95,7 +95,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       }),
       [controller, currentRoom]
     );
-    useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
+    useThreadOpenLifecycleController({ session, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);
     const viewport = useThreadPrependViewport({ controller, scrollRef, bottomFollow, virtualizer });
     const pagination = useThreadPagination(session.commands, route, {

@@ -382,7 +382,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadDebugTraceIdRef,
     ]
   );
-  useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
+  useThreadOpenLifecycleController({ session, runtime, rowIndexes: threadEventIndexMapRef });
 
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;

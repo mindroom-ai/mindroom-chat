@@ -85,17 +85,15 @@ export const createThreadOpenTargetSession = ({
       else if (reportMissing) onThreadLoadError?.(threadId);
     },
     load: async () => {
-      if (!eventId) return;
-      const timelineSet = targetId
-        ? room.getThread(threadId)?.getUnfilteredTimelineSet()
-        : undefined;
-      if (targetId && timelineSet) {
+      if (!targetId) return;
+      const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
+      if (timelineSet) {
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();
         else if (isThreadHistoryUnavailable(error)) await showVerifiedTarget(targetId);
       }
-      if (isCurrentThreadOpen()) queue(eventId);
+      if (isCurrentThreadOpen()) queue(targetId);
     },
     cleanup: () => {
       if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)

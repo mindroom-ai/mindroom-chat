@@ -153,7 +153,10 @@ const renderOpen = (
   function Harness({ route }: { route: ThreadRoute }) {
     session = useThreadSession(route);
     snapshots.push(session.snapshot);
-    useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
+    const rowIndexes = new Map(
+      runtime.render.getEvents(route.threadId).map((row, index) => [row.getId()!, index])
+    );
+    useThreadOpenLifecycleController({ session, runtime, rowIndexes: { current: rowIndexes } });
     return null;
   }
   act(() => {
@@ -639,7 +642,7 @@ describe('thread session opening', () => {
     let session!: ThreadSession;
     function Harness() {
       session = useThreadSession(route);
-      useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
+      useThreadOpenLifecycleController({ session, runtime });
       return null;
     }
     const view = render(

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { primeThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
+import { useThreadTitle } from '../fork/ThreadForkDivider';
 
 export function useThreadLinks(room: Room, threadId: string | undefined, prime = false) {
   const mx = useMatrixClient();
@@ -22,6 +24,15 @@ export function useThreadLinks(room: Room, threadId: string | undefined, prime =
     [index, room, threadId]
   );
   return useSyncExternalStore(index.subscribe, snapshot);
+}
+
+export function useLinkedThreadTitle(room: Room, threadId: string, root: MatrixEvent | undefined) {
+  const index = threadLinkIndex(useMatrixClient());
+  return useThreadTitle(room, threadId, root, undefined, (t) =>
+    root
+      ? getLocalizedThreadMessagePreviewText(index.currentContent(room.roomId, root), t)
+      : undefined
+  );
 }
 
 /** Revalidate the exact jump before dismissing any controls and navigating. */

@@ -7,10 +7,9 @@ import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
-import { useThreadTitle } from '../fork/ThreadForkDivider';
 import { distinctThreadLinkJumps, originReasonKey, type ThreadLinkJump } from './threadLinkJumps';
 import * as css from './ThreadLinks.css';
-import { useLinkedThreadJump } from './useThreadLinks';
+import { useLinkedThreadJump, useLinkedThreadTitle } from './useThreadLinks';
 
 type NumberedJump = ThreadLinkJump & { ordinal: number | undefined };
 export function threadOriginsByEvent(links: readonly ThreadConnection[]) {
@@ -47,7 +46,7 @@ function JoinedOriginChip({
   const mx = useMatrixClient();
   const index = threadLinkIndex(mx);
   const jump = useLinkedThreadJump();
-  const title = useThreadTitle(room, other.threadId, root, undefined);
+  const title = useLinkedThreadTitle(room, other.threadId, root);
   const reason = originReasonKey(item.kind === 'started' ? 'started' : 'sent', item.outgoing);
   const label = t(`threadLinks.marker.${reason}`, { title });
   const target = ordinal !== undefined && index.event(other.roomId, item.there);

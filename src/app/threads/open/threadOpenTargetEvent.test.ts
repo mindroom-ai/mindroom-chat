@@ -45,7 +45,7 @@ describe('createThreadOpenTargetSession', () => {
     });
   });
 
-  it('queues a root permalink without a second context lookup, but not a latest open', async () => {
+  it('leaves root permalinks and latest opens to the viewport lifecycle', async () => {
     const room = makeRoom();
     const pending = vi.fn();
     const mx = { getEventTimeline: vi.fn() };
@@ -63,14 +63,9 @@ describe('createThreadOpenTargetSession', () => {
       });
 
     await targetSession().load();
-    expect(pending).not.toHaveBeenCalled();
     await targetSession('$root').load();
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
-    expect(pending).toHaveBeenCalledExactlyOnceWith({
-      threadId: '$root',
-      eventId: '$root',
-      highlight: true,
-    });
+    expect(pending).not.toHaveBeenCalled();
   });
 
   it('aborts without queuing scroll when the thread route changes during context load', async () => {
