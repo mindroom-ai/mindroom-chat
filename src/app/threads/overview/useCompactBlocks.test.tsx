@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react';
-import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import {
+  Activity,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -10,7 +18,7 @@ import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollA
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { takeCompactFocusRequest } from './compactFocusRequest';
-import { useCompactBlocks } from './useCompactBlocks';
+import { useCompactBlockOrder, useCompactBlocks } from './useCompactBlocks';
 
 const ids = Array.from({ length: 96 }, (_, i) => `$row${i}`);
 const gap = 4.25;
@@ -45,6 +53,7 @@ type Props = {
   rowGap?: number;
   onIds?: (ids: string[]) => void;
   onEnd?: (prepareEnd: () => void) => void;
+  onBlocks?: (blocks: ReturnType<typeof useCompactBlocks>) => void;
   roomId?: string;
   blank?: (id: string) => boolean;
   renderCard?: (id: string) => ReactNode;
@@ -73,6 +82,7 @@ function List(props: Props) {
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
+  props.onBlocks?.(block);
   const rows = block.groups.flatMap((group) => group.rows);
   return (
     <div
@@ -157,6 +167,86 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('reuses the order and index for equal IDs while projecting current group metadata', () => {
+  const shown = [...cardGroup(ids.slice(0, 24)), { key: 'empty', rootIds: [] }];
+  const { result, rerender } = renderHook(useCompactBlockOrder, { initialProps: shown });
+  const before = result.current;
+  const onBlocks = vi.fn<(blocks: ReturnType<typeof useCompactBlocks>) => void>();
+  const list = mount({ shown, onBlocks });
+  const progress = onBlocks.mock.lastCall![0].progress;
+  const previousMeasure = progress.measure;
+  const previousWrite = progress.onWrite;
+
+  const updated = shown.map((group) => ({ ...group, rootIds: [...group.rootIds], pinned: true }));
+  rerender(updated);
+  list.rerender({ shown: updated });
+
+  expect(result.current.order).toBe(before.order);
+  expect(result.current.index).toBe(before.index);
+  expect(result.current.spans[0]?.rootIds).toBe(updated[0]?.rootIds);
+  expect(onBlocks.mock.lastCall?.[0].groups[0]?.group).toBe(updated[0]);
+  expect(onBlocks.mock.lastCall?.[0].groups[1]?.group).toBe(updated[1]);
+  expect(progress.measure).toBeTypeOf('function');
+  expect(progress.measure).not.toBe(previousMeasure);
+  expect(progress.onWrite).toBeTypeOf('function');
+  expect(progress.onWrite).not.toBe(previousWrite);
+});
+
+it('rebuilds the order and index for empty group changes, boundary shifts, and ID reorders', () => {
+  const left = { key: 'left', rootIds: ids.slice(0, 12) };
+  const right = { key: 'right', rootIds: ids.slice(12, 24) };
+  const empty = { key: 'empty', rootIds: [] };
+  const renamed = { ...empty, key: 'renamed' };
+  const shiftedLeft = { ...left, rootIds: ids.slice(0, 13) };
+  const shiftedRight = { ...right, rootIds: ids.slice(13, 24) };
+  const { result, rerender } = renderHook(useCompactBlockOrder, {
+    initialProps: [left, empty, right],
+  });
+  expect(result.current.index.get('$row13')).toBe(1);
+  for (const groups of [
+    [left, renamed, right],
+    [renamed, left, right],
+    [left, right],
+    [shiftedLeft, shiftedRight],
+    [{ ...shiftedLeft, rootIds: shiftedLeft.rootIds.toReversed() }, shiftedRight],
+  ]) {
+    const before = result.current;
+    rerender(groups);
+    expect(result.current.order).not.toBe(before.order);
+    expect(result.current.index).not.toBe(before.index);
+  }
+  expect(result.current.index.get('$row13')).toBe(2);
+});
+
+it('does not publish the order of a suspended render', async () => {
+  const shown = cardGroup(ids.slice(0, 12));
+  const pending = new Promise<never>(() => {});
+  const attempted = vi.fn<(order: symbol) => void>();
+  const { result, rerender } = renderHook(
+    ({ groups, suspend }) => {
+      const candidate = useCompactBlockOrder(groups);
+      if (suspend) {
+        attempted(candidate.order);
+        throw pending;
+      }
+      return candidate;
+    },
+    {
+      initialProps: { groups: shown, suspend: false },
+      wrapper: ({ children }) => <Suspense fallback={null}>{children}</Suspense>,
+    }
+  );
+  const before = result.current;
+  await act(async () => rerender({ groups: cardGroup(ids.slice(12, 24)), suspend: true }));
+  expect(attempted).toHaveBeenCalled();
+  expect(attempted.mock.lastCall?.[0]).not.toBe(before.order);
+  expect(result.current).toBe(before);
+
+  rerender({ groups: cardGroup(ids.slice(0, 12)), suspend: false });
+  expect(result.current.order).toBe(before.order);
+  expect(result.current.index).toBe(before.index);
 });
 
 it('measures in blocks, slides without detaching staying cards, and remounts evicted rows without shifting', () => {
@@ -648,17 +738,21 @@ it('advances probes from commit measurements and remeasures after a real resize'
 
 it('cancels pending measurement while collapsed and catches up on current rows and geometry', () => {
   const memory: ScrollAnchorMemory = new Map();
+  const onBlocks = vi.fn<(blocks: ReturnType<typeof useCompactBlocks>) => void>();
   const tree = (collapsed: boolean, cards = ids) => (
     <PaneCollapsedContext.Provider value={collapsed}>
-      <List memory={memory} shown={cardGroup(cards)} />
+      <List memory={memory} shown={cardGroup(cards)} onBlocks={onBlocks} />
     </PaneCollapsedContext.Provider>
   );
-  const { container, rerender } = render(tree(false));
+  const { container, rerender, unmount } = render(tree(false));
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   const rects = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  const progress = onBlocks.mock.lastCall![0].progress;
   expect(view.dataset.complete).toBe('false');
   rects.mockClear();
   rerender(tree(true));
+  expect(progress.measure).toBeUndefined();
+  expect(progress.onWrite).toBeUndefined();
   width = 320;
   const cards = ids.filter((id) => id !== '$row2');
   rerender(tree(true, cards));
@@ -668,12 +762,17 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   expect(view.dataset.complete).toBe('false');
 
   rerender(tree(false, cards));
+  expect(progress.measure).toBeTypeOf('function');
+  expect(progress.onWrite).toBeTypeOf('function');
   expect(rects.mock.contexts).toContain(view);
   tick(12);
   expect(view.dataset.complete).toBe('true');
   const top = cards.slice(0, 59).reduce((sum, id) => sum + height(id) + gap, 0);
   layout.scroll(view, top);
   expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
+  unmount();
+  expect(progress.measure).toBeUndefined();
+  expect(progress.onWrite).toBeUndefined();
 });
 
 it('remeasures offscreen code when the custom mono stack changes without changing the theme ID', () => {

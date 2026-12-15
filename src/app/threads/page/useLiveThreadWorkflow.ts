@@ -13,7 +13,10 @@ import {
 } from '../../event-store/threads/threadWorkflowOverlay';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
 import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
-import { crossRoomThreadIndexAtom } from '../cross-room/crossRoomThreadIndex';
+import {
+  crossRoomThreadIndexAtom,
+  type CrossRoomThreadIndexSnapshot,
+} from '../cross-room/crossRoomThreadIndex';
 import { makeThreadSidebarPreferencesAtom } from '../cross-room/threadSidebarPreferences';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
@@ -25,13 +28,24 @@ import {
   partitionLiveThreadWorkflow,
 } from './liveThreadWorkflow';
 
+type LiveThreadWorkflowOptions = { spaceId?: string; enabled?: boolean; watch?: boolean };
+
 export function useLiveThreadWorkflow(
   spaceId?: string,
-  { enabled = true, watch = enabled }: { enabled?: boolean; watch?: boolean } = {}
+  options?: Omit<LiveThreadWorkflowOptions, 'spaceId'>
+) {
+  return useLiveThreadWorkflowFromSnapshot(useAtomValue(crossRoomThreadIndexAtom), {
+    ...options,
+    spaceId,
+  });
+}
+
+export function useLiveThreadWorkflowFromSnapshot(
+  index: CrossRoomThreadIndexSnapshot,
+  { spaceId, enabled = true, watch = enabled }: LiveThreadWorkflowOptions
 ) {
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
-  const index = useAtomValue(crossRoomThreadIndexAtom);
   const roomIds = useAtomValue(navigationRoomsAtom);
   const ignoredUsers = useIgnoredUsers();
   const ignored = useAtomValue(effectiveIgnoredThreadsAtom);

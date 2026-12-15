@@ -107,7 +107,7 @@ describe('spaceThreadsModel', () => {
     const all = runFilter(entries);
     expect(rootIdsOf(all)).toEqual(['$a1', '$b1', '$a2']);
     expect(all.scopedTotalCount).toBe(3);
-    expect(all.scopedRecords.size).toBe(3);
+    expect(all.entryByKey.size).toBe(3);
     expect(all.effectiveFilterState.scope).toBeUndefined();
     expect(all.roomCounts.get(ROOM_A)).toBe(2);
     expect(all.roomCounts.get(ROOM_B)).toBe(1);
@@ -120,7 +120,7 @@ describe('spaceThreadsModel', () => {
     });
     expect(rootIdsOf(onlyB)).toEqual(['$b1']);
     expect(onlyB.scopedTotalCount).toBe(1);
-    expect(onlyB.scopedRecords.size).toBe(1);
+    expect(onlyB.entryByKey.size).toBe(1);
     expect(onlyB.effectiveFilterState.scope).toEqual(scope);
     expect(onlyB.roomCounts.get(ROOM_A)).toBe(2);
   });

@@ -2,6 +2,7 @@ import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
 import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
@@ -11,7 +12,7 @@ import {
   getRoomThreadExitTargetFromHistoryState,
 } from '../../routes/roomNavigateState';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
-import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
+import type { ScopeRuleId, ScopeRuleMode } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
@@ -19,17 +20,74 @@ import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
-import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
+import {
+  isNeedsYouEmptyFiltered,
+  type CompactThreadSectionId,
+} from '../overview/compactThreadSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
 import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
-import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
+import {
+  getScopeRuleLabel,
+  SCOPE_GROUP_LABELS,
+  toggleScopeRule,
+  type RoomScopeGroups,
+} from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
+
+type Controller = ReturnType<typeof useAllThreadsController>;
+
+const makeScopeLabel = (options: RoomScopeGroups['options'], t: TFunction) => (id: ScopeRuleId) =>
+  getScopeRuleLabel(id, options, (group) => t(SCOPE_GROUP_LABELS[group]));
+
+function makeToolbarActions(
+  updateFilter: Controller['updateFilter'],
+  applyView: Controller['applyView'],
+  updateCompactSections: Controller['updateCompactSections'],
+  setThreadSortFreezeState: Controller['setThreadSortFreezeState']
+) {
+  return {
+    onToggleScope: (id: ScopeRuleId, mode: ScopeRuleMode) =>
+      updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) })),
+    // Natural timeline order is room-only.
+    onApplyView: (state: Parameters<Controller['applyView']>[0]) =>
+      applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
+    onTogglePerson: (userId: string) =>
+      updateFilter((prev) => ({ ...prev, people: toggleThreadPerson(prev.people, userId) })),
+    onSortDirectionChange: () => {
+      setThreadSortFreezeState(null);
+      updateFilter((prev) => ({
+        ...prev,
+        sortBy: 'lastReply',
+        sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
+      }));
+    },
+    onToggleForMe: () => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe })),
+    onAddTag: (tag: string) => updateFilter((prev) => addTagFilter(prev, tag)),
+    onRemoveTag: (tag: string) => updateFilter((prev) => removeTagFilter(prev, tag)),
+    onSelectLayout: (layout: CompactThreadLayout) =>
+      updateCompactSections({ type: 'SET_LAYOUT', layout }),
+    onShowIgnored: () => updateFilter((prev) => ({ ...prev, ignored: 'any' })),
+    onToggleSectionFold: (id: CompactThreadSectionId) =>
+      updateCompactSections({ type: 'TOGGLE_FOLD', id }),
+    onReorderSections: (order: CompactThreadSectionId[]) =>
+      updateCompactSections({ type: 'REORDER_SECTIONS', order }),
+  };
+}
+
+const makeSortFreezeToggle =
+  (
+    setFreeze: Controller['setThreadSortFreezeState'],
+    controlSignature: string,
+    orderedRootIds: string[]
+  ) =>
+  () =>
+    setFreeze((current) => (current ? null : { controlSignature, orderedRootIds }));
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
@@ -120,8 +178,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     : sectionsEnabled
       ? 'group'
       : 'list';
-  const labelOf = (id: ScopeRuleId) =>
-    getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
+  const labelOf = makeScopeLabel(scopeGroups.options, t);
+  const actions = makeToolbarActions(
+    updateFilter,
+    applyView,
+    updateCompactSections,
+    setThreadSortFreezeState
+  );
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
@@ -133,9 +196,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               labelOf={labelOf}
               rules={scopeRules}
               roomCounts={countPending ? undefined : result.roomCounts}
-              onToggle={(id, mode) =>
-                updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) }))
-              }
+              onToggle={actions.onToggleScope}
             />
           ),
         }
@@ -161,23 +222,17 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               view="space"
               roomsFacet={roomsFacet}
               savedViewsControls={{
-                // Natural timeline order is room-only.
-                onApplyView: (state) =>
-                  applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
+                onApplyView: actions.onApplyView,
                 getCurrentViewState,
               }}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,
                 membersVersion: loadedMembersVersion,
-                records: result.scopedRecords,
+                entries: result.entryByKey,
                 countPending,
                 selected: effectiveFilterState.people,
-                onToggle: (userId) =>
-                  updateFilter((prev) => ({
-                    ...prev,
-                    people: toggleThreadPerson(prev.people, userId),
-                  })),
+                onToggle: actions.onTogglePerson,
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
@@ -190,29 +245,17 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
               isThreadSortFrozen={Boolean(effectiveSortFreezeState)}
-              onSortDirectionChange={() => {
-                setThreadSortFreezeState(null);
-                updateFilter((prev) => ({
-                  ...prev,
-                  sortBy: 'lastReply',
-                  sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
-                }));
-              }}
-              onToggleThreadSortFreeze={() =>
-                setThreadSortFreezeState((cur) =>
-                  cur
-                    ? null
-                    : {
-                        controlSignature: sortControlSignature,
-                        orderedRootIds: result.orderedKeys,
-                      }
-                )
-              }
-              onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
+              onSortDirectionChange={actions.onSortDirectionChange}
+              onToggleThreadSortFreeze={makeSortFreezeToggle(
+                setThreadSortFreezeState,
+                sortControlSignature,
+                result.orderedKeys
+              )}
+              onToggleForMe={actions.onToggleForMe}
               showAgentsOnlyToggle={hasMindroomAgents}
               onReset={resetFilters}
-              onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
-              onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
+              onAddTag={actions.onAddTag}
+              onRemoveTag={actions.onRemoveTag}
               onUpdateFilters={updateFilter}
               onSearchQueryChange={search}
               searchRef={find.searchRef}
@@ -222,12 +265,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               searchResetKey={searchResetKey}
               layout={layout}
               showColumns={columnsOffered}
-              onSelectLayout={
-                hasMindroomAgents
-                  ? (nextLayout) =>
-                      updateCompactSections({ type: 'SET_LAYOUT', layout: nextLayout })
-                  : undefined
-              }
+              onSelectLayout={hasMindroomAgents ? actions.onSelectLayout : undefined}
             />
             {/* Keep the reset below the controls, within the measured inset. */}
             {allIgnored && (
@@ -236,7 +274,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                 <button
                   type="button"
                   className={overviewCss.ResetLink}
-                  onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
+                  onClick={actions.onShowIgnored}
                 >
                   <Text size="T200">{t('threadFilters.showIgnored')}</Text>
                 </button>
@@ -265,8 +303,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           countPending={countPending}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
-          onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
-          onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
+          onToggleSectionFold={actions.onToggleSectionFold}
+          onReorderSections={actions.onReorderSections}
           roomsById={roomsById}
           pinnedKeys={pinnedKeys}
           showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}

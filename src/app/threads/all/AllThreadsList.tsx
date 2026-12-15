@@ -103,53 +103,45 @@ export type AllThreadsListProps = {
   freeText?: string;
 };
 
-export function AllThreadsList({
-  entryKeys,
-  entryByKey,
-  sections,
-  emptyNeedsYouFiltered,
-  needsYouActivityTs,
-  timeBands = false,
-  foldedSections,
-  expandDone = false,
-  sectionOrder,
-  columns = false,
-  onToggleSectionFold,
-  onReorderSections,
-  roomsById,
-  pinnedKeys,
-  showRoomBadge,
-  snoozeNow,
-  metaVersion,
-  loadedMembersVersion = 0,
-  onRoomMounted,
-  appWide = false,
-  showLoading,
-  emptyKey,
-  scrollMemory,
-  scrollMemoryKey,
-  isSettled,
-  countPending = false,
-  cachedRoots,
-  checkpointRestored,
-  firstReadPending,
-  onViewport,
-  filterScopeKey = '',
-  ignoredFilter,
-  onOpenThread,
-  findListRef,
-  freeText,
-}: AllThreadsListProps) {
-  const { t } = useTranslation();
-  const mx = useMatrixClient();
-  const unreachable = useHomeserverUnreachable(mx) && appWide;
+type RoomsById = AllThreadsListProps['roomsById'];
+type EntryByKey = AllThreadsListProps['entryByKey'];
+type OpenThread = AllThreadsListProps['onOpenThread'];
+
+const makeRoomResolver = (rooms: RoomsById) => (id: string) => rooms.get(id)?.room;
+
+function makeEntryReaders(entries: EntryByKey, rooms: RoomsById) {
+  return {
+    getRecord: (id: string) => entries.get(id)?.threadRecord,
+    // The layout uses this reader's identity to invalidate its time bands.
+    getActivityTs: (id: string) => entries.get(id)?.lastActivityTs,
+    hasCard: (id: string) => {
+      const entry = entries.get(id);
+      return !!entry && rooms.has(entry.roomId);
+    },
+  };
+}
+
+const makeFindOpener = (entries: EntryByKey, open: OpenThread) => (id: string) => {
+  const entry = entries.get(id);
+  if (entry) open(entry.roomId, entry.threadRootId);
+};
+
+const makeMenuOpener =
+  (open: OpenThread) =>
+  ({ roomId, rootId }: { roomId: string; rootId: string }) =>
+    open(roomId, rootId);
+
+function useAllThreadsRoomActions(
+  mx: ReturnType<typeof useMatrixClient>,
+  roomsById: RoomsById,
+  metaVersion: number
+) {
   const store = useStore();
   const myUserId = mx.getSafeUserId();
-  const passive = useIsAllThreadsPassive();
   const roomsByIdRef = useRef(roomsById);
   useLayoutEffect(() => {
     roomsByIdRef.current = roomsById;
-  });
+  }, [roomsById]);
 
   const permissionsByRoom = useMemo(() => {
     void metaVersion;
@@ -209,16 +201,57 @@ export function AllThreadsList({
     [mx, runPin]
   );
 
-  const resolveRoom = useCallback((id: string) => roomsById.get(id)?.room, [roomsById]);
-  const getRecord = useCallback((id: string) => entryByKey.get(id)?.threadRecord, [entryByKey]);
-  const getActivityTs = useCallback(
-    (id: string) => entryByKey.get(id)?.lastActivityTs,
-    [entryByKey]
+  return { permissionsByRoom, resolvingKeys, pinningRoomIds, pinError, runThreadTask, handlePin };
+}
+
+export function AllThreadsList({
+  entryKeys,
+  entryByKey,
+  sections,
+  emptyNeedsYouFiltered,
+  needsYouActivityTs,
+  timeBands = false,
+  foldedSections,
+  expandDone = false,
+  sectionOrder,
+  columns = false,
+  onToggleSectionFold,
+  onReorderSections,
+  roomsById,
+  pinnedKeys,
+  showRoomBadge,
+  snoozeNow,
+  metaVersion,
+  loadedMembersVersion = 0,
+  onRoomMounted,
+  appWide = false,
+  showLoading,
+  emptyKey,
+  scrollMemory,
+  scrollMemoryKey,
+  isSettled,
+  countPending = false,
+  cachedRoots,
+  checkpointRestored,
+  firstReadPending,
+  onViewport,
+  filterScopeKey = '',
+  ignoredFilter,
+  onOpenThread,
+  findListRef,
+  freeText,
+}: AllThreadsListProps) {
+  const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const unreachable = useHomeserverUnreachable(mx) && appWide;
+  const passive = useIsAllThreadsPassive();
+  const { permissionsByRoom, resolvingKeys, pinningRoomIds, pinError, runThreadTask, handlePin } =
+    useAllThreadsRoomActions(mx, roomsById, metaVersion);
+  const resolveRoom = useMemo(() => makeRoomResolver(roomsById), [roomsById]);
+  const { getRecord, getActivityTs, hasCard } = useMemo(
+    () => makeEntryReaders(entryByKey, roomsById),
+    [entryByKey, roomsById]
   );
-  const hasCard = (id: string) => {
-    const entry = entryByKey.get(id);
-    return !!entry && roomsById.has(entry.roomId);
-  };
   const emptyMessage =
     emptyKey &&
     (appWide && emptyKey === 'no-rooms'
@@ -236,10 +269,7 @@ export function AllThreadsList({
   return (
     <CompactThreadListShell
       findListRef={findListRef}
-      onOpenFindCard={(id) => {
-        const entry = entryByKey.get(id);
-        if (entry) onOpenThread(entry.roomId, entry.threadRootId);
-      }}
+      onOpenFindCard={makeFindOpener(entryByKey, onOpenThread)}
       variant="page"
       hostClassName={css.ThreadListHost}
       scrollbarClassName={Scrollbar}
@@ -278,7 +308,7 @@ export function AllThreadsList({
       noticeWhenAllFolded={countPending ? loadingNotice : undefined}
       onToggleFold={onToggleSectionFold}
       onReorder={onReorderSections}
-      onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
+      onOpenThread={makeMenuOpener(onOpenThread)}
       renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu }) => {
         const entry = entryByKey.get(key);
         const roomItem = entry && roomsById.get(entry.roomId);

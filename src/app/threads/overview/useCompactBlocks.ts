@@ -69,175 +69,103 @@ type Options = {
   getRowId?: (row: Element) => string | undefined;
 };
 
-export function useCompactBlocks(options: Options) {
-  const { groups, scrollRef, contentRef, memory, roomId } = options;
-  const { peekTarget, protectedId, records, indexPending, getRowId = defaultRowId } = options;
-  const paused = usePanePaused();
-  const target = peekTarget ?? options.target;
-  const state = useMemo(() => {
-    const empty: Geometry = { heights: new Map(), fresh: new Set(), visible: [], gap: 0 };
-    return {
-      geometry: rooms.get(memory)?.get(roomId) ?? empty,
-      saved: memory.get(roomId),
-      order: undefined as string | undefined,
-      blank: new Map<string, boolean>(),
-      reachable: undefined as string | undefined,
-      placed: false,
-      left: false,
-      allowProbe: true,
-      end: false,
-      input: 0,
-      onWrite: undefined as (() => void) | undefined,
-      measure: undefined as ((reason?: 'scroll' | 'advance' | 'check') => boolean) | undefined,
-      wake: undefined as (() => void) | undefined,
-      clearResizeTimer: undefined as (() => void) | undefined,
-      gesture: undefined as { id: string; pointer?: number } | undefined,
-    };
-  }, [memory, roomId]);
-  if (!state.placed) {
-    const latestSaved = memory.get(roomId);
-    if (latestSaved) state.saved = latestSaved;
+function createBlockState(memory: ScrollAnchorMemory, roomId: string) {
+  const empty: Geometry = { heights: new Map(), fresh: new Set(), visible: [], gap: 0 };
+  return {
+    geometry: rooms.get(memory)?.get(roomId) ?? empty,
+    saved: memory.get(roomId),
+    order: undefined as symbol | undefined,
+    blank: new Map<string, boolean>(),
+    reachable: undefined as symbol | undefined,
+    placed: false,
+    left: false,
+    allowProbe: true,
+    end: false,
+    input: 0,
+    onWrite: undefined as (() => void) | undefined,
+    measure: undefined as ((reason?: 'scroll' | 'advance' | 'check') => boolean) | undefined,
+    wake: undefined as (() => void) | undefined,
+    clearResizeTimer: undefined as (() => void) | undefined,
+    gesture: undefined as { id: string; pointer?: number } | undefined,
+  };
+}
+type BlockState = ReturnType<typeof createBlockState>;
+const nextRevision = (revision: number) => revision + 1;
+
+type BlockOrder = {
+  spans: readonly { key: string; rootIds: readonly string[]; start: number; end: number }[];
+  blocks: readonly (readonly string[])[];
+  index: ReadonlyMap<string, number>;
+  order: symbol;
+};
+
+function describeOrder(groups: readonly CompactBlockGroup[], previous?: BlockOrder): BlockOrder {
+  if (previous && groups.length === previous.spans.length) {
+    let sameArrays = true;
+    const equal = groups.every(({ key, rootIds }, i) => {
+      const before = previous.spans[i]!;
+      if (key !== before.key) return false;
+      if (rootIds === before.rootIds) return true;
+      sameArrays = false;
+      if (rootIds.length !== before.rootIds.length) return false;
+      for (let j = 0; j < rootIds.length; j += 1)
+        if (rootIds[j] !== before.rootIds[j]) return false;
+      return true;
+    });
+    if (equal) {
+      if (sameArrays) return previous;
+      // Remember the current array identities so repeated renders don't compare every ID.
+      const spans = previous.spans.map((span, i) => ({ ...span, rootIds: groups[i]!.rootIds }));
+      return { ...previous, spans };
+    }
   }
-  const { geometry, saved } = state;
+  const blocks: string[][] = [];
+  const index = new Map<string, number>();
+  const spans = groups.map(({ key, rootIds }) => {
+    const start = blocks.length;
+    for (let i = 0; i < rootIds.length; i += BLOCK_CARDS) {
+      const block = rootIds.slice(i, i + BLOCK_CARDS);
+      block.forEach((id) => index.set(id, blocks.length));
+      blocks.push(block);
+    }
+    return { key, rootIds, start, end: blocks.length };
+  });
+  return { spans, blocks, index, order: Symbol() };
+}
+
+export function useCompactBlockOrder(groups: readonly CompactBlockGroup[]) {
+  const committed = useRef<BlockOrder>(undefined);
+  const order = describeOrder(groups, committed.current);
+  // An abandoned render must not change what the next render compares against.
+  useLayoutEffect(() => {
+    committed.current = order;
+  }, [order]);
+  return order;
+}
+
+// The blocks of `ids`, each buffered alone: with unmeasured blocks between, they can be far.
+const slotsForIds = (index: BlockOrder['index'], ids: string[]) =>
+  [...new Set(ids.flatMap((id) => index.get(id) ?? []))].sort((a, b) => a - b);
+// Offsets through a block are real once it and its buffer are measured.
+const slotIsKnown = (slot: number | undefined, extentComplete: boolean, missing: number) =>
+  slot !== undefined && (extentComplete || slot + BUFFER_BLOCKS < missing);
+
+type LayoutControls = Pick<Options, 'scrollRef' | 'contentRef'> & {
+  getRowId: typeof defaultRowId;
+  freezeDiscovery: boolean;
+  render: () => void;
+};
+
+// Keep document listeners and frames out of the projection's lexical scope.
+function useCompactBlockLifecycle(
+  state: BlockState,
+  memory: ScrollAnchorMemory,
+  roomId: string,
+  { scrollRef, contentRef, getRowId, freezeDiscovery, render }: LayoutControls
+) {
+  const { geometry } = state;
   const savedScrollTopRef = useRef<{ roomId: string; scrollTop: number } | undefined>(undefined);
   const restoredScrollTopRef = useRef<number | undefined>(undefined);
-  const { heights, fresh, gap } = geometry;
-  const [, render] = useReducer((revision: number) => revision + 1, 0);
-  const { blocks, grouped, index, order } = useMemo(() => {
-    const nextBlocks: string[][] = [];
-    const nextIndex = new Map<string, number>();
-    const nextGrouped = groups.map((group) => {
-      const start = nextBlocks.length;
-      for (let i = 0; i < group.rootIds.length; i += BLOCK_CARDS) {
-        const block = group.rootIds.slice(i, i + BLOCK_CARDS);
-        block.forEach((id) => nextIndex.set(id, nextBlocks.length));
-        nextBlocks.push(block);
-      }
-      return { group, start, end: nextBlocks.length };
-    });
-    const order = JSON.stringify(groups.map(({ key, rootIds }) => [key, rootIds]));
-    return { blocks: nextBlocks, grouped: nextGrouped, index: nextIndex, order };
-  }, [groups]);
-  // A card that drew nothing (no view model) has no height to wait for until its record comes or
-  // goes: then it is measured like a new card, so it takes its space wherever the reader is.
-  const drawn = (id: string) => state.blank.get(id) !== !!records?.has(id);
-  const missing = blocks.findIndex((block) => block.some((id) => !heights.has(id) && drawn(id)));
-  const small = index.size <= 2 * BLOCK_CARDS;
-  // A dirty height still occupies space. Only undiscovered space delays placement.
-  const extentComplete = missing < 0 || small;
-  // The blocks of `ids`, each buffered alone: with unmeasured blocks between, they can be far.
-  const slots = (ids: string[]) =>
-    [...new Set(ids.flatMap((id) => index.get(id) ?? []))].sort((a, b) => a - b);
-  // Offsets through a block are real once it and its buffer are measured.
-  const known = (slot: number | undefined) =>
-    slot !== undefined && (extentComplete || slot + BUFFER_BLOCKS < missing);
-  // One destination places the list: `target` (its caller places it once it is ready), else the
-  // saved place, for as long as the anchor memory follows it (`back` until its first write): its
-  // cards that are shown stay mounted, also one that joins the order later. Warm ones were in
-  // view when the list was left and place at once on their cached heights; cold ones wait for
-  // their prefix, and an address's one card, while the index loads, for a native range that
-  // reaches it. With none shown, Back waits for cards the index may still bring, then until the
-  // layout finds every card down to the saved screen measured (`reachable`, like the range).
-  const follows = !!saved?.scrollTop && !state.left;
-  const back = follows && !state.placed;
-  const savedKeys = saved?.anchors.map(({ key }) => key) ?? [];
-  const survivors = savedKeys.filter((id) => index.has(id));
-  const backSlot = slots(survivors).at(-1);
-  const warm = survivors.some((id) => geometry.visible.includes(id));
-  const arriving = indexPending && savedKeys.some((id) => !index.has(id) && !records?.has(id));
-  const reached = state.reachable === order;
-  const first = blocks[missing]?.find((id) => !heights.has(id) && drawn(id));
-  const placeReady =
-    !(back && options.deferRestore) &&
-    (!follows ||
-      warm ||
-      (backSlot === undefined
-        ? !back || (!arriving && (extentComplete || reached))
-        : known(backSlot) && (!indexPending || savedKeys.length > 1 || reached)));
-  const targetSlot = target === undefined ? undefined : index.get(target);
-  const targetReady = known(targetSlot);
-  // A room Back peek with an explicit target needs its prefix and a placeable window, not the
-  // rest of the extent. A warm peek or forward push can use the geometry it already has.
-  const indexedPreview = peekTarget !== undefined && targetSlot !== undefined;
-  const previewNeedsLayout = indexedPreview && (!targetReady || !placeReady);
-  const awaitingPeekWrite = paused && indexedPreview && back && !warm;
-  const freezeDiscovery = paused && !previewNeedsLayout && !awaitingPeekWrite;
-  // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
-  // `here`, by the heights there are. The cards that were in view stay mounted wherever they
-  // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
-  const moved = state.order !== order;
-  const seen = moved && !freezeDiscovery ? [] : slots(geometry.visible);
-  const savedTop = savedScrollTopRef.current;
-  const liveScrollTop =
-    (savedTop?.roomId === roomId ? savedTop.scrollTop : undefined) ??
-    (freezeDiscovery ? undefined : scrollRef.current?.scrollTop);
-  const offset = (back && placeReady ? saved?.scrollTop : liveScrollTop) ?? 0;
-  let here = 0;
-  for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
-    for (const id of blocks[here]!) end += (heights.get(id) ?? 0) + gap;
-    if (end > offset) break;
-  }
-  let reader = seen.length ? seen : [here];
-  if (freezeDiscovery && moved && !reader.includes(here))
-    reader = [here, ...reader].sort((a, b) => a - b);
-  const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
-  // Beside them stay the target's block and, for End, the blocks that fill the last screen.
-  const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
-  const screen = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
-  for (let slot = blocks.length - 1, room = screen; slot >= 0 && room > 0; slot -= 1) {
-    wanted.push(slot);
-    for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
-  }
-  const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
-  // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
-  // Refresh occupied heights at the top, or measure the shells as they enter the window.
-  let probe = -1;
-  if (!paused || previewNeedsLayout) {
-    probe =
-      missing >= 0 || reader[0]! > 0
-        ? missing
-        : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
-  }
-  const active = contentRef.current?.ownerDocument?.activeElement;
-  const focused =
-    active && contentRef.current?.contains(active) ? cardId(active, getRowId) : undefined;
-  const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
-  const projectedIds: string[] = [];
-  const spacers = new Map<string, string[]>();
-  const projectedGroups = grouped.map(({ group, start, end }) => {
-    const rows: CompactBlockRow[] = [];
-    for (let slot = start; slot < end; slot += 1) {
-      // A band's cards mount with or without a height: only cards outside wait for the probe.
-      const inBand = small || near(slot) || (state.allowProbe && slot === probe);
-      for (const id of blocks[slot]!) {
-        const height = heights.get(id);
-        if (inBand || retained.has(id)) {
-          projectedIds.push(id);
-          rows.push(id);
-        } else if (height) {
-          const tail = rows.at(-1);
-          if (tail && typeof tail !== 'string') {
-            tail.ids.push(id);
-            tail.height += height + gap;
-          } else {
-            // Keyed by the card before it: React then moves no mounted card around a spacer,
-            // which would drop the card's focus and, with it, the place in the list.
-            const spacer = { key: `${group.key}:${tail ?? ''}`, height, ids: [id] };
-            spacers.set(spacer.key, spacer.ids);
-            rows.push(spacer);
-          }
-        }
-      }
-    }
-    return { group, rows };
-  });
-  const mounted = useRef<string[]>([]);
-  const liveIds =
-    projectedIds.length === mounted.current.length &&
-    projectedIds.every((id, i) => id === mounted.current[i])
-      ? mounted.current
-      : projectedIds;
-  const liveIdSet = useMemo(() => new Set(liveIds), [liveIds]);
   useEffect(() => {
     if (freezeDiscovery) return undefined;
     const [view, content] = [scrollRef.current, contentRef.current];
@@ -350,7 +278,7 @@ export function useCompactBlocks(options: Options) {
       cancelAnimationFrame(frame);
       view.removeEventListener('scroll', scroll);
     };
-  }, [contentRef, freezeDiscovery, geometry, getRowId, memory, roomId, scrollRef, state]);
+  }, [contentRef, freezeDiscovery, geometry, getRowId, memory, render, roomId, scrollRef, state]);
   useLayoutEffect(() => {
     const view = scrollRef.current;
     const pending = savedScrollTopRef.current;
@@ -375,6 +303,43 @@ export function useCompactBlocks(options: Options) {
       state.allowProbe = true;
     };
   }, [geometry, roomId, scrollRef, state]);
+  const savedTop = savedScrollTopRef.current;
+  if (savedTop?.roomId === roomId) return savedTop.scrollTop;
+  return freezeDiscovery ? undefined : scrollRef.current?.scrollTop;
+}
+
+type MeasurementInputs = Pick<Options, 'records' | 'indexPending'> &
+  Pick<BlockOrder, 'index' | 'order'> & {
+    projectedIds: string[];
+    spacers: Map<string, string[]>;
+    firstUnknownId?: string;
+    backSlotKnown: boolean;
+    follows: boolean;
+    back: boolean;
+    placeReady: boolean;
+    awaitingPeekWrite: boolean;
+    reader: number[];
+    needsProbe: boolean;
+  };
+
+function useCompactBlockMeasurement(
+  state: BlockState,
+  { scrollRef, contentRef, getRowId, freezeDiscovery, render }: LayoutControls,
+  inputs: MeasurementInputs
+) {
+  const { geometry, saved } = state;
+  const { heights, fresh } = geometry;
+  const savedAnchorId = saved?.anchors[0]?.key;
+  const { projectedIds, records, indexPending, index, order, spacers } = inputs;
+  const { firstUnknownId, backSlotKnown, follows, back, placeReady } = inputs;
+  const { awaitingPeekWrite, reader, needsProbe } = inputs;
+  const mounted = useRef<string[]>([]);
+  const liveIds =
+    projectedIds.length === mounted.current.length &&
+    projectedIds.every((id, i) => id === mounted.current[i])
+      ? mounted.current
+      : projectedIds;
+  const liveIdSet = useMemo(() => new Set(liveIds), [liveIds]);
   useLayoutEffect(() => {
     mounted.current = liveIds;
     if (freezeDiscovery) {
@@ -432,8 +397,8 @@ export function useCompactBlocks(options: Options) {
           // A mounted card's height is in no spacer: only a discovered one changes the rows.
           if (!heights.has(id)) changed = true;
           heights.set(id, rect.height);
-          if (id === savedKeys[0]) savedAnchorTop = at;
-          if (id === first && backSlot === undefined) firstUnknownTop = at;
+          if (id === savedAnchorId) savedAnchorTop = at;
+          if (id === firstUnknownId) firstUnknownTop = at;
           measuredRows.push({ id, top: at, bottom });
         } else {
           const spacerKeys = spacers.get(row.dataset.compactSpacer ?? '');
@@ -481,7 +446,7 @@ export function useCompactBlocks(options: Options) {
             scrollAnchorPaddingDelta(view, saved);
       const reach =
         firstUnknownTop === undefined
-          ? known(backSlot)
+          ? backSlotKnown
             ? view.scrollHeight - clientHeight + 1
             : -Infinity
           : firstUnknownTop - clientHeight;
@@ -492,10 +457,11 @@ export function useCompactBlocks(options: Options) {
       state.order = order;
       hole = hole || visible.some((id) => !liveIdSet.has(id));
       // A Back placed or retired since this render is dropped by the next one.
-      return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
+      if (changed || hole || back) return true;
+      return !!visible.length && `${slotsForIds(index, visible)}` !== `${reader}`;
     };
     let canMeasure = false;
-    let pending = !small && probe >= 0;
+    let pending = needsProbe;
     const runLayout = (reason?: 'scroll' | 'check') =>
       measureDeepTracePhase('compactBlocks.layout', () => {
         const { width, height } = content.getBoundingClientRect();
@@ -549,12 +515,16 @@ export function useCompactBlocks(options: Options) {
       state.measure = undefined;
     };
   });
+  return liveIds;
+}
+
+function blockActions(state: BlockState, render: () => void, canEnd: boolean, back: boolean) {
   // The scrollbar's End reads the extent once the last screen is mounted and measured: cached
   // heights that a width or font change left stale are not the list's end. The second render
   // counts with the first's heights. Not while the extent is still discovered (a render grows
   // it), nor for a small list, all mounted. An End that scrolls nothing ends with the next frame.
   const prepareEnd = () => {
-    if (small || paused) return;
+    if (!canEnd) return;
     state.clearResizeTimer?.();
     state.end = true;
     flushSync(render);
@@ -564,18 +534,157 @@ export function useCompactBlocks(options: Options) {
   // Retires a waiting Back with a real state update so React commits `placeReady` before any
   // bailed-out render can observe the mutated progress flags without running layout effects.
   const retireBack = () => {
-    const waiting = back;
     state.placed = state.left = true;
-    if (waiting) render();
+    if (back) render();
   };
+  return { prepareEnd, retireBack };
+}
+
+export function useCompactBlocks(options: Options) {
+  const { groups, scrollRef, contentRef, memory, roomId } = options;
+  const { peekTarget, protectedId, records, indexPending, getRowId = defaultRowId } = options;
+  const paused = usePanePaused();
+  const target = peekTarget ?? options.target;
+  const state = useMemo(() => createBlockState(memory, roomId), [memory, roomId]);
+  if (!state.placed) {
+    const latestSaved = memory.get(roomId);
+    if (latestSaved) state.saved = latestSaved;
+  }
+  const { geometry, saved } = state;
+  const { heights, fresh, gap } = geometry;
+  const [, render] = useReducer(nextRevision, 0);
+  const { blocks, spans, index, order } = useCompactBlockOrder(groups);
+  // A card that drew nothing (no view model) has no height to wait for until its record comes or
+  // goes: then it is measured like a new card, so it takes its space wherever the reader is.
+  const undiscovered = (id: string) =>
+    !heights.has(id) && state.blank.get(id) !== !!records?.has(id);
+  const missing = blocks.findIndex((block) => block.some(undiscovered));
+  const small = index.size <= 2 * BLOCK_CARDS;
+  // A dirty height still occupies space. Only undiscovered space delays placement.
+  const extentComplete = missing < 0 || small;
+  // One destination places the list: `target` (its caller places it once it is ready), else the
+  // saved place, for as long as the anchor memory follows it (`back` until its first write): its
+  // cards that are shown stay mounted, also one that joins the order later. Warm ones were in
+  // view when the list was left and place at once on their cached heights; cold ones wait for
+  // their prefix, and an address's one card, while the index loads, for a native range that
+  // reaches it. With none shown, Back waits for cards the index may still bring, then until the
+  // layout finds every card down to the saved screen measured (`reachable`, like the range).
+  const follows = !!saved?.scrollTop && !state.left;
+  const back = follows && !state.placed;
+  const savedKeys = saved?.anchors.map(({ key }) => key) ?? [];
+  const survivors = savedKeys.filter((id) => index.has(id));
+  const backSlot = slotsForIds(index, survivors).at(-1);
+  const backSlotKnown = slotIsKnown(backSlot, extentComplete, missing);
+  const warm = survivors.some((id) => geometry.visible.includes(id));
+  const arriving = indexPending && savedKeys.some((id) => !index.has(id) && !records?.has(id));
+  const reached = state.reachable === order;
+  const firstUnknownId = backSlot === undefined ? blocks[missing]?.find(undiscovered) : undefined;
+  const placeReady =
+    !(back && options.deferRestore) &&
+    (!follows ||
+      warm ||
+      (backSlot === undefined
+        ? !back || (!arriving && (extentComplete || reached))
+        : backSlotKnown && (!indexPending || savedKeys.length > 1 || reached)));
+  const targetSlot = target === undefined ? undefined : index.get(target);
+  const targetReady = slotIsKnown(targetSlot, extentComplete, missing);
+  // A room Back peek with an explicit target needs its prefix and a placeable window, not the
+  // rest of the extent. A warm peek or forward push can use the geometry it already has.
+  const indexedPreview = peekTarget !== undefined && targetSlot !== undefined;
+  const previewNeedsLayout = indexedPreview && (!targetReady || !placeReady);
+  const awaitingPeekWrite = paused && indexedPreview && back && !warm;
+  const freezeDiscovery = paused && !previewNeedsLayout && !awaitingPeekWrite;
+  const controls = { scrollRef, contentRef, getRowId, freezeDiscovery, render };
+  const liveScrollTop = useCompactBlockLifecycle(state, memory, roomId, controls);
+  // A new order, and a new mount, is drawn where the list is, or where Back puts it: the block
+  // `here`, by the heights there are. The cards that were in view stay mounted wherever they
+  // went, so what places the list (the anchor memory, the browser) chooses as among all cards.
+  const moved = state.order !== order;
+  const seen = moved && !freezeDiscovery ? [] : slotsForIds(index, geometry.visible);
+  const offset = (back && placeReady ? saved?.scrollTop : liveScrollTop) ?? 0;
+  let here = 0;
+  for (let end = 0; offset > 0 && here < blocks.length - 1; here += 1) {
+    for (const id of blocks[here]!) end += (heights.get(id) ?? 0) + gap;
+    if (end > offset) break;
+  }
+  let reader = seen.length ? seen : [here];
+  if (freezeDiscovery && moved && !reader.includes(here))
+    reader = [here, ...reader].sort((a, b) => a - b);
+  const held = [...(follows ? survivors : []), ...(moved && state.order ? geometry.visible : [])];
+  // Beside them stay the target's block and, for End, the blocks that fill the last screen.
+  const wanted = targetReady ? [...reader, targetSlot!] : [...reader];
+  const screen = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
+  for (let slot = blocks.length - 1, room = screen; slot >= 0 && room > 0; slot -= 1) {
+    wanted.push(slot);
+    for (const id of blocks[slot]!) room -= (heights.get(id) ?? 0) + gap;
+  }
+  const near = (slot: number) => wanted.some((at) => Math.abs(slot - at) <= BUFFER_BLOCKS);
+  // A stale offscreen probe can split a gap and clamp a deep scroll offset in WebKit.
+  // Refresh occupied heights at the top, or measure the shells as they enter the window.
+  let probe = -1;
+  if (!paused || previewNeedsLayout) {
+    probe =
+      missing >= 0 || reader[0]! > 0
+        ? missing
+        : blocks.findIndex((block) => block.some((id) => !fresh.has(id)));
+  }
+  const active = contentRef.current?.ownerDocument?.activeElement;
+  const focused =
+    active && contentRef.current?.contains(active) ? cardId(active, getRowId) : undefined;
+  const retained = new Set([focused, protectedId, state.gesture?.id, ...held]);
+  const projectedIds: string[] = [];
+  const spacers = new Map<string, string[]>();
+  const projectedGroups = groups.map((group, i) => {
+    const { start, end } = spans[i]!;
+    const rows: CompactBlockRow[] = [];
+    for (let slot = start; slot < end; slot += 1) {
+      // A band's cards mount with or without a height: only cards outside wait for the probe.
+      const inBand = small || near(slot) || (state.allowProbe && slot === probe);
+      for (const id of blocks[slot]!) {
+        const height = heights.get(id);
+        if (inBand || retained.has(id)) {
+          projectedIds.push(id);
+          rows.push(id);
+        } else if (height) {
+          const tail = rows.at(-1);
+          if (tail && typeof tail !== 'string') {
+            tail.ids.push(id);
+            tail.height += height + gap;
+          } else {
+            // Keyed by the card before it: React then moves no mounted card around a spacer,
+            // which would drop the card's focus and, with it, the place in the list.
+            const spacer = { key: `${group.key}:${tail ?? ''}`, height, ids: [id] };
+            spacers.set(spacer.key, spacer.ids);
+            rows.push(spacer);
+          }
+        }
+      }
+    }
+    return { group, rows };
+  });
+  const liveIds = useCompactBlockMeasurement(state, controls, {
+    projectedIds,
+    records,
+    indexPending,
+    index,
+    order,
+    spacers,
+    firstUnknownId,
+    backSlotKnown,
+    follows,
+    back,
+    placeReady,
+    awaitingPeekWrite,
+    reader,
+    needsProbe: !small && probe >= 0,
+  });
   return {
     groups: projectedGroups,
     liveIds,
     extentComplete,
     placeReady,
     targetReady,
-    prepareEnd,
-    retireBack,
+    ...blockActions(state, render, !small && !paused, back),
     progress: state,
   };
 }

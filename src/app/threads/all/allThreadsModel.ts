@@ -50,7 +50,6 @@ export type AllThreadsResult = {
   ignoredCount: number;
   roomCounts: Map<string, number>;
   entryByKey: ReadonlyMap<string, CrossRoomThreadIndexEntry>;
-  scopedRecords: ReadonlyMap<string, ThreadRecord>;
   orderedKeys: string[];
   sections: CompactThreadSection[];
   needsYouActivityTs?: ReadonlyMap<string, number>;
@@ -164,7 +163,6 @@ export const filterAndSortMultiRoomThreads = ({
     ignoredCount,
     roomCounts,
     entryByKey,
-    scopedRecords: keyedRecordMap,
     orderedKeys,
     sections: grouped?.sections ?? [],
     needsYouActivityTs: grouped?.needsYouActivityTs,
