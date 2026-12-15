@@ -22,6 +22,7 @@ import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
+import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
@@ -39,6 +40,19 @@ import {
 
 /** How near the end a held list will have a reader counts as there (rows measure in whole px). */
 const AT_HELD_LIST_END_PX = 2;
+
+const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+
+const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
+  const { type, target } = event;
+  if (type !== 'pointerdown' && type !== 'touchstart' && type !== 'keydown') return false;
+  if (!(target instanceof Element) || !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)) return false;
+  if (type !== 'keydown') return true;
+  const { key } = event as KeyboardEvent;
+  // Space activates buttons, but can scroll when the header itself is focused.
+  if (key === ' ') return target.closest('button, [role="button"]') !== null;
+  return !VERTICAL_SCROLL_KEYS.has(key);
+};
 
 const distanceBelowView = (element: HTMLElement): number =>
   element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -784,6 +798,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
+        if (isNonScrollingThreadHeaderIntent(event)) return;
         const wheelNeedsRange =
           event.type === 'wheel' && openingRef.current && latestRef.current.openingWheelNeedsRange;
         if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;

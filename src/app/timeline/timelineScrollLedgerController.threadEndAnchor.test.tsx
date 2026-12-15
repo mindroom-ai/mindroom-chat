@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
@@ -336,6 +337,35 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollInternals(v)._clampedAdjustment).toBeNull();
     }
   );
+
+  it.each([
+    ['pointer press', true, new Event('pointerdown', { bubbles: true })],
+    ['touch tap', true, new Event('touchstart', { bubbles: true })],
+    ['Enter', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })],
+    ['Space on the button', true, new KeyboardEvent('keydown', { bubbles: true, key: ' ' })],
+    ['Escape', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })],
+    ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
+    ['touch move', false, new Event('touchmove', { bubbles: true })],
+    ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
+  ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
+    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
+    const header = document.createElement('div');
+    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+    const button = document.createElement('button');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    button.append(icon);
+    header.append(button);
+    scrollElement.append(header);
+
+    const target = event.type === 'pointerdown' ? icon : button;
+    target.dispatchEvent(event);
+    if (event.type === 'touchstart') button.dispatchEvent(new Event('touchend', { bubbles: true }));
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
+  });
 
   it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
     const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');
