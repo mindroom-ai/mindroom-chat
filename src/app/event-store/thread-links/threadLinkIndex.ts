@@ -558,7 +558,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     },
     displayRevision,
     currentContent: (roomId: string, original: MatrixEvent) =>
-      displayRevision(roomId, original)?.content,
+      displayRevision(roomId, original)?.content ?? {},
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
       return () => catalogue.delete(listener);

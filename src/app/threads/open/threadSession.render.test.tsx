@@ -370,6 +370,7 @@ it('never shows a superseded body on an exact offline linked jump', async () => 
     room_id: room.roomId,
     sender,
     origin_server_ts: ts,
+    unsigned: {},
     type: 'm.room.message',
     content: {
       'm.relates_to': { rel_type: 'm.replace', event_id: threadId },

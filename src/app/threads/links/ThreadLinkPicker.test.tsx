@@ -301,6 +301,7 @@ it.each([M_POLL_START.name, M_POLL_START.altName])(
       sender,
       event_id: '$target',
       origin_server_ts: 1,
+      unsigned: {},
       type,
       content: buildPollStartContent(draft, type),
     } satisfies IEvent;

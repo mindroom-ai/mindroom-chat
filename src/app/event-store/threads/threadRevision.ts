@@ -126,7 +126,7 @@ export const resolveThreadRevision = (
   id: string,
   copies: readonly (MatrixEvent | undefined | null)[],
   saved?: ThreadSource,
-  timeline?: EventTimelineSet,
+  timeline?: Pick<EventTimelineSet, 'relations'>,
   page?: ThreadRevisionPage
 ): ThreadRevision | undefined => {
   if (!id || isThreadEventRemoved(room, id, page)) return undefined;
