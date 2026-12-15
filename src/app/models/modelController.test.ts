@@ -1859,6 +1859,28 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ inherited: [{ entity: 'helper', model: 'fast' }] });
   });
+  it('rediscovers the open thread when preflight finds its runtime device replaced', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
+    const oldRequest = h.request().request_id;
+    h.devices.set(router, new Map([['NEXT', h.device(router, 'NEXT', 'curve-next')]]));
+
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    const recovery = h.request();
+    expect(recovery.thread_id).toBe('$root');
+    expect(recovery.request_id).not.toBe(oldRequest);
+    expect(h.snapshot()).toMatchObject({ canMutate: false, loading: true, pending: false });
+
+    h.response(recovery, {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ runtime: { deviceId: 'NEXT' }, canMutate: true });
+    expect(h.send).not.toHaveBeenCalled();
+  });
   it('restores fresh room offers after a stale-device command is refused before sending', async () => {
     const h = setup();
     await h.discover(undefined, h.room, '$earlier');

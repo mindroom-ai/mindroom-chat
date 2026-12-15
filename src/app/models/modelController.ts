@@ -1041,6 +1041,7 @@ export class ModelController {
         if (!this.currentCommand(command)) return;
         this.pruneRoomCatalogs(scope.room.roomId, (catalog) => catalog.runtime.id !== runtime.id);
         this.invalidate(scope);
+        if (scope.listeners.size) this.refreshScope(scope);
         return;
       }
       if (!this.currentCommand(command)) return;
