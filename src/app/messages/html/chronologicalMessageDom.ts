@@ -41,6 +41,7 @@ const mentionNodes = (node: Text, tokens: Token[]): ChildNode[] => {
 
 const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readonly ChildNode[] => {
   let text = '';
+  const quoteStarts: number[] = [];
   const sources: { node: Text; start: number }[] = [];
   const read = (children: readonly ChildNode[], prose: boolean) => {
     for (const node of children) {
@@ -50,6 +51,7 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
       } else if (isTag(node)) {
         const block = !INLINE_TAGS.has(node.name);
         if (block) text += ' ';
+        if (prose && node.name === 'blockquote') quoteStarts.push(text.length);
         read(
           node.children,
           prose &&
@@ -63,18 +65,31 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
   };
   read(nodes, true);
 
+  const matchesBody = (expected: string) => {
+    if (normalize(text) === normalize(expected)) return true;
+    if (!quoteStarts.length) return false;
+    // A line's quote prefix can stand for an HTML blockquote only at the same point in the text.
+    const parts = expected.split(/^[ \t]*>[ \t]+/m);
+    return (
+      parts.length === quoteStarts.length + 1 &&
+      [0, ...quoteStarts].every(
+        (start, i) => normalize(text.slice(start, quoteStarts[i])) === normalize(parts[i]!)
+      )
+    );
+  };
   // Restore a bridge alias only when the bodies agree apart from a single token.
-  const plain = normalize(plainBody);
-  const [original, extra] = plain.matchAll(ROOM_TOKEN);
+  const [original, extra] = plainBody.matchAll(ROOM_TOKEN);
+  const displayTokens = [...text.matchAll(ROOM_TOKEN)];
   const alias =
     !extra &&
+    displayTokens.length === 1 &&
     (original?.[0] === '@all' || original?.[0] === '@here') &&
-    normalize(text) === plain.replace(ROOM_TOKEN, '@room')
+    matchesBody(plainBody.replace(ROOM_TOKEN, '@room'))
       ? original[0]
       : undefined;
   const tokens = new Map<Text, Token[]>();
   let sourceIndex = 0;
-  for (const match of text.matchAll(ROOM_TOKEN)) {
+  for (const match of displayTokens) {
     let source = sources[sourceIndex];
     while (source && source.start + source.node.data.length <= match.index) {
       source = sources[++sourceIndex];

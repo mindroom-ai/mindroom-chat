@@ -115,6 +115,7 @@ export function RoomRowsTimeline({
   const { renderableEvents } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
+  const chronologicalRoom = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
   const showThreadRepliesInRoom = viewMode === 'classic';
   const {
     threadFilteredEvents: loadedRoomRows,
@@ -619,7 +620,7 @@ export function RoomRowsTimeline({
     return roomTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
       compactLayout: env.compactLayout,
-      chronologicalRoom: !compactViewRequested,
+      chronologicalRoom,
       showThreadRepliesInRoom,
       hasRoomIntro: hasRoomLeadingTile,
       roomWindowRows,
@@ -643,8 +644,8 @@ export function RoomRowsTimeline({
   }, [
     activeRangeRef,
     activeTimelineRange.start,
+    chronologicalRoom,
     coarsePointer,
-    compactViewRequested,
     env.compactLayout,
     feature.expandAll,
     feature.matchMessageLink,
@@ -969,12 +970,12 @@ export function RoomRowsTimeline({
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
-      chronologicalRoom: !compactViewRequested,
+      chronologicalRoom,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
-    compactViewRequested,
+    chronologicalRoom,
     findSearching,
     timelineSetForRow,
     isHiddenBeforeFolding,
@@ -1050,7 +1051,7 @@ export function RoomRowsTimeline({
       scroll={scroll}
       list={list}
       hideRows={automaticFill.hideInitialRows}
-      chronologicalRoom={!compactViewRequested}
+      chronologicalRoom={chronologicalRoom}
       virtualInnerTestId="room-virtual-inner"
       imageSlideSource={imageSlideSource}
       feature={feature}

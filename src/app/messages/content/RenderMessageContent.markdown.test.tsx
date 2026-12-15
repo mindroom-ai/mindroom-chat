@@ -137,6 +137,45 @@ describe('RenderMessageContent with a plain body', () => {
     }
   );
 
+  it.each(['Bring a pencil', '<p>Bring a pencil</p>'])(
+    'restores @here above a quote of %s',
+    (quote) => {
+      const root = render(
+        PERSON,
+        {
+          msgtype: 'm.text',
+          body: '@here\n> Bring a pencil',
+          format: 'org.matrix.custom.html',
+          formatted_body: `<p>@room</p><blockquote>${quote}</blockquote>`,
+          'm.mentions': { room: true },
+        },
+        true
+      );
+      expect(mentions().map(renderedText)).toEqual(['@here']);
+      expect(renderedText(root.findByType('blockquote'))).toBe('Bring a pencil');
+    }
+  );
+
+  it.each([
+    ['@here\n> Bring a pen', '<blockquote>Bring a pencil</blockquote>'],
+    ['@here\n> Bring a pencil', '<p>Bring a pencil</p>'],
+    ['@here > Bring a pencil', '<blockquote>Bring a pencil</blockquote>'],
+    ['@here\n> @room', '<blockquote>@room</blockquote>'],
+  ])('does not infer a quote alias from %s and %s', (body, quote) => {
+    render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>@room</p>${quote}`,
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).not.toContain('@here');
+  });
+
   it('restores the prose mention without restyling a Matrix ID split by inline markup', () => {
     const root = render(
       PERSON,

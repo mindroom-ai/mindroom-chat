@@ -40,7 +40,12 @@ const makeThreadRoom = () => {
 const renderThreadedView = async (
   hasMindroomAgents: boolean,
   threadFilterState: ThreadFilterState = createDefaultThreadFilterState(),
-  target: { room?: ReturnType<typeof makeRoom>; eventId?: string; viewMode?: RoomViewMode } = {}
+  target: {
+    room?: ReturnType<typeof makeRoom>;
+    eventId?: string;
+    viewMode?: RoomViewMode;
+    focusEventInRoom?: boolean;
+  } = {}
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   let renderer: ReturnType<typeof create> | undefined;
@@ -56,6 +61,7 @@ const renderThreadedView = async (
           threadSortFreezeState: null,
           viewMode: target.viewMode ?? 'threaded',
           ...(target.eventId ? { eventId: target.eventId } : {}),
+          focusEventInRoom: target.focusEventInRoom,
           editor: {} as never,
         })
       )
@@ -74,6 +80,27 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(1);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$third', '$second']);
   });
+
+  it.each([
+    ['threaded', 'lastReply', undefined, 0],
+    ['threaded', 'lastReply', '$third', 0],
+    ['threaded', 'natural', undefined, 1],
+    ['classic', 'lastReply', '$third', 1],
+  ] as const)(
+    'shows first-day dividers as appropriate for %s with %s and focus %s',
+    async (viewMode, sortBy, eventId, count) => {
+      const renderer = await renderThreadedView(
+        true,
+        { ...createDefaultThreadFilterState(), sortBy },
+        { viewMode, eventId, focusEventInRoom: !!eventId }
+      );
+      expect(getRenderedEventIds(renderer)).toContain('$third');
+      expect(
+        renderer.root.findAllByProps({ role: 'separator', className: 'RoomDayDivider' })
+      ).toHaveLength(count);
+      act(() => renderer.unmount());
+    }
+  );
 
   it('keeps a room without agents in the order it was sent, without the toolbar', async () => {
     const renderer = await renderThreadedView(false);

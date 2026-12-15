@@ -112,6 +112,20 @@ it.each([undefined, agent])(
   }
 );
 
+it('finds the displayed mention and quote, not the fallback quote marker', () => {
+  const event = message('$quoted', {
+    ...formatted('<p>@room</p><blockquote><p>Bring a pencil</p></blockquote>'),
+    body: '@here\n> Bring a pencil',
+    'm.mentions': { room: true },
+  });
+  const entries = [{ event, chronologicalRoom: true }];
+  expect(buildTimelineFindIndex(entries, '@here', viewer)).toHaveLength(1);
+  expect(buildTimelineFindIndex(entries, '@room', viewer)).toHaveLength(0);
+  expect(extractSearchableFields(entries[0]!)).toEqual([
+    { field: 'body', text: '@here Bring a pencil' },
+  ]);
+});
+
 it('indexes imported bullets as list text only in chronological rooms', () => {
   const event = message('$links', {
     body: 'References\n- Venue notes',
