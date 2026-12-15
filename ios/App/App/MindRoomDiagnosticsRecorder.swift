@@ -167,36 +167,40 @@ final class MindRoomDiagnosticsRecorder {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var terminatedPID: Int?
-        var nearestExtensionExit: (pid: Int, distance: TimeInterval)?
+        var webKitPID: Int?
+        var loggedWebKitPIDs: Set<Int> = []
+        var extensionExits: [(pid: Int, distance: TimeInterval)] = []
         let ordered = entries.sorted { $0.date < $1.date }
         let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
         // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
         for (date, subsystem, category, message) in window {
             if subsystem == "com.apple.extensionkit", category == "launch",
                let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
-                let distance = abs(date.timeIntervalSince(terminatedAt))
-                if distance < (nearestExtensionExit?.distance ?? .infinity) {
-                    nearestExtensionExit = (pid, distance)
-                }
+                extensionExits.append((pid, abs(date.timeIntervalSince(terminatedAt))))
             }
             // WebKit logs its page termination before notifying the delegate. A later
             // marker can belong to the replacement process after Capacitor reloads.
             guard subsystem == webKitSubsystem, date <= terminatedAt else { continue }
             for line in message.split(whereSeparator: \.isNewline)
             where terminationMarkers.contains(where: { line.contains($0) }) {
-                if let reason = logTerminationReason(line) { details.webkitTerminationReason = reason }
-                let pid = ["terminatedPID=", "(pid ", "pid=", "[PID="].lazy.compactMap {
+                // Take both fields from the latest marker, even if it omits one.
+                details.webkitTerminationReason = logTerminationReason(line)
+                webKitPID = ["terminatedPID=", "(pid ", "pid=", "[PID="].lazy.compactMap {
                     logDigits(after: $0, in: String(line)).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                if let pid { terminatedPID = pid }
+                if let webKitPID { loggedWebKitPIDs.insert(webKitPID) }
             }
         }
-        terminatedPID = terminatedPID ?? nearestExtensionExit?.pid
+        // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
+        // marker's PID does not identify this process, even if it was logged late.
+        let terminatedPID = webKitPID ?? extensionExits.lazy
+            .filter { !loggedWebKitPIDs.contains($0.pid) }
+            .min { $0.distance < $1.distance }?.pid
 
         for (date, subsystem, category, message) in window {
             guard subsystem == webKitSubsystem else {
-                if let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
+                if let terminatedPID,
+                   let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
                     details.webContentExitDomain = status.domain
                     details.webContentExitCode = status.code
                 }
@@ -219,7 +223,9 @@ final class MindRoomDiagnosticsRecorder {
                 details.rbsInvalidationReason = reason
             }
         }
-        if let dump = latestMemoryDump(ordered, terminatedAt: terminatedAt, terminatedPID: terminatedPID) {
+        // Keep the best-effort memory fallback only when no older marker named a PID.
+        if terminatedPID != nil || loggedWebKitPIDs.isEmpty,
+           let dump = latestMemoryDump(ordered, terminatedAt: terminatedAt, terminatedPID: terminatedPID) {
             details.webContentFootprintMb = dump.footprint
             details.webContentJsHeapMb = dump.heap
             let ageMs = terminatedAt.timeIntervalSince(dump.date) * 1_000
@@ -256,16 +262,15 @@ final class MindRoomDiagnosticsRecorder {
         message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent\b(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
     }
 
-    private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int?)
+    private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int)
         -> (domain: String?, code: Int?)? {
         let start: String.Index
         switch (subsystem, category) {
         case ("com.apple.runningboard", "process"):
-            guard let pid = terminatedPID, let match = message.range(of: "Firing exit handlers for \(pid) ") else { return nil }
+            guard let match = message.range(of: "Firing exit handlers for \(terminatedPID) ") else { return nil }
             start = match.upperBound
         case ("com.apple.extensionkit", "launch"):
-            guard let match = webContentExtensionExit(in: message), let pid = Int(match.1), pid > 0,
-                  terminatedPID == nil || pid == terminatedPID else { return nil }
+            guard let match = webContentExtensionExit(in: message), Int(match.1) == terminatedPID else { return nil }
             start = match.range.upperBound
         default:
             return nil

@@ -126,11 +126,13 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     func testEachCallbackUsesItsOwnWebContentPIDAcrossARecoveryReload() {
-        let entries = [
+        let beforeSecondTermination = [
             log("WebContent[123] phys_footprint_mb: 42", at: -3, category: "PerformanceLogging"),
-            log("WebContent[456] phys_footprint_mb: 64", at: -2, category: "PerformanceLogging"),
             log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -0.01),
             runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 0.8),
+            log("WebContent[456] phys_footprint_mb: 64", at: 1, category: "PerformanceLogging")
+        ]
+        let entries = beforeSecondTermination + [
             log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2),
             runningboardExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
         ]
@@ -140,13 +142,29 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(first.webContentExitCode, 11)
         XCTAssertEqual(first.webContentFootprintMb, 42)
 
-        let second = MindRoomDiagnosticsRecorder.parseTerminationDetails(
-            entries, terminatedAt: terminatedAt.addingTimeInterval(1.25)
+        let secondCallback = terminatedAt.addingTimeInterval(1.25)
+        let expected = MindRoomDiagnosticState(
+            osLogStatus: .available, webkitTerminationReason: .exceededMemoryLimit,
+            webContentExitDomain: "jetsam", webContentExitCode: 7,
+            webContentFootprintMb: 64, webContentFootprintAgeMs: 250
         )
-        XCTAssertEqual(second.webkitTerminationReason, .exceededMemoryLimit)
-        XCTAssertEqual(second.webContentExitDomain, "jetsam")
-        XCTAssertEqual(second.webContentExitCode, 7)
-        XCTAssertEqual(second.webContentFootprintMb, 64)
+        XCTAssertEqual(
+            MindRoomDiagnosticsRecorder.parseTerminationDetails(entries, terminatedAt: secondCallback), expected
+        )
+
+        let withoutSecondPID = beforeSecondTermination + [
+            log("WebPageProxy::processDidTerminate: reason=ExceededMemoryLimit", at: 1.2),
+            extensionExit(123, "domain:signal(2) code:SIGSEGV(11)", at: 1.26)
+        ]
+        let withExtensionPID = withoutSecondPID + [extensionExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)]
+        XCTAssertEqual(details(withExtensionPID), first)
+        XCTAssertEqual(
+            MindRoomDiagnosticsRecorder.parseTerminationDetails(withExtensionPID, terminatedAt: secondCallback), expected
+        )
+        XCTAssertEqual(
+            MindRoomDiagnosticsRecorder.parseTerminationDetails(withoutSecondPID, terminatedAt: secondCallback),
+            MindRoomDiagnosticState(osLogStatus: .available, webkitTerminationReason: .exceededMemoryLimit)
+        )
     }
 
     func testExtensionKitFallbackSelectsOnlyWebContentAndCorrelatesEarlierRunningBoardExit() {
