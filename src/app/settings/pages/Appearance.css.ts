@@ -20,7 +20,8 @@ export const AppearanceChoice = style([
     },
     '@media': {
       [`not all and ${COMPACT_SETTINGS}`]: {
-        selectors: { '&&': { minInlineSize: `min(${toRem(160)}, 100%)` } },
+        // Cap the minimum against the viewport, not the picker's shrink-wrapped slot.
+        selectors: { '&&': { minInlineSize: `min(${toRem(160)}, 25vi)` } },
       },
     },
   },

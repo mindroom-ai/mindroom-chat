@@ -93,6 +93,11 @@ test('Settings opens on Appearance with its pages under group headings', async (
   expect(
     await themeLabel.evaluate((label) => label.scrollWidth - label.clientWidth)
   ).toBeLessThanOrEqual(1);
+  const zoom = (await setting(dialog, 'pageZoom').getByRole('button').boundingBox())!;
+  const layout = (await setting(dialog, 'messageLayout').getByRole('button').boundingBox())!;
+  expect(zoom.width).toBeGreaterThanOrEqual(160);
+  expect(layout.width).toBeCloseTo(zoom.width, 0);
+  expect(layout.x).toBeCloseTo(zoom.x, 0);
   await systemTheme.click();
   await expect(setting(dialog, 'lightTheme').getByRole('button')).toBeVisible();
   await expect(setting(dialog, 'darkTheme').getByRole('button')).toBeVisible();
