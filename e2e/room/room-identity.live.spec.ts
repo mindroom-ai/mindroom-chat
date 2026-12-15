@@ -189,7 +189,12 @@ test('after an unban the person keeps their name and is not called kicked @webki
   await signIn(page, owner);
   await seedRoomOverviewState({ page, roomId, userId: owner.userId, viewMode: 'threaded' });
   await page.goto(roomPath(roomId));
-  await expect(page.getByText(/banned Banned Person/)).toBeVisible({ timeout: 20_000 });
+  const membershipBreak = page.locator('[data-membership-break]').getByRole('button');
+  await expect(membershipBreak).toHaveAttribute('aria-expanded', 'false', { timeout: 20_000 });
+  await membershipBreak.click();
+  await expect(membershipBreak).toHaveAttribute('aria-expanded', 'true');
+  const eventRows = page.locator('[data-message-id]');
+  await expect(eventRows.filter({ hasText: /\bbanned Banned Person/ })).toBeVisible();
 
   // The members panel opens by default on a wide window.
   const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
@@ -209,7 +214,7 @@ test('after an unban the person keeps their name and is not called kicked @webki
   ).toBeVisible();
 
   // The timeline names the person in the unban row as in the rows before it.
-  const unbanned = page.getByText(/unbanned/);
+  const unbanned = eventRows.filter({ hasText: /\bunbanned\b/ });
   await expect(unbanned).toBeVisible({ timeout: 15_000 });
   await expect(unbanned).toContainText('Banned Person');
   await expect(unbanned).not.toContainText(member.username);
