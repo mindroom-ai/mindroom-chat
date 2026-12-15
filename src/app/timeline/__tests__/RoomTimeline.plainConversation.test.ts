@@ -161,6 +161,45 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(await visiblePins(roomWithRoot(true), 'classic')).toEqual(['$lavender', '$basil']);
   });
 
+  it('hides import notices by an ignored pinner but keeps anonymous notices', async () => {
+    const creator = '@alice:example.org';
+    const ignoredPinner = '@beau:example.org';
+    ignoredUsersMock.push(ignoredPinner);
+    stateEventsByTypeMock.set('m.room.create', [
+      makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: creator }),
+    ]);
+    stateEventsByTypeMock.set('io.mindroom.import_history', [
+      makeEvent('$history', {
+        type: 'io.mindroom.import_history',
+        stateKey: '',
+        sender: creator,
+        content: {
+          version: 1,
+          pins: [
+            { id: 'ignored', actor: ignoredPinner, at: 1, after: '$sage', target: '$sage' },
+            { id: 'anonymous', actor: null, at: 2, after: '$thyme', target: '$thyme' },
+          ],
+          pin_batches: [],
+          setup: [],
+        },
+      }),
+    ]);
+    const room = makeRoom({
+      liveEvents: [makeEvent('$sage', { ts: 1 }), makeEvent('$thyme', { ts: 2 })],
+    });
+    const rendered = await renderThreadedView(false, undefined, { room });
+    try {
+      expect(getRenderedEventIds(rendered)).toEqual(['$sage', '$thyme']);
+      expect(
+        rendered.root
+          .findAll((node) => typeof node.props['data-pin-target'] === 'string')
+          .map((node) => node.props['data-pin-target'])
+      ).toEqual(['$thyme']);
+    } finally {
+      act(() => rendered.unmount());
+    }
+  });
+
   it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {
     const renderer = await renderThreadedView(false, {
       ...createDefaultThreadFilterState(),
