@@ -592,7 +592,7 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toMatchObject([incomingReference]);
   });
 
-  it('keeps a checked SDK citation after detached eviction and a cached display edit', async () => {
+  it('does not preview an SDK cached edit disproved by a complete replay', async () => {
     const original = text(cite, citationBody);
     const next = cold({ citations: [original] });
     const { mx, room, sessionId, controller } = next;
@@ -608,10 +608,12 @@ describe('previously observed links on a cold destination', () => {
     expect(held.getContent().body).toBe('Citation removed');
     expect(next.evidence(destination)).toBeUndefined();
 
-    // The complete replacement page disproves the cached edit without changing the display.
+    // The complete replacement page disproves the cached edit without rewriting the SDK row.
     await rememberCitationPointers(sessionId);
     next.open();
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([incomingReference]));
+    expect(held.getContent().body).toBe('Citation removed');
+    expect(index.currentContent(roomId, held).body).toBe(citationBody);
     for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
 
     expect(index.locate(roomId, target)?.threadId).toBe(destination);
@@ -620,6 +622,8 @@ describe('previously observed links on a cold destination', () => {
     mx.emit(ClientEvent.Event, refreshed);
     index.flush();
     expect(next.evidence(destination)).toMatchObject([incomingReference]);
+    expect(held.getContent().body).toBe('Citation removed');
+    expect(index.currentContent(roomId, held).body).toBe(citationBody);
   });
 
   it('keeps a new sync edit when the earlier replacement check completes', async () => {
@@ -651,6 +655,9 @@ describe('previously observed links on a cold destination', () => {
     page.resolve({ chunk: [edit] });
     await vi.waitFor(() => expect(index.event(roomId, edit.event_id)).toBeDefined());
     expect(next.evidence(destination)).toMatchObject(expected);
+    expect(index.displayRevision(roomId, index.event(roomId, cite)!)?.shown?.getId()).toBe(
+      '$newerCitation'
+    );
   });
 
   it.each(['clear', 'encrypted'] as const)(
