@@ -7,7 +7,7 @@ import { mindroomTransport, type MindroomTransport } from '../../computer/mindro
 import { useMindroomDeploymentRoute } from '../../computer/useMindroomDeploymentRoute';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useActiveCall } from '../callStore';
-import { TranscriptionClient, type LiveCall } from './api';
+import { isNotTranscribed, TranscriptionClient, type LiveCall } from './api';
 import { pollLiveCall } from './liveCallPoll';
 import {
   applyLiveUpdate,
@@ -87,14 +87,25 @@ const useLiveCallReads = (
       withResponse: (path, init, consume) => direct.withResponse(path, init, consume, authorize),
       sendNow: (path, init) => (authorize() ? direct.sendNow(path, init) : Promise.resolve()),
     });
-    if (!roomClient || transport === direct) return deploymentClient;
+    const fallback = transport === direct ? undefined : roomClient;
     return {
       async live(...args) {
-        // An unreadable deployment tells us nothing about the independently authorized room route.
-        const live = await deploymentClient.live(...args).catch(() => undefined);
-        args[2]?.throwIfAborted();
-        assertDispatchAuthorized(authorize);
-        return live && matchesExternalCall(live, externalCallId) ? live : roomClient.live(...args);
+        const [, , signal] = args;
+        try {
+          const live = await deploymentClient.live(...args);
+          signal?.throwIfAborted();
+          assertDispatchAuthorized(authorize);
+          if (!fallback || matchesExternalCall(live, externalCallId)) return live;
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!fallback) throw error;
+          // A refusal from the independently authorized room route cannot settle a deployment outage.
+          return fallback.live(...args).catch((roomError: unknown) => {
+            if (isNotTranscribed(roomError) && !isNotTranscribed(error)) throw error;
+            throw roomError;
+          });
+        }
+        return fallback.live(...args);
       },
     };
   }, [deployment, externalCallId, mx, transport]);

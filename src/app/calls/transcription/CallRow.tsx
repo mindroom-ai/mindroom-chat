@@ -87,7 +87,10 @@ function LiveCallRow({ room, row }: RowProps) {
     undefined,
     useCallback(() => rowRef.current, [])
   );
-  const { live, serverKnown } = useLiveTranscript(room, READ_MS, { reading: inView && !external });
+  const { live, serverKnown } = useLiveTranscript(room, READ_MS, {
+    reading: inView && !external,
+    externalCallId: external ? row.callId : undefined,
+  });
   const shownCall = isActiveCallShownIn(useActiveCall(), room.roomId);
   const transcript = useCallTranscript(room.roomId);
   const floats = useCallViewFloats();
