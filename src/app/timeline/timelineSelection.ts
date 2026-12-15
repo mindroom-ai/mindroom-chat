@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Range } from '@tanstack/react-virtual';
+import { TIMELINE_SELECTION_DRAG_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { selectionEdgeScroll } from './timelineSelectionEdgeScroll';
 import {
   liveEndpoints,
@@ -245,10 +246,15 @@ export const useTimelineSelectionRange = ({
         extending: extending !== undefined,
         shiftCaret,
       };
+      scroll.setAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE, '');
       report();
     };
-    const end = () => {
+    const stop = () => {
       assist.stop();
+      scroll.removeAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE);
+    };
+    const end = () => {
+      stop();
       if (drag.current === undefined) return;
       drag.current = undefined;
       report();
@@ -315,9 +321,9 @@ export const useTimelineSelectionRange = ({
     listener.current = {
       scroll,
       wake: assist.wake,
-      stop: assist.stop,
+      stop,
       dispose: () => {
-        assist.stop();
+        stop();
         controller.abort();
       },
     };

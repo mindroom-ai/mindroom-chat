@@ -7,6 +7,7 @@ import {
   readVisibleTopInset,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_VAR,
 } from '../ui/styles/threadHeaderInset';
 import { CrossRoomForkDraftBanner } from './fork/CrossRoomForkDraftBanner';
 import { ThreadTimelineHeader } from './ThreadTimelineHeader';
@@ -117,8 +118,10 @@ describe('ThreadTimelineHeader', () => {
     resize();
     frame?.(0);
     expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('32');
+    expect(scroll.style.getPropertyValue(THREAD_HEADER_BOTTOM_GAP_VAR)).toBe('32px');
     act(() => root.render(null));
     expect(scroll.hasAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe(false);
+    expect(scroll.style.getPropertyValue(THREAD_HEADER_BOTTOM_GAP_VAR)).toBe('');
   });
 
   it('excludes the transparent gap below a fork draft banner from the visible inset', () => {
