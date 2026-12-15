@@ -157,7 +157,6 @@ const record = (id: string, overrides: Partial<ThreadRecord['status']> = {}): Th
     tags: [],
     ...overrides,
   },
-  cache: { eventCount: 0, relationSnapshotComplete: true, tailLoaded: false },
   absoluteIndex: 0,
 });
 const records = new Map([

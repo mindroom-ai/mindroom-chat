@@ -128,11 +128,6 @@ const makeRecord = (threadRootId: string, overrides: Partial<ThreadRecord> = {})
     lastActivityTs: 0,
     tags: [],
   },
-  cache: {
-    eventCount: 0,
-    relationSnapshotComplete: false,
-    tailLoaded: false,
-  },
   absoluteIndex: 0,
   ...overrides,
 });
@@ -404,7 +399,7 @@ describe('thread time filtering', () => {
     return {
       ...record,
       status: { ...record.status, lastActivityTs: activity },
-      cache: { ...record.cache, oldestTs: oldest },
+      eventBounds: { oldestTs: oldest },
     };
   };
 

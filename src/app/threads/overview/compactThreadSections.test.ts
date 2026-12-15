@@ -26,7 +26,7 @@ const record = (
     roomId: '!room:x',
     threadRootId: rootId,
     status: { isStreaming: false, isResolved: false, scheduledTaskCount: 0, tags: [], ...status },
-    cache: oldestTs === undefined ? {} : { oldestTs },
+    eventBounds: { oldestTs },
   }) as ThreadRecord;
 
 const recordsOf = (...records: ThreadRecord[]) =>
@@ -216,15 +216,20 @@ describe('buildCompactThreadSections', () => {
     ]);
   });
 
-  it('orders Working by when each thread started, from the index entry or the cache', () => {
+  it('orders Working by start time from the index entry or oldest event', () => {
     const records = recordsOf(
-      record('$old', { isStreaming: true, lastActivityTs: 900 }),
-      record('$new', { isStreaming: true, lastActivityTs: 100 }, 50)
+      record('$loaded', { isStreaming: true, lastActivityTs: 900 }),
+      record('$rootless', { isStreaming: true, lastActivityTs: 100 }, 50),
+      record('$older-loaded', { isStreaming: true, lastActivityTs: 990 })
     );
-    const entries = new Map([['$old', { rootTs: 10 }]]);
+    const entries = new Map([
+      ['$loaded', { rootTs: 75 }],
+      ['$older-loaded', { rootTs: 25 }],
+    ]);
+    const threadRootIds = ['$rootless', '$older-loaded', '$loaded'];
 
-    expect(build({ threadRootIds: ['$old', '$new'], records, entries })).toEqual([
-      ['working', ['$new', '$old']],
+    expect(build({ threadRootIds, records, entries })).toEqual([
+      ['working', ['$loaded', '$rootless', '$older-loaded']],
     ]);
   });
 

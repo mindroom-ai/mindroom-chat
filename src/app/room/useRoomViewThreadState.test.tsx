@@ -622,7 +622,6 @@ describe('useRoomViewThreadState', () => {
         primarySummaryText: undefined,
         recentThreadSummaryText: undefined,
       },
-      cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
       absoluteIndex: 0,
       status: {
         isKnownThreadRoot: true,
