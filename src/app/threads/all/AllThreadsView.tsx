@@ -71,9 +71,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     snoozeNow,
     metaVersion,
     isSettled,
+    countPending,
     showLoading,
     emptyKey,
     allIgnored,
+    hideEmptyState,
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,
@@ -120,7 +122,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
       : 'list';
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
-  const countPending = !checkpoint.ready;
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
@@ -184,7 +185,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
-              hideEmptyState={showLoading || allIgnored}
+              hideEmptyState={hideEmptyState}
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
@@ -281,6 +282,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           scrollMemory={scrollMemory}
           cachedRoots={checkpoint.roots}
           checkpointRestored={checkpoint.restored}
+          firstReadPending={checkpoint.firstReadPending}
           onViewport={checkpoint.onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}

@@ -35,6 +35,8 @@ export const MinimapBody = style({
   userSelect: 'none',
 });
 
+const EXPANDED_STRIP_HEIGHT = 2;
+
 export const MinimapRail = style({
   pointerEvents: 'auto',
   position: 'absolute',
@@ -47,6 +49,13 @@ export const MinimapRail = style({
   background: 'none',
   border: 'none',
   padding: 0,
+  '::before': {
+    content: '""',
+    position: 'absolute',
+    // The full stripe height covers the pixel-rounded fringe without moving the rail.
+    insetBlock: toRem(-EXPANDED_STRIP_HEIGHT),
+    insetInline: 0,
+  },
   selectors: {
     '&:focus-visible': {
       outline: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
@@ -76,7 +85,7 @@ const MinimapStripBase = style({
       opacity: 0.78,
     },
     [`${EXPANDED_RAIL} &`]: {
-      height: toRem(2),
+      height: toRem(EXPANDED_STRIP_HEIGHT),
       opacity: 0.4,
     },
     [`${EXPANDED_RAIL} &[data-in-view="true"]`]: {

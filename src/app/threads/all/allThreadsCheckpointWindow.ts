@@ -76,6 +76,7 @@ export const createCheckpointWindow = () => ({
   rooms: new Map<string, RoomSnapshot>(),
   viewport: undefined as AllThreadsLocation | undefined,
   searchRooms: undefined as ReadonlySet<string> | undefined,
+  completedSearchRooms: undefined as ReadonlySet<string> | undefined,
 });
 type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
 export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
@@ -111,8 +112,10 @@ export const readCheckpointWindow = async (
     searchRoomIds?: ReadonlySet<string>;
     signal?: AbortSignal;
   } = {}
-): Promise<Map<string, AllThreadsLocalEvents>> => {
+) => {
   const restored = new Map<string, AllThreadsLocalEvents>();
+  const searched = new Set<string>();
+  const incomplete = new Set<string>();
   const visible = new Set(anchors.map(keyOf));
   const visibleRooms = new Set(anchors.map(({ roomId }) => roomId));
   const read = async (
@@ -138,7 +141,10 @@ export const readCheckpointWindow = async (
           : [fact.id]),
       ])
     );
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
+    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
+      incomplete.add(roomId);
+      return;
+    }
     const valid: MatrixEvent[] = [];
     for (const [id, raw] of batch) {
       if (
@@ -160,12 +166,18 @@ export const readCheckpointWindow = async (
       if (edit) copies.add(edit);
     }
     const combined = combineAbortSignals(signal, batchLife.signal);
-    await decryptDetachedEvents(mx, [...copies], combined.signal);
+    const detached = [...copies];
+    await decryptDetachedEvents(mx, detached, combined.signal);
     batchLife.abort();
+    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) {
+      incomplete.add(roomId);
+      return;
+    }
+    if (encrypted && detached.some((event) => !event.isRedacted() && isUnreadableYet(event)))
+      incomplete.add(roomId);
     const events = new Map<string, MatrixEvent>();
     for (const event of valid)
       if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
-    if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
     for (const { id, replyId, titleId, presentation, waitingIds } of rows) {
       if (isKnownRedactedEventId(room, id)) continue;
       const root = events.get(id);
@@ -217,13 +229,14 @@ export const readCheckpointWindow = async (
       for (let offset = 0; offset < rows.length; offset += PAGE_SIZE) {
         // eslint-disable-next-line no-await-in-loop
         await yieldMacrotask().then(() => waitForInteractionIdle(signal));
-        if (signal.aborted) return restored;
+        if (signal.aborted) return { events: restored };
         // eslint-disable-next-line no-await-in-loop
         await read(roomId, room, rows.slice(offset, offset + PAGE_SIZE), () => true);
       }
+      if (!incomplete.has(roomId)) searched.add(roomId);
     }
   }
-  return restored;
+  return { events: restored, searched: signal?.aborted ? undefined : searched };
 };
 
 export const storeWindow = (
@@ -251,6 +264,9 @@ export const clearSearchWindow = (
   const previous = visit.searchRooms;
   visit.searchRooms = searchRooms;
   if (!previous || previous === searchRooms) return false;
+  if (visit.completedSearchRooms)
+    visit.completedSearchRooms =
+      searchRooms && new Set([...visit.completedSearchRooms].filter((id) => searchRooms.has(id)));
   const visible = new Set(
     visit.viewport?.anchors.map(keyOf) ?? saved?.anchors.map(({ key }) => key)
   );
@@ -347,7 +363,7 @@ export const reportCheckpointViewport = async (
   try {
     const facts = (id: string) =>
       Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact);
-    const events = await readCheckpointWindow(mx, engine.sessionId, rooms, missing, facts, {
+    const { events } = await readCheckpointWindow(mx, engine.sessionId, rooms, missing, facts, {
       includeOffscreenSignals: false,
     });
     return storeWindow(visit, events, requested);
