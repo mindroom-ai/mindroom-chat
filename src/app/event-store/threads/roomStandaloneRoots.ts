@@ -192,16 +192,17 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const downloading = () => Boolean(catalog.cache && offline?.isHistoryDownloadActive(room.roomId));
   const pageLimit = more ? 1 : MAX_REMOTE_PAGES;
   const hydrate = createPreferLiveHydrator(room);
+  const links = threadLinkIndex(mx);
   const add = async (raws: RawRoot[], cached = false) => {
     for (let offset = 0; offset < raws.length && current(); offset += PAGE_SIZE) {
       const events = await Promise.all(
         raws
           .slice(offset, offset + PAGE_SIZE)
           .filter((raw) => !isKnownRedactedEventId(room, raw.event_id))
-          .map(hydrate)
+          .map(async (raw) => ({ raw, event: await hydrate(raw) }))
       );
       if (!current()) return;
-      for (const event of events) {
+      for (const { raw, event } of events) {
         const id = event.getId();
         if (!id || event.isState() || event.status) continue;
         if (!event.isRedacted() && !isStandaloneRoot(room, event, id)) continue;
@@ -211,6 +212,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
           event.setUnsigned({ ...unsigned, 'm.relations': rest });
         remember(room, catalog, event, id);
         if (cached) catalog.cachedIds.add(id);
+        else links.recordConfirmedHistoryBody(roomId, raw, event);
       }
       if (offset + PAGE_SIZE < raws.length) await abortableDelay(0, signal);
     }
@@ -351,7 +353,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
           continue;
         const root = room.getKnownEvent(id);
         if (!root || root.isRedacted() || root.getSender() !== event.getSender()) continue;
-        threadLinkIndex(mx).recordFetchedReplacement(root, [event]);
+        links.recordFetchedReplacement(root, [event]);
         room.relations.aggregateChildEvent(event);
       }
       changed(room, catalog);

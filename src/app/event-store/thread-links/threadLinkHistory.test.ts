@@ -266,6 +266,22 @@ it.each(['bare', 'bundled edit'] as const)(
   }
 );
 
+it('resolves a citation to a sticker root opened by a normal SDK thread reply', async () => {
+  const { mx, room, sync, evidence } = start();
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+  const sticker = { ...text(origin, 'Wave'), type: 'm.sticker' };
+  sticker.content.url = 'mxc://example.org/wave';
+  await room.addLiveEvents([new MatrixEvent(sticker)], { addToState: false });
+  await room.addLiveEvents([new MatrixEvent(text('$stickerReply', 'Hello', origin))], {
+    addToState: false,
+    fromCache: false,
+  });
+  expect(room.getThread(origin)?.rootEvent?.getType()).toBe(sticker.type);
+  sync(b, text(cite, `See https://matrix.to/#/${roomId}/${origin}`, destination));
+  expect(evidence(origin)).toMatchObject([{ kind: 'reference', here: origin, there: cite }]);
+});
+
 describe('previously observed links on a cold destination', () => {
   it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {
     const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');

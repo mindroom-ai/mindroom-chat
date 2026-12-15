@@ -8,7 +8,6 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
-import { confirmLinkHistoryBody } from '../../matrix/editEvent';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
@@ -86,15 +85,7 @@ export const paginateRoomHistory = (
           hitLiveBarrier = true;
         }
       }
-      // The mapper can reuse a body from disk or a point lookup. Confirm only what survived
-      // the pagination barrier, and observe it even if the SDK skips a duplicate timeline row.
       const links = threadLinkIndex(mx);
-      const confirmed = pageEvents.filter((event, i) => {
-        const raw = chunk[i]!;
-        return (
-          raw.room_id === room.roomId && !event.isRedaction() && confirmLinkHistoryBody(raw, event)
-        );
-      });
       const [roomEvents, threadedEvents, unknownRelations] =
         room.partitionThreadedEvents(pageEvents);
       const [placed, relations] = splitTimelinePage(room, roomEvents);
@@ -127,7 +118,10 @@ export const paginateRoomHistory = (
         )
           links.record(event);
       }
-      confirmed.forEach(links.recordConfirmedBody);
+      // A wire row past the pagination barrier can confirm a reused SDK model.
+      pageEvents.forEach((event, i) =>
+        links.recordConfirmedHistoryBody(room.roomId, chunk[i]!, event)
+      );
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
       if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);

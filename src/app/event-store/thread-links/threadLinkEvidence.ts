@@ -48,8 +48,9 @@ export const messageThread = (event: MatrixEvent, room?: Room): string | undefin
   const threadId = event.threadRootId;
   if (threadId && threadId !== id)
     return isEventId(threadId) && isVisibleThreadReplyEvent(event, room) ? threadId : undefined;
+  const type = event.getType();
   return isEventId(id) &&
-    isVisibleThreadTextMessageEventType(event.getType()) &&
+    (isVisibleThreadTextMessageEventType(type) || matchesEnum(type, EventType.Sticker)) &&
     !isSilentScheduledEvent(event, room)
     ? id
     : undefined;

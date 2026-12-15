@@ -1,4 +1,10 @@
-import { EventType, RelationType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  EventType,
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -8,6 +14,7 @@ import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import { getLatestEdit } from '../../matrix/room';
 import {
+  confirmLinkHistoryBody,
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
   isUncheckedLinkBody,
@@ -351,7 +358,10 @@ function createThreadLinkIndex(mx: MatrixClient) {
   };
   return {
     record: (event: MatrixEvent) => record(event),
-    recordConfirmedBody: (event: MatrixEvent) => record(event, true),
+    recordConfirmedHistoryBody(roomId: string, raw: Partial<IEvent>, event: MatrixEvent) {
+      if (raw.room_id === roomId && !event.isRedaction() && confirmLinkHistoryBody(raw, event))
+        record(event, true);
+    },
     recordFetchedReplacement(original: MatrixEvent, fetched: readonly MatrixEvent[]) {
       const edit = latestReplacement(original, fetched);
       if (edit) record(edit);
