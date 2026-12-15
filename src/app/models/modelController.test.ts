@@ -2750,6 +2750,60 @@ describe('model mutation acknowledgement', () => {
     expect(h.sent.length).toBe(asked + 1);
   });
 
+  it('drops an offer-backed choice after a typed change applies without thread discovery', async () => {
+    const h = setup();
+    const { roomId } = h.room;
+    const models = [
+      {
+        key: 'fast',
+        provider: 'openai',
+        id: 'a',
+        reasoning_levels: ['low'],
+        reasoning_default: 'low',
+      },
+      { key: 'deep', provider: 'anthropic', id: 'b' },
+    ];
+    await h.discover({ models }, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
+    await flush();
+    h.ack({ model: 'fast@low', override: 'fast@low' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low' });
+
+    const events: MatrixEvent[] = [];
+    h.mx.on(ClientEvent.Event, (event) => events.push(event));
+    vi.spyOn(h.room, 'getThread').mockReturnValue({ events } as ReturnType<Room['getThread']>);
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    h.message(viewer, '!model deep', '$denied');
+    h.ack({ command_event_id: '$denied', model: 'deep', status: 'rejected', override: undefined });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low' });
+    expect(badges()).toEqual([{ provider: 'openai', id: 'a' }]);
+
+    const previousQuery = h.request().request_id;
+    h.message(viewer, '!model deep', '$typed');
+    h.ack(
+      { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
+      { sender: helper, event_id: '$typedAck' }
+    );
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.request().request_id).not.toBe(previousQuery);
+    expect.soft(h.snapshot()).toMatchObject({
+      selectionUnknown: true,
+      override: null,
+      reasoning: null,
+      canMutate: true,
+      models,
+    });
+    expect(badges()).toEqual([{ provider: 'anthropic', id: 'b' }]);
+  });
+
   it('reprobes once for each overlapping typed model command', async () => {
     const h = setup();
     await h.discover();
