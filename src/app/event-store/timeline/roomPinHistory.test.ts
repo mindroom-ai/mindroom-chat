@@ -226,4 +226,31 @@ describe('import history', () => {
     );
     expect(isImportSetup(roomId, message('$initialJoin', 0), history)).toBe(false);
   });
+
+  it('hides only corroborated initial invite, join and leave transitions', () => {
+    const setup = ['$invite', '$join', '$leave'];
+    const history = readImportHistory(roomId, metadata({ content: { ...content, setup } }), create)!;
+    const member = (membership: string, unsigned = {}) =>
+      new MatrixEvent({
+        type: 'm.room.member',
+        room_id: roomId,
+        event_id: `$${membership}`,
+        state_key: extraCreator,
+        sender: membership === 'invite' ? creator : extraCreator,
+        content: { membership },
+        unsigned,
+      });
+    const hidden = (event: MatrixEvent) => isImportSetup(roomId, event, history);
+    const after = (membership: string, predecessor = `$${membership}`) => ({
+      replaces_state: predecessor,
+      prev_content: { membership },
+    });
+    expect(hidden(member('invite'))).toBe(true);
+    expect(hidden(member('join', after('invite')))).toBe(true);
+    expect(hidden(member('leave', after('join')))).toBe(true);
+    expect(hidden(member('invite', after('leave')))).toBe(false);
+    expect(hidden(member('join', { replaces_state: '$unknown' }))).toBe(false);
+    expect(hidden(member('join', after('invite', '$unlisted-invite')))).toBe(false);
+    expect(hidden(member('leave', after('join', '$unlisted-join')))).toBe(false);
+  });
 });

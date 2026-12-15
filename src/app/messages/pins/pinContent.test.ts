@@ -5,7 +5,7 @@ import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { getPinContent, getPinPreview } from './pinContent';
+import { getPinContent, getPinPreview, readPinRevision } from './pinContent';
 
 const ROOM_ID = '!terminal:example.org';
 const SENDER = '@coordinator:example.org';
@@ -106,6 +106,24 @@ describe('getPinContent', () => {
       edited: false,
     });
   });
+});
+
+it('does not mark the pin menu original as edited for a malformed replacement', () => {
+  const room = new Room(ROOM_ID, mx, SENDER);
+  const original = reply();
+  const malformed = new MatrixEvent({
+    ...original.event,
+    event_id: '$malformed-edit',
+    origin_server_ts: 2,
+    content: {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': 'Not an object',
+    },
+  });
+  original.makeReplaced(malformed);
+  const revision = readPinRevision(room, original);
+  expect(revision.content).toEqual(original.getOriginalContent());
+  expect(revision.edit).toBeUndefined();
 });
 
 describe('history preview', () => {

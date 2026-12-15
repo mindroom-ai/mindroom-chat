@@ -9,9 +9,11 @@ import {
   create,
   flushAsyncWork,
   getRenderedEventIds,
+  ignoredUsersMock,
   makeEvent,
   makeRoom,
   roomThreadOverviewType,
+  stateEventsByTypeMock,
   threadLastActivityTsMapMock,
   wrapWithSyncEngine,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -24,6 +26,11 @@ const ignoredGardenThreads = vi.hoisted(() => ({
 vi.mock('../../preferences/roamingIgnoredThreads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../preferences/roamingIgnoredThreads')>()),
   useRoomIgnoredThreads: () => ignoredGardenThreads,
+}));
+
+vi.mock('../../messages/pins/PinHistoryCard', () => ({
+  PinHistoryCard: ({ target }: { target: string }) =>
+    React.createElement('span', { 'data-pin-target': target }),
 }));
 
 /** Three threads sent in order, the oldest with the latest reply. */
@@ -100,6 +107,58 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     const classic = await renderThreadedView(false, undefined, { room, viewMode: 'classic' });
     expect(getRenderedEventIds(classic)).toEqual(['$lavender', '$sage']);
     act(() => classic.unmount());
+  });
+
+  it('keeps an ignored thread’s imported pin hidden in Natural after its root is deleted', async () => {
+    const pinner = '@alice:example.org';
+    const ignoredAuthor = '@beau:example.org';
+    ignoredUsersMock.push(ignoredAuthor);
+    stateEventsByTypeMock.set('m.room.create', [
+      makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: pinner }),
+    ]);
+    stateEventsByTypeMock.set('io.mindroom.import_history', [
+      makeEvent('$history', {
+        type: 'io.mindroom.import_history',
+        stateKey: '',
+        sender: pinner,
+        content: {
+          version: 1,
+          pins: ['$lavender', '$basil'].map((after) => ({
+            id: after,
+            after,
+            target: after,
+            at: 2,
+            actor: pinner,
+          })),
+          pin_batches: [],
+          setup: [],
+        },
+      }),
+    ]);
+    const roomWithRoot = (deleted: boolean) =>
+      makeRoom({
+        liveEvents: [
+          Object.assign(
+            makeEvent('$lavender', { ts: 1, isThreadRoot: !deleted, isRedacted: deleted }),
+            { isState: () => false, isDecryptionFailure: () => false }
+          ),
+          makeEvent('$basil', { ts: 2, sender: ignoredAuthor }),
+          makeEvent('$sage', { ts: 3 }),
+        ],
+      });
+    const visiblePins = async (room: ReturnType<typeof makeRoom>, viewMode: RoomViewMode) => {
+      const rendered = await renderThreadedView(false, undefined, { room, viewMode });
+      try {
+        return rendered.root
+          .findAll((node) => typeof node.props['data-pin-target'] === 'string')
+          .map((node) => node.props['data-pin-target']);
+      } finally {
+        act(() => rendered.unmount());
+      }
+    };
+    expect(await visiblePins(roomWithRoot(false), 'threaded')).toEqual(['$basil']);
+    expect(await visiblePins(roomWithRoot(true), 'threaded')).toEqual(['$basil']);
+    expect(await visiblePins(roomWithRoot(true), 'classic')).toEqual(['$lavender', '$basil']);
   });
 
   it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {
