@@ -233,6 +233,53 @@ describe('RoomSchedulesDialog', () => {
     expect(view.host.textContent).toContain('Once task');
   });
 
+  it.each([
+    ['180 characters', 'x'.repeat(180), false],
+    ['181 characters', 'x'.repeat(181), true],
+    ['three lines', 'Run `report` for @helper.\nCheck totals.\nPost results.', false],
+    ['four lines', 'Run `report` for @helper.\nCheck totals.\nPost results.\nLog it.', true],
+  ])('only offers full prompt beyond the cutoff: %s', async (_label, message, long) => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask({ message })],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+    const region = view.host.querySelector('[role="region"][aria-label="Prompt"]')!;
+    const paragraph = region.querySelector('p')!;
+    expect(paragraph.dir).toBe('auto');
+    expect(paragraph.classList.contains('prompt-clamped')).toBe(long);
+    const toggle = btnText(region, 'Show full prompt');
+    if (!long) {
+      expect(toggle).toBeUndefined();
+      return;
+    }
+    expect(toggle?.getAttribute('aria-controls')).toBe(paragraph.id);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle!);
+    expect(btnText(region, 'Show less')).toBe(toggle);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(paragraph.classList.contains('prompt-clamped')).toBe(false);
+    if (message.includes('`report`')) {
+      expect(paragraph.querySelector('code')?.textContent).toBe('report');
+      expect(paragraph.querySelector('bdi')?.textContent).toBe('@helper');
+    }
+  });
+
+  it('keeps the labeled prompt region for a schedule without a prompt', () => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask()],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+    });
+    cleanup = view.unmount;
+    const region = view.host.querySelector('[role="region"][aria-label="Prompt"]');
+    expect(region?.textContent).toBe('Prompt unavailable');
+    expect(region?.querySelector('button')).toBeNull();
+  });
+
   it('toggles Show full prompt / Show less and renders Details metadata while hiding equal Updated time', async () => {
     mocks.renderMatrixMention.mockReturnValue(
       React.createElement('a', { href: '#alice' }, '@Alice')

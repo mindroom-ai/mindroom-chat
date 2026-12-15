@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Badge, Icon, IconButton, Icons, Text, Tooltip } from 'folds';
-import { TooltipProvider } from '../ui/directional';
+import { Badge, Icon, IconButton, Icons, Text } from 'folds';
+import { IconTooltip } from '../ui/IconTooltip';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isActiveCallShownIn, useActiveCall, useCallPanel, useRoomCallMembers } from './callStore';
 import { callUserIds } from './callMemberships';
@@ -49,15 +49,7 @@ export function RoomCallButton({ room }: { room: Room }) {
   const live = inCall || people > 0;
 
   return (
-    <TooltipProvider
-      position="Bottom"
-      offset={4}
-      tooltip={
-        <Tooltip>
-          <Text size="T200">{label}</Text>
-        </Tooltip>
-      }
-    >
+    <IconTooltip label={label} size="T200">
       {(anchorRef) => (
         <IconButton
           ref={anchorRef}
@@ -86,6 +78,6 @@ export function RoomCallButton({ room }: { room: Room }) {
           )}
         </IconButton>
       )}
-    </TooltipProvider>
+    </IconTooltip>
   );
 }

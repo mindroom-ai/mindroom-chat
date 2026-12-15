@@ -65,3 +65,8 @@ export const PhoneModal = style({
     '&&&::before': { display: 'none' },
   },
 });
+
+// Keep the portal inside the dialog for focus, but let it extend past the glass frame.
+export const WithNestedPicker = style({
+  selectors: { '&&:has(> [data-layer-host] > [data-popout])': { overflow: 'visible' } },
+});

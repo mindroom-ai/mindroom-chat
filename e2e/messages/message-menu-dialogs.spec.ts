@@ -9,6 +9,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { pressTab } from '../helpers/keyboard';
 import { joinRoom, sendReaction, sendRoomMessage } from '../helpers/matrix';
 import { touch } from '../helpers/touch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
@@ -106,12 +107,52 @@ const menuBoxes = (page: Page) =>
     })
   );
 
+const checkSourceFilter = async (page: Page) => {
+  const source = page.getByRole('dialog', { name: 'Source Code' });
+  const search = source.getByRole('searchbox', { name: 'Filter keys or values…' });
+  const raw = source.getByRole('button', { name: 'Raw', exact: true });
+  await search.fill('pallets');
+  await expect(source.getByText('1 match', { exact: true })).toBeVisible();
+  await raw.click();
+  await expect(search).toBeDisabled();
+  await expect(source.getByText('1 match', { exact: true })).toBeHidden();
+  await raw.click();
+  await expect(search).toHaveValue('pallets');
+  const clear = source.getByRole('button', { name: 'Clear search' });
+  await clear.click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await search.fill('pallets');
+  await pressTab(page);
+  await expect(clear).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(source, 'Escape on Clear keeps View Source open').toBeVisible();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await search.fill('pallets');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(source).toBeVisible();
+};
+
+const fillReason = async (dialog: Locator, name: string) => {
+  const reason = dialog.getByRole('textbox', { name, exact: true });
+  await expect(reason).toHaveValue('');
+  await reason.fill('Duplicate inventory note');
+  await expect(reason).toHaveValue('Duplicate inventory note');
+};
+
 const check = async (page: Page, world: World, label: string, phone: boolean) => {
   await page.evaluate(
     (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic')),
     world.roomId
   );
-  await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
+  // Stay in the signed-in document so switching rooms does not abort in-flight Matrix requests.
+  await page
+    .getByRole('navigation', { name: 'Home', exact: true })
+    .locator(`[data-room-id="${world.roomId}"]`)
+    .getByRole('link')
+    .click();
   const row = page.locator(`[data-message-id="${world.target}"]`).first();
   const text = row.getByText(TARGET);
   await expect(text).toBeVisible({ timeout: 60_000 });
@@ -174,6 +215,14 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
       }
       // eslint-disable-next-line no-await-in-loop
       expect(await menuBoxes(page), `${step}: no menu stays open behind the dialog`).toEqual([]);
+      if (opener === openers[0]?.[0] && entry === 'View Source') {
+        // eslint-disable-next-line no-await-in-loop
+        await checkSourceFilter(page);
+      }
+      if (entry === 'Delete' || entry === 'Report Message') {
+        // eslint-disable-next-line no-await-in-loop
+        await fillReason(dialog, entry === 'Delete' ? 'Reason (optional)' : 'Reason');
+      }
       // eslint-disable-next-line no-await-in-loop
       await page.keyboard.press('Escape');
       // eslint-disable-next-line no-await-in-loop
@@ -184,7 +233,7 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
       expect(await menuBoxes(page), `${step}: the menu does not come back`).toEqual([]);
     }
   }
-  // Nothing was deleted: Escape left the confirmation.
+  // Escape dismissed both dialogs without submitting the reasons.
   await expect(text).toBeVisible();
 };
 

@@ -13,12 +13,9 @@ import {
   sendStateEvent,
 } from '../helpers/matrix';
 
-// Media on a homeserver that refuses the legacy media endpoints, as the test homeserver does; the
-// spec answers every request for `/_matrix/media/v3/` (or r0) itself, to count them, and refuses
-// them the same way, so it holds on a server that still serves them. Timeline pictures are fetched with the access
-// token in a header; custom emoji are plain images, which only the service worker can sign. A page
-// loaded past the worker (a hard reload) gets it without another reload, and its custom emoji
-// load; a window where no worker can run says why they cannot.
+// Refuse and count legacy media requests, even on homeservers that still serve them. After a hard
+// reload the worker takes control without another reload. Without a worker, timeline images and
+// custom emoji authenticate in the page; a failed plain legacy image still shows a warning.
 
 test.use({ serviceWorkers: 'allow' });
 
@@ -32,7 +29,7 @@ const LEGACY_MEDIA = /\/_matrix\/media\/(?:v3|r0)\/(?:download|thumbnail)\//;
 const NOTICE =
   "Some images can't load in this window: the browser runs no service worker for MindRoom here.";
 
-type Fixture = { user: DisposableUser; roomId: string; imageEventId: string };
+type Fixture = { user: DisposableUser; roomId: string; imageEventId: string; mxc: string };
 
 /** A new account with a room that has a custom emoji pack and one image message. */
 const roomWithMedia = async (username: string): Promise<Fixture> => {
@@ -71,7 +68,7 @@ const roomWithMedia = async (username: string): Promise<Fixture> => {
     },
     `media-${Date.now()}`
   );
-  return { user, roomId, imageEventId };
+  return { user, roomId, imageEventId, mxc };
 };
 
 /** Refuses legacy media as such a homeserver does, and counts each request for it. */
@@ -161,9 +158,7 @@ test('after a hard reload the custom emoji and images load without the legacy me
   await expect(notice(page)).toHaveCount(0);
 });
 
-test('a window where no service worker can run says why its images do not load', async ({
-  browser,
-}) => {
+test('without a worker, custom emoji load and failed legacy images warn', async ({ browser }) => {
   test.setTimeout(180_000);
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${DISPOSABLE_HOMESERVER}`);
   const fixture = await roomWithMedia(`media_blocked_${Date.now().toString(36)}`);
@@ -172,17 +167,46 @@ test('a window where no service worker can run says why its images do not load',
     const legacy = await refuseLegacyMedia(context);
     const page = await context.newPage();
     await signInToRoom(page, fixture);
-    // Timeline pictures carry the token themselves, so they still load, and nothing is said yet.
     await expect
       .poll(() => loaded(page, timelineImage(fixture.imageEventId)), { timeout: 30_000 })
       .toBe(true);
     await expect(notice(page)).toHaveCount(0);
 
-    await searchEmojiBoard(page);
-    await expect(notice(page)).toBeVisible({ timeout: 30_000 });
-    expect(await loaded(page, CUSTOM_EMOJI)).toBe(false);
-    expect(legacy.length).toBeGreaterThan(0);
+    // The emoji tile requests 64px; the pack icon requests 48px and the timeline shares the MXC.
+    const mediaId = fixture.mxc.slice('mxc://'.length);
+    const thumbnail = `${DISPOSABLE_HOMESERVER}/_matrix/client/v1/media/thumbnail/${mediaId}`;
+    const [emojiResponse] = await Promise.all([
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          `${url.origin}${url.pathname}` === thumbnail && url.searchParams.get('width') === '64'
+        );
+      }),
+      searchEmojiBoard(page),
+    ]);
+    expect(emojiResponse.ok()).toBe(true);
+    expect(emojiResponse.request().resourceType()).toBe('fetch');
+    const authorization = await emojiResponse.request().headerValue('authorization');
+    expect(/^Bearer .+$/.test(authorization ?? ''), 'emoji fetch used a Bearer header').toBe(true);
+    await expect.poll(() => loaded(page, CUSTOM_EMOJI)).toBe(true);
     expect(await page.evaluate(() => navigator.serviceWorker?.controller ?? null)).toBeNull();
+    expect(legacy).toEqual([]);
+    await expect(notice(page)).toHaveCount(0);
+
+    // A real <img> using the legacy endpoint cannot authenticate. Let the browser fire its error.
+    const legacyUrl = `${DISPOSABLE_HOMESERVER}/_matrix/media/v3/download/${mediaId}`;
+    const [legacyResponse] = await Promise.all([
+      page.waitForResponse((response) => response.url() === legacyUrl),
+      page.evaluate((src) => {
+        const image = document.createElement('img');
+        image.src = src;
+        document.body.append(image);
+      }, legacyUrl),
+    ]);
+    expect(legacyResponse.status()).toBe(403);
+    expect(legacy).toEqual([legacyUrl]);
+    await expect(notice(page)).toBeVisible({ timeout: 30_000 });
+    await expect(notice(page)).toHaveText(NOTICE);
   } finally {
     await context.close();
   }
