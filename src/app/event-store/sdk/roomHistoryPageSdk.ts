@@ -127,7 +127,7 @@ export const paginateRoomHistory = (
         )
           links.record(event);
       }
-      confirmed.forEach(links.record);
+      confirmed.forEach(links.recordConfirmedBody);
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
       if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);

@@ -109,9 +109,7 @@ export const useCompactRootEditBackfillController = ({
 
           const currentReplacement = targetEvent.replacingEvent() ?? undefined;
           const relationEvents = relData?.events ?? [];
-          const observed = getLatestEdit(targetEvent, relationEvents);
-          if (observed?.isRelation(RelationType.Replace) && observed.getAssociatedId() === eventId)
-            threadLinkIndex(mx).record(observed);
+          threadLinkIndex(mx).recordFetchedReplacement(targetEvent, relationEvents);
           if (relationEvents.length === 0 && !currentReplacement) {
             logEditDebug('compactRootBackfill:noRelations', {
               eventId,

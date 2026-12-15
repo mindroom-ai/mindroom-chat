@@ -252,7 +252,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       update(roomId, target);
     }
   };
-  const record = (incoming: MatrixEvent) => {
+  const record = (incoming: MatrixEvent, wireConfirmed = false) => {
     if (isClientClosed(mx)) return;
     const roomId = getEventTrustRoomId(incoming);
     const id = incoming.getId();
@@ -287,15 +287,16 @@ function createThreadLinkIndex(mx: MatrixClient) {
         : undefined;
     if (!unreadable && !anchorThread && !editTarget && type !== MINDROOM_THREAD_LINK) return;
     const held = roomEvents(roomId);
-    const observed = held.observed.has(incoming);
+    const observed = !wireConfirmed && held.observed.has(incoming);
     const unchecked = isUncheckedLinkBody(incoming);
     held.observed.add(incoming);
-    if (unreadable || (unchecked && !anchorThread)) return;
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    if (!unchecked && !observed && entry?.replay === 'withhold') delete entry.replay;
+    if (!unchecked && !observed && (!unreadable || wireConfirmed) && entry?.replay === 'withhold')
+      delete entry.replay;
+    if (unreadable || (unchecked && !anchorThread)) return;
     const sdkCopy = owned && !isUnreadableYet(owned) ? owned : undefined;
     if (sdkCopy && (sdkCopy === incoming || !isUncheckedLinkBody(sdkCopy))) {
       held.observed.add(sdkCopy);
@@ -349,7 +350,12 @@ function createThreadLinkIndex(mx: MatrixClient) {
     }
   };
   return {
-    record,
+    record: (event: MatrixEvent) => record(event),
+    recordConfirmedBody: (event: MatrixEvent) => record(event, true),
+    recordFetchedReplacement(original: MatrixEvent, fetched: readonly MatrixEvent[]) {
+      const edit = latestReplacement(original, fetched);
+      if (edit) record(edit);
+    },
     recordDecryption(decrypted: MatrixEvent) {
       const roomId = getEventTrustRoomId(decrypted);
       if (!roomId) return;

@@ -149,7 +149,7 @@ describe('paginateRoomHistory', () => {
     }
   );
 
-  it('indexes a wire citation even when the SDK reuses the cached room model', async () => {
+  it('indexes a wire citation from the reused cache model after a failed replay', async () => {
     const target = raw('$target', 1);
     const citation = raw('$citation', 2, { body: `See https://matrix.to/#/${ROOM_ID}/$target` });
     const { mx, room, edge } = setup([structuredClone(citation), target]);
@@ -163,7 +163,9 @@ describe('paginateRoomHistory', () => {
     const cached = room.addKnownEvent(
       mx.getEventMapper()((await loadCachedRoomEvent(sessionId, ROOM_ID, '$citation'))!)
     );
-    const links = () => threadLinkIndex(mx).connections({ roomId: ROOM_ID, threadId: '$target' });
+    const index = threadLinkIndex(mx);
+    const links = () => index.connections({ roomId: ROOM_ID, threadId: '$target' });
+    expect(index.checkReplay(ROOM_ID, '$citation')).toBeTypeOf('function');
     expect(links()).toEqual([]);
 
     await paginateRoomHistory(mx, room, edge, true, 50, false);
