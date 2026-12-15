@@ -538,12 +538,13 @@ export function RoomRowsTimeline({
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
+  const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
     room,
     history: importHistory,
     classic: showThreadRepliesInRoom,
     chronological,
-    entries: loadedRoomEntries,
+    entries: roomProjection.entries,
     linkedTimelines,
     ignored: ignoredUsersSet,
     isHiddenByThreadIgnore,
@@ -554,7 +555,6 @@ export function RoomRowsTimeline({
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
-  const roomProjection = membershipFolds.rows;
   const roomProjectionRef = useLatestRef(roomProjection);
   const roomRows = roomProjection.rows;
   const roomRowsRef = useLatestRef(roomRows);

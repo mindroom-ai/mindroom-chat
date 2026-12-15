@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { matrixFetch, redactEvent, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
+import {
+  createDefaultThreadFilterState,
+  matrixFetch,
+  redactEvent,
+  seedRoomOverviewState,
+  sendRoomMessage,
+  sendStateEvent,
+} from '../helpers/matrix';
 import { join, PASSWORD, register, say } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HS,
@@ -76,13 +83,15 @@ for (const view of ['threaded', 'classic'] as const) {
     const at = chunk.find((event) => event.event_id === reply)!.origin_server_ts + 1;
     const originalTs = chunk.find((event) => event.event_id === original)!.origin_server_ts;
     const initialName = initial.find(({ type }) => type === 'm.room.name')!.event_id;
-    await page.addInitScript(
-      ({ room, mode }) => {
-        localStorage.setItem(`roomViewMode:${room}`, JSON.stringify(mode));
-      },
-      { room: roomId, mode: view }
-    );
     await loginWithPassword(page, { homeserver: HS, username: river.username, password: PASSWORD });
+    // A thread permalink switches Classic to Threads. Seed the desired view on each fresh visit.
+    await seedRoomOverviewState({
+      page,
+      roomId,
+      userId: river.userId,
+      viewMode: view,
+      filterState: { ...createDefaultThreadFilterState(), sortBy: 'natural', sortDirection: 'asc' },
+    });
     const roomPath = `/home/${encodeURIComponent(roomId)}`;
     await page.goto(roomPath);
     const card = page.locator('[data-pin-history-card]');
@@ -106,9 +115,9 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(row(unchangedBatch)).toHaveCount(0);
     await expect(card).toHaveCount(2);
     const atOriginal = card.filter({ hasText: 'Fern pinned a message' });
-    await expect(row(original).locator('xpath=following::button[@data-pin-history-card][1]')).toContainText(
-      'Fern pinned a message'
-    );
+    await expect(
+      row(original).locator('xpath=following::button[@data-pin-history-card][1]')
+    ).toContainText('Fern pinned a message');
     const historical = page.getByRole('button', { name: /A message was pinned.*wooden box/ });
     await expect(historical).toBeVisible();
     const owner = view === 'classic' ? reply : earlier;
@@ -164,6 +173,8 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(threadRow).toBeInViewport();
     await expect(threadRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.goto(roomPath);
+    await expect(row(reply)).toHaveCount(view === 'classic' ? 1 : 0);
+    await expect(atOriginal).toContainText('wooden box');
     await redactEvent(HS, river.token, roomId, original);
     await expect(card.filter({ hasText: 'A message was pinned' })).toContainText(
       'This message has been deleted'
