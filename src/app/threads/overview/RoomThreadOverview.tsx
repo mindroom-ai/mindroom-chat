@@ -40,6 +40,7 @@ import {
   createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
   toggleAgentsOnlyFilter,
+  THREAD_FILTER_KEYS,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
@@ -82,6 +83,7 @@ export type RoomThreadOverviewProps = {
   onSearchSubmit?: (draft: string) => void;
   onSearchEscape?: (draft: string) => void;
   onSearchToggleCollapse?: () => void;
+  temporarilyRevealed?: boolean;
   roomsFacet?: RoomsFacet;
   peopleFacet?: ThreadPeopleFilterProps;
   savedViewsControls?: SavedViewsControls | undefined;
@@ -187,6 +189,7 @@ export function RoomThreadOverview({
   onSearchSubmit,
   onSearchEscape,
   onSearchToggleCollapse,
+  temporarilyRevealed,
   roomsFacet,
   peopleFacet,
   savedViewsControls,
@@ -201,12 +204,13 @@ export function RoomThreadOverview({
   const filtersActive = hasActiveThreadFilters(state);
   const defaults = createDefaultRoomThreadFilterState(view);
   const grouped = layout !== 'list';
+  const usesSearchDsl = hasMindroomAgents || crossRoomDsl;
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
-      hasMindroomAgents || crossRoomDsl
+      usesSearchDsl
         ? serializeThreadFilterQuery(filters, { crossRoom: crossRoomDsl })
         : filters.freeText,
-    [crossRoomDsl, hasMindroomAgents]
+    [crossRoomDsl, usesSearchDsl]
   );
   const canonicalSearchQuery = canonicalQueryOf(state);
   const personLabels =
@@ -485,6 +489,7 @@ export function RoomThreadOverview({
           ref={searchRef}
           onSubmit={onSearchSubmit}
           onToggleCollapse={onSearchToggleCollapse}
+          temporarilyRevealed={temporarilyRevealed}
           onEscape={(draft) => {
             setSearchDraft(undefined);
             onSearchEscape?.(draft);
@@ -493,10 +498,15 @@ export function RoomThreadOverview({
           hasMindroomAgents={hasMindroomAgents}
           searchQuery={searchQuery}
           filtering={
-            hasSearchOnlyThreadFilters(state) ||
-            state.scheduled !== defaults.scheduled ||
-            state.idle !== defaults.idle
+            usesSearchDsl
+              ? hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
+                state.scheduled !== defaults.scheduled ||
+                state.idle !== defaults.idle ||
+                (state.statusMode === 'or' &&
+                  THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
+              : Boolean(state.freeText)
           }
+          hasUnsupportedQuery={Boolean(state.unsupportedQuery)}
           onSearchQueryChange={handleSearch}
         />
       </div>

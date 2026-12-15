@@ -69,6 +69,8 @@ export const ToolbarHeader = style({
   '@media': {
     [PHONE_BAR]: { vars: { [toolbarGap]: config.space.S100 } },
     '(pointer: coarse)': { rowGap: config.space.S300 },
+    // A 28px tight-tablet control reaches 8px above and below its row.
+    '(pointer: coarse) and (width > 26rem)': { rowGap: config.space.S400 },
   },
   // Keep the labeled controls together beside the members drawer without reducing touch reach.
   '@container': { [COMPACT_GAP_BAR]: { vars: { [toolbarGap]: config.space.S100 } } },
@@ -365,9 +367,10 @@ export const BoundedPopover = style({
 });
 
 const PHONE_SEARCH_SIZE = toRem(36);
+const SEARCH_HIT_OUTSET = `clamp(0px, (44px - ${TOOLBAR_CONTROL_SIZE}) / 2, ${toRem(8)})`;
 export const InfoButton = style([
   touchTarget('0px', '', { blockReach: toRem(8) }),
-  touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(8) }),
+  touchTarget(TOOLBAR_BLOCK_REACH, '[aria-expanded="false"]', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     display: 'inline-grid',
     placeItems: 'center',
@@ -385,13 +388,14 @@ export const InfoButton = style([
     transition: transition(['background-color'], motion.duration.Normal),
     '@container': {
       [TIGHT_BAR]: {
-        selectors: {
-          '&&[aria-expanded="false"]::after': { insetInline: `calc(-1 * ${TOOLBAR_HALF_GAP})` },
-        },
-        // Reserve the trailing hit area even when a saved-view pill fills the row.
         '@media': {
           '(pointer: coarse)': {
-            selectors: { '&[aria-expanded="false"]': { marginInlineEnd: TOOLBAR_HALF_GAP } },
+            selectors: {
+              // The preceding control can claim half the gap; reserve the rest of Search's reach.
+              '&[aria-expanded="false"]': {
+                marginInlineStart: `max(0px, ${SEARCH_HIT_OUTSET} - ${TOOLBAR_HALF_GAP})`,
+              },
+            },
           },
         },
       },
@@ -399,6 +403,8 @@ export const InfoButton = style([
     '@media': {
       '(pointer: coarse)': {
         selectors: {
+          // Keep the whole target inside the trailing edge even when a saved view fills the row.
+          '&[aria-expanded="false"]': { marginInlineEnd: SEARCH_HIT_OUTSET },
           '&[aria-expanded="true"]': {
             inlineSize: PHONE_SEARCH_SIZE,
             blockSize: PHONE_SEARCH_SIZE,

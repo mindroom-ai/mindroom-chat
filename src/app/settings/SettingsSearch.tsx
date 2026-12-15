@@ -1,5 +1,4 @@
 import {
-  ChangeEvent,
   KeyboardEvent,
   ReactNode,
   RefObject,
@@ -9,9 +8,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, Icon, Icons, Input, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
+import { TextField } from '../ui/kit/TextField';
 import { PageNavContent, PageNavHeader } from '../ui/page/Page';
 import { useKeyDown } from '../lib/hooks/useKeyDown';
 import {
@@ -24,12 +24,11 @@ import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { SettingsSearchResult } from './settingsSearchIndex';
 import {
   SettingsMenuList,
-  SettingsMenuRow,
   SettingsSearchField,
   SettingsSearchHeader,
   SettingsSearchKey,
-  SettingsSearchLocation,
   SettingsSearchResults,
+  SettingsSearchRow,
 } from '../ui/settings/frame.css';
 
 /** How far ↑ and ↓ move through the results. */
@@ -40,8 +39,8 @@ type SettingsSearchProps = {
   onQueryChange: (query: string) => void;
   results: SettingsSearchResult[];
   onChoose: (result: SettingsSearchResult) => void;
-  /** Rows over the search field, such as the dialog's title on a phone. */
-  title?: ReactNode;
+  /** The pinned Settings title directly above the field. */
+  title: ReactNode;
   /** The field shows the `/` key that focuses it; phones have no keyboard to press it on. */
   keyHint: boolean;
   /** The menu, shown while the field is empty. */
@@ -145,15 +144,13 @@ export function SettingsSearch({
             aria-selected={index === shownActive}
             radii="400"
             variant="Background"
-            className={SettingsMenuRow}
+            className={SettingsSearchRow}
             onMouseMove={() => setActive(index)}
             onClick={() => onChoose(result)}
           >
-            <Box direction="Column" style={{ minWidth: 0, paddingBlock: config.space.S100 }}>
-              <Text size="T300" truncate>
-                {result.label}
-              </Text>
-              <Text size="T200" priority="300" className={SettingsSearchLocation} truncate>
+            <Box direction="Column" style={{ minInlineSize: 0, paddingBlock: config.space.S100 }}>
+              <Text size="T300">{result.label}</Text>
+              <Text size="T200" priority="300">
                 {result.location.join(' › ')}
               </Text>
             </Box>
@@ -164,22 +161,20 @@ export function SettingsSearch({
   }
 
   // The key that focuses the field, while the field is empty and a keyboard is likely.
-  const keyCap = keyHint && query === '' && (
+  const keyCap = keyHint && (
     <kbd className={SettingsSearchKey} aria-hidden="true">
       {formatShortcut('settingsSearch')}
     </kbd>
   );
-  // Under a phone's title bar the field is that bar's second row, not a header of its own. Its
-  // fill is the cards' color, which stands apart from the dialog's own nearly opaque surface.
   const field = (
-    <PageNavHeader as={title ? 'div' : 'header'} outlined={false} className={SettingsSearchHeader}>
-      <Input
+    <PageNavHeader as="div" className={SettingsSearchHeader}>
+      <TextField
         ref={fieldRef}
         value={query}
-        onChange={(event: ChangeEvent<HTMLInputElement>) => onQueryChange(event.target.value)}
+        onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        aria-label={placeholder}
+        ariaLabel={placeholder}
         role="combobox"
         aria-expanded={searching}
         aria-controls={searching ? listId : undefined}
@@ -189,11 +184,13 @@ export function SettingsSearch({
         type="search"
         autoComplete="off"
         spellCheck={false}
-        variant="Surface"
-        size="300"
-        radii="400"
         before={<Icon size="50" src={Icons.Search} />}
-        after={keyCap}
+        after={query === '' ? keyCap : undefined}
+        clear={
+          query !== ''
+            ? { label: t('commandPalette.clearSearch'), onClear: () => onQueryChange('') }
+            : undefined
+        }
         className={SettingsSearchField}
       />
     </PageNavHeader>
