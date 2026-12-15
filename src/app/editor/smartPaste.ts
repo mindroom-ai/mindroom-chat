@@ -1,4 +1,5 @@
 import {
+  createEditor,
   Editor,
   Element,
   Node,
@@ -11,12 +12,20 @@ import {
   type NodeEntry,
 } from 'slate';
 import { HistoryEditor } from 'slate-history';
+import { find as findLinks } from 'linkifyjs';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
+import { parseHttpUrl } from '../lib/httpUrl';
+import { claimedSite, stripBidiControls } from '../rich-text/linkDestination';
 import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
+import { LinkRule } from '../rich-text/markdown/inline/rules';
+import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
+import { addsOnlyMarkdownLink } from './linkPasteHtml';
+import { findMessageCommand, sendsAsTyped, takeMessageCommand } from './messageCommand';
+import { messageBody, toMatrixCustomHTML, trimCustomHtml } from './output';
 import { BlockType } from './types';
-import { createParagraphElement, rangeTouchesCode } from './utils';
+import { createParagraphElement, rangeTouchesCode, withInlineElements } from './utils';
 
 // Only languages loaded by ReactPrism. VS Code mode IDs need not be Prism grammar names.
 const vscodeModes = new Set([
@@ -132,7 +141,8 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
 const markdownSelectionBypassesPaste = (
   editor: Editor,
   selection: Range,
-  inline: boolean
+  inline: boolean,
+  commandLength = 0
 ): boolean => {
   const [start, end] = Range.edges(selection);
   const runs: NodeEntry<Element>[][] = [];
@@ -166,18 +176,21 @@ const markdownSelectionBypassesPaste = (
     let from = 0;
     let to = Infinity;
     const lines = run.map(([node, path]) => {
+      const skip = path.length === 1 && path[0] === 0 ? commandLength : 0;
       const at = (point: Point) =>
-        offset + Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length;
+        offset -
+        skip +
+        Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length;
       if (Path.isAncestor(path, start.path)) from = at(start);
       if (Path.isAncestor(path, end.path)) to = at(end);
-      const text = Node.string(node);
+      const text = Node.string(node).slice(skip);
       offset += text.length + 1;
       return text;
     });
     const source = lines.join('\n');
     // Let ordinary paste fill or edit an explicit Markdown link destination.
     const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
-    // An odd backslash run before the replacement would escape the opening backtick.
+    // An odd backslash run before the replacement would escape the opening delimiter.
     return (
       (link !== null && !hasEscapingBackslash(source, link.index)) ||
       (inline && hasEscapingBackslash(source, from)) ||
@@ -233,6 +246,164 @@ const startsWithPlainCommandPrefix = (editor: Editor): boolean => {
     return /^[!/]/.test(first) && !rangeTouchesCode(editor, Editor.range(editor, path));
   }
   return false;
+};
+
+const markdownLinkDestination = (href: string): string => {
+  // A raw pipe would split a GFM table cell before the inline link can be parsed.
+  const escaped = href.replaceAll('|', '%7C').replace(new RegExp(HTML_ENTITY_START, 'gi'), '\\&');
+  // Keep ordinary URLs readable, including balanced parentheses. Escape delimiters only when
+  // the composer would not recognize the whole destination as written.
+  return LinkRule.match(`[label](${escaped})`)?.[2] === escaped
+    ? escaped
+    : escaped.replace(/[()[\]]/g, '\\$&');
+};
+
+/** Find the link label's edges even when the selected spaces have different Slate marks. */
+const trimLinkLabelRange = (editor: Editor, at: Range): Range | undefined => {
+  const [start, end] = Range.edges(at);
+  const edge = (reverse: boolean): Point | undefined => {
+    for (const [node, path] of Editor.nodes<Text>(editor, { at, match: Text.isText, reverse })) {
+      const from = Path.equals(path, start.path) ? start.offset : 0;
+      const to = Path.equals(path, end.path) ? end.offset : node.text.length;
+      const part = node.text.slice(from, to);
+      const trimmed = reverse ? part.trimEnd() : part.trimStart();
+      if (trimmed) return { path, offset: reverse ? from + trimmed.length : to - trimmed.length };
+    }
+    return undefined;
+  };
+  const anchor = edge(false);
+  const focus = edge(true);
+  return anchor && focus ? { anchor, focus } : undefined;
+};
+
+/** Pasting a single web address over words gives those words a link without changing their marks. */
+export const insertLinkPaste = (
+  editor: Editor,
+  rawText: string,
+  {
+    markdown,
+    exceedsBudget,
+    linkSchemes,
+    parseCommands = true,
+  }: {
+    markdown: boolean;
+    exceedsBudget: (body: string, html: string) => boolean;
+    linkSchemes?: readonly string[];
+    parseCommands?: boolean;
+  }
+): 'inserted' | 'attachment' | undefined => {
+  const { selection } = editor;
+  if (!selection || Range.isCollapsed(selection)) return undefined;
+  const href = rawText.trim();
+  // URL accepts missing or extra slashes and strips some controls. Those aren't clipboard URLs.
+  // eslint-disable-next-line no-control-regex
+  if (!/^https?:\/\/[^/]/i.test(href) || /[\s\x00-\x1f\x7f\\<>"]/.test(href)) return undefined;
+  const url = parseHttpUrl(href);
+  if (!url || url.username || url.password || stripBidiControls(href) !== href) return undefined;
+
+  const [selectionStart, selectionEnd] = Range.edges(selection);
+  const line = Path.parent(selectionStart.path);
+  const block = Node.get(editor, line);
+  if (
+    !Path.equals(line, Path.parent(selectionEnd.path)) ||
+    !Element.isElement(block) ||
+    editor.isInline(block) ||
+    !Editor.nodes(editor, {
+      at: selection,
+      match: (node) => Element.isElement(node) && editor.isInline(node),
+    }).next().done ||
+    rangeTouchesCode(editor, selection)
+  )
+    return undefined;
+
+  const command = parseCommands ? findMessageCommand(editor.children) : undefined;
+  if (
+    command
+      ? sendsAsTyped(command.command) ||
+        (Path.equals(selectionStart.path, [0, 0]) && selectionStart.offset < command.length)
+      : parseCommands && startsWithPlainCommandPrefix(editor)
+  )
+    return undefined;
+
+  const source = Node.string(block);
+  const from = Editor.string(editor, {
+    anchor: Editor.start(editor, line),
+    focus: selectionStart,
+  }).length;
+  const text = Editor.string(editor, selection);
+  const trimmed = text.trim();
+  const to = from + text.length;
+  if (
+    !trimmed ||
+    text.includes('\n') ||
+    findLinks(source).some(
+      ({ start: a, end: b, type, value }) =>
+        a < to &&
+        b > from &&
+        (type === 'email' || (type === 'url' && claimedSite(value) !== undefined))
+    )
+  )
+    return undefined;
+  // Keep incidental whitespace in the draft, outside the Markdown link. The renderer can
+  // trim it at paragraph edges only if it is not part of the label.
+  const labelRange =
+    markdown && trimmed !== text ? trimLinkLabelRange(editor, selection) : selection;
+  if (
+    !labelRange ||
+    (markdown && markdownSelectionBypassesPaste(editor, labelRange, true, command?.length))
+  )
+    return undefined;
+  const [start, end] = Range.edges(labelRange);
+  const runs = (anchor: Point, focus: Point) =>
+    Array.from(
+      Editor.nodes<Text>(editor, { at: { anchor, focus }, match: Text.isText }),
+      ([node, path]) => ({
+        ...node,
+        text: node.text.slice(
+          Path.equals(path, anchor.path) ? anchor.offset : 0,
+          Path.equals(path, focus.path) ? focus.offset : undefined
+        ),
+      })
+    );
+  const label = runs(start, end);
+  const destination = markdown ? markdownLinkDestination(href) : '';
+  const nodes: Descendant[] = markdown
+    ? [
+        { text: '[' },
+        ...label.map((run) => ({
+          ...run,
+          text: run.text.replace(/\\[\s\S]|[[\]\\]/g, (c) => (c.length > 1 ? c : `\\${c}`)),
+        })),
+        { text: `](${destination})` },
+      ]
+    : [{ type: BlockType.Link, href, children: label }];
+  const before = [...runs(Editor.start(editor, selectionStart.path), start), ...nodes];
+  const after = runs(end, Editor.end(editor, selectionEnd.path));
+  const insert = (draft: Editor) =>
+    Editor.withoutNormalizing(draft, () => {
+      // Replace the selected leaves, including their unselected pieces. Slate moves both
+      // endpoints into the preceding empty leaf as the originals disappear, even on redo.
+      Transforms.insertNodes(draft, after, { at: Path.next(selectionEnd.path) });
+      Transforms.insertNodes(draft, [...before, { text: '' }], { at: selectionStart.path });
+      Transforms.removeNodes(draft, { match: Text.isText, hanging: true });
+    });
+  // Preview off-editor to check the real send output and size without touching the draft.
+  const preview = withInlineElements(createEditor());
+  preview.children = editor.children;
+  preview.selection = selection;
+  insert(preview);
+  const forSend = (draft: Editor) =>
+    parseCommands ? takeMessageCommand(draft.children).document : draft.children;
+  const render = (document: Descendant[]) =>
+    toMatrixCustomHTML(document, { markdown, linkSchemes });
+  const document = forSend(preview);
+  const html = render(document);
+  if (markdown && !addsOnlyMarkdownLink(render(forSend(editor)), html, destination, linkSchemes))
+    return undefined;
+  if (exceedsBudget(messageBody(document, markdown), trimCustomHtml(html))) return 'attachment';
+  HistoryEditor.withNewBatch(editor, () => insert(editor));
+  sealUndoBatch(editor);
+  return 'inserted';
 };
 
 export const insertSmartPaste = (
