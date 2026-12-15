@@ -13,6 +13,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
@@ -211,7 +212,13 @@ export function CompactRoomView({
       onReorder={reorderSections}
       prepareResolve={(id) => {
         const model = viewModelByRootRef.current.get(id);
-        if (!model || !canToggle || updatingThreadRootIds.has(id)) return undefined;
+        if (
+          !model ||
+          !canToggle ||
+          updatingThreadRootIds.has(id) ||
+          !getResolvableThreadRootEvent(room, id)
+        )
+          return undefined;
         return () => handleSetResolved(id, !model.isResolved);
       }}
       onOpenFindCard={handleCardClick}

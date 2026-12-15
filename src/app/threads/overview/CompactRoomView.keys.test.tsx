@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
@@ -86,16 +86,35 @@ const list = (
   threadRootIds: string[],
   focusRequest?: CompactFocusRequest,
   memory = new Map()
-) => (
-  <CompactRoomView
-    room={{ roomId } as unknown as Room}
-    threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
-    onThreadClick={vi.fn()}
-    compactRoomScrollStateRef={{ current: memory }}
-    focusRequest={focusRequest}
-  />
-);
+) => {
+  const roots = new Map(
+    threadRootIds.map((id) => [
+      id,
+      new MatrixEvent({
+        event_id: id,
+        room_id: roomId,
+        type: 'm.room.message',
+        origin_server_ts: 1,
+        content: { msgtype: 'm.text', body: id },
+      }),
+    ])
+  );
+  const room = {
+    roomId,
+    getThread: () => undefined,
+    findEventById: (id: string) => roots.get(id),
+  } as unknown as Room;
+  return (
+    <CompactRoomView
+      room={room}
+      threadRootIds={threadRootIds}
+      threadRecordMap={new Map()}
+      onThreadClick={vi.fn()}
+      compactRoomScrollStateRef={{ current: memory }}
+      focusRequest={focusRequest}
+    />
+  );
+};
 
 const card = (id: string): HTMLElement =>
   document.querySelector<HTMLElement>(`[data-thread-root-id="${id}"]`)!;

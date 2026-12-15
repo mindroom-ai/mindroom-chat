@@ -15,6 +15,7 @@ import {
   tickFrames,
 } from '../overview/compactBlocks.test.shared';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
@@ -22,7 +23,6 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
-import * as threadTagMutations from '../tags/useMutateThreadTags';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
@@ -648,11 +648,25 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(a);
   });
 
-  it('resolves only a permitted, focused primary card, once per in-flight write', async () => {
-    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
-    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
-    const view = renderList([a, b]);
-    view.roomsById.get(ROOM_A)!.room.currentState.setStateEvents([
+  it('advances only when the focused primary card can be resolved', async () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW, { replyCount: 0 });
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000, { replyCount: 0 });
+    const view = renderList([a, b], { appWide: true, checkpointRestored: true });
+    const loadRoot = (room: Room) =>
+      room.getUnfilteredTimelineSet().addLiveEvent(
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          event_id: '$shared',
+          room_id: room.roomId,
+          sender: ME,
+          origin_server_ts: NOW,
+          content: { msgtype: 'm.text', body: 'Standalone thread root' },
+        }),
+        { addToState: false }
+      );
+    const roomA = view.roomsById.get(ROOM_A)!.room;
+    loadRoot(roomA);
+    roomA.currentState.setStateEvents([
       new MatrixEvent({
         type: EventType.RoomPowerLevels,
         state_key: '',
@@ -671,14 +685,14 @@ describe('AllThreadsList', () => {
       }),
     ]);
     view.rerenderProps({ metaVersion: 2 });
-    const write = vi.spyOn(threadTagMutations, 'setThreadResolved').mockResolvedValue(undefined);
+    const send = vi.spyOn(view.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$resolved' });
     const resolve = () => runShortcut('resolveThread', new KeyboardEvent('keydown'));
     const buttonOf = (roomId: string) =>
       view.shellOf(roomId, '$shared').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
     stubVisibleCompactCard(buttonOf(ROOM_A));
     stubVisibleCompactCard(buttonOf(ROOM_B));
     buttonOf(ROOM_A).focus();
-    expect(resolve()).toBe(true); // No permission in A, even though the root ID also exists in B.
+    expect(resolve()).toBe(true); // The root is loaded, but the user has no permission in A.
     expect(document.activeElement).toBe(buttonOf(ROOM_A));
     const shell = view.shellOf(ROOM_B, '$shared');
     const menuButton = shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
@@ -689,15 +703,28 @@ describe('AllThreadsList', () => {
     shell.setAttribute('inert', '');
     expect(resolve()).toBe(false);
     shell.removeAttribute('inert');
-    expect(write).not.toHaveBeenCalled();
 
+    // B has permission but the checkpoint card's root isn't in its SDK room yet.
+    expect(roomB.findEventById('$shared')).toBeUndefined();
+    await act(async () => {
+      expect(resolve()).toBe(true);
+    });
+    expect(document.activeElement).toBe(buttonOf(ROOM_B));
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => loadRoot(roomB));
     await act(async () => {
       expect(resolve()).toBe(true);
       expect(document.activeElement).toBe(buttonOf(ROOM_A));
       buttonOf(ROOM_B).focus();
       expect(resolve()).toBe(true);
     });
-    expect(write).toHaveBeenCalledExactlyOnceWith(view.mx, roomB, '$shared', true, view.store);
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      ROOM_B,
+      MINDROOM_THREAD_TAGS_EVENT,
+      expect.objectContaining({ set_by: ME }),
+      JSON.stringify(['$shared', 'resolved'])
+    );
   });
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {

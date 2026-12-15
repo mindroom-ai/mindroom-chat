@@ -7,6 +7,7 @@ import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -282,7 +283,14 @@ export function AllThreadsList({
       onReorder={onReorderSections}
       prepareResolve={(key) => {
         const entry = entryByKey.get(key);
-        if (!entry || !permissionsByRoom.get(entry.roomId)?.canToggle || resolvingKeys.has(key))
+        const room = entry && roomsByIdRef.current.get(entry.roomId)?.room;
+        if (
+          !entry ||
+          !room ||
+          !permissionsByRoom.get(entry.roomId)?.canToggle ||
+          resolvingKeys.has(key) ||
+          !getResolvableThreadRootEvent(room, entry.threadRootId)
+        )
           return undefined;
         return () =>
           runThreadTask(entry.roomId, entry.threadRootId, !entry.threadRecord.status.isResolved);
