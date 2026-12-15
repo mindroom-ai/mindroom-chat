@@ -39,7 +39,7 @@ export type WidthReflowControl = {
   isActive?: () => boolean;
   ownsHeldOffset?: () => boolean;
   reset?: () => void;
-  onWidthChange?: () => boolean | undefined;
+  onViewportResize?: (rewrapped: boolean, topGrowth: number) => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
   noteThreadOpeningPin?: () => void;
   readWasNearBottom?: () => boolean;
@@ -538,10 +538,18 @@ export const useWidthReflowAnchor = ({
         return readVirtualizerHoldOffset(v) !== 0 || (!!sessionRef.current && !canWriteScroll(v));
       };
       control.reset = reset;
-      control.onWidthChange = () => {
-        ensure(scroll);
+      control.onViewportResize = (rewrapped, topGrowth) => {
+        if (rewrapped) ensure(scroll);
         const session = sessionRef.current;
-        return session && session.kind === 'live-end' && !latestAtTopRef.current;
+        if (!session) return undefined;
+        if (session.kind !== 'live-end' || latestAtTopRef.current) return false;
+        const v = virtualizerRef.current;
+        const inner = virtualInnerRef.current;
+        // Reprice the banked live end before its release. A viewport growth can mask the
+        // spacer delta in the observer, and a subsequent clamp can cancel the deferred pin.
+        if (topGrowth > 0 && inner && !canWriteScroll(v))
+          applySessionAnchor(v, scroll, inner, session, { commitOnHoldAdjustment: false });
+        return true;
       };
       control.noteWrite = noteWrite;
       control.noteThreadOpeningPin = () => {
@@ -625,7 +633,7 @@ export const useWidthReflowAnchor = ({
         control.isActive = undefined;
         control.ownsHeldOffset = undefined;
         control.reset = undefined;
-        control.onWidthChange = undefined;
+        control.onViewportResize = undefined;
         control.noteWrite = undefined;
         control.noteThreadOpeningPin = undefined;
       }
@@ -633,6 +641,7 @@ export const useWidthReflowAnchor = ({
       clearBlock();
     };
   }, [
+    applySessionAnchor,
     clearBlock,
     clearClick,
     control,

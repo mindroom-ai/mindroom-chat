@@ -45,6 +45,7 @@ const mount = ({
   footer = 0,
   endAligned,
   stickyHeaderHeight = 0,
+  topSpacerHeight = 0,
   tallGrowth,
   narrowEstimate = () => 180,
   initialListTop = tallGrowth ? 0 : 25,
@@ -60,6 +61,7 @@ const mount = ({
   footer?: number;
   endAligned?: { headerHeight: number; contentOffset: number };
   stickyHeaderHeight?: number;
+  topSpacerHeight?: number;
   tallGrowth?: 'bare' | 'above' | 'below' | 'shrink';
   narrowEstimate?: (index: number) => number;
   initialListTop?: number;
@@ -67,12 +69,13 @@ const mount = ({
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   const scroll = document.createElement('div');
-  const topInset = endAligned ? 50 : 0;
+  const topInset = endAligned ? 50 : topSpacerHeight;
   const { headerHeight = stickyHeaderHeight, contentOffset = 0 } = endAligned ?? {};
   const listHeight = () =>
     Number.parseFloat(scroll.querySelector<HTMLElement>('[data-list]')?.style.height ?? '') || 0;
   const layout = {
     itemCount,
+    topSpacerHeight,
     listTop:
       endAligned || stickyHeaderHeight > 0
         ? contentOffset + topInset + headerHeight
@@ -128,6 +131,11 @@ const mount = ({
   const getScrollElement = () => scroll;
   const widthReflowRef = { current: {} as WidthReflowControl };
   const probeRef = { current: document.createElement('div') };
+  const topSpacer = topSpacerHeight
+    ? Object.defineProperty(document.createElement('div'), 'offsetHeight', {
+        get: () => layout.topSpacerHeight,
+      })
+    : null;
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
   const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
   const followLatestRows = vi.fn(() => {
@@ -161,7 +169,15 @@ const mount = ({
   };
   function Timeline({ beforeLedgerCommit }: { beforeLedgerCommit?: () => void }) {
     useLayoutEffect(() => beforeLedgerCommit?.(), [beforeLedgerCommit]);
-    useFooterBottomPin(pinFooter ? scroll : null, probeRef, followLatestRows, widthReflowRef);
+    useFooterBottomPin(
+      pinFooter ? scroll : null,
+      probeRef,
+      followLatestRows,
+      widthReflowRef,
+      undefined,
+      latestAtTop,
+      topSpacer
+    );
     const narrow = scroll.clientWidth < 800;
     const { rowOrder } = layout;
     const sizing = useMemo(
@@ -915,6 +931,53 @@ it.each([
     }
   }
 );
+
+it('reprices a held live end when a top spacer grows before the width observer reports', () => {
+  const timeline = mount({
+    pinFooter: true,
+    initialTop: 3621,
+    stickyHeaderHeight: 88,
+    topSpacerHeight: 133,
+  });
+  const { scroll, layout, ledger, widthReflow } = timeline;
+  const v = ledger.virtualizer;
+  const inner = ledger.virtualInnerRef.current!;
+  let writable = false;
+  try {
+    Object.defineProperty(scroll, 'scrollTo', {
+      value: ({ top }: ScrollToOptions) => {
+        scroll.scrollTop = top ?? 0;
+      },
+    });
+    installCanWriteScroll(v, () => writable);
+    layout.width = 1000;
+    layout.height = 700;
+    inner.style.height = '4022px';
+    const clampedTop = scroll.scrollHeight - scroll.clientHeight;
+    scroll.scrollTop = clampedTop;
+    // Row measurement has already banked the shrink at the old inset.
+    v.scrollOffset = clampedTop;
+    const core = v as unknown as HeldCore;
+    expect(core.applyScrollAdjustment(-22)).toBe(true);
+    expect(readVirtualizerHoldOffset(v)).toBe(-22);
+
+    layout.topSpacerHeight += 3;
+    layout.listTop += 3;
+    layout.extraHeight += 3;
+    timeline.reportFooter(); // One delivery for the viewport resize and the late spacer growth.
+    expect(scroll.scrollTop).toBe(clampedTop);
+    expect(readVirtualizerHoldOffset(v)).toBe(-19);
+
+    // Release the banked correction without another width-reflow commit pricing the inset.
+    widthReflow.reset?.();
+    inner.style.height = '4000px';
+    writable = true;
+    flushSync(() => core._flushHoldIfReady(true));
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+  } finally {
+    timeline.unmount();
+  }
+});
 
 it('includes the sticky thread header in the held live end after it sticks', async () => {
   const timeline = mount({ threadId: 'harbor', initialTop: 3550, stickyHeaderHeight: 150 });
