@@ -127,3 +127,24 @@ it('cannot open a failed preview when only a detached copy names an ignored send
   fireEvent.click(button);
   expect(openPin).not.toHaveBeenCalled();
 });
+
+it('opens a known reply in its thread when fetching the pin preview fails', async () => {
+  const room = new Room(ROOM, mx, USER);
+  const event = raw();
+  room.addKnownEvent(
+    new MatrixEvent({
+      ...event,
+      content: {
+        ...event.content,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    })
+  );
+  vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue({ errcode: 'M_NOT_FOUND' });
+  mount(room);
+
+  const button = await screen.findByRole('button', { name: /Message unavailable/ });
+  expect(screen.queryByText(STALE, { exact: false })).toBeNull();
+  fireEvent.click(button);
+  expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
+});

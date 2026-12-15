@@ -554,7 +554,15 @@ export function RoomRowsTimeline({
         !normalThreadRecordMap.has(id) &&
         !!getCurrentThreadIgnoreEntry(room, id, mx.getUserId(), roomIgnored[id]) &&
         (!eventId || getRoomEventThreadOpenTarget({ eventId, room })?.threadId !== id)),
-    [eventId, hideIgnoredPins, isHiddenByThreadIgnoreId, mx, normalThreadRecordMap, room, roomIgnored]
+    [
+      eventId,
+      hideIgnoredPins,
+      isHiddenByThreadIgnoreId,
+      mx,
+      normalThreadRecordMap,
+      room,
+      roomIgnored,
+    ]
   );
   const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({

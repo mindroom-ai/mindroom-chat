@@ -229,7 +229,11 @@ describe('import history', () => {
 
   it('hides only corroborated initial invite, join and leave transitions', () => {
     const setup = ['$invite', '$join', '$leave'];
-    const history = readImportHistory(roomId, metadata({ content: { ...content, setup } }), create)!;
+    const history = readImportHistory(
+      roomId,
+      metadata({ content: { ...content, setup } }),
+      create
+    )!;
     const member = (membership: string, unsigned = {}) =>
       new MatrixEvent({
         type: 'm.room.member',
