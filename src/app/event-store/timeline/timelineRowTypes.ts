@@ -1,6 +1,7 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { isPinnedState } from './roomPinHistory';
 import { readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
 
@@ -41,7 +42,7 @@ export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
   reactionOrEditEvent(event) ||
   !!event.isRedaction?.() ||
   (event.getStateKey() !== undefined
-    ? !NOTICE_STATE_EVENT_TYPES.has(event.getType())
+    ? !NOTICE_STATE_EVENT_TYPES.has(event.getType()) && !isPinnedState(event)
     : !getTimelineMessageKind(event.getType()) && !readSilentRun(event));
 
 /** Text message types; their body is only as wide as their text. */

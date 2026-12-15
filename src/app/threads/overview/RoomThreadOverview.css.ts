@@ -35,6 +35,12 @@ export const Overview = style([
   },
 ]);
 
+export const ConversationOverview = style({
+  selectors: {
+    '&&': { marginBlock: config.space.S100, paddingBlock: config.space.S100 },
+  },
+});
+
 const NARROW_BAR_WIDTH = '40rem';
 /** At this toolbar width, layout options and toggles fold to their icons. */
 export const NARROW_BAR = `(max-width: ${NARROW_BAR_WIDTH})`;

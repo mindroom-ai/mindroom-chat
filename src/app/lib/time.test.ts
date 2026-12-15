@@ -10,7 +10,22 @@ import {
   hoursToMs,
   minutesToMs,
   secondsToMs,
+  yesterday,
 } from './time';
+
+it('identifies yesterday across the spring daylight saving change', () => {
+  vi.stubEnv('TZ', 'America/New_York');
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-03-09T00:30:00-04:00'));
+    expect(new Date().getHours()).toBe(0);
+    expect(yesterday(Date.parse('2026-03-08T12:00:00-04:00'))).toBe(true);
+    expect(yesterday(Date.parse('2026-03-07T12:00:00-05:00'))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});
 
 describe('formatClockDuration', () => {
   it.each([

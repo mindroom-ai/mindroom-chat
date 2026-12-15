@@ -25,6 +25,9 @@ import { RenderBody } from './RenderBody';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
 import { BrokenContent } from './BrokenContent';
 import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
+import { projectChronologicalMessageDom } from '../html/chronologicalMessageDom';
+import { hasRoomMention } from '../html/roomMentions';
+import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
@@ -209,6 +212,7 @@ function AgentRenderBody({
   return (
     <RenderBody
       body={body}
+      roomMention={hasRoomMention(markerContent)}
       parsedDom={parsedDom}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}
@@ -330,12 +334,21 @@ function AgentReplyBody({
         : undefined,
     [canonicalDom, runErrorEnabled, runError, question]
   );
+  // Project the whole body before dividing it into work and answer, so both branches agree.
+  const chronological = useContext(ChronologicalRoom);
+  const mentionBody = hasRoomMention(renderableContent) ? plainBody : undefined;
+  const displayDom = useMemo(
+    () =>
+      plan &&
+      (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
+    [plan, chronological, mentionBody]
+  );
   const fold = useMemo(
     () =>
-      shouldFold && plan && !plan.bodyEmpty
-        ? splitFinishedWorkDom(plan.nodes, htmlReactParserOptions)
+      shouldFold && displayDom && !plan?.bodyEmpty
+        ? splitFinishedWorkDom(displayDom, htmlReactParserOptions)
         : undefined,
-    [shouldFold, plan, htmlReactParserOptions]
+    [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions]
   );
 
   const plainStripped =
@@ -383,7 +396,7 @@ function AgentReplyBody({
       <FinishedWorkFold
         foldKey={`finished-work:${foldEventId}`}
         durationMs={workDurationMs}
-        whole={wrapReasoning(renderDom(plan?.nodes))}
+        whole={wrapReasoning(renderDom(displayDom))}
         folded={
           fold?.split && {
             work: wrapReasoning(renderDom(fold.split.work)),
@@ -392,7 +405,7 @@ function AgentReplyBody({
         }
       />
     ) : (
-      wrapReasoning(renderDom(plan?.nodes))
+      wrapReasoning(renderDom(displayDom))
     );
 
   return (

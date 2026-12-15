@@ -1,4 +1,4 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
@@ -10,6 +10,9 @@ const gutterHover =
 const gutterOffset = createVar();
 const gutterShadow = `${gutterOffset} 0 ${color.Surface.ContainerHover}`;
 const focusRing = `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`;
+
+export const rowSpacingScale = createVar();
+const rowSpace = (space: string) => `calc(${space} * ${fallbackVar(rowSpacingScale, '1')})`;
 
 export const MessageBase = recipe({
   base: [
@@ -29,11 +32,11 @@ export const MessageBase = recipe({
   variants: {
     space: {
       '0': { marginTop: 0 },
-      '100': { marginTop: config.space.S100 },
-      '200': { marginTop: config.space.S200 },
-      '300': { marginTop: config.space.S300 },
-      '400': { marginTop: config.space.S400 },
-      '500': { marginTop: config.space.S500 },
+      '100': { marginTop: rowSpace(config.space.S100) },
+      '200': { marginTop: rowSpace(config.space.S200) },
+      '300': { marginTop: rowSpace(config.space.S300) },
+      '400': { marginTop: rowSpace(config.space.S400) },
+      '500': { marginTop: rowSpace(config.space.S500) },
     },
     collapse: {
       true: { marginTop: 0 },

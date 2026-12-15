@@ -7,6 +7,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   joinRoom,
   registerAgentAccount,
@@ -223,6 +224,7 @@ const openRoomFromList = async (page: Page, phone: boolean) => {
 
 const checkWaysIn = async (page: Page, seeded: Seeded, label: string, phone: boolean) => {
   const newest = 'Status update 80:';
+  await seedSettings(page, { hideThreadFilterBar: false });
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
     username: seeded.reader.username,
