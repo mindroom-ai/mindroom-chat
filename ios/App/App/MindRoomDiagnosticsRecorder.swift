@@ -5,7 +5,7 @@ import UIKit
 import WebKit
 
 final class MindRoomDiagnosticsRecorder {
-    typealias WebKitLogEntry = (date: Date, category: String, message: String)
+    typealias WebKitLogEntry = (date: Date, subsystem: String, category: String, message: String)
 
     static let shared = MindRoomDiagnosticsRecorder(store: .shared)
 
@@ -102,9 +102,13 @@ final class MindRoomDiagnosticsRecorder {
             data.osLogStatus = details.osLogStatus
             data.webkitTerminationReason = details.webkitTerminationReason
             data.gpuProcessExited = details.gpuProcessExited
+            data.gpuProcessExitReason = details.gpuProcessExitReason
+            data.gpuProcessExitDeltaMs = details.gpuProcessExitDeltaMs
             data.networkProcessExited = details.networkProcessExited
             data.invalidMessage = details.invalidMessage
             data.rbsInvalidationReason = details.rbsInvalidationReason
+            data.webContentExitDomain = details.webContentExitDomain
+            data.webContentExitCode = details.webContentExitCode
             data.webContentFootprintMb = details.webContentFootprintMb
             data.webContentJsHeapMb = details.webContentJsHeapMb
             data.webContentFootprintAgeMs = details.webContentFootprintAgeMs
@@ -115,16 +119,19 @@ final class MindRoomDiagnosticsRecorder {
         store.read(completion: completion)
     }
 
+    private static let webKitSubsystem = "com.apple.WebKit"
+
     private static func readWebKitLog(since: Date) throws -> [WebKitLogEntry] {
         let logStore = try OSLogStore(scope: .currentProcessIdentifier)
         let predicate = NSPredicate(
-            format: "subsystem == %@ AND category IN %@",
-            "com.apple.WebKit", ["Process", "Loading", "ProcessSuspension", "PerformanceLogging", "IPC", "Memory"]
+            format: "(subsystem == %@ AND category IN %@) OR (subsystem == %@ AND category == %@) OR (subsystem == %@ AND category == %@)",
+            webKitSubsystem, ["Process", "Loading", "ProcessSuspension", "PerformanceLogging", "IPC", "Memory", "MemoryPressure"],
+            "com.apple.runningboard", "process", "com.apple.extensionkit", "launch"
         )
         let position = logStore.position(date: since)
         return try logStore.getEntries(at: position, matching: predicate).compactMap { entry in
             guard let log = entry as? OSLogEntryLog else { return nil }
-            return (log.date, log.category, log.composedMessage)
+            return (log.date, log.subsystem, log.category, log.composedMessage)
         }
     }
 
@@ -157,21 +164,41 @@ final class MindRoomDiagnosticsRecorder {
         let windowEnd = terminatedAt.addingTimeInterval(2)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
         var terminatedPID: Int?
+        var extensionPID: Int?
         let ordered = entries.sorted { $0.date < $1.date }
-        for (date, category, message) in ordered where (windowStart...windowEnd).contains(date) {
+        let window = ordered.filter { (windowStart...windowEnd).contains($0.date) }
+        // Resolve the WebContent PID before correlating exits, regardless of subsystem log order.
+        for (_, subsystem, category, message) in window {
+            if subsystem == "com.apple.extensionkit", category == "launch",
+               let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
+                extensionPID = pid
+            }
+            guard subsystem == webKitSubsystem else { continue }
             for line in message.split(whereSeparator: \.isNewline)
             where terminationMarkers.contains(where: { line.contains($0) }) {
-                guard let reasonStart = line.range(of: "reason=")?.upperBound else { continue }
-                let token = line[reasonStart...].prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
-                guard !token.isEmpty else { continue }
-                details.webkitTerminationReason = terminationReasons[String(token)] ?? .other
+                if let reason = logTerminationReason(line) { details.webkitTerminationReason = reason }
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID="].lazy.compactMap {
                     logDigits(after: $0, in: String(line)).flatMap { Int($0) }
                 }.first { $0 > 0 }
                 if let pid { terminatedPID = pid }
             }
-            if message.contains("GPUProcessProxy::gpuProcessExited") || message.contains("GPUProcessProxy::didClose") {
-                details.gpuProcessExited = true
+        }
+        terminatedPID = terminatedPID ?? extensionPID
+
+        for (date, subsystem, category, message) in window {
+            guard subsystem == webKitSubsystem else {
+                if let status = webContentExitStatus(subsystem, category, message, terminatedPID: terminatedPID) {
+                    details.webContentExitDomain = status.domain
+                    details.webContentExitCode = status.code
+                }
+                continue
+            }
+            if let exit = gpuExit(in: message), exit.abnormal || details.gpuProcessExited != true {
+                let limit = Double(MindRoomDiagnosticsStore.maximumSafeInteger)
+                let delta = (date.timeIntervalSince(terminatedAt) * 1_000).rounded()
+                details.gpuProcessExited = exit.abnormal ? true : nil
+                details.gpuProcessExitReason = exit.reason
+                details.gpuProcessExitDeltaMs = Int(max(-limit, min(limit, delta)))
             }
             if message.contains("NetworkProcessProxy::didClose") || message.contains("NetworkProcessProxy::networkProcessDidClose") {
                 details.networkProcessExited = true
@@ -192,6 +219,69 @@ final class MindRoomDiagnosticsRecorder {
         return details
     }
 
+    private static func logTerminationReason(_ line: Substring) -> MindRoomWebKitTerminationReason? {
+        guard let start = line.range(of: "reason=")?.upperBound else { return nil }
+        let token = line[start...].prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+        return token.isEmpty ? nil : terminationReasons[String(token)] ?? .other
+    }
+
+    private static let gpuExitMarkers = [
+        "GPUProcessProxy::gpuProcessExited", "WebProcessPool::gpuProcessDidExit", "WebProcessProxy::gpuProcessExited"
+    ]
+
+    private static func gpuExit(in message: String) -> (abnormal: Bool, reason: MindRoomWebKitTerminationReason?)? {
+        var exit: (abnormal: Bool, reason: MindRoomWebKitTerminationReason?)?
+        for line in message.split(whereSeparator: \.isNewline) {
+            if let end = gpuExitMarkers.lazy.compactMap({ line.range(of: $0)?.upperBound }).first {
+                let reason = logTerminationReason(line[end...])
+                let abnormal = reason != .idleExit && reason != .requestedByClient
+                if abnormal || exit?.abnormal != true { exit = (abnormal, reason) }
+            }
+            if line.contains("GPUProcessProxy::didClose"), exit?.abnormal != true { exit = (true, nil) }
+        }
+        return exit
+    }
+
+    private static func webContentExtensionExit(in message: String) -> Regex<(Substring, Substring)>.Match? {
+        message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent\b(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+    }
+
+    private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int?)
+        -> (domain: String?, code: Int?)? {
+        let start: String.Index
+        switch (subsystem, category) {
+        case ("com.apple.runningboard", "process"):
+            guard let pid = terminatedPID, let match = message.range(of: "Firing exit handlers for \(pid) ") else { return nil }
+            start = match.upperBound
+        case ("com.apple.extensionkit", "launch"):
+            guard let match = webContentExtensionExit(in: message), let pid = Int(match.1), pid > 0,
+                  terminatedPID == nil || pid == terminatedPID else { return nil }
+            start = match.range.upperBound
+        default:
+            return nil
+        }
+        guard let status = message[start...].firstMatch(of: #/^[^\r\n]*?<RBSProcessExitStatus\|([^>\r\n]*)>/#)?.1 else {
+            return nil
+        }
+        let domain = status.firstMatch(of: #/(?:^|[\s,;])domain:\s*([^\s,;]+)/#)?.1
+        let code = status.firstMatch(of: #/(?:^|[\s,;])code:\s*([^\s,;]+)/#)?.1
+        return (domain.map(exitDomain), code.flatMap(exitCode))
+    }
+
+    private static func exitDomain(_ token: Substring) -> String {
+        let name = String(token.prefix { $0 != "(" })
+        if MindRoomDiagnosticState.webContentExitDomains.contains(name) { return name }
+        let id = token.firstMatch(of: #/\(([0-9]+)\)$/#)?.1 ?? token
+        let unknown = "unknown(\(id))"
+        return MindRoomDiagnosticState.isValidWebContentExitDomain(unknown) ? unknown : "other"
+    }
+
+    private static func exitCode(_ token: Substring) -> Int? {
+        let number = token.firstMatch(of: #/\(([^()]*)\)$/#)?.1 ?? token
+        let hex = number.hasPrefix("0x") || number.hasPrefix("0X")
+        return clampedLogInteger(hex ? number.dropFirst(2) : number, radix: hex ? 16 : 10)
+    }
+
     private struct MemoryDump {
         let index: Int
         let date: Date
@@ -204,28 +294,49 @@ final class MindRoomDiagnosticsRecorder {
         var active: [Int: MemoryDump] = [:]
         var latest: MemoryDump?
         var matching: MemoryDump?
-        for (index, (date, category, message)) in ordered.enumerated()
-        where date <= terminatedAt && category == "PerformanceLogging" {
+        for (index, (date, subsystem, category, message)) in ordered.enumerated()
+        where date <= terminatedAt && subsystem == webKitSubsystem &&
+              (category == "PerformanceLogging" || category == "MemoryPressure") {
             guard let marker = message.range(of: "WebContent["),
                   let end = message[marker.upperBound...].firstIndex(of: "]"),
                   let pid = Int(message[marker.upperBound..<end]) else { continue }
-            let footprint = logInteger(after: "phys_footprint_mb: ", in: message)
-            let heap = logInteger(after: "javascript_gc_heap_capacity_mb: ", in: message)
-            let isHeader = message.contains("Memory usage info dump")
-            guard isHeader || footprint != nil || heap != nil else { continue }
-            var dump = active[pid] ?? MemoryDump(index: index, date: date)
-            if isHeader || date.timeIntervalSince(dump.date) > 2 {
-                dump = MemoryDump(index: index, date: date)
+            var dump = MemoryDump(index: index, date: date)
+            if let footprint = standaloneFootprintMb(category, message) {
+                dump.footprint = footprint
+            } else if category == "PerformanceLogging" {
+                let footprint = logInteger(after: "phys_footprint_mb: ", in: message)
+                let heap = logInteger(after: "javascript_gc_heap_capacity_mb: ", in: message)
+                let isHeader = message.contains("Memory usage info dump")
+                guard isHeader || footprint != nil || heap != nil else { continue }
+                if !isHeader, let previous = active[pid], date.timeIntervalSince(previous.date) <= 2 { dump = previous }
+                dump.footprint = footprint ?? dump.footprint
+                dump.heap = heap ?? dump.heap
+                active[pid] = dump
             }
-            dump.footprint = footprint ?? dump.footprint
-            dump.heap = heap ?? dump.heap
-            active[pid] = dump
             if dump.footprint != nil || dump.heap != nil {
                 if dump.index >= (latest?.index ?? -1) { latest = dump }
                 if pid == terminatedPID, dump.index >= (matching?.index ?? -1) { matching = dump }
             }
         }
         return terminatedPID != nil ? matching : latest
+    }
+
+    private static func standaloneFootprintMb(_ category: String, _ message: String) -> Int? {
+        switch category {
+        case "PerformanceLogging":
+            let bytes = message.firstMatch(of: #/PerformanceMonitor::measurePostLoadMemoryUsage: Process was using ([0-9]+) bytes/#)?.1
+            return bytes.flatMap { UInt64($0) }.map { Int($0 / 1_048_576) }
+        case "MemoryPressure":
+            if message.contains("Memory pressure relief: Total:"),
+               let after = message.firstMatch(of: #/res\+swap = [0-9]+\/([0-9]+)\//#)?.1,
+               let bytes = UInt64(after) {
+                return Int(bytes / 1_048_576)
+            }
+            let mb = message.firstMatch(of: #/(?:Current|New) memory footprint: ([0-9]+) MB/#)?.1
+            return mb.flatMap { clampedLogInteger($0, radix: 10) }
+        default:
+            return nil
+        }
     }
 
     private static func logDigits(after marker: String, in message: String) -> Substring? {
@@ -235,9 +346,17 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     private static func logInteger(after marker: String, in message: String) -> Int? {
-        logDigits(after: marker, in: message)?.utf8.reduce(0) {
-            min($0 * 10 + Int($1) - 48, MindRoomDiagnosticsStore.maximumSafeInteger)
+        logDigits(after: marker, in: message).flatMap { clampedLogInteger($0, radix: 10) }
+    }
+
+    private static func clampedLogInteger(_ digits: Substring, radix: Int) -> Int? {
+        guard !digits.isEmpty else { return nil }
+        var value = 0
+        for char in digits {
+            guard char.isASCII, let digit = char.hexDigitValue, digit < radix else { return nil }
+            value = min(value * radix + digit, MindRoomDiagnosticsStore.maximumSafeInteger)
         }
+        return value
     }
 
     private func observe(_ notificationName: Notification.Name, as eventName: MindRoomDiagnosticEventName) {
