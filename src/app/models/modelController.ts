@@ -164,10 +164,16 @@ const threadChoice = ({ runtime, response }: Catalog): [string, string | null] =
 ];
 const supportsRootModel = ({ response }: Catalog): boolean =>
   response.capabilities.includes('thread_model_on_root');
+const offersChoice = (
+  { models }: Pick<RoomCatalog, 'models'>,
+  model?: string | null,
+  level?: ReasoningLevel | null
+): boolean =>
+  model === null ||
+  models.some((m) => m.key === model && (!level || m.reasoning_levels?.includes(level)));
 const draftMatches = (catalog: Catalog | undefined, draft: RootModelDraft): boolean => {
   if (catalog?.runtime.id !== draft.catalog.runtime.id || !supportsRootModel(catalog)) return false;
-  const entry = catalog.response.models.find(({ key }) => key === draft.key);
-  return !!entry && (draft.level === undefined || !!entry.reasoning_levels?.includes(draft.level));
+  return offersChoice(catalog.response, draft.key, draft.level);
 };
 const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   runtime: catalog.runtime,
@@ -328,9 +334,12 @@ export class ModelController {
     const { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
     scope.kept = kept;
     if (!seed.eligible && !scope.snapshot.eligible) return;
-    const { runtime, selectionUnknown } = scope.snapshot;
+    const { runtime, selectionUnknown, override, reasoning } = scope.snapshot;
     const knownSelection =
-      seed.runtime && seed.runtime.id === runtime?.id && !selectionUnknown && !scope.needsRefresh;
+      seed.runtime &&
+      seed.runtime.id === runtime?.id &&
+      !(selectionUnknown || scope.needsRefresh) &&
+      offersChoice(seed, override, reasoning);
     this.publish(scope, {
       ...seed,
       ...(scope.threadId && !knownSelection && { override: null, reasoning: null }),
@@ -973,24 +982,14 @@ export class ModelController {
     );
   }
 
-  private offersChoice(
-    scope: Scope,
-    operation: Command['operation'],
-    model?: string,
-    level?: ReasoningLevel
-  ): boolean {
-    if (operation === 'reset') return true;
-    const entry = scope.snapshot.models.find((m) => m.key === model);
-    return !!entry && (level === undefined || !!entry.reasoning_levels?.includes(level));
-  }
-
   private mutate(
     scope: Scope,
     operation: 'set' | 'reset',
     model?: string,
     level?: ReasoningLevel
   ): void {
-    if (!this.canMutate(scope) || !this.offersChoice(scope, operation, model, level)) return;
+    const key = operation === 'reset' ? null : model;
+    if (!this.canMutate(scope) || !offersChoice(scope.snapshot, key, level)) return;
     const runtime = scope.snapshot.runtime!;
     if (!scope.threadId) {
       const catalog = scope.catalogs.get(runtime.id);
@@ -1048,7 +1047,7 @@ export class ModelController {
         scope.snapshot.runtime?.id !== runtime.id ||
         !this.mutationAgents(scope) ||
         !hasJoinedModelAgent(this.mx, scope.room, runtime, command.agentUserIds) ||
-        !this.offersChoice(scope, operation, command.model, command.level)
+        !offersChoice(scope.snapshot, operation === 'reset' ? null : command.model, command.level)
       ) {
         clearTimeout(command.timer);
         scope.command = undefined;
@@ -1234,11 +1233,10 @@ export class ModelController {
       this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
       this.publish(scope, {
         pending: !!scope.send,
-        ...(scope.snapshot.runtime?.id === command.runtime.id && {
-          override,
-          reasoning,
-          selectionUnknown: undefined,
-        }),
+        ...(scope.snapshot.runtime?.id === command.runtime.id &&
+          (catalog || offersChoice(scope.snapshot, override, reasoning)
+            ? { override, reasoning, selectionUnknown: undefined }
+            : { override: null, reasoning: null, selectionUnknown: true })),
         error: undefined,
       });
       if (!catalog && scope.listeners.size) this.refreshScope(scope);

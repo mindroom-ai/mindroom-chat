@@ -2455,6 +2455,50 @@ describe('model mutation acknowledgement', () => {
     const sent = (h: ReturnType<typeof setup>, call = 0) =>
       h.send.mock.calls[call]![2] as unknown as Record<string, any>;
 
+    it.each([
+      ['removes the model', [], false, false],
+      ['removes the level', [{ ...sol, reasoning_levels: ['high'] }], false, false],
+      ['removes the model before the ACK', [], true, false],
+      ['keeps the choice', [sol], false, true],
+      ['keeps a known reset', [], false, true],
+    ] as const)(
+      'rechecks an offer pick when a sibling catalog %s',
+      async (change, models, lateAck, known) => {
+        const h = setup();
+        const fast = { key: 'fast', provider: 'openai', id: 'model' };
+        await h.discover({ models: [fast, sol] }, h.room, '$earlier');
+        h.controller.subscribe(h.room, '$root', () => {});
+        const reset = change === 'keeps a known reset';
+        if (reset) h.controller.resetToRoomDefault(h.room, '$root');
+        else h.controller.selectModel(h.room, '$root', 'sol', 'xhigh');
+        await flush();
+        const ack = async () => {
+          h.ack(
+            reset
+              ? { operation: 'reset', model: undefined, override: null }
+              : { model: 'sol@xhigh', override: 'sol@xhigh' }
+          );
+          await flush();
+        };
+        if (!lateAck) await ack();
+
+        h.controller.subscribe(h.room, '$reload', () => {});
+        await flush();
+        h.response(h.request(), { models: [fast, ...models] });
+        await flush();
+        if (lateAck) await ack();
+        expect(h.snapshot()).toMatchObject({
+          canMutate: true,
+          override: known && !reset ? 'sol' : null,
+          reasoning: known && !reset ? 'xhigh' : null,
+          selectionUnknown: known ? undefined : true,
+        });
+        expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual(
+          reset ? [] : [{ runtimeId: h.snapshot().runtime?.id, override: 'sol' }]
+        );
+      }
+    );
+
     it('shows the level of the override and of each inherited model', async () => {
       const h = setup();
       await levelled(h, {
