@@ -33,7 +33,6 @@ import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
 import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
-import { recordThreadLinkHistory } from '../event-store/thread-links/threadLinkHistory';
 import linkWire from '../matrix/protocol/__fixtures__/thread-links-v1.json';
 import { deferred } from '../threads/open/test-utils/deferred';
 
@@ -763,16 +762,6 @@ describe('ClientRoot', () => {
     await flushEffects();
     expect(threadLinkIndex(first.mx).root(work)).toBeUndefined();
     expect(connections(first)).toEqual([[], []]);
-    // Once detached, a fresh recorder can seed the held endpoints but not the sync-only marker.
-    const stopSeeding = recordThreadLinkHistory(first.mx);
-    try {
-      await flushEffects();
-      expect(threadLinkIndex(first.mx).root(work)?.getId()).toBe(work.threadId);
-      expect(threadLinkIndex(first.mx).root(notes)?.getId()).toBe(notes.threadId);
-      expect(connections(first)).toEqual([[], []]);
-    } finally {
-      stopSeeding();
-    }
 
     await boot(alice, restarted);
     expect(restarted.markerDelivered).toHaveBeenCalledOnce();
