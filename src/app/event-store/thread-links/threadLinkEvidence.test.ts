@@ -22,6 +22,22 @@ const readReferences = (formatted_body: string) => {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe('CRLF reply fallback', () => {
+  const quoted = '> <@author:example.org> https://matrix.to/#/!room:example.org/$quoted\r\n\r\n';
+
+  it('does not treat the quoted link as a citation in a plain reply', () => {
+    expect(readCitationReferences({ body: `${quoted}plain` })).toEqual([]);
+  });
+
+  it('still cites the reply’s own link', () => {
+    const body = `${quoted}See https://matrix.to/#/!room:example.org/$own`;
+    expect(readCitationReferences({ body })).toContainEqual({
+      roomIdOrAlias: '!room:example.org',
+      eventId: '$own',
+    });
+  });
+});
+
 describe('formatted message references', () => {
   it.each([
     '<a href="https&#58;//matrix.to/#/!room/$target">Jump</a>',

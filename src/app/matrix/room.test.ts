@@ -878,6 +878,12 @@ describe('roomHaveUnread', () => {
 });
 
 describe('trimReplyFromBody', () => {
+  it('strips a CRLF fallback without normalizing line endings in the reply', () => {
+    expect(trimReplyFromBody('> <@a:b> quoted\r\n> second line\r\n\r\nreply\r\nmore')).toBe(
+      'reply\r\nmore'
+    );
+  });
+
   it('strips a leading reply fallback without backtracking on unclosed ones', () => {
     expect(trimReplyFromBody('> <@a:b> quoted\n> second line\n\nreply')).toBe('reply');
     expect(trimReplyFromBody('> <@a:b> > nested > quote\n\nreply\n\nmore')).toBe('reply\n\nmore');

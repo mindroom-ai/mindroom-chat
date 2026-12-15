@@ -999,7 +999,8 @@ export const trimReplyFromBody = (body: string): string => {
   while (lineStart < body.length) {
     const lineEnd = body.indexOf('\n', lineStart);
     if (lineEnd < 0) return body;
-    if (lineEnd === lineStart) return body.slice(lineEnd + 1);
+    if (lineEnd === lineStart || (lineEnd === lineStart + 1 && body[lineStart] === '\r'))
+      return body.slice(lineEnd + 1);
     if (body[lineStart] !== '>') return body;
     lineStart = lineEnd + 1;
   }
