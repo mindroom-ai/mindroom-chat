@@ -585,10 +585,13 @@ it('refreshes stale audit rows once when detail is newly masked by the server', 
 });
 
 it('supersedes open detail when a pending search masks the same action', async () => {
-  const searchResult = Promise.withResolvers<Response>();
+  let finishSearch: (response: Response) => void = () => undefined;
+  const searchResult = new Promise<Response>((resolve) => {
+    finishSearch = resolve;
+  });
   mocks.send.mockImplementation(async (path) => {
     if (path.startsWith('/api/audit/agent-actions/')) return Response.json(detail);
-    if (path.includes('q=')) return searchResult.promise;
+    if (path.includes('q=')) return searchResult;
     return page([action]);
   });
   renderAudit();
@@ -602,7 +605,7 @@ it('supersedes open detail when a pending search masks the same action', async (
   await dialog.findByText('Metadata');
   expect(jump()).toBeTruthy();
   await waitFor(() => expect(listRequests().at(-1)?.[0]).toContain('q=workshop'));
-  searchResult.resolve(page([{ ...action, ...mask }]));
+  finishSearch(page([{ ...action, ...mask }]));
   await screen.findByRole('button', { name: /Action redacted/ });
   expect(dialog.getByRole('heading', { name: 'Action redacted' })).toBeTruthy();
   expect(dialog.queryByText('Metadata')).toBeNull();
