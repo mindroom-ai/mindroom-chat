@@ -294,10 +294,11 @@ describe('createDictationSession', () => {
     });
 
     const rig = createFakeCaptureRig();
+    const vad = makeVad();
     let clock = 1_000;
     const session = createDictationSession({
       client: { transcribe },
-      loadVad: async () => makeVad(),
+      loadVad: async () => vad,
       captureFactory: rig.captureFactory,
       now: () => clock,
       sleep: async (ms) => {
@@ -317,6 +318,8 @@ describe('createDictationSession', () => {
     expect(sleepDelays).toContain(2000);
     expect(session.getSnapshot().failedSegments).toBe(1);
 
+    expect(vad.release).not.toHaveBeenCalled();
+
     // Finish retries transient failed segment once more (attempt 3 -> still fails -> phase failed).
     const finished = await session.finish();
     expect(finished).toMatchObject({
@@ -325,6 +328,7 @@ describe('createDictationSession', () => {
       completedSegments: 1,
     });
     expect(session.getSnapshot().phase).toBe('failed');
+    expect(vad.release).toHaveBeenCalledTimes(1);
     expect(seg0Attempts).toBe(1);
     expect(seg1Attempts).toBe(3);
 
@@ -337,6 +341,7 @@ describe('createDictationSession', () => {
     expect(seg0Attempts).toBe(1);
     expect(seg1Attempts).toBe(4);
     expect(session.getSnapshot().phase).toBe('idle');
+    expect(vad.release).toHaveBeenCalledTimes(1);
   });
 
   it('never auto-retries non-transient 400/403/413 errors mid-speech or on Finish', async () => {
@@ -502,29 +507,58 @@ describe('createDictationSession', () => {
     expect(session.getSnapshot().phase).toBe('idle');
   });
 
-  it('awaits worklet stop tail flush on Pause and Finish so the final syllable is not clipped', async () => {
-    const transcribe = vi.fn(async () => ({ text: 'Tail captured.', seconds: 0.3 }));
-    const rig = createFakeCaptureRig();
-    const session = createDictationSession({
-      client: { transcribe },
-      loadVad: async () => makeVad(),
-      captureFactory: rig.captureFactory,
-    });
+  it.each(['ready', 'pending'] as const)(
+    'flushes the final worklet tail and releases %s VAD before Finish upload settles',
+    async (vadState) => {
+      const vad = makeVad();
+      let vadSignal: AbortSignal | undefined;
+      let resolveVad!: (instance: typeof vad) => void;
+      let uploadSignal: AbortSignal | undefined;
+      let resolveUpload!: () => void;
+      const transcribe = vi.fn<DictationTranscriber['transcribe']>(
+        (_wav, _opts, signal) =>
+          new Promise((resolve) => {
+            uploadSignal = signal;
+            resolveUpload = () => resolve({ text: 'Tail captured.', seconds: 0.3 });
+          })
+      );
+      const rig = createFakeCaptureRig();
+      const session = createDictationSession({
+        client: { transcribe },
+        loadVad: (signal) => {
+          vadSignal = signal;
+          if (vadState === 'ready') return Promise.resolve(vad);
+          return new Promise((resolve) => {
+            resolveVad = resolve;
+          });
+        },
+        captureFactory: rig.captureFactory,
+      });
 
-    await session.start();
-    await flushMicrotasks();
+      await session.start();
+      await flushMicrotasks();
+      // Only the worklet stop tail supplies the second voiced frame needed to emit a segment.
+      rig.pushFrame(makeFrame(0.3));
+      rig.setTailOnStop([makeFrame(0.3)]);
 
-    // Only 1 voiced frame reached main thread before Finish; the 2nd frame arrives in the worklet stop tail.
-    rig.pushFrame(makeFrame(0.3));
-    rig.setTailOnStop([makeFrame(0.3)]);
-
-    await expect(session.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'Tail captured.',
-    });
-    expect(rig.stopAndFlush).toHaveBeenCalledTimes(1);
-    expect(transcribe).toHaveBeenCalledTimes(1);
-  });
+      const finishing = session.finish();
+      await flushMicrotasks(25);
+      expect(session.getSnapshot().phase).toBe('finishing');
+      expect(rig.stopAndFlush).toHaveBeenCalledTimes(1);
+      expect(transcribe).toHaveBeenCalledTimes(1);
+      expect(uploadSignal?.aborted).toBe(false);
+      if (vadState === 'pending') {
+        expect(vadSignal?.aborted).toBe(true);
+        // Even a loader that resolves despite abort must release the late lease.
+        resolveVad(vad);
+        await flushMicrotasks();
+      }
+      expect(vad.release).toHaveBeenCalledTimes(1);
+      resolveUpload();
+      await expect(finishing).resolves.toEqual({ status: 'completed', text: 'Tail captured.' });
+      expect(vad.release).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it.each(['park', 'finish'])('keeps the Pause tail when %s cancels Resume', async (action) => {
     const rig = createFakeCaptureRig();
