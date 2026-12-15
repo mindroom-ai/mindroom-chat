@@ -273,13 +273,17 @@ export const useJobLookups = (
       }
     const hints = new Map<string, SubagentJobHint>();
     const scopes: Scope[] = [];
-    for (const { job, prior, tied } of pending.values()) {
-      const meta = !tied && prior?.meta;
+    for (const [key, { job, prior, tied }] of pending) {
       // A restarted job can keep its original creation time. If the latest known turn
       // cannot be placed before the job, don't reach past it to a different model.
-      if (meta && meta.startedAt < Date.parse(job.startedAt) / 1000 && (meta.title || meta.model))
-        hints.set(job.jobId, { title: meta.title, previousModel: meta.model });
-      else scopes.push(scopeOf(job));
+      const meta =
+        !tied && prior && prior.meta.startedAt < Date.parse(job.startedAt) / 1000
+          ? prior.meta
+          : undefined;
+      const { title, model } = meta ?? {};
+      if (title || model) hints.set(key, { title, previousModel: model });
+      // The original receipt can still name a session whose previous turn didn't.
+      if (!title || (listed && !model)) scopes.push(scopeOf(job));
     }
     // A key, not the current frame objects: activity on other rows must not reindex the timeline.
     return {
@@ -287,7 +291,7 @@ export const useJobLookups = (
       hints,
       receiptScopes: JSON.stringify(scopes),
     };
-  }, [candidates, jobs, room.roomId, subStore]);
+  }, [candidates, jobs, listed, room.roomId, subStore]);
   const pickWf = useCallback(
     () =>
       new Map(
@@ -319,9 +323,18 @@ export const useJobLookups = (
       runs,
       toolCallFor,
       workflowRuns,
-      subagentHintFor: (job: BackgroundJob) =>
-        hints.get(job.jobId) ??
-        (job.subagent ? (receipts.get(JSON.stringify(scopeOf(job))) ?? undefined) : undefined),
+      subagentHintFor: (job: BackgroundJob) => {
+        if (!job.subagent) return undefined;
+        const key = JSON.stringify(scopeOf(job));
+        const prior = hints.get(key);
+        const receipt = receipts.get(key);
+        if (!receipt) return prior;
+        return {
+          title: prior?.title ?? receipt.title,
+          previousModel: prior?.previousModel,
+          requestedModel: prior?.previousModel ? undefined : receipt.requestedModel,
+        };
+      },
     }),
     [hints, receipts, runs, toolCallFor, workflowRuns]
   );

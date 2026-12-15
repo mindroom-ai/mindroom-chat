@@ -1149,6 +1149,33 @@ it('reopens from the already-loaded parent receipt without presenting the reques
   expect(jobModelText()).toBeUndefined();
 });
 
+it('shows the original title with the second turn model until the third turn is framed', () => {
+  const target = roomWithTrace([receipt()]);
+  ingestRun('second', {
+    subagent: session,
+    status: 'completed',
+    task: 'Second turn task',
+    model: { modelConfig: 'second-model', modelDisplayName: 'Second Model' },
+  });
+  state.jobs = [continuation];
+  render('$thread', true, false, target);
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #456789ab/);
+  expect(toggle()?.title).not.toContain('Second turn task');
+  expect(jobModelText()).toBeUndefined();
+
+  act(() => showUsageDetails(true));
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #456789ab/);
+  expect(jobModelText()).toBe(
+    tr('mindroomUi.backgroundJobs.previousModel', { model: 'Second Model' })
+  );
+  expect(container.querySelector('[data-job-open], [data-job-activity]')).toBeNull();
+
+  ingestRun('next', { subagent: session, task: 'Current turn task' });
+  expect(toggle()?.textContent).toBe('Current turn task');
+  expect(jobModelText()).toBeUndefined();
+  expect(container.querySelector('[data-job-open]')).not.toBeNull();
+});
+
 it.each([
   [
     'partial JSON',
