@@ -659,15 +659,7 @@ function prepareCompactBlocks(
       },
     };
   };
-  return {
-    project,
-    freezeDiscovery,
-    extentComplete,
-    targetReady,
-    placeReady,
-    back,
-    canEnd: !small && !paused,
-  };
+  return { project, freezeDiscovery, extentComplete, targetReady, canEnd: !small && !paused };
 }
 
 export function useCompactBlocks(options: Options) {
@@ -681,8 +673,12 @@ export function useCompactBlocks(options: Options) {
   }
   const [, render] = useReducer(nextRevision, 0);
   const order = useCompactBlockOrder(groups);
-  const { project, freezeDiscovery, extentComplete, targetReady, placeReady, back, canEnd } =
-    prepareCompactBlocks(state, options, order, paused);
+  const { project, freezeDiscovery, extentComplete, targetReady, canEnd } = prepareCompactBlocks(
+    state,
+    options,
+    order,
+    paused
+  );
   const controls = { scrollRef, contentRef, getRowId, freezeDiscovery, render };
   const liveScrollTop = useCompactBlockLifecycle(state, memory, roomId, controls);
   const active = contentRef.current?.ownerDocument?.activeElement;
@@ -691,6 +687,7 @@ export function useCompactBlocks(options: Options) {
   const endHeight = state.end && !freezeDiscovery ? (scrollRef.current?.clientHeight ?? 0) : 0;
   const { groups: projectedGroups, measurement } = project(liveScrollTop, endHeight, focused);
   const liveIds = useCompactBlockMeasurement(state, controls, measurement);
+  const { placeReady, back } = measurement;
   return {
     groups: projectedGroups,
     liveIds,

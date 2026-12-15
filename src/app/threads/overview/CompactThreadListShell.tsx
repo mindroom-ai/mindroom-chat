@@ -145,23 +145,17 @@ function useClearMissingMenu(
   }, [clearMenu, menu, menuTarget]);
 }
 
-function useOrderHold({
-  filterScopeKey,
-  getCardId,
-  menuOpen,
-  passive,
-  pinnedIds,
-  roomId,
-  scopeKey,
-}: {
-  filterScopeKey: string;
-  getCardId?: CompactThreadListShellProps['getCardId'];
-  menuOpen: boolean;
-  passive: boolean;
-  pinnedIds: readonly string[];
-  roomId?: string;
-  scopeKey: string;
-}) {
+function useOrderHold(
+  {
+    filterScopeKey = '',
+    getCardId,
+    passive = false,
+    pinnedIds = NO_PINS,
+    scopeKey,
+  }: CompactThreadListShellProps,
+  roomId: string | undefined,
+  menuOpen: boolean
+) {
   const { pointerPressed, mouseHovering, ...pointerHandlers } = usePointerPressOverCards();
   const hardHeld = !passive && (pointerPressed || menuOpen);
   const hoverHeld = !passive && mouseHovering;
@@ -394,15 +388,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
   useClearMissingMenu(clearMenu, menu, menuTarget);
 
-  const { orderHeld, pins, pointerHandlers, bypassIds } = useOrderHold({
-    filterScopeKey,
-    getCardId,
-    menuOpen: !!menu,
-    passive,
-    pinnedIds,
-    roomId,
-    scopeKey,
-  });
+  const { orderHeld, pins, pointerHandlers, bypassIds } = useOrderHold(props, roomId, !!menu);
   const { deferArrivals, heldSections, doneForcedOpen, folded, listedRows, shownRows, tiers } =
     useShownOrder(props, orderHeld, pins, bypassIds);
 
