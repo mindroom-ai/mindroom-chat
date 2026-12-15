@@ -74,7 +74,8 @@ export interface RoomFocusScrollControllerOptions extends ThreadOpeningPinOption
   onBottomPin?: () => void;
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
-  scrollThreadEventIntoView?: (eventId: string) => boolean;
+  scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
+  onThreadPlaceRestored?: () => void;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
@@ -437,7 +438,12 @@ const useThreadJumpTarget = (o: Options) => {
     if (!o.threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
-    const { requestId, eventId } = target;
+    const { requestId, eventId, restoreOffset } = target;
+    if (restoreOffset !== undefined && o.threadUserScrolled) {
+      threadTargets.discard(requestId);
+      o.onThreadPlaceRestored?.();
+      return;
+    }
     if (target.threadId !== o.threadId) {
       threadTargets.discard(requestId);
       return;
@@ -450,21 +456,30 @@ const useThreadJumpTarget = (o: Options) => {
     const row = getEventElementById(o.scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
-      scrollToElement(row, { align: 'center', behavior: 'instant', stopInView: true });
+      scrollToElement(
+        row,
+        restoreOffset === undefined
+          ? { align: 'center', behavior: 'instant', stopInView: true }
+          : { align: 'start', behavior: 'instant', offset: restoreOffset }
+      );
       threadTargets.complete(requestId, true);
+      if (restoreOffset !== undefined) o.onThreadPlaceRestored?.();
       return;
     }
     if (target.attempts >= THREAD_TARGET_ATTEMPTS) {
       threadTargets.complete(requestId, false);
+      if (restoreOffset !== undefined) o.onThreadPlaceRestored?.();
       return;
     }
-    scrollThreadEventIntoView?.(eventId);
+    scrollThreadEventIntoView?.(eventId, restoreOffset === undefined ? undefined : 'start');
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
     o.pendingThreadOpenTick,
+    o.onThreadPlaceRestored,
+    o.threadUserScrolled,
     o.scrollRef,
     scrollThreadEventIntoView,
     scrollToElement,

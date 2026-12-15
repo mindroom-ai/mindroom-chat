@@ -12,7 +12,7 @@ import type {
   ThreadFilterState,
   ThreadSortFreezeState,
 } from '../event-store/threads/roomThreadOverviewModel';
-import type { RoomRowsPlace } from './roomTimelineScroll';
+import type { RoomRowsPlace, ThreadReadingMemory } from './roomTimelineScroll';
 import { ThreadTimeline } from './ThreadTimeline';
 import { RoomSurface } from './RoomSurface';
 import type { RoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
@@ -75,6 +75,7 @@ export type RoomTimelineProps = {
   onThreadLoadError?: (threadId: string) => void;
   /** Shown above an open thread's rows, inside its scroll area. */
   threadHeader?: ReactNode;
+  threadReadingMemory?: ThreadReadingMemory;
   /** No room header above the thread: its header keeps a gap above it (`ThreadTimelineHeader`). */
   threadHeaderGapAbove?: boolean;
   /**

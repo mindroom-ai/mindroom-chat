@@ -3,13 +3,19 @@ import type { PersistThreadEventCache } from '../../event-store/engine/enginePer
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
 
-export type ThreadRoute = Readonly<{ roomId: string; threadId: string; eventId?: string }>;
+export type ThreadRoute = Readonly<{
+  roomId: string;
+  threadId: string;
+  eventId?: string;
+  restoreOffset?: number;
+}>;
 export type ThreadOpenLease = Readonly<{ roomId: string; threadId: string; generation: number }>;
 export type PendingThreadTarget = Readonly<{
   requestId: number;
   threadId: string;
   eventId: string;
   highlight: boolean;
+  restoreOffset?: number;
   attempts: number;
 }>;
 export type ThreadSessionSnapshot = Readonly<{
@@ -46,6 +52,7 @@ export type ThreadTargetCommands = {
     threadId: string;
     eventId: string;
     highlight: boolean;
+    restoreOffset?: number;
     onScroll?: (success: boolean) => void;
   }): void;
   complete(requestId: number, success: boolean): void;

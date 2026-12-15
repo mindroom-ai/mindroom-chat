@@ -231,7 +231,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     runtimeRef.current = undefined;
   }
   // Each permalink visit has its own identity without invalidating same-thread history leases.
-  if (threadChanged || routeRef.current.eventId !== route.eventId) routeRef.current = { ...route };
+  if (
+    threadChanged ||
+    routeRef.current.eventId !== route.eventId ||
+    routeRef.current.restoreOffset !== route.restoreOffset
+  ) {
+    routeRef.current = { ...route };
+  }
   useLayoutEffect(() => {
     const currentLifetime = lifetime.current;
     currentLifetime.alive = true;
@@ -592,6 +598,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
 
         const targetSession = createThreadOpenTargetSession({
           eventId,
+          restoreOffset: openRoute.restoreOffset,
           isForkDraft: runtime.isForkDraft,
           isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current === openRoute,
           mx,

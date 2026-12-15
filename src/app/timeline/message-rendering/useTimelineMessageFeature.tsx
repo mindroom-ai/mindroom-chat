@@ -2,7 +2,6 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
   useCallback,
-  useContext,
   useEffect,
   useReducer,
   useRef,
@@ -61,7 +60,7 @@ import { useSettingValue } from '../../preferences/useSettingValue';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { MessageLayout, settingsAtom, type Settings } from '../../preferences/settings';
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
-import { ConversationViewContext } from '../../navigation/conversationView';
+import { useConversationDraftView } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { canEditMessageEvent } from '../../messages/edit/canEditMessageEvent';
 import {
@@ -556,7 +555,7 @@ export const useTimelineMessageFeature = ({
     encUrlPreview,
   });
 
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const setReplyDraft = useSetAtom(composerReplyDraftAtom(room.roomId, view));
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const startFork = useStartThreadFork(room);

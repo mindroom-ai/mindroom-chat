@@ -13,6 +13,7 @@ import type { ThreadTargetCommands } from './threadSessionTypes';
 
 export const createThreadOpenTargetSession = ({
   eventId,
+  restoreOffset,
   isCurrentThreadOpen,
   isForkDraft,
   mx,
@@ -24,6 +25,7 @@ export const createThreadOpenTargetSession = ({
   threadId,
 }: {
   eventId?: string;
+  restoreOffset?: number;
   isCurrentThreadOpen: () => boolean;
   isForkDraft?: boolean;
   mx: MatrixClient;
@@ -34,8 +36,14 @@ export const createThreadOpenTargetSession = ({
   targets: ThreadTargetCommands;
   threadId: string;
 }) => {
-  const targetId = eventId === threadId ? undefined : eventId;
-  const queue = (id: string) => targets.queue({ threadId, eventId: id, highlight: true });
+  const targetId = eventId === threadId && restoreOffset === undefined ? undefined : eventId;
+  const queue = (id: string) =>
+    targets.queue({
+      threadId,
+      eventId: id,
+      highlight: restoreOffset === undefined,
+      ...(restoreOffset === undefined ? {} : { restoreOffset }),
+    });
   let ownedTarget: MatrixEvent | undefined;
 
   const canShowDetached = (id: string) => {
@@ -87,7 +95,7 @@ export const createThreadOpenTargetSession = ({
     load: async () => {
       if (!targetId) return;
       const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-      if (timelineSet) {
+      if (timelineSet && targetId !== threadId) {
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();

@@ -106,7 +106,12 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { openingThreadNeedsRows, useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
-import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
+import {
+  useThreadOpenedAtLatest,
+  useThreadReadingPlace,
+  useTimelineRowJumps,
+  type ThreadReadingPlace,
+} from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
@@ -152,7 +157,8 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
 export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { threadId: string }) {
   const {
     room,
-    eventId,
+    eventId: explicitEventId,
+    threadReadingMemory,
     threadId,
     summaryMap,
     onStoreThreadSummary,
@@ -160,6 +166,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     canCompose: canComposeDraft = true,
   } = props;
+  // The saved place is an open target, not a route change or a highlight.
+  const remembered = useMemo(() => threadReadingMemory?.place, [threadReadingMemory]);
+  const restore = explicitEventId ? undefined : remembered;
+  const eventId = explicitEventId ?? restore?.eventId;
+  const restoreOffset = restore?.offset;
+  const [restored, setRestored] = useState<ThreadReadingPlace>();
+  const onThreadPlaceRestored = useCallback(() => setRestored(restore), [restore]);
   const opensAtLatest = !eventId && !forkAt && !isLocalEchoEventId(threadId);
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
@@ -187,8 +200,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { threadDebugTraceId } = useTimelineDebugTraceIds({ eventId, room, threadId });
 
   const route = useMemo<ThreadRoute>(
-    () => ({ roomId: room.roomId, threadId, eventId }),
-    [room.roomId, threadId, eventId]
+    () => ({ roomId: room.roomId, threadId, eventId, restoreOffset }),
+    [room.roomId, threadId, eventId, restoreOffset]
   );
   const session = useThreadSession(route);
   const { notifyEventsChanged } = session.commands;
@@ -386,6 +399,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
+  const restoring = !!restore && restored !== restore && !threadUserScrolled;
+  useThreadReadingPlace(threadReadingMemory, scrollElement, restoring);
 
   const feature = useTimelineMessageFeature({
     room,
@@ -1180,7 +1195,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useRoomEventRouteOpenController({
     effectiveViewMode: viewMode,
     entryReturned: props.entryReturned,
-    eventId,
+    eventId: explicitEventId,
     focusEventInRoom: props.focusEventInRoom,
     openRoomEventRoute,
     roomId: room.roomId,
@@ -1196,6 +1211,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     pendingThreadOpenTick: session.snapshot.targetRevision,
     scrollThreadToEnd,
     scrollThreadEventIntoView,
+    onThreadPlaceRestored,
     scrollToElement,
     setAtBottom,
     setFocusItem,
@@ -1286,8 +1302,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadId,
       threadInitialRenderMode,
       threadEvents: readThreadEvents,
-      threadTailLoaded,
-      timelineAtLiveEnd,
+      threadTailLoaded: threadTailLoaded && !restoring,
+      timelineAtLiveEnd: timelineAtLiveEnd && !restoring,
     }
   );
 

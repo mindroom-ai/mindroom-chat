@@ -3,7 +3,7 @@ import type { ThreadOpenRuntime, ThreadRoute, ThreadSessionCommands } from './th
 
 /** Open the mounted thread before focus consumers, independently of snapshot updates. */
 export const useThreadOpenLifecycleController = ({
-  route: { roomId, threadId, eventId },
+  route: { roomId, threadId, eventId, restoreOffset },
   commands,
   runtime,
 }: {
@@ -16,6 +16,6 @@ export const useThreadOpenLifecycleController = ({
   useLayoutEffect(
     () =>
       commands.startOpen(runtime, typeof window !== 'undefined' && window.event?.type === 'click'),
-    [commands, runtime, roomId, threadId, eventId]
+    [commands, runtime, roomId, threadId, eventId, restoreOffset]
   );
 };

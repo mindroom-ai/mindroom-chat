@@ -4,7 +4,6 @@ import React, {
   Ref,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -66,7 +65,7 @@ import {
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { ConversationViewContext, useConversationHidden } from '../navigation/conversationView';
+import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -319,7 +318,7 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const viewReplyDraft = useAtomValue(composerReplyDraftAtom(roomId, view));
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a

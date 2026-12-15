@@ -137,6 +137,50 @@ const readRoomRowsPlace = (
   return place;
 };
 
+export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+
+/** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */
+export const useThreadReadingPlace = (
+  memory: ThreadReadingMemory | undefined,
+  scrollElement: HTMLElement | null,
+  suspended: boolean
+) => {
+  useLayoutEffect(() => {
+    if (!memory || !scrollElement || suspended) return undefined;
+    const capture = () => {
+      const view = scrollElement.getBoundingClientRect();
+      if (!view.height) return;
+      if (scrollElement.scrollHeight - scrollElement.clientHeight - scrollElement.scrollTop <= 2) {
+        memory.place = undefined;
+        return;
+      }
+      const top = view.top + readScrollPadding(scrollElement).top;
+      for (const row of scrollElement.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        const eventId = row.dataset.messageId;
+        if (!eventId?.startsWith('$')) continue;
+        const box = row.getBoundingClientRect();
+        if (box.bottom > top && box.top < view.bottom) {
+          memory.place = { eventId, offset: box.top - top };
+          return;
+        }
+      }
+    };
+    let capturedForMove = false;
+    const forMove = () => {
+      capture();
+      capturedForMove = true;
+    };
+    memory.capture = forMove;
+    scrollElement.addEventListener('scroll', capture, { passive: true });
+    return () => {
+      if (!capturedForMove) capture();
+      if (memory.capture === forMove) memory.capture = undefined;
+      scrollElement.removeEventListener('scroll', capture);
+    };
+  }, [memory, scrollElement, suspended]);
+};
+
 /**
  * The place of the room's rows while a thread opened over them is open, so the way back shows
  * them where the reader left them, as Compact's cards do, rather than at the newest row. Opening
@@ -477,12 +521,12 @@ export const useTimelineRowJumps = (o: {
     ]
   );
   const scrollThreadEventIntoView = useCallback(
-    (targetEventId: string) => {
+    (targetEventId: string, align: 'start' | 'center' = 'center') => {
       const index = threadEventIndexMapRef?.current.get(targetEventId);
       if (index === undefined) return false;
       jumped();
       virtualizerRef.current.scrollToIndex(index + (threadLeadingOffsetRef?.current ?? 0), {
-        align: 'center',
+        align,
       });
       return true;
     },
