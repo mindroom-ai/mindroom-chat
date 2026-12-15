@@ -204,12 +204,13 @@ export function RoomThreadOverview({
   const filtersActive = hasActiveThreadFilters(state);
   const defaults = createDefaultRoomThreadFilterState(view);
   const grouped = layout !== 'list';
+  const usesSearchDsl = hasMindroomAgents || crossRoomDsl;
   const canonicalQueryOf = useCallback(
     (filters: ThreadFilterState) =>
-      hasMindroomAgents || crossRoomDsl
+      usesSearchDsl
         ? serializeThreadFilterQuery(filters, { crossRoom: crossRoomDsl })
         : filters.freeText,
-    [crossRoomDsl, hasMindroomAgents]
+    [crossRoomDsl, usesSearchDsl]
   );
   const canonicalSearchQuery = canonicalQueryOf(state);
   const personLabels =
@@ -497,11 +498,13 @@ export function RoomThreadOverview({
           hasMindroomAgents={hasMindroomAgents}
           searchQuery={searchQuery}
           filtering={
-            hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
-            state.scheduled !== defaults.scheduled ||
-            state.idle !== defaults.idle ||
-            (state.statusMode === 'or' &&
-              THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
+            usesSearchDsl
+              ? hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
+                state.scheduled !== defaults.scheduled ||
+                state.idle !== defaults.idle ||
+                (state.statusMode === 'or' &&
+                  THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
+              : Boolean(state.freeText)
           }
           hasUnsupportedQuery={Boolean(state.unsupportedQuery)}
           onSearchQueryChange={handleSearch}

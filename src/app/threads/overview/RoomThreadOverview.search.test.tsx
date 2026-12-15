@@ -4,7 +4,9 @@ import { RoomThreadOverview } from './RoomThreadOverview';
 import {
   applyThreadSearchQuery,
   createDefaultThreadFilterState,
+  projectThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { stripCrossRoomFilters } from '../../event-store/threads/savedThreadViews';
 import { SearchButtonFiltering } from './RoomThreadOverview.css';
 
 const noop = () => undefined;
@@ -17,30 +19,41 @@ afterEach(() => {
 
 describe('the thread filter bar search', () => {
   it.each([
-    ['launch', 'launch', true],
-    ['is:scheduled', 'is:scheduled', true],
-    ['-is:idle', '-is:idle', true],
-    ['is:unread OR is:resolved', 'is:resolved OR is:unread', true],
-    ['launch is:bogus', 'launch is:bogus', true],
-    ['is:bogus', null, true],
-    ['is:unread', null, false],
-    ['is:unread OR is:unread', null, false],
-    ['tag:todo', null, false],
-    ['', null, false],
-    ['-is:resolved -is:snoozed', null, false],
-  ] as const)('sets Search visibility and highlight for %j', (query, visibleValue, highlighted) => {
-    const state = applyThreadSearchQuery(
+    ['space', 'launch', 'launch', true],
+    ['space', 'is:scheduled', 'is:scheduled', true],
+    ['space', '-is:idle', '-is:idle', true],
+    ['space', 'is:unread OR is:resolved', 'is:resolved OR is:unread', true],
+    ['compact', 'is:unread OR is:resolved', null, false],
+    ['compact', 'is:unread OR is:resolved launch', 'launch', true],
+    ['space', 'launch is:bogus', 'launch is:bogus', true],
+    ['space', 'is:bogus', null, true],
+    ['space', 'is:unread', null, false],
+    ['space', 'is:unread OR is:unread', null, false],
+    ['space', 'tag:todo', null, false],
+    ['space', '', null, false],
+    ['space', '-is:resolved -is:snoozed', null, false],
+  ] as const)('shows Search in %s for %j', (view, query, visibleValue, highlighted) => {
+    const saved = applyThreadSearchQuery(
       { ...createDefaultThreadFilterState(), scope: { include: ['room:!sample:example.org'] } },
       query,
       true,
       { crossRoom: true }
     );
+    const crossRoomDsl = view === 'space';
+    const state = crossRoomDsl
+      ? saved
+      : projectThreadFilterState(stripCrossRoomFilters(saved, false), false, {
+          normalizeStatusMode: true,
+        });
+    if (!crossRoomDsl) {
+      expect(state).toMatchObject({ statusMode: 'or', unread: 'include', resolved: 'include' });
+    }
     act(() => {
       renderer = create(
         <RoomThreadOverview
-          hasMindroomAgents
-          crossRoomDsl
-          view="space"
+          hasMindroomAgents={crossRoomDsl}
+          crossRoomDsl={crossRoomDsl}
+          view={view}
           threadCount={1}
           totalThreadCount={4}
           state={state}

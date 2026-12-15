@@ -46,8 +46,9 @@ export function ThreadSearchBar({
   crossRoomDsl: boolean;
   hasMindroomAgents?: boolean;
   searchQuery: string;
-  /** The query filters by something no other control shows. */
+  /** Pin the field for active filters that only the search can express here. */
   filtering: boolean;
+  /** Highlight unsupported terms without pinning the field. */
   hasUnsupportedQuery?: boolean;
   temporarilyRevealed?: boolean;
   onSearchQueryChange: (query: string) => void;
