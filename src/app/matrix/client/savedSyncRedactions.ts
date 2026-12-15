@@ -276,14 +276,6 @@ export const keepRedactionsInSavedSync = (
       return;
     }
     dropWaitingSave();
-    const incoming = mx.store.getSyncToken();
-    const sync = getSavedSync(mx);
-    // The SDK advances its token before injecting events, then accumulates before SYNCING.
-    if (incoming && sync && incoming !== sync.getNextBatchToken()) {
-      if (isRedaction) redactionSinceSave = true;
-      else changeSinceSave = true;
-      return;
-    }
     saving = true;
     trimSavedSync(mx, redactedState);
     mx.store
@@ -373,8 +365,9 @@ export const keepRedactionsInSavedSync = (
   };
 
   const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => {
-    // Let the SDK save replay upgrades together with the first live batch.
-    if (sawLiveSync) requestSave(CHANGE_SAVE_GAP_MS);
+    // The SDK advances its token before injecting events, then accumulates before SYNCING.
+    if (sawLiveSync && mx.store.getSyncToken() === getSavedSync(mx)?.getNextBatchToken())
+      requestSave(CHANGE_SAVE_GAP_MS);
     else changeSinceSave = true;
   });
   mx.on(ClientEvent.Event, onEvent);

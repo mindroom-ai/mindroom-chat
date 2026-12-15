@@ -32,7 +32,6 @@ const makeClient = ({
 }: { sdkWantsSave?: boolean; room?: Room; rooms?: Room[] } = {}) => {
   const pending: Deferred[] = [];
   const store = {
-    getSyncToken: () => null,
     wantsSave: vi.fn<() => boolean>(() => sdkWantsSave),
     save: vi.fn(
       () =>

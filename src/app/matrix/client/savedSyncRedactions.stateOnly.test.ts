@@ -172,7 +172,7 @@ it.each(['during sync', 'outside sync'] as const)(
     };
     const room = await sync([message()], baseState, { ephemeral: [receipt] });
     expect(saved().nextBatch).toBe('batch-1');
-    expect(saved().roomsData.join[ROOM]?.ephemeral.events).toEqual([receipt]);
+    expect(saved().roomsData.join[ROOM]?.ephemeral.events).toEqual([{ ...receipt, room_id: ROOM }]);
     save.mockClear();
     clock.mockReturnValue(now + 5 * 60 * 1000 + 1);
     const target = raw('$target', 'm.room.message', {
