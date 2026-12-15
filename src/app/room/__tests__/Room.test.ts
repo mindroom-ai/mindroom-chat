@@ -487,18 +487,22 @@ describe('Room', { timeout: 30_000 }, () => {
     expect(navigateRoomMock).not.toHaveBeenCalled();
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();
 
-    // Invalid/partial/mixed/same-room/unjoined params never open a broken draft.
+    // A nonempty threadId still opens a thread, not a fork draft.
+    const mixedThreadSearch =
+      '?threadId=%24t&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
     const invalidSearches = [
       '?forkRoom=%21alpha%3Aexample.org&forkAt=%24point',
       '?forkRoom=notaroom&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21room%3Aexample.org&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21unjoined%3Aexample.org&forkThread=%24parent&forkAt=%24point',
-      '?threadId=%24t&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point',
+      mixedThreadSearch,
       '?threadId=&forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point',
       '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24',
       '?forkRoom=%21alpha%3Aexample.org&forkThread=%24&forkAt=%24point',
     ];
     for (const search of invalidSearches) {
+      roomState.viewMode = 'classic';
+      roomState.setViewMode.mockClear();
       roomState.search = search;
       roomState.roomViewProps = undefined;
       await act(async () => {
@@ -506,9 +510,14 @@ describe('Room', { timeout: 30_000 }, () => {
       });
       const invalidProps = roomState.roomViewProps as MockRoomViewProps | undefined;
       expect(invalidProps?.crossRoomFork, search).toBeUndefined();
+      expect(roomState.setViewMode.mock.calls, search).toEqual(
+        search === mixedThreadSearch ? [['threaded']] : []
+      );
     }
 
     // Encrypted source room into unencrypted target room is rejected.
+    roomState.viewMode = 'classic';
+    roomState.setViewMode.mockClear();
     sourceRoom.hasEncryptionStateEvent = () => true;
     roomState.roomEncrypted = false;
     roomState.search = '?forkRoom=%21alpha%3Aexample.org&forkThread=%24parent&forkAt=%24point';
@@ -518,9 +527,10 @@ describe('Room', { timeout: 30_000 }, () => {
     });
     const encryptedProps = roomState.roomViewProps as MockRoomViewProps | undefined;
     expect(encryptedProps?.crossRoomFork).toBeUndefined();
+    expect(roomState.setViewMode).not.toHaveBeenCalled();
   });
 
-  it('renders the workflow panel read-only during a cross-room fork draft', async () => {
+  it('keeps fork workflows read-only and lets thread workflows switch threads', async () => {
     const sourceRoom = {
       roomId: '!alpha:example.org',
       name: 'Project Alpha',
@@ -535,34 +545,30 @@ describe('Room', { timeout: 30_000 }, () => {
     const { closeWorkflowRunPanel, openWorkflowRunPanel } =
       await import('../../navigation/workflowPanel');
     const store = getDefaultStore();
-    openWorkflowRunPanel(store, '!room:example.org', 'wf-11111111111111111111111111111111', null);
-    let draftRenderer: ReturnType<typeof create> | undefined;
-    let threadRenderer: ReturnType<typeof create> | undefined;
+    const run = 'wf-11111111111111111111111111111111';
+    openWorkflowRunPanel(store, room.roomId, run, null);
+    let renderer: ReturnType<typeof create> | undefined;
     try {
       await act(async () => {
-        draftRenderer = create(React.createElement(Room));
+        renderer = create(React.createElement(Room));
       });
-      expect(roomState.workflowPanelProps).toMatchObject({
-        run: 'wf-11111111111111111111111111111111',
-        readOnly: true,
-      });
+      expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: true });
 
-      // A normal thread route (not a fork draft) keeps the workflow panel interactive.
+      // A normal thread route keeps the workflow panel interactive even before Threads is saved.
+      roomState.viewMode = 'classic';
+      roomState.setViewMode.mockImplementationOnce(() => undefined);
       roomState.search = '?threadId=%24thread';
       roomState.routedEvent = { getId: () => '$thread', isSending: () => false };
-      roomState.workflowPanelProps = undefined;
-      await act(async () => {
-        threadRenderer = create(React.createElement(Room));
-      });
-      expect(roomState.workflowPanelProps).toMatchObject({
-        run: 'wf-11111111111111111111111111111111',
-        readOnly: false,
-      });
+      await act(async () => renderer?.update(React.createElement(Room)));
+      expect(roomState.workflowPanelProps).toMatchObject({ run, readOnly: false });
+      expect(roomState.viewMode).toBe('classic');
+
+      await act(async () => openWorkflowRunPanel(store, room.roomId, run, '$other'));
+      expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$other');
     } finally {
       await act(async () => {
-        draftRenderer?.unmount();
-        threadRenderer?.unmount();
-        closeWorkflowRunPanel(store, '!room:example.org');
+        renderer?.unmount();
+        closeWorkflowRunPanel(store, room.roomId);
       });
     }
   });
@@ -579,6 +585,7 @@ describe('Room', { timeout: 30_000 }, () => {
 
     expect(roomState.roomViewProps).toMatchObject({
       eventId: '$root',
+      threadId: undefined,
       focusEventInRoom: search !== '',
       entryKey: 'entry',
       entryPushed: true,
@@ -1655,7 +1662,7 @@ describe('Room', { timeout: 30_000 }, () => {
     { from: 'classic', to: 'threaded', eventId: '$reply' },
     { from: 'compact', to: 'compact', eventId: '$reply' },
     { from: 'threaded', to: 'threaded', eventId: '$reply' },
-  ])('opens a thread from $from in $to (event: $eventId)', async ({ from, to, eventId }) => {
+  ])('keeps the $from route and saves $to if needed ($eventId)', async ({ from, to, eventId }) => {
     roomState.viewMode = from;
     roomState.search = '?threadId=%24explicit';
     roomState.eventId = eventId;

@@ -332,9 +332,7 @@ function RoomContent() {
   // The Full view shows no thread routes, so a link to a thread brings the threads back, as an
   // action from a thread does. A direct chat between people always shows Threads.
   const threadLinkInFullView =
-    (!!routedThreadId || !!crossRoomFork) &&
-    chosenViewMode === 'classic' &&
-    !!availableViewModes?.includes('threaded');
+    (!!routedThreadId || !!crossRoomFork) && chosenViewMode === 'classic';
   const roomTimelineFocus =
     availableViewModes?.includes('compact') &&
     !!eventId &&
