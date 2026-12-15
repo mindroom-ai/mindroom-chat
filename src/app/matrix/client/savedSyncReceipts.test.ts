@@ -6,7 +6,7 @@ import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import {
   keepEveryReceiptInSavedSync,
   readSavedReceiptEventTs,
-  rememberObservedReceiptTargetTs,
+  rememberObservedReceiptTarget,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
 
@@ -306,7 +306,10 @@ describe('keepEveryReceiptInSavedSync', () => {
     (eventFirst) => {
       const live = new SyncAccumulator();
       const id = eventFirst ? '$observed-first' : '$receipt-first';
-      const observe = () => rememberObservedReceiptTargetTs(ROOM_ID, id, 240);
+      const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
+      Object.assign(mx.store, { backend: { syncAccumulator: live } });
+      const observe = () =>
+        rememberObservedReceiptTarget(mx, ROOM_ID, id, { ts: 240, threadId: '$thread' });
       if (eventFirst) observe();
       live.accumulate(
         syncBatch('s1', [], [receiptEvent(id, ReceiptType.Read, { ts: 500, thread_id: '$thread' })])
@@ -328,6 +331,41 @@ describe('keepEveryReceiptInSavedSync', () => {
       expect(restored.getJSON().roomsData.join[ROOM_ID]?.timeline.events).toEqual([]);
     }
   );
+
+  it('stamps bundled replacements only in their proven thread', () => {
+    const live = new SyncAccumulator();
+    const finish = {
+      ...rawMsg('$finish', 240),
+      content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } },
+    };
+    const reply = {
+      ...rawMsg('$reply', 200),
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+      unsigned: { 'm.relations': { 'm.replace': finish } },
+    };
+    const root = {
+      ...rawMsg('$thread', 100),
+      unsigned: { 'm.relations': { 'm.thread': { latest_event: reply } } },
+    };
+    live.accumulate(
+      syncBatch(
+        's1',
+        [root],
+        [receiptEvent('$finish', ReceiptType.Read, { ts: 500, thread_id: '$thread' })]
+      )
+    );
+    live.accumulate(
+      syncBatch(
+        's2',
+        [],
+        [receiptEvent('$finish', ReceiptType.ReadPrivate, { ts: 600, thread_id: '$other' })]
+      )
+    );
+    expect(readSavedReceiptEventTs(receiptFrom(live, '$finish'))).toBe(240);
+    expect(
+      readSavedReceiptEventTs(receiptFrom(live, '$finish', ReceiptType.ReadPrivate))
+    ).toBeUndefined();
+  });
 
   it('resets saved-timestamp trust even if a database accumulate throws', () => {
     const broken = new SyncAccumulator({ maxTimelineEntries: 40 });

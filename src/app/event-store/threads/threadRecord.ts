@@ -42,7 +42,7 @@ import { collectThreadPeopleIds, currentUserTookPart } from './threadPeopleFilte
 import { RESOLVED_TAG, SNOOZED_TAG, type TagMetadata } from './threadTags';
 import { parseThreadSnooze } from './threadSnooze';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
-import { roomReceiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { relatedAttachmentIdentity } from '../timeline/completeAttachmentSends';
 import {
@@ -251,7 +251,7 @@ const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
  */
 const getRoomSources = (room: Room, relatedAttachmentKeys?: readonly string[]): RoomSources => [
   roomThreadListIsListed(room),
-  roomReceiptEventsVersion(room),
+  receiptEventsVersion(room),
   getAgentTrustVersion(room.roomId),
   relatedAttachmentKeys?.length ? getRoomPinnedEventIds(room) : undefined,
 ];

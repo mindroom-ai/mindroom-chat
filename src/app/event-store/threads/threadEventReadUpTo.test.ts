@@ -287,6 +287,14 @@ describe('getThreadEventReadUpTo', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
+  it('does not use a detached timestamp proven to belong to another thread', async () => {
+    const { room, thread } = await setupThread();
+    rememberReceiptTargetTs(room, '$foreign-detached', 8500, '$other-root');
+    room.addReceipt(receipt(USER_ID, '$foreign-detached', 9000, '$root'));
+    expect(getThreadReadState(thread, USER_ID)?.missingTargets.size).toBe(0);
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
+
   it('marks only the affected card when a detached receipt target arrives', async () => {
     const { room, thread } = await setupThread();
     const changes = createThreadRecordChanges();
@@ -296,13 +304,11 @@ describe('getThreadEventReadUpTo', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
     const roomMark = changes.room;
     const version = receiptEventsVersion(room);
-    const otherVersion = receiptEventsVersion(room, '$unrelated');
     refresh.mockClear();
     rememberReceiptTargetTs(room, '$detached', 2500, '$root');
     rememberReceiptTargetTs(room, '$detached', 2500, '$root');
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
     expect(receiptEventsVersion(room)).toBe(version + 1);
-    expect(receiptEventsVersion(room, '$unrelated')).toBe(otherVersion);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(changes.room).toBe(roomMark);
     expect(changes.threads.get(thread.id)).toBe(changes.count);

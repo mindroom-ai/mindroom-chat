@@ -1,7 +1,11 @@
-import { createClient, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { receiptTargetTs } from '../../matrix/receiptReadTs';
+import {
+  exactThreadReceiptState,
+  keepUnthreadedReceiptEvents,
+  receiptTargetTs,
+} from '../../matrix/receiptReadTs';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import { resolveThreadReceiptTargets } from './resolveThreadReceiptTargets';
@@ -35,12 +39,12 @@ const setup = () => {
   return { fetchEvent, room, resolve, scheduler, owner };
 };
 
-const raw = (id: string, origin_server_ts: number) => ({
+const raw = (id: string, origin_server_ts: number, target = '$root', rel_type = 'm.thread') => ({
   event_id: id,
   origin_server_ts,
   sender: '@writer:example.org',
   type: 'm.room.encrypted',
-  content: {},
+  content: { 'm.relates_to': { rel_type, event_id: target } },
 });
 
 it('takes exact timestamps from thread and room caches without requesting or decrypting events', async () => {
@@ -88,3 +92,33 @@ it('cancels pending and active requests when leaving the room', async () => {
   expect(fetchEvent).toHaveBeenCalledTimes(2);
   expect(receiptTargetTs(room, room, '$cancelled-one')).toBeUndefined();
 });
+
+it.each(['$root', '$foreign'])(
+  'checks an unloaded edit parent in %s before accepting the timestamp',
+  async (parentThread) => {
+    const { room, fetchEvent, resolve, scheduler } = setup();
+    const mx = room.client;
+    const userId = room.myUserId;
+    const stop = keepUnthreadedReceiptEvents(mx);
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: {
+          $edit: { 'm.read': { [userId]: { thread_id: '$root', ts: 900 } } },
+        },
+      }),
+      room
+    );
+    const read = () => exactThreadReceiptState(room, userId, '$root');
+    expect(read().missingTargets.has('$edit')).toBe(true);
+    fetchEvent
+      .mockResolvedValueOnce(raw('$edit', 400, '$parent', 'm.replace'))
+      .mockResolvedValueOnce(raw('$parent', 190, parentThread));
+    resolve('$edit');
+    await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
+    expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$edit', '$parent']);
+    expect(read().readUpToTs).toBe(parentThread === '$root' ? 400 : undefined);
+    stop();
+  }
+);

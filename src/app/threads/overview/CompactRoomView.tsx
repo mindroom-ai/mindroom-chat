@@ -224,7 +224,10 @@ export function CompactRoomView({
       ignoredFilter={ignoredFilter}
       timeBands={listTimeBandsEnabled}
       memory={compactRoomScrollStateRef.current}
-      indexPending={indexPending}
+      indexPending={
+        indexPending ||
+        (sectionResult?.sections.length === 0 && !!sectionResult.receiptJobs?.length)
+      }
       unreachable={unreachable}
       pinError={!!pinning.error}
       emptyContent={emptyContent}

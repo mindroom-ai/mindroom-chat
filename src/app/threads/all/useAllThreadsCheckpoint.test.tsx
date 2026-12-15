@@ -1346,15 +1346,20 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);
 
-it.each([false, true])(
-  'requires exact receipt evidence without a live thread (parked: %s)',
-  async (parked) => {
+it.each([
+  ['$reply', 200, false],
+  ['$reply', 220, false],
+  ['$trimmed-target', 200, false],
+  ['$trimmed-target', 200, true],
+] as const)(
+  'applies exact receipt evidence without a live thread (%s at %s, parked: %s)',
+  async (target, unreadTs, parked) => {
     await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
       {
         ...fact('$root', 'Orchard bench'),
         indexed: true,
         replyCount: 1,
-        unreadReply: { eventId: '$reply', ts: 200 },
+        unreadReply: { eventId: '$reply', ts: unreadTs },
         replyTs: 200,
         replyId: '$reply',
       },
@@ -1372,16 +1377,18 @@ it.each([false, true])(
       if (parked) view.rerender(page(true));
       const receipt = new MatrixEvent({
         type: 'm.receipt',
-        content: { '$trimmed-target': { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
+        content: { [target]: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
       });
       act(() => {
         mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
       });
       if (parked) view.rerender(page(false));
-      expect(entry(ORCHARD)?.isUnread).toBe(true);
-      capture.mockClear();
-      act(() => rememberReceiptTargetTs(roomById.get(ORCHARD)!, '$trimmed-target', 250, '$root'));
-      expect(entry(ORCHARD)?.isUnread).toBe(false);
+      expect(entry(ORCHARD)?.isUnread).toBe(target !== '$reply' || unreadTs > 200);
+      if (target !== '$reply') {
+        capture.mockClear();
+        act(() => rememberReceiptTargetTs(roomById.get(ORCHARD)!, target, 250, '$root'));
+        expect(entry(ORCHARD)?.isUnread).toBe(false);
+      }
       // A parked view also refreshes its whole catalogue on reveal.
       if (!parked) {
         expect(capture.mock.calls.map(([room]) => room.roomId)).toEqual([ORCHARD]);

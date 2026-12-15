@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, NotificationCountType, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  NotificationCountType,
+  Room,
+  RoomEvent,
+  SyncState,
+} from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import {
@@ -20,6 +28,12 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { useCompactThreadSections } from './useCompactThreadSections';
+
+import { SyncEngineProvider, type SyncEngine } from '../../event-store/engine';
+import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
+import { getThreadUnread } from '../../event-store/threads/roomThreadList';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { deferred } from '../open/test-utils/deferred';
 
 const readSignals = vi.hoisted(() => vi.fn<() => Record<string, unknown>>(() => ({})));
 vi.mock('../cross-room/threadSignalsReader', () => ({
@@ -62,6 +76,108 @@ describe('useCompactThreadSections', () => {
     vi.useRealTimers();
     readSignals.mockReset().mockReturnValue({});
   });
+
+  it.each(['success', 'reconnect', 'remount'] as const)(
+    'withholds the first frame until recovery (%s)',
+    async (mode) => {
+      const mx = createClient({ baseUrl: 'https://example.org', userId: '@me:example.org' });
+      const real = new Room(ROOM_ID, mx, '@me:example.org');
+      mx.store.storeRoom(real);
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const raw = (id: string, ts: number, rel_type?: string, event_id?: string) => ({
+        event_id: id,
+        room_id: ROOM_ID,
+        origin_server_ts: ts,
+        type: 'm.room.message',
+        sender: id === '$root' ? real.myUserId : '@writer:example.org',
+        content: {
+          msgtype: 'm.text',
+          body: 'Sample',
+          ...(rel_type && { 'm.relates_to': { rel_type, event_id } }),
+        },
+      });
+      const root = new MatrixEvent(raw('$root', 10));
+      const reply = new MatrixEvent(raw('$latest', 30, 'm.thread', '$root'));
+      const thread = real.createThread('$root', root, [reply], false, true);
+      await waitFor(() => expect(thread.events.at(-1)).toBe(reply));
+      const stop = keepUnthreadedReceiptEvents(mx);
+      const receipt = new MatrixEvent({
+        type: 'm.receipt',
+        content: {
+          $finish: { 'm.read': { [real.myUserId]: { ts: 70, thread_id: '$root' } } },
+        },
+      });
+      mx.emit(RoomEvent.Receipt, receipt, real);
+      const engine = {
+        mx,
+        scheduler: createBackfillScheduler(),
+        sessionId: 'receipt-recovery',
+      } as SyncEngine;
+      const store = createStore();
+      const pending = deferred<ReturnType<typeof raw>>();
+      const finish = raw('$finish', 40, 'm.replace', '$earlier');
+      const fetchEvent = vi
+        .spyOn(mx, 'fetchRoomEvent')
+        .mockReturnValueOnce(pending.promise)
+        .mockImplementation(async (_, id) =>
+          id === '$finish' ? finish : raw('$earlier', 20, 'm.thread', '$root')
+        );
+      const frames: unknown[] = [];
+      const show = () =>
+        renderHook(
+          () => {
+            const result = useCompactThreadSections({
+              room: real,
+              now: QUIET_AFTER_MS + 1000,
+              threadRootIds: ['$root'],
+              pinnedRootIds: [],
+              keepEmptyNeedsYou: false,
+              threadRecordMap: recordsOf(
+                record('$root', {
+                  isUnread: getThreadUnread(thread, real.myUserId),
+                  lastActivityTs: 30,
+                })
+              ),
+            });
+            frames.push(result?.sections);
+            return result;
+          },
+          {
+            wrapper: ({ children }) => (
+              <SyncEngineProvider engine={engine}>
+                <Provider store={store}>{children}</Provider>
+              </SyncEngineProvider>
+            ),
+          }
+        );
+      let view = show();
+      expect(frames[0]).toEqual([]);
+      await waitFor(() => expect(fetchEvent).toHaveBeenCalledTimes(1));
+      if (mode === 'success') pending.resolve(finish);
+      else {
+        pending.reject(new Error('offline'));
+        await waitFor(() =>
+          expect(view.result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$root'] }])
+        );
+        expect(fetchEvent).toHaveBeenCalledTimes(1);
+        if (mode === 'remount') {
+          view.unmount();
+          view = show();
+        } else
+          act(() => {
+            mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error);
+          });
+      }
+      await waitFor(() =>
+        expect(view.result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$root'] }])
+      );
+      if (mode === 'success')
+        expect(frames).not.toContainEqual([{ id: 'needsYou', rootIds: ['$root'] }]);
+      expect(fetchEvent).toHaveBeenCalledTimes(mode === 'success' ? 2 : 3);
+      view.unmount();
+      stop();
+    }
+  );
 
   it('reads nothing while Sections are off', () => {
     const { room: offRoom } = room();

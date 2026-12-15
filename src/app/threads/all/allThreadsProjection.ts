@@ -15,7 +15,7 @@ import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
-import { receiptEventsVersion, roomReceiptEventsVersion } from '../../matrix/receiptReadTs';
+import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import {
   createCrossRoomThreadEntrySnapshot,
@@ -52,7 +52,7 @@ const roomInputs = (
     activeRuns: runs.threads,
     jobs: roomThreadBackgroundJobs(room),
     fullyListed: hasCompleteServerThreadList(room),
-    receipts: roomReceiptEventsVersion(room),
+    receipts: receiptEventsVersion(room),
     oldestThreadReceipt: room.getOldestThreadedReceiptTs(),
   };
 };
@@ -71,7 +71,6 @@ const threadInputs = (
   return {
     live,
     change,
-    receipts: receiptEventsVersion(room, id),
     replies: row?.replies,
     local: row?.local,
     root: thread?.rootEvent,

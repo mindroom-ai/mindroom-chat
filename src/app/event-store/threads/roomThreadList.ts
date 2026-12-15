@@ -6,9 +6,7 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import {
-  isForeignReceiptTarget,
-  receiptTargetTs,
-  threadedReceiptEventIds,
+  exactThreadReceiptState,
   unthreadedReceiptReadTs,
   type RoomReceiptLookup,
 } from '../../matrix/receiptReadTs';
@@ -78,49 +76,19 @@ export const getThreadReadState = (
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
   knownTargets?: ReadonlyMap<string, MatrixEvent>,
-  detached?: MatrixEvent,
-  missingTargets?: Set<string>
-): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
+  detached?: MatrixEvent
+) => {
   if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
-
-  // The SDK validates receipt targets against its timeline, which omits replies
-  // known only through the bundled summary. Resolve those receipt IDs here too.
-  let readUpToTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
-  const readUpToId = getThreadEventReadUpTo(thread, userId, readUpToTs);
-  const receiptIds = threadedReceiptEventIds(thread.room, userId, thread.id, thread);
-  const readEventIds = new Set([readUpToId, ...receiptIds]);
-  const validReadEventIds = new Set<string>();
-  for (const eventId of readEventIds) {
-    if (!eventId) continue;
-    // A detached reply or bundled edit need not be in the SDK timeline.
-    const event =
-      detached?.getId() === eventId
-        ? detached
-        : (knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId));
-    // An explicit threaded receipt may name an unloaded event. Never use its taken time.
-    if (!event && !receiptIds.has(eventId)) continue;
-    const preview = !event && extraReplies(thread).find((reply) => reply?.getId?.() === eventId);
-    if (
-      preview &&
-      isForeignReceiptTarget(preview, thread.id, (id) => thread.room?.findEventById(id))
-    )
-      continue;
-    const eventTs =
-      event?.getTs() ?? receiptTargetTs(thread.room, thread, eventId, lookup, detached, thread.id);
-    if (eventTs === undefined) {
-      if (
-        missingTargets &&
-        eventId !== thread.id &&
-        !thread.findEventById?.(eventId) &&
-        !thread.room?.findEventById?.(eventId)
-      )
-        missingTargets.add(eventId);
-      continue;
-    }
-    validReadEventIds.add(eventId);
-    readUpToTs = Math.max(readUpToTs ?? -Infinity, eventTs);
-  }
-  return { readEventIds: validReadEventIds, readUpToTs };
+  const unthreadedTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
+  const loadedReadId = getThreadEventReadUpTo(thread, userId, unthreadedTs);
+  return exactThreadReceiptState(thread.room, userId, thread.id, {
+    thread,
+    lookup,
+    unthreadedTs,
+    loadedReadId,
+    knownEvents: [detached, ...extraReplies(thread).map((reply) => reply ?? undefined)],
+    knownTarget: (id) => knownTargets?.get(id) ?? findThreadReceiptEvent(thread, id, loadedReadId),
+  });
 };
 
 export const getThreadLastActivityTs = (thread: Thread): number =>
@@ -148,7 +116,10 @@ export const isReplyUnread = (
   thread: Thread,
   userId: string,
   reply: MatrixEvent,
-  readState?: { readEventIds: Set<string>; readUpToTs: number | undefined },
+  readState?: Pick<
+    NonNullable<ReturnType<typeof getThreadReadState>>,
+    'readEventIds' | 'readUpToTs'
+  >,
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): boolean => {
@@ -184,7 +155,8 @@ export const getUnreadThreadReply = (
     ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest || latest.getSender() === userId) return undefined;
-  const state = getThreadReadState(thread, userId, lookup, undefined, detached, missingTargets);
+  const state = getThreadReadState(thread, userId, lookup, undefined, detached);
+  state?.missingTargets.forEach((id) => missingTargets?.add(id));
   return isReplyUnread(thread, userId, latest, state, lookup, detached) ? latest : undefined;
 };
 

@@ -7,10 +7,7 @@ import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
-import {
-  exactThreadContextReceiptReadTs,
-  type RoomReceiptLookup,
-} from '../../matrix/receiptReadTs';
+import { exactThreadReceiptState, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -140,6 +137,7 @@ type CheckpointProjection = {
   removed?: true;
   next?: AllThreadsRow;
   waitsUntil?: number | undefined;
+  missingTargets?: Set<string> | undefined;
 };
 
 const threadBundleForCheckpoint = (
@@ -512,15 +510,30 @@ export const createCheckpointRoomReader = (
         (rootTs ?? Infinity) > mainReadTs &&
         !isSeenThreadRoot(userId, room.roomId, id);
 
+    const missingTargets = new Set<string>();
     // An approval can be newer than the text preview. Select its source once for display and save.
     const latest =
       (live?.isUnread || detached) && thread && exactCount !== 0
-        ? getUnreadThreadReply(thread, userId, receipts, detached)
+        ? getUnreadThreadReply(thread, userId, receipts, detached, missingTargets)
         : undefined;
     const eventId = latest?.getId();
     let unreadReply =
       latest && eventId && !gone(eventId) ? unreadPoint(eventId, latest, thread) : undefined;
     const detachedFinish = detached && getFinishingEdit(detached, thread ?? undefined);
+    const read = () => {
+      const knownTimestamps =
+        fact?.replyId && Number.isFinite(fact.replyTs)
+          ? new Map([[fact.replyId, fact.replyTs!]])
+          : undefined;
+      const state = exactThreadReceiptState(room, userId, id, {
+        thread,
+        lookup: receipts,
+        knownEvents: [detached, detachedFinish],
+        ...(knownTimestamps && { knownTimestamps }),
+      });
+      state.missingTargets.forEach((target) => missingTargets.add(target));
+      return state;
+    };
     const previousUnread = fact?.unreadReply;
     if (
       previousUnread &&
@@ -530,16 +543,8 @@ export const createCheckpointRoomReader = (
       (!decreased || previousUnread.eventId === evidence.replyId) &&
       previousUnread.ts > (unreadReply?.ts ?? -Infinity)
     ) {
-      const readTs = exactThreadContextReceiptReadTs(
-        room,
-        userId,
-        thread ?? room,
-        receipts,
-        id,
-        detached,
-        detachedFinish
-      );
-      unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
+      unreadReply =
+        previousUnread.ts > (read().readUpToTs ?? -Infinity) ? previousUnread : undefined;
     }
     // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
     const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
@@ -549,12 +554,14 @@ export const createCheckpointRoomReader = (
       finish &&
       finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
       !isThreadSummaryEvent(detached) &&
-      (thread
-        ? isReplyUnread(thread, userId, detached, undefined, receipts, detached)
-        : detached.getSender() !== userId &&
-          finish.getTs() >
-            (exactThreadContextReceiptReadTs(room, userId, room, receipts, id, detached) ??
-              -Infinity))
+      detached.getSender() !== userId &&
+      (() => {
+        const state = read();
+        return thread
+          ? isReplyUnread(thread, userId, detached, state)
+          : !state.readEventIds.has(finish.getId() ?? '') &&
+              finish.getTs() > (state.readUpToTs ?? -Infinity);
+      })()
     )
       unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
     const unread = !!unreadReply || rootUnread;
@@ -637,7 +644,7 @@ export const createCheckpointRoomReader = (
       record?.status.hasPendingSend ||
       record?.status.hasFailedSend
     )
-      return { entry, local };
+      return { entry, local, missingTargets };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
@@ -757,6 +764,7 @@ export const createCheckpointRoomReader = (
       entry,
       local,
       waitsUntil: signals?.waitsUntil,
+      missingTargets,
       next: {
         fact: fact && arePlainValuesEqual(fact, valid) ? fact : valid,
         // Never reintroduce a displaced preview through a still-held waiting event.

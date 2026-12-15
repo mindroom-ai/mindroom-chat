@@ -17,7 +17,7 @@ import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protoco
 import { isRecord } from '../../lib/isRecord';
 import {
   contextReceiptReadTs,
-  exactThreadContextReceiptReadTs,
+  exactThreadReceiptState,
   onReceiptTargetTsChange,
   receiptReadTs,
 } from '../receiptReadTs';
@@ -154,7 +154,7 @@ const readUpTo = (
     const thread = context as Thread;
     return Math.max(
       ownReadTs,
-      exactThreadContextReceiptReadTs(room, userId, thread, undefined, thread.id) ?? -Infinity
+      exactThreadReceiptState(room, userId, thread.id, { thread }).readUpToTs ?? -Infinity
     );
   }
   let readTs = Math.max(ownReadTs, contextReceiptReadTs(room, userId, context) ?? -Infinity);

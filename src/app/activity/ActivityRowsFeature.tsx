@@ -1,3 +1,4 @@
+import { onReceiptTargetTsChange } from '../matrix/receiptReadTs';
 import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { RoomEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useAtomValue, useSetAtom } from 'jotai';
@@ -58,8 +59,12 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
       if (receiptThreadIds(receipt, userId)?.length !== 0) refreshReceipts();
     };
     mx.on(RoomEvent.Receipt, onReceipt);
+    const stop = onReceiptTargetTsChange((roomId) => {
+      if (mx.getRoom(roomId)) refreshReceipts();
+    });
     return () => {
       mx.removeListener(RoomEvent.Receipt, onReceipt);
+      stop();
     };
   }, [mx, userId]);
 

@@ -22,6 +22,7 @@ import {
   type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
+import { useReceiptTargetRecovery } from '../../event-store/threads/useReceiptTargetRecovery';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -266,6 +267,10 @@ export function useAllThreadsCheckpoint({
     },
     [visit]
   );
+  const { recovery, revision: receiptRecoveryRevision } = useReceiptTargetRecovery(
+    paused ? undefined : visit.engine,
+    visit
+  );
   const merged = useMemo(() => {
     // These notifications ask us to check the inputs below, not to discard sibling rows.
     void [invalidation, memberVersion, metadata, pinnedByRoom, roomReads, windowVersion];
@@ -274,6 +279,7 @@ export function useAllThreadsCheckpoint({
     const now = Date.now();
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
+    const receiptJobs: Array<readonly [Room, string, ReadonlySet<string>]> = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
     const byRoom = new Map<string, Map<string, Input>>();
     for (const entry of live) {
@@ -326,7 +332,14 @@ export function useAllThreadsCheckpoint({
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
         if (live && !global) return;
-        const { entry, local: hydrated, removed, next } = project.read(id, fact, live, row);
+        const {
+          entry,
+          local: hydrated,
+          removed,
+          next,
+          missingTargets,
+        } = project.read(id, fact, live, row);
+        if (entry?.isUnread && missingTargets?.size) receiptJobs.push([room, id, missingTargets]);
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
@@ -334,7 +347,7 @@ export function useAllThreadsCheckpoint({
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
-    return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
+    return { entries: [...entries.values()], roots, catalogue, workflowDeadline, receiptJobs };
   }, [
     global,
     invalidation,
@@ -352,6 +365,11 @@ export function useAllThreadsCheckpoint({
     visit,
     windowVersion,
   ]);
+
+  useEffect(() => {
+    void receiptRecoveryRevision;
+    recovery.resolve(merged.receiptJobs);
+  }, [recovery, receiptRecoveryRevision, merged.receiptJobs]);
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 

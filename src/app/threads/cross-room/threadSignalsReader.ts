@@ -107,7 +107,7 @@ export const createThreadSignalsReader = (
         // A root this device took for read, which sends no receipt and so no room event.
         isSeenThreadRoot(userId, room.roomId, entry.threadRootId),
         // An event a receipt names that the room came to hold or lost: the receipt reads up to it.
-        receiptEventsVersion(room, entry.threadRootId),
+        receiptEventsVersion(room),
         // The user's first receipt in a thread, or one older than the others, changes how every
         // thread of the room is read (`getThreadEventReadUpTo`).
         room.getOldestThreadedReceiptTs(),
