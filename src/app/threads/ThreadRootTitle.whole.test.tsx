@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, create } from 'react-test-renderer';
+import { render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../theme/appliedTheme';
 import { LightTheme, resolveDeploymentThemes } from '../theme/useTheme';
@@ -29,6 +30,15 @@ const stubMeasureText = (width = defaultWidth) => {
   measureWidth = width;
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(measuringContext);
 };
+
+it('marks the actual root-title element as editable so a header drag cannot start on it', () => {
+  const props = { text: 'Paper workshop', whole: true };
+  const { container, rerender } = render(<ThreadRootTitle {...props} />);
+  const title = () => container.querySelector('[data-thread-context-root-title]');
+  expect(title()?.hasAttribute('data-thread-title-edit')).toBe(false);
+  rerender(<ThreadRootTitle {...props} onDoubleClick={vi.fn()} />);
+  expect(title()?.hasAttribute('data-thread-title-edit')).toBe(true);
+});
 
 // A title its line cuts at a word, then shown whole on a phone at the same width (a layout switch
 // that leaves the banner as wide as it was): the phone shows every word.

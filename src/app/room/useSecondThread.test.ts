@@ -143,8 +143,9 @@ describe('useSecondThread', () => {
   it('loads an unknown pick before persisting it, including from a cold list card', () => {
     const { mx, rooms } = fixture();
     const target = { ...r1, rootId: '$notLoaded' };
-    const host = () => useSecondThread({ mx, scope: roomScope(r1.roomId), locationKey: 'room' });
-    const view = renderHook(host);
+    const view = renderHook(() =>
+      useSecondThread({ mx, scope: roomScope(r1.roomId), locationKey: 'room' })
+    );
     act(() => view.result.current.open(target));
     expect(view.result.current.thread).toEqual(target);
     expect(view.result.current.verified).toBe(false);
