@@ -41,6 +41,9 @@ export const Track = style({
     },
   },
   '@media': {
+    // On touch-only devices the track never steals taps or scrolling from the content.
+    // Keep it draggable when a hybrid device also has a mouse or trackpad.
+    '(pointer: coarse) and (not (any-pointer: fine))': { pointerEvents: 'none' },
     // Keep overflowing scrollbars visible in forced-colors mode where native bars are hidden.
     '(forced-colors: active)': {
       opacity: 1,
