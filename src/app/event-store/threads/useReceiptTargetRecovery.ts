@@ -16,9 +16,9 @@ export const useReceiptTargetRecovery = (engine: SyncEngine | undefined, scope: 
   const recovery = useMemo(() => {
     let owner: AbortController | undefined;
     return {
-      pending: (room: Room, id: string, targets: ReadonlySet<string>) =>
+      pending: (room: Room, targets: ReadonlySet<string>) =>
         enabled &&
-        [...targets].some((target) => isReceiptTargetPending(room, id, target, owner?.signal)),
+        [...targets].some((target) => isReceiptTargetPending(room, target, owner?.signal)),
       resolve(jobs: readonly Job[] | undefined) {
         if (!enabled || !engine || !jobs?.length) return;
         owner ??= new AbortController();

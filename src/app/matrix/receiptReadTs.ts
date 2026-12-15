@@ -297,7 +297,7 @@ export const threadedReceiptEventIds = (
     // A retained local echo can mask a newer server receipt outside the timeline.
     for (const realOnly of [false, true]) {
       const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
-      if (receipt?.data.thread_id === threadId) ids.add(receipt.eventId);
+      if (receipt && receipt.data.thread_id === threadId) ids.add(receipt.eventId);
     }
   }
   return ids;
@@ -395,27 +395,17 @@ export const exactThreadReceiptState = (
   let readUpToTs =
     unthreadedTs ?? unthreadedReceiptReadTs(room, userId, context, lookup, knownEvents[0]);
   for (const id of new Set(loadedReadId ? [loadedReadId, ...ids] : ids)) {
-    const known = knownEvents.find((event) => event?.getId() === id);
-    const held = known ?? findReceiptEvent(room, context, id, lookup);
     const target = knownTarget?.(id);
+    const find = (eventId: string) =>
+      knownEvents.find((event) => event?.getId() === eventId) ??
+      findReceiptEvent(room, context, eventId, lookup);
+    const held = target ? undefined : find(id);
     const saved = savedReceiptEventTs.get(room)?.get(id);
     const owner =
-      held?.threadRootId ??
-      (held &&
-        receiptTargetThreadId(
-          held.event,
-          (parent) =>
-            (
-              knownEvents.find((event) => event?.getId() === parent) ??
-              findReceiptEvent(room, context, parent, lookup)
-            )?.event
-        ));
-    if (
-      id !== loadedReadId &&
-      (id === threadId ||
-        (owner && owner !== threadId) ||
-        (!owner && saved?.threadId && saved.threadId !== threadId))
-    )
+      held &&
+      (receiptTargetThreadId(held.event, (parent) => find(parent)?.event) ?? held.threadRootId);
+    const foreign = owner ?? saved?.threadId;
+    if (!target && id !== loadedReadId && (id === threadId || (foreign && foreign !== threadId)))
       continue;
     const ts =
       target?.getTs() ??

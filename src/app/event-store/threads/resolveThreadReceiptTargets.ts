@@ -4,9 +4,12 @@ import { rememberReceiptTargetTs } from '../../matrix/receiptReadTs';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import type { SyncEngine } from '../engine/types';
 
-type Attempt = { owner: AbortSignal; settled: boolean; permanent?: boolean };
+type Attempt = {
+  failed: WeakSet<AbortSignal>;
+  active?: Set<AbortSignal> | undefined;
+  permanent?: boolean;
+};
 const attempts = new WeakMap<Room, Map<string, Attempt>>();
-const keyOf = (threadId: string, eventId: string) => `${threadId}\n${eventId}`;
 const listeners = new Set<() => void>();
 export const onReceiptTargetSettled = (listener: () => void) => {
   listeners.add(listener);
@@ -14,18 +17,9 @@ export const onReceiptTargetSettled = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
-export const isReceiptTargetPending = (
-  room: Room,
-  threadId: string,
-  eventId: string,
-  owner?: AbortSignal
-) => {
-  const attempt = attempts.get(room)?.get(keyOf(threadId, eventId));
-  return (
-    eventId.startsWith('$') &&
-    !attempt?.permanent &&
-    !(attempt?.owner === owner && attempt?.settled)
-  );
+export const isReceiptTargetPending = (room: Room, id: string, owner?: AbortSignal) => {
+  const attempt = attempts.get(room)?.get(id);
+  return id.startsWith('$') && !attempt?.permanent && !(owner && attempt?.failed.has(owner));
 };
 
 const permanentFailure = (error: unknown) => {
@@ -49,15 +43,15 @@ export const resolveThreadReceiptTargets = (
   attempts.set(room, byTarget);
   const { roomId } = room;
   for (const id of eventIds) {
-    const key = keyOf(threadId, id);
-    const previous = byTarget.get(key);
-    if (
-      !isReceiptTargetPending(room, threadId, id, owner) ||
-      (previous && !previous.settled && !previous.owner.aborted)
-    )
+    if (!isReceiptTargetPending(room, id, owner)) continue;
+    const attempt = byTarget.get(id) ?? { failed: new WeakSet<AbortSignal>() };
+    if (attempt.active) {
+      attempt.active.add(owner);
       continue;
-    const attempt: Attempt = { owner, settled: false };
-    byTarget.set(key, attempt);
+    }
+    const active = new Set([owner]);
+    attempt.active = active;
+    byTarget.set(id, attempt);
     void scheduler
       .enqueue({
         roomId,
@@ -94,18 +88,20 @@ export const resolveThreadReceiptTargets = (
             eventThread = receiptTargetThreadId(event, () => parent);
           }
           signal.throwIfAborted();
-          if (eventThread !== threadId) return true;
+          if (!eventThread) return true;
           const ts = event.origin_server_ts;
           if (typeof ts !== 'number' || !Number.isFinite(ts)) return false;
-          rememberReceiptTargetTs(room, id, ts, threadId);
+          rememberReceiptTargetTs(room, id, ts, eventThread);
           return true;
         },
       })
       .catch(permanentFailure)
       .then((permanent) => {
-        if (byTarget.get(key) !== attempt) return;
-        if (owner.aborted) byTarget.delete(key);
-        else Object.assign(attempt, { settled: true, permanent });
+        attempt.active = undefined;
+        if (!owner.aborted) {
+          attempt.permanent = permanent;
+          if (!permanent) active.forEach((consumer) => attempt.failed.add(consumer));
+        }
         listeners.forEach((listener) => listener());
       });
   }

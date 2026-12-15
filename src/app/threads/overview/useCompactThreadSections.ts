@@ -127,7 +127,7 @@ export const useCompactThreadSections = ({
             const missing = new Set<string>();
             if (
               !getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) ||
-              !recovery.pending(room, thread.id, missing)
+              !recovery.pending(room, missing)
             )
               return false;
             receiptJobs.push([room, thread.id, missing]);

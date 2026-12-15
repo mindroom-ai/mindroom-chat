@@ -99,7 +99,11 @@ export const isThreadFinishRead = (
   thread: Thread,
   userId: string,
   finish: MatrixEvent,
-  state = getThreadReadState(thread, userId)
+  state:
+    { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined = getThreadReadState(
+    thread,
+    userId
+  )
 ): boolean => {
   const id = finish.getId();
   if (id && (state?.readEventIds.has(id) || threadReceiptNamesEvent(thread, userId, id)))

@@ -19,6 +19,7 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { receiptTargetThreadId } from '../matrix/client/savedSyncReceipts';
 import { rememberReceiptTargetTs } from '../matrix/receiptReadTs';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
@@ -230,9 +231,18 @@ const fetchThreadTail = async (
   if (!reply || !replyId) return reply;
   // The server bundles the reply's newest edit with it; only without one is it asked for.
   const bundled = getFinishingEdit(reply);
-  if (bundled) return bundled;
-  const edit = await fetchNewestRelation(mx, roomId, replyId, RelationType.Replace);
-  return edit && hasOwnTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply;
+  const edit = bundled ?? (await fetchNewestRelation(mx, roomId, replyId, RelationType.Replace));
+  if (
+    edit &&
+    hasOwnTerminalStreamMetadata(edit.getContent()) &&
+    reply.threadRootId === rootId &&
+    edit.relationEventId === replyId
+  )
+    edit.setThreadId(rootId);
+  return (
+    bundled ??
+    (edit && hasOwnTerminalStreamMetadata(edit.getContent()) ? newer(reply, edit) : reply)
+  );
 };
 
 /**
@@ -264,8 +274,20 @@ const sendThreadReadReceipt = (
 ) => {
   // A sent local echo can have its server ID before it has the server's timestamp.
   const room = mx.getRoom?.(roomId);
-  if (room && event.status == null)
-    rememberReceiptTargetTs(room, event.getId()!, event.getTs(), rootId);
+  if (room && event.status == null) {
+    const thread = room.getThread(rootId);
+    const owner =
+      receiptTargetThreadId(
+        event.event,
+        (id) =>
+          (
+            thread?.findEventById?.(id) ??
+            room.findEventById(id) ??
+            (thread?.replyToEvent?.getId() === id ? thread?.replyToEvent : undefined)
+          )?.event
+      ) ?? event.threadRootId;
+    if (owner === rootId) rememberReceiptTargetTs(room, event.getId()!, event.getTs(), owner);
+  }
   return mx.sendReceipt(forThreadReceipt(event, roomId, rootId), receiptTypeFor(hideActivity), {
     thread_id: rootId,
   });
