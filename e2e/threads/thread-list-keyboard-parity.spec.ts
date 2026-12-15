@@ -59,6 +59,7 @@ for (const scope of ['compact', 'all', 'space'] as const) {
       scope === 'compact' ? '[data-compact-room-view]' : '[data-space-threads-list]'
     );
     await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
+    await expect.poll(() => list.locator('[data-thread-root-id]').count()).toBeLessThan(COUNT);
     const order = await walkCompactCards(list, roots);
     expect(order).toHaveLength(COUNT);
     const id = order[16]!;
@@ -104,9 +105,7 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     // Scroll while the primary button keeps focus. Part of its rect is still inside the
     // scrollport, but nothing is visible on the content side of the floating chrome.
     const atBottom = scope === 'all';
-    const cover = page.locator(
-      atBottom ? '[data-space-composer]' : '[data-room-thread-overview]'
-    );
+    const cover = page.locator(atBottom ? '[data-space-composer]' : '[data-room-thread-overview]');
     const view = (await list.boundingBox())!;
     const chrome = (await cover.boundingBox())!;
     const edge = atBottom ? chrome.y : chrome.y + chrome.height;

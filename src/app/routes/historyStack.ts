@@ -150,8 +150,7 @@ export const useHistoryStackRecorder = (sessionId: string | undefined): void => 
       ...(threadExitTarget?.returnToOrigin ? { threadExitTarget } : {}),
     };
     if (cardReturn && key !== (cardReturn.toKey ?? cardReturn.fromKey)) {
-      if (cardReturn.toKey || joinPathComponent(entry) !== cardReturn.path)
-        cardReturn.finish();
+      if (cardReturn.toKey || joinPathComponent(entry) !== cardReturn.path) cardReturn.finish();
       else cardReturn.toKey = key;
     }
     current = advanceHistoryStack(current, entry, action, isOpenedFromOutside(state));

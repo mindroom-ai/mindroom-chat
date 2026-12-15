@@ -7,8 +7,7 @@ import { useShortcut } from '../../shortcuts/useShortcut';
 import {
   compactCardKey,
   focusCardBeside,
-  isActiveCompactCard,
-  isCompactCardInView,
+  isVisibleCompactCard,
   navigationIn,
 } from './compactCardKeys';
 
@@ -36,8 +35,7 @@ export function useFocusedThreadCardKeys({
     if (
       !view ||
       (event.target && event.target !== card) ||
-      !isActiveCompactCard(card, view) ||
-      !isCompactCardInView(card, view)
+      !isVisibleCompactCard(card, view)
     )
       return undefined;
     const nav = navigationIn(view);

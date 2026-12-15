@@ -131,17 +131,6 @@ export const findCompactCard = (root: HTMLElement | null, id: string): HTMLEleme
   return compactCardsIn(root).find((card) => compactCardKey(card, idOf) === id);
 };
 
-/** The primary card from this exact list, not one of its other controls or a parked card. */
-export const isActiveCompactCard = (
-  card: Element | null | undefined,
-  view: HTMLElement
-): card is HTMLElement =>
-  card instanceof HTMLElement &&
-  card.matches('button[data-thread-root-id]:enabled:not([aria-disabled="true"])') &&
-  compactViewOf(card) === view &&
-  !card.closest('[inert], [hidden], [aria-hidden="true"]') &&
-  card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
-
 /** The area that scrollIntoView aims for, clear of the measured floating bars. */
 export const compactScrollBounds = (view: HTMLElement) => {
   const { top, right, bottom, left } = view.getBoundingClientRect();
@@ -154,8 +143,19 @@ export const compactScrollBounds = (view: HTMLElement) => {
   };
 };
 
-/** A focused card can stay mounted behind glass or outside a column's scrollport. */
-export const isCompactCardInView = (card: HTMLElement, view: HTMLElement): boolean => {
+/** Not a nested control, a parked card or one that remains mounted behind glass. */
+export const isVisibleCompactCard = (
+  card: Element | null | undefined,
+  view: HTMLElement
+): card is HTMLElement => {
+  if (
+    !(card instanceof HTMLElement) ||
+    !card.matches('button[data-thread-root-id]:enabled:not([aria-disabled="true"])') ||
+    compactViewOf(card) !== view ||
+    card.closest('[inert], [hidden], [aria-hidden="true"]') ||
+    card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false
+  )
+    return false;
   const rects = [
     compactScrollBounds(view),
     card.getBoundingClientRect(),

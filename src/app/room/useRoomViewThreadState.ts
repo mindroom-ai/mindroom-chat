@@ -354,7 +354,10 @@ export const useRoomViewThreadState = ({
     (byKey?: true) => {
       if (!effectiveThreadId) return;
       setLastExitedThread({ roomId, threadId: effectiveThreadId });
-      leaveThread(() => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }), byKey);
+      leaveThread(
+        () => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }),
+        byKey
+      );
     },
     [effectiveThreadId, leaveThread, navigateRoomFocusEvent, roomId, setLastExitedThread]
   );

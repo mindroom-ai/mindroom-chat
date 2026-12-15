@@ -10,8 +10,7 @@ import type { ReportScrollViewport } from '../../ui/scrollAnchorMemory';
 import {
   findCompactCard,
   focusCompactCard,
-  isActiveCompactCard,
-  isCompactCardInView,
+  isVisibleCompactCard,
 } from '../overview/compactCardKeys';
 
 /** An explicit keyboard exit can give focus back without placing or scrolling the list. */
@@ -56,7 +55,7 @@ export function useAllThreadsCardReturn({
         return;
       }
       const card = findCompactCard(view, request.id);
-      if (isActiveCompactCard(card, view) && isCompactCardInView(card, view)) {
+      if (isVisibleCompactCard(card, view)) {
         request.finish();
         focusCompactCard(card, { preventScroll: true });
       } else if (latest.current.settled) request.finish();
