@@ -243,7 +243,9 @@ export const useRoomNavigate = ({
   const navigateRoomThread = useCallback(
     (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
       const route =
-        opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin ? overviewRoute() : undefined;
+        opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin || eventId
+          ? overviewRoute()
+          : undefined;
       const startsAtOverview =
         keptOverviewLinks &&
         opts?.preserveOverviewOrigin &&

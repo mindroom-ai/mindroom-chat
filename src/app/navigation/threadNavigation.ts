@@ -166,7 +166,13 @@ export const resolveRecordedOverviewOrigin = (
       (entry) => entry.pathname === page.pathname && entry.search === page.search
     );
   if (!marked && !origin) return undefined;
-  return { origin, target: { ...target, exitPath: target.exitPath } };
+  const index = getRouterHistoryIndex(globalThis.window?.history.state);
+  const steps = origin?.steps ?? 1;
+  // Old builds recorded no overview index. The same-thread run may be more than one entry.
+  const overviewHistoryIndex =
+    target.overviewHistoryIndex ??
+    (index !== undefined && index >= steps ? index - steps : undefined);
+  return { origin, target: { ...target, exitPath: target.exitPath, overviewHistoryIndex } };
 };
 
 export const getResolvingOverviewOrigin = (
@@ -207,13 +213,7 @@ export const resolveOverviewOrigin = (
     (target.roomId !== roomId && !isRoomInThreadOverview(route, roomId, overview))
   )
     return undefined;
-  const index = getRouterHistoryIndex(globalThis.window?.history.state);
-  const steps = recorded?.origin?.steps ?? 1;
-  // Old builds recorded no overview index. The same-thread run may be more than one entry.
-  const overviewHistoryIndex =
-    target.overviewHistoryIndex ??
-    (recorded && index !== undefined && index >= steps ? index - steps : undefined);
-  return { overview, target: { ...target, overviewHistoryIndex, returnToOrigin: true } };
+  return { overview, target: { ...target, returnToOrigin: true } };
 };
 
 const resolveSameRoomOrigin = (
@@ -283,12 +283,26 @@ export const navigateToRoomThread = ({
     (!desktopThreadHistory ||
       ('threadId' in inherited && inherited.roomId === roomId && inherited.threadId === threadId));
   const push = !routerOpts?.replace && !replaceInherited;
+  // An addressed reply in the same thread keeps its Back destination, even if that overview
+  // cannot host a kept thread. Preserve the caller's push/replace choice for these ordinary jumps.
+  const replyOrigin =
+    !inherited &&
+    eventId &&
+    eventId !== threadId &&
+    overviewRoute &&
+    location &&
+    joinPathComponent(location) === joinPathComponent(overviewRoute.location)
+      ? resolveRecordedOverviewOrigin(overviewRoute, getSessionId())?.target
+      : undefined;
+  const origin =
+    inherited ??
+    (replyOrigin?.roomId === roomId && replyOrigin.threadId === threadId ? replyOrigin : undefined);
   const overviewHistoryIndex =
-    !inherited && push && returnToOrigin && location && isThreadOverviewPage(location)
+    !origin && push && returnToOrigin && location && isThreadOverviewPage(location)
       ? getRouterHistoryIndex(getHistoryState())
       : undefined;
-  const exitTarget = inherited
-    ? { ...inherited, roomId, threadId }
+  const exitTarget = origin
+    ? { ...origin, roomId, threadId }
     : push
       ? {
           exitPath: location && joinPathComponent(location),
@@ -307,7 +321,7 @@ export const navigateToRoomThread = ({
         ...routerOpts,
         ...(replaceInherited ? { replace: true } : {}),
         state: withRoomThreadExitTargetState(
-          inherited ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
+          origin ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
           exitTarget
         ),
       }

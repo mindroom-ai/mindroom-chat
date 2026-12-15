@@ -4,12 +4,15 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { BrowserRouter, HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { useOpenPin } from '../messages/pins/useOpenPin';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
+import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { useRoomNavigate } from './useRoomNavigate';
 
 const ROOM = '!lobby:example.org';
 const THREAD = '$root:example.org';
+const REPLY = '$pinned:example.org';
 // A client that knows no room by an alias, so paths name rooms by their ID.
 const client = { getRoom: () => null } as unknown as MatrixClient;
 
@@ -24,6 +27,7 @@ function Thread() {
   useHistoryStackRecorder(undefined);
   const { pathname, search } = useLocation();
   const { navigatePath, navigateRoomThread } = useRoomNavigate();
+  const openPin = useOpenPin(ROOM);
   const back = () => {
     const exitPath = getRoomThreadExitTargetFromHistoryState(window.history.state)?.exitPath;
     if (exitPath) navigatePath(exitPath, { replace: true });
@@ -35,6 +39,20 @@ function Thread() {
       </button>
       <button type="button" onClick={() => navigateRoomThread(ROOM, THREAD)}>
         Open
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          navigateRoomThread(ROOM, THREAD, undefined, {
+            returnToOrigin: true,
+            overviewCard: 'opening-card',
+          })
+        }
+      >
+        Open from overview
+      </button>
+      <button type="button" onClick={() => openPin(REPLY, THREAD)}>
+        Open pinned reply
       </button>
       <button type="button" onClick={back}>
         Back
@@ -110,4 +128,38 @@ describe("a thread's recorded return address", () => {
     click('Back');
     expect(address()).toBe('/p/example/');
   });
+
+  it.each(['/threads/?search=sample', '/!space%3Aexample.org/threads/?needsYouOutside=1'])(
+    'keeps %s as Back for a pinned reply but not for an explicit thread open',
+    (overview) => {
+      window.history.replaceState(null, '', overview);
+      render(
+        <MatrixClientProvider value={client}>
+          <BrowserRouter>
+            <Thread />
+          </BrowserRouter>
+        </MatrixClientProvider>
+      );
+      const target = () => getRoomThreadExitTargetFromHistoryState(window.history.state);
+      click('Open from overview');
+      const opening = target();
+      expect(opening).toMatchObject({
+        exitPath: overview,
+        overviewCard: 'opening-card',
+        overviewHistoryIndex: 0,
+        returnToOrigin: true,
+      });
+
+      click('Open pinned reply');
+      const replyAddress = withSearchParam(getHomeRoomPath(ROOM, REPLY), { threadId: THREAD });
+      expect(address()).toBe(replyAddress);
+      expect(target()).toEqual(opening);
+      expect(window.history.state).toMatchObject({ idx: 2 });
+
+      click('Open');
+      expect(target()).toMatchObject({ exitPath: replyAddress });
+      click('Open pinned reply');
+      expect(target()?.returnToOrigin).toBeUndefined();
+    }
+  );
 });
