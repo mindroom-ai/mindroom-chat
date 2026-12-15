@@ -257,7 +257,11 @@ for (const [themeId, width] of [
       });
       expect(await settingsScroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       await expectFloatingNavHeader(settingsHeader, { solidOnScroll: true });
-      await expectInsetScrollbar(page, settingsScroll, settingsHeader);
+      await expectInsetScrollbar(
+        page,
+        settingsScroll,
+        settingsScroll.locator('[data-page-scroll-header]')
+      );
       const logout = (await page
         .getByRole('button', { name: 'Logout', exact: true })
         .boundingBox())!;

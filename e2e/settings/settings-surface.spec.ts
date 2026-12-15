@@ -152,16 +152,15 @@ const surfaceOf = (dialog: Locator) =>
     };
   });
 
-/**
- * The dialog's surface over the menu column: how much the room behind shows through, and the
- * lowest contrast an inactive menu name has against it.
- */
-const menuBackdrop = (nav: Locator) =>
-  surfaceShowThrough(
-    nav.page(),
-    nav,
-    nav.getByRole('button', { name: 'Notifications', exact: true }).locator('> :last-child')
-  );
+/** Sample modal show-through under the nav, but measure text contrast on its painted gradient. */
+const menuBackdrop = async (page: Page, dialog: Locator, nav: Locator) => {
+  const text = nav
+    .getByRole('button', { name: 'Notifications', exact: true })
+    .locator('> :last-child');
+  const modal = await surfaceShowThrough(page, dialog, text, nav);
+  const { contrast } = await surfaceShowThrough(page, nav, text);
+  return { ...modal, contrast };
+};
 
 /**
  * Checks the Account page's menu insets, search field and surface in both themes, and the phone's
@@ -206,7 +205,7 @@ const checkSurface = async (
         .boundingBox())!;
       expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(32);
       const surface = await surfaceOf(dialog);
-      const backdrop = await menuBackdrop(nav);
+      const backdrop = await menuBackdrop(page, dialog, nav);
       if (SHOTS) {
         const box = (await dialog.boundingBox())!;
         await page.screenshot({
