@@ -50,6 +50,7 @@ import {
   isSpaceThreadsPage,
   isThreadOverviewPage,
   previousHistoryOrigin,
+  requestOverviewCardReturn,
   RETURN_TO_ROOM_STATE,
   roomFocusEventOf,
   showsRoom,
@@ -87,6 +88,7 @@ import {
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
+import { rekeyRoomThreadExitTarget } from './rekeyRoomThreadExitTarget';
 import { useRecordRecentThread } from './useRecordRecentThread';
 
 export type LiveRoomPeekFocus = {
@@ -114,7 +116,7 @@ export type RoomViewThreadState = {
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
-  handleExitThread: () => void;
+  handleExitThread: (byKey?: true) => void;
   handleOpenThread: (threadId: string) => void;
   handleThreadRootDeleted: () => void;
   /** The open thread failed to load in this room (`ThreadView`'s `onThreadLoadError`). */
@@ -309,7 +311,7 @@ export const useRoomViewThreadState = ({
   }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
 
   const leaveThread = useCallback(
-    (toRoom: () => void) => {
+    (toRoom: () => void, byKey?: true) => {
       const { exitTarget, origin, originPath, returnsToRoom, returnsToOverview } =
         resolveThreadExit();
       // The room itself (with no thread open in it) or the All Threads overview that opened it.
@@ -329,6 +331,8 @@ export const useRoomViewThreadState = ({
             ? currentIndex - overviewIndex
             : undefined;
       }
+      if (byKey === true && returnsToOverview && exitTarget?.overviewCard)
+        requestOverviewCardReturn(mx, originPath, exitTarget.overviewCard);
       if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
           replace: true,
@@ -337,7 +341,7 @@ export const useRoomViewThreadState = ({
       } else if (steps === 1) window.history.back();
       else window.history.go(-steps);
     },
-    [navigatePath, resolveThreadExit]
+    [mx, navigatePath, resolveThreadExit]
   );
 
   const spaceUnderLayer = useSpaceUnderLayer();
@@ -347,11 +351,17 @@ export const useRoomViewThreadState = ({
   const enterLiveForwardPeekRef = useLatestRef(enterLiveForwardPeek);
   const activeBackSlideRef = useRef<LiveSlideHandle | null>(null);
 
-  const commitExitThread = useCallback(() => {
-    if (!effectiveThreadId) return;
-    setLastExitedThread({ roomId, threadId: effectiveThreadId });
-    leaveThread(() => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }));
-  }, [effectiveThreadId, leaveThread, navigateRoomFocusEvent, roomId, setLastExitedThread]);
+  const commitExitThread = useCallback(
+    (byKey?: true) => {
+      if (!effectiveThreadId) return;
+      setLastExitedThread({ roomId, threadId: effectiveThreadId });
+      leaveThread(
+        () => navigateRoomFocusEvent(roomId, effectiveThreadId, { replace: true }),
+        byKey
+      );
+    },
+    [effectiveThreadId, leaveThread, navigateRoomFocusEvent, roomId, setLastExitedThread]
+  );
 
   // Cancel any in-flight Back slide if the route/thread changes externally before commit.
   useEffect(
@@ -417,11 +427,14 @@ export const useRoomViewThreadState = ({
     [effectiveThreadId, resolveBackUnder]
   );
 
-  const handleExitThread = useCallback(() => {
-    if (!effectiveThreadId) return;
-    if (startAnimatedBack(commitExitThread)) return;
-    commitExitThread();
-  }, [commitExitThread, effectiveThreadId, startAnimatedBack]);
+  const handleExitThread = useCallback(
+    (byKey?: true) => {
+      if (!effectiveThreadId) return;
+      const commit = () => commitExitThread(byKey);
+      if (!startAnimatedBack(commit)) commit();
+    },
+    [commitExitThread, effectiveThreadId, startAnimatedBack]
+  );
 
   // A deleted unsent root no longer exists, so swipe-forward must not reopen it and the
   // room must not try to focus it.
@@ -688,10 +701,10 @@ export const useRoomViewThreadState = ({
         typeof historyState === 'object' && historyState !== null && 'usr' in historyState
           ? historyState.usr
           : undefined;
-      replacementState = withRoomThreadExitTargetState(locationState ?? historyUserState, {
-        ...historyExitTarget,
-        threadId: effectiveThreadId,
-      });
+      replacementState = withRoomThreadExitTargetState(
+        locationState ?? historyUserState,
+        rekeyRoomThreadExitTarget(historyExitTarget, effectiveThreadId)
+      );
     }
 
     navigateRoomThread(roomId, effectiveThreadId, eventId, {
