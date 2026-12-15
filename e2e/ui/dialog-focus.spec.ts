@@ -401,22 +401,32 @@ const checkTabletMemberProfile = async (page: Page, roomId: string) => {
   // At tablet width the members panel is itself a trapped dialog over the room.
   const drawer = page.getByRole('dialog', { name: 'Members', exact: true });
   await expect(drawer.getByTestId('resizable-members-panel')).toBeVisible();
-  await expect
-    .poll(() => drawer.evaluate((element) => element.contains(document.activeElement)))
-    .toBe(true);
+  const focusInDrawer = () => drawer.evaluate((element) => element.contains(document.activeElement));
+  await expect.poll(focusInDrawer).toBe(true);
   const opener = drawer.getByRole('button', { name: 'Sam Taylor', exact: true });
   const profile = page.getByRole('dialog', { name: /^@dfocus_member_/ });
+  const openProfile = async () => {
+    await page.keyboard.press('Enter');
+    await expect(profile).toBeVisible();
+    await expect
+      .poll(() => profile.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
+  };
 
   await opener.focus();
-  await page.keyboard.press('Enter');
-  await expect(profile).toBeVisible();
-  await expect
-    .poll(() => profile.evaluate((element) => element.contains(document.activeElement)))
-    .toBe(true);
+  await openProfile();
   await page.keyboard.press('Escape');
   await expect(profile).toHaveCount(0);
   await expect(drawer).toBeVisible();
   await expect(opener).toBeFocused();
+
+  await openProfile();
+  // A backdrop click dismisses the profile and leaves focus under the still-open drawer trap.
+  const backdrop = page.locator('[data-popout]').filter({ has: profile });
+  await backdrop.click({ position: { x: 20, y: 20 } });
+  await expect(profile).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect.poll(focusInDrawer).toBe(true);
 
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
