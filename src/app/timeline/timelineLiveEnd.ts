@@ -791,7 +791,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         if (
           event.type === 'wheel' &&
           openingRef.current &&
-          (cur.threadOpeningRowsHidden || (cur.threadInitialHistoryLoading && cur.itemCount === 0)) &&
+          (cur.threadOpeningRowsHidden ||
+            (cur.threadInitialHistoryLoading && cur.itemCount === 0)) &&
           scrollElement.scrollHeight <= scrollElement.clientHeight
         ) {
           return;
