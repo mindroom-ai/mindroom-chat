@@ -117,6 +117,7 @@ import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ThreadOriginChips, threadOriginsByEvent } from '../../threads/links/ThreadOriginChips';
 import { useThreadLinks } from '../../threads/links/useThreadLinks';
+import type { LinkedThreadSource } from '../../threads/links/threadLinkActions';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
 import { displayThreadReplyCount } from '../../threads/threadBadgeViewModel';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
@@ -597,11 +598,7 @@ export const useTimelineMessageFeature = ({
   const canStartLinked = !!threadId && !tombstone && canSendMessage && isJoinedRoom(room);
   const connections = useThreadLinks(room, threadId);
   const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
-  const [startLinkedSource, setStartLinkedSource] = useState<{
-    roomId: string;
-    threadId: string;
-    event: MatrixEvent;
-  }>();
+  const [startLinkedSource, setStartLinkedSource] = useState<LinkedThreadSource>();
   const handleReplyClick = useCallback(
     (replyEventId: string, startThread = false) => {
       const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread);

@@ -126,6 +126,14 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
   flushText();
 };
 
+/** RenderBody uses the plain body when this HTML alternative is absent or empty. */
+export const getFormattedMessageBody = (content: Record<string, unknown>): string | undefined =>
+  content.format === 'org.matrix.custom.html' &&
+  typeof content.formatted_body === 'string' &&
+  content.formatted_body.length > 0
+    ? content.formatted_body
+    : undefined;
+
 /** Uncached so a session projection does not retain private bodies in the preview cache. */
 export const extractVisibleBodyUrls = (
   body: string,

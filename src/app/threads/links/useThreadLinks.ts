@@ -5,8 +5,10 @@ import {
   primeThreadLinks,
   recordThreadLinkHistory,
 } from '../../event-store/thread-links/threadLinkHistory';
+import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 
 export function ThreadLinkIndexFeature() {
   const mx = useMatrixClient();
@@ -30,4 +32,15 @@ export function useThreadLinks(room: Room, threadId: string | undefined, prime =
     [index, room, threadId]
   );
   return useSyncExternalStore(index.subscribe, snapshot);
+}
+
+/** Revalidate the exact jump before dismissing any controls and navigating. */
+export function useLinkedThreadJump(beforeJump?: () => void) {
+  const index = threadLinkIndex(useMatrixClient());
+  const { navigateRoomThread } = useRoomNavigate();
+  return (other: ThreadEndpoint, eventId: string) => {
+    if (!index.locate(other.roomId, eventId, other.threadId)) return;
+    beforeJump?.();
+    navigateRoomThread(other.roomId, other.threadId, eventId, { preserveOverviewOrigin: true });
+  };
 }

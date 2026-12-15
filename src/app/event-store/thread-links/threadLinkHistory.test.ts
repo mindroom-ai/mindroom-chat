@@ -25,6 +25,7 @@ import {
 import { createSyncEngine } from '../engine/syncEngine';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
 
@@ -522,10 +523,7 @@ describe('previously observed links on a cold destination', () => {
     async (cause) => {
       const session = await observeWarm();
       const next = cold();
-      let deliver: (event: IEvent) => void;
-      const pending = new Promise<IEvent>((resolve) => {
-        deliver = resolve;
-      });
+      const { promise: pending, resolve: deliver } = deferred<IEvent>();
       const fallback = next.pointRead.getMockImplementation()!;
       next.pointRead.mockImplementation((room, id, opts) =>
         id === origin ? pending : fallback(room, id, opts)
@@ -545,7 +543,7 @@ describe('previously observed links on a cold destination', () => {
           expect(JSON.stringify(await readMetadata(session))).not.toContain(cite)
         );
       }
-      deliver!(a);
+      deliver(a);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(next.evidence(destination)).toBeUndefined();
       if (cause !== 'abort') {

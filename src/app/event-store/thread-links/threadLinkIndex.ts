@@ -58,7 +58,7 @@ const latestReplacement = (
 /** One projection of observed Matrix events, not another source of room history. Reading a row
  * is a keyed lookup. Ordinary events do not rebuild the sparse evidence graph unless a link was
  * waiting for that event. Changes in a sync or cache batch share one projection. */
-export function createThreadLinkIndex(mx: MatrixClient) {
+function createThreadLinkIndex(mx: MatrixClient) {
   type RoomEvents = {
     observed: WeakSet<MatrixEvent>;
     roots: Set<string>;

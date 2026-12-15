@@ -2,6 +2,7 @@ import { EventType, MatrixEvent, MsgType, type MatrixClient, type Room } from 'm
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import {
   endpointKey,
+  hasManualLink,
   messageThread,
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
@@ -31,7 +32,7 @@ export const canWriteThreadLink = (mx: MatrixClient, room: Room | null): room is
   );
 };
 
-export const canStartLinkedThread = (mx: MatrixClient, room: Room): boolean => {
+const canStartLinkedThread = (mx: MatrixClient, room: Room): boolean => {
   const user = mx.getUserId();
   return !!user && isJoinedRoom(room) && canSendMessageInRoom(room, user);
 };
@@ -97,9 +98,8 @@ export async function addThreadLink(
     index
       .connections(first)
       .some(
-        ({ other, evidence }) =>
-          endpointKey(other) === endpointKey(second) &&
-          evidence.some(({ kind }) => kind === 'manual')
+        (connection) =>
+          endpointKey(connection.other) === endpointKey(second) && hasManualLink(connection)
       )
   )
     return;
@@ -160,9 +160,11 @@ export async function resolvePastedThread(
     : { roomId: target.roomId, threadId: target.threadId };
 }
 
+export type LinkedThreadSource = ThreadEndpoint & { event: MatrixEvent };
+
 export async function startLinkedThread(
   mx: MatrixClient,
-  source: ThreadEndpoint & { event: MatrixEvent },
+  source: LinkedThreadSource,
   body: string
 ) {
   const room = mx.getRoom(source.roomId);

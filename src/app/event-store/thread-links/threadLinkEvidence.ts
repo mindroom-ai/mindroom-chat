@@ -11,7 +11,7 @@ import {
 } from '../../matrix/protocol/threadLinks';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { isHiddenReferenceEvent, trimReplyFromBody } from '../../matrix/room';
-import { extractVisibleBodyUrls } from '../../rich-text/visibleBodyUrls';
+import { extractVisibleBodyUrls, getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
 import { parseThreadForkRef } from '../threads/threadFork';
 import {
   isVisibleThreadReplyEvent,
@@ -28,6 +28,8 @@ export type LinkEvidence = {
   manualId?: string;
 };
 export type ThreadConnection = { other: ThreadEndpoint; evidence: LinkEvidence[] };
+export const hasManualLink = ({ evidence }: ThreadConnection) =>
+  evidence.some(({ manualId }) => Boolean(manualId));
 export const endpointKey = ({ roomId, threadId }: ThreadEndpoint) =>
   JSON.stringify([roomId, threadId]);
 
@@ -54,10 +56,10 @@ export const messageThread = (event: MatrixEvent, room?: Room): string | undefin
 };
 
 const URL_HINT = /https?:\/\/|matrix:/i;
-const references = ({ body, format, formatted_body: html }: Record<string, unknown>) => {
+const references = (content: Record<string, unknown>) => {
+  const { body } = content;
   if (typeof body !== 'string') return [];
-  const rendered =
-    format === 'org.matrix.custom.html' && typeof html === 'string' && html ? html : undefined;
+  const rendered = getFormattedMessageBody(content);
   if (!URL_HINT.test(rendered ?? body)) return [];
   return extractVisibleBodyUrls(rendered ? '' : trimReplyFromBody(body), rendered, true).flatMap(
     (href) => parseMatrixConversationPermalink(href) ?? []

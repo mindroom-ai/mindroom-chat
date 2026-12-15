@@ -2,9 +2,11 @@ import { testMatrixTo } from '../../matrix/matrix-to';
 import { CHAT_UI_ACTION_KEY } from '../../matrix/protocol/chatUiProtocol';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../../matrix/room';
-import { extractVisibleBodyUrls } from '../../rich-text/visibleBodyUrls';
+import { extractVisibleBodyUrls, getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { readCanvasResponse } from '../canvas/canvasMessages';
+
+export { getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
 
 // Finding links tokenizes the whole body, which costs far more than rendering a short message.
 // A message renders again on every update of its row and mounts again each time it scrolls back
@@ -54,14 +56,6 @@ export const hasMessageBodyUrlHint = (content: MessageBodyContent): boolean => {
     (URL_HINT.test(body) || (typeof formattedBody === 'string' && URL_HINT.test(formattedBody)))
   );
 };
-
-/** RenderBody uses the plain body when this HTML alternative is absent or empty. */
-export const getFormattedMessageBody = (content: MessageBodyContent): string | undefined =>
-  content.format === 'org.matrix.custom.html' &&
-  typeof content.formatted_body === 'string' &&
-  content.formatted_body.length > 0
-    ? content.formatted_body
-    : undefined;
 
 /** Shared by preview rendering and the timeline's decision to keep previews outside the fold. */
 export const getMessageBodyUrls = (content: MessageBodyContent): string[] => {

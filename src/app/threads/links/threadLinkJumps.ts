@@ -8,12 +8,12 @@ export type ThreadLinkJump = { other: ThreadEndpoint; item: LinkEvidence };
 
 /** One touch target per counterpart, kind and destination; keep all its directions. */
 export function distinctThreadLinkJumps(jumps: readonly ThreadLinkJump[]) {
-  const groups = new Map<string, Set<string>>();
+  const counts = new Map<string, number>();
   const distinct = new Map<
     string,
     ThreadLinkJump & {
       directions: Set<boolean>;
-      destinations: Set<string>;
+      reason: string;
       ordinal: number;
     }
   >();
@@ -26,20 +26,19 @@ export function distinctThreadLinkJumps(jumps: readonly ThreadLinkJump[]) {
       existing.directions.add(item.outgoing);
       continue;
     }
-    const destinations = groups.get(reason) ?? new Set<string>();
-    destinations.add(item.there);
-    groups.set(reason, destinations);
+    const ordinal = (counts.get(reason) ?? 0) + 1;
+    counts.set(reason, ordinal);
     distinct.set(key, {
       ...jump,
       directions: new Set([item.outgoing]),
-      destinations,
-      ordinal: destinations.size,
+      reason,
+      ordinal,
     });
   }
-  return [...distinct].map(([key, { destinations, ordinal, directions, ...jump }]) => ({
+  return [...distinct].map(([key, { reason, ordinal, directions, ...jump }]) => ({
     ...jump,
     key,
     directions: [true, false].filter((direction) => directions.has(direction)),
-    ordinal: destinations.size > 1 ? ordinal : undefined,
+    ordinal: (counts.get(reason) ?? 0) > 1 ? ordinal : undefined,
   }));
 }

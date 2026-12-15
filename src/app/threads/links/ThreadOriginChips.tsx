@@ -5,12 +5,12 @@ import type { ThreadConnection } from '../../event-store/thread-links/threadLink
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
 import { useThreadTitle } from '../fork/ThreadForkDivider';
 import { distinctThreadLinkJumps, type ThreadLinkJump } from './threadLinkJumps';
 import * as css from './ThreadLinks.css';
+import { useLinkedThreadJump } from './useThreadLinks';
 
 type NumberedJump = ThreadLinkJump & { ordinal: number | undefined };
 export function threadOriginsByEvent(links: readonly ThreadConnection[]) {
@@ -46,7 +46,7 @@ function JoinedOriginChip({
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const index = threadLinkIndex(mx);
-  const { navigateRoomThread } = useRoomNavigate();
+  const jump = useLinkedThreadJump();
   const title = useThreadTitle(room, other.threadId, root, undefined);
   const reason =
     item.kind === 'started'
@@ -70,13 +70,7 @@ function JoinedOriginChip({
       className={css.MarkerButton}
       title={preview || label}
       before={<Icon src={Icons.Link} size="100" aria-hidden />}
-      onClick={() => {
-        if (index.locate(other.roomId, item.there, other.threadId)) {
-          navigateRoomThread(other.roomId, other.threadId, item.there, {
-            preserveOverviewOrigin: true,
-          });
-        }
-      }}
+      onClick={() => jump(other, item.there)}
     >
       <span className={css.MarkerText}>
         <span className={css.MarkerTitle}>

@@ -730,19 +730,22 @@ describe('unread counts of an encrypted room', () => {
     expect(inItsThread.room().getRoomUnreadNotificationCount()).toBe(1);
   });
 
-  it.each(['link', 'unlink'] as const)(
-    'keeps the writer’s unopened main timeline unread through a %s echo',
-    async (op) => {
+  it.each(['clear', 'encrypted'] as const)(
+    'keeps the writer’s unopened main timeline unread through a %s link marker echo',
+    async (encoding) => {
       const f = await fixture(true);
       await f.deliver([encrypted(ROOT, AGENT, 2)]);
       await f.decrypt(f.find(ROOT), { msgtype: 'm.text', body: 'An unread destination' });
       expect(f.room().getRoomUnreadNotificationCount()).toBe(1);
 
-      const content = linkRecordContent({ op, threadId: ROOT, id: 'a'.repeat(64) });
       const marker = encrypted('$marker', ME, 3, { rel_type: 'm.reference', event_id: ROOT });
       await f.deliver([
-        op === 'link'
-          ? { ...marker, type: MINDROOM_THREAD_LINK, content }
+        encoding === 'clear'
+          ? {
+              ...marker,
+              type: MINDROOM_THREAD_LINK,
+              content: linkRecordContent({ op: 'link', threadId: ROOT, id: 'a'.repeat(64) }),
+            }
           : { ...marker, content: { ...marker.content, 'io.mindroom.suppress_push': true } },
       ]);
       expect(f.room().getReadReceiptForUserId(ME)).toBeNull();

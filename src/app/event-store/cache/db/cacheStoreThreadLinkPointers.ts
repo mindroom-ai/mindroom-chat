@@ -50,13 +50,9 @@ export function rememberThreadLinkPointers(
     (previous, store) => {
       if (!active()) return;
       const old = boundThreadLinkPointers(previous?.threadLinkPointers);
-      const merge = (older: string[], newer: string[]) => [
-        ...older.filter((id) => !newer.includes(id)),
-        ...newer,
-      ];
       const threadLinkPointers = boundThreadLinkPointers({
-        events: merge(old.events, observed.events),
-        manualRoots: merge(old.manualRoots, observed.manualRoots),
+        events: [...old.events, ...observed.events],
+        manualRoots: [...old.manualRoots, ...observed.manualRoots],
       });
       if (JSON.stringify(old) === JSON.stringify(threadLinkPointers)) return;
       store.put({

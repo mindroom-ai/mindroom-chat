@@ -1,20 +1,18 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MatrixEvent } from 'matrix-js-sdk';
-import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { KitButton } from '../../ui/kit/Button';
 import { FormSheet } from '../../ui/kit/FormSheet';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { TextAreaField } from '../../ui/kit/TextAreaField';
-import { startLinkedThread } from './threadLinkActions';
+import { startLinkedThread, type LinkedThreadSource } from './threadLinkActions';
 
 export function StartLinkedThreadDialog({
   source,
   onClose,
 }: {
-  source: ThreadEndpoint & { event: MatrixEvent };
+  source: LinkedThreadSource;
   onClose: () => void;
 }) {
   const { t } = useTranslation();

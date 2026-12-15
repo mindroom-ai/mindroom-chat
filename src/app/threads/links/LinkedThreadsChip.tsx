@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
   endpointKey,
+  hasManualLink,
   type LinkEvidence,
   type ThreadConnection,
   type ThreadEndpoint,
@@ -12,7 +13,6 @@ import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex'
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient, useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -25,7 +25,7 @@ import { useThreadTags } from '../tags/useThreadTags';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
 import { distinctThreadLinkJumps } from './threadLinkJumps';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
-import { useThreadLinks } from './useThreadLinks';
+import { useLinkedThreadJump, useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
 const reason = ({ kind, outgoing }: LinkEvidence) => {
@@ -69,7 +69,7 @@ function ConnectionRow({
   const preview =
     anchor && getLocalizedThreadMessagePreviewText(index.currentContent(room.roomId, anchor), t);
   const canUnlink =
-    evidence.some(({ manualId }) => manualId) &&
+    hasManualLink(connection) &&
     [room, mx.getRoom(source.roomId)].some((candidate) => canWriteThreadLink(mx, candidate));
   const unlink = async () => {
     setBusy(true);
@@ -191,16 +191,9 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
   const visible = links.filter(({ other }) => index.root(other));
   const { triggerProps, popoverProps, toggle } = usePicker('dialog', !visible.length);
   const [adding, setAdding] = useState(false);
-  const { navigateRoomThread } = useRoomNavigate();
   const close = popoverProps.close;
   const label = t('threadLinks.count', { count: visible.length.toLocaleString(i18n.language) });
-  const onJump = (other: ThreadEndpoint, eventId: string) => {
-    if (!index.locate(other.roomId, eventId, other.threadId)) return;
-    close();
-    navigateRoomThread(other.roomId, other.threadId, eventId, {
-      preserveOverviewOrigin: true,
-    });
-  };
+  const onJump = useLinkedThreadJump(close);
   const rows = (items: readonly ThreadConnection[]) =>
     items.map((connection) => {
       const targetRoom = mx.getRoom(connection.other.roomId);

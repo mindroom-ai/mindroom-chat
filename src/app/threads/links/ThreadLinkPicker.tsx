@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
   endpointKey,
+  hasManualLink,
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
@@ -83,11 +84,7 @@ export function ThreadLinkPicker({
   const sourceReady = !!index.root(source) && canWriteThreadLink(mx, room);
   const options = useMemo(() => {
     void revision;
-    const omit = new Set(
-      links
-        .filter(({ evidence }) => evidence.some(({ manualId }) => manualId))
-        .map(({ other }) => endpointKey(other))
-    );
+    const omit = new Set(links.filter(hasManualLink).map(({ other }) => endpointKey(other)));
     omit.add(endpointKey({ roomId, threadId }));
     return joinedRooms
       .flatMap((id) => {
