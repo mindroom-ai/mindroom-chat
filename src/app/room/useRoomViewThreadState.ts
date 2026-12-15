@@ -176,7 +176,7 @@ export const useRoomViewThreadState = ({
   const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
     useRoomNavigate();
 
-  const { viewMode } = useRoomViewMode(roomId, hasMindroomAgents);
+  const { viewMode } = useRoomViewMode(roomId, { viewOverride });
   const effectiveViewMode = viewOverride ?? viewMode;
   const threadFilterAtom = useMemo(
     () => roomThreadFilterAtomFamily(userId, roomId),

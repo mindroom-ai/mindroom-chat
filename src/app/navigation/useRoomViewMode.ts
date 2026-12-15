@@ -1,7 +1,6 @@
-import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { atomFamily } from 'jotai-family';
+import { useAtom, useAtomValue } from 'jotai';
 import { KnownMembership, RoomMemberEvent, type MatrixClient } from 'matrix-js-sdk';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { AccountDataEvent, type MDirectContent } from '../matrix/types/accountData';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
@@ -9,35 +8,39 @@ import { createSessionId } from '../matrix/session/sessions';
 import { getAccountData } from '../matrix/room';
 import {
   getAgentTrustVersion,
-  hasActiveRoomMindroomAgent,
   isTrustedMindroomAgent,
+  isTrustedMindroomResponder,
+  subscribeRoomAgentTrust,
 } from '../matrix/protocol/agentTrustStore';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
+import { subscribeStateEvents } from '../matrix/hooks/useStateEventCallback';
+import {
+  getRoomDefaultViewMode,
+  ROOM_DEFAULT_VIEW_MODE_EVENT,
+} from '../matrix/protocol/roomDefaultViewMode';
+import { getRoomThreadMode, ROOM_THREAD_MODE_EVENT } from '../matrix/protocol/roomThreadMode';
 import {
   getAvailableRoomViewModes,
-  getDefaultRoomViewMode,
   getStoredRoomViewMode,
-  hasStoredRoomViewMode,
   roomViewModeAtomFamily,
   type RoomViewMode,
 } from './roomViewMode';
 
-export const resolveEffectiveRoomViewMode = (
-  storedViewMode: RoomViewMode,
-  humanDirectRoom: boolean
-): RoomViewMode => {
-  if (humanDirectRoom) return 'threaded';
-  return storedViewMode;
-};
+type AgentPresence = { agent: boolean; responder: boolean };
 
 // Thread lists render a card per thread, so one client listener serves every room's hooks.
 type RoomMembershipWatch = {
   listeners: Map<string, Set<() => void>>;
-  /** The last agent lookup per room, valid until membership, state, trust or `m.direct` changes. */
   agents: Map<
     string,
-    { room: unknown; state: unknown; directs: unknown; trust: number; value: boolean }
+    {
+      room: unknown;
+      state: unknown;
+      directs: unknown;
+      loaded: boolean | undefined;
+      trust: number;
+      value: AgentPresence;
+    }
   >;
 };
 const membershipWatches = new WeakMap<MatrixClient, RoomMembershipWatch>();
@@ -83,42 +86,13 @@ export const invalidateRoomMindroomAgent = (mx: MatrixClient, roomId: string): v
 const getDirectAccountData = (mx: MatrixClient) =>
   typeof mx.getAccountData === 'function' ? getAccountData(mx, AccountDataEvent.Direct) : undefined;
 
-/**
- * Whether a MindRoom agent is in the room: joined or invited, or named as the room's partner in `m.direct`.
- * Members are lazy loaded, so an agent direct room may not have its agent loaded yet; only a loaded `leave` or `ban` ends the partner.
- */
-const findMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
-  const room = mx.getRoom?.(roomId);
-  if (hasActiveRoomMindroomAgent(room)) return true;
-  const directs = getDirectAccountData(mx)?.getContent<MDirectContent>() ?? {};
-  return Object.entries(directs).some(([userId, roomIds]) => {
-    if (
-      !isTrustedMindroomAgent(userId, mx.getUserId(), room) ||
-      !Array.isArray(roomIds) ||
-      !roomIds.includes(roomId)
-    ) {
-      return false;
-    }
-    const membership = room?.getMember?.(userId)?.membership;
-    return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
-  });
-};
-
-/** Read on navigation without subscribing every room in a history list. No default is Classic. */
-export const isRoomInClassicView = (mx: MatrixClient, roomId: string, direct: boolean): boolean =>
-  getStoredRoomViewMode(createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()), roomId) ===
-    'classic' &&
-  (!direct || findMindroomAgent(mx, roomId));
-
-/**
- * `findMindroomAgent`, scanned again only after a membership change in the room or a new room,
- * room state or `m.direct` event: every thread entry of the sidebar asks on each render.
- */
-const hasMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
+/** Cache one member scan for both the broad agent UI and the answering-agent view rule. */
+const getAgentPresence = (mx: MatrixClient, roomId: string): AgentPresence => {
   const { agents } = getMembershipWatch(mx);
   const room = mx.getRoom?.(roomId);
   const state = room?.currentState;
   const directs = getDirectAccountData(mx);
+  const loaded = room?.membersLoaded?.();
   const trust = getAgentTrustVersion(roomId);
   const cached = agents.get(roomId);
   if (
@@ -126,14 +100,46 @@ const hasMindroomAgent = (mx: MatrixClient, roomId: string): boolean => {
     cached.room === room &&
     cached.state === state &&
     cached.directs === directs &&
+    cached.loaded === loaded &&
     cached.trust === trust
   ) {
     return cached.value;
   }
-  const value = findMindroomAgent(mx, roomId);
-  agents.set(roomId, { room, state, directs, trust, value });
+  const viewer = room?.myUserId ?? mx.getSafeUserId();
+  let agent = false;
+  const isResponder = (userId: string) => {
+    if (!isTrustedMindroomAgent(userId, viewer, room)) return false;
+    agent = true;
+    return isTrustedMindroomResponder(userId, viewer, room);
+  };
+  const responder =
+    room
+      ?.getMembers?.()
+      .some(
+        ({ userId, membership }) =>
+          (membership === KnownMembership.Join || membership === KnownMembership.Invite) &&
+          isResponder(userId)
+      ) ||
+    Object.entries(directs?.getContent<MDirectContent>() ?? {}).some(([userId, roomIds]) => {
+      if (!Array.isArray(roomIds) || !roomIds.includes(roomId)) return false;
+      // The direct partner may not have loaded yet. Only a known leave or ban ends it.
+      const membership = room?.getMember?.(userId)?.membership;
+      return (
+        membership !== KnownMembership.Leave &&
+        membership !== KnownMembership.Ban &&
+        isResponder(userId)
+      );
+    });
+  const value = { agent, responder };
+  agents.set(roomId, { room, state, directs, loaded, trust, value });
   return value;
 };
+
+/** Read on navigation without subscribing every room in a history list. No default is Classic. */
+export const isRoomInClassicView = (mx: MatrixClient, roomId: string, direct: boolean): boolean =>
+  getStoredRoomViewMode(createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()), roomId) ===
+    'classic' &&
+  (!direct || getAgentPresence(mx, roomId).responder);
 
 /**
  * Whether a MindRoom agent is in the room, watched while `watch` holds (default `true`).
@@ -150,77 +156,87 @@ export const useRoomHasMindroomAgent = (roomId: string, watch = true): boolean =
     [mx, roomId, watch]
   );
 
-  return useSyncExternalStore(subscribe, () => watch && hasMindroomAgent(mx, roomId));
+  return useSyncExternalStore(subscribe, () => watch && getAgentPresence(mx, roomId).agent);
 };
 
-/**
- * Counts the reader's view choices per room, here and (through `storage` events) in other tabs, so
- * every hook of the room re-reads whether it has one: choosing the view a room already shows by
- * default leaves the stored value as it was.
- */
-const roomViewChoicesAtom = atomFamily((roomId: string) => {
-  const choices = atom(0);
-  choices.onMount = (setChoices) => {
-    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
-      return undefined;
-    }
-    const handleStorage = (event: StorageEvent) => {
-      const { key } = event;
-      if (key !== null && !(key.startsWith('roomViewMode:') && key.endsWith(`:${roomId}`))) return;
-      setChoices((count) => count + 1);
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      if (typeof window.removeEventListener === 'function') {
-        window.removeEventListener('storage', handleStorage);
-      }
-    };
-  };
-  return choices;
-});
+const readViewMode = (
+  mx: MatrixClient,
+  roomId: string,
+  direct: boolean,
+  choice: RoomViewMode | undefined
+): RoomViewMode | 'human-direct' => {
+  if (direct && !getAgentPresence(mx, roomId).responder) return 'human-direct';
+  if (choice) return choice;
+  const room = mx.getRoom(roomId);
+  return (
+    getRoomDefaultViewMode(room) ??
+    (getRoomThreadMode(room) === 'room' || !getAgentPresence(mx, roomId).responder
+      ? 'threaded'
+      : 'compact')
+  );
+};
 
-/**
- * One account-scoped source for persisted and effective room view modes. A room without a chosen
- * view opens in its default, which follows `hasMindroomAgents` when the caller knows it, or in
- * Threads while the room's `io.mindroom.thread_mode` is `room`.
- */
-export const useRoomViewMode = (roomId: string, hasMindroomAgents?: boolean) => {
+/** Only the open Room pins its inferred layout for the duration of a visit. */
+export const useRoomViewMode = (
+  roomId: string,
+  { active = false, viewOverride }: { active?: boolean; viewOverride?: RoomViewMode } = {}
+) => {
   const mx = useMatrixClient();
   const direct = useAtomValue(mDirectAtom).has(roomId);
-  const sessionId = useMemo(() => createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()), [mx]);
-  const viewModeAtom = useMemo(
-    () => roomViewModeAtomFamily(sessionId, roomId),
-    [roomId, sessionId]
-  );
-  const [storedViewMode, setStoredViewMode] = useAtom(viewModeAtom);
-  const choices = useAtomValue(roomViewChoicesAtom(roomId));
-  const countChoice = useSetAtom(roomViewChoicesAtom(roomId));
-  const setViewMode = useCallback(
-    (mode: RoomViewMode) => {
-      setStoredViewMode(mode);
-      countChoice((count) => count + 1);
+  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+  const viewModeAtom = roomViewModeAtomFamily(sessionId, roomId);
+  const [storedViewMode, setViewMode] = useAtom(viewModeAtom);
+  const chosen = storedViewMode !== undefined;
+  const readDefault = !chosen && viewOverride === undefined;
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      if (!direct && !readDefault) return () => undefined;
+      const unwatchMembers = subscribeRoomMembership(mx, roomId, onChange);
+      const unwatchTrust = subscribeRoomAgentTrust(roomId, onChange, mx);
+      const unwatchState = !readDefault
+        ? undefined
+        : subscribeStateEvents(mx, (event) => {
+            if (
+              event.getRoomId() === roomId &&
+              event.getStateKey() === '' &&
+              (event.getType() === ROOM_DEFAULT_VIEW_MODE_EVENT ||
+                event.getType() === ROOM_THREAD_MODE_EVENT)
+            )
+              onChange();
+          });
+      return () => {
+        unwatchMembers();
+        unwatchTrust();
+        unwatchState?.();
+      };
     },
-    [countChoice, setStoredViewMode]
+    [direct, mx, readDefault, roomId]
   );
-  // Read again only when the stored value or the room's choices change.
-  const chosen = useMemo(
-    () => hasStoredRoomViewMode(sessionId, roomId),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [choices, roomId, sessionId, storedViewMode]
+  const latest = useSyncExternalStore(subscribe, () =>
+    readViewMode(mx, roomId, direct, viewOverride ?? storedViewMode)
   );
-  const detected = useRoomHasMindroomAgent(
-    roomId,
-    direct || (!chosen && hasMindroomAgents === undefined)
-  );
-  const humanDirectRoom = direct && !detected;
-  // A room whose agents answer in the main timeline opens in Threads, where watching a reply reads it.
-  const answersInRoom = useRoomThreadMode(roomId, !chosen) === 'room';
-  const defaultViewMode = answersInRoom
-    ? 'threaded'
-    : getDefaultRoomViewMode(hasMindroomAgents ?? detected);
-  const roomViewMode = chosen ? storedViewMode : defaultViewMode;
-  const viewMode = resolveEffectiveRoomViewMode(roomViewMode, humanDirectRoom);
-  const availableViewModes = getAvailableRoomViewModes(humanDirectRoom);
+  const humanDirect = latest === 'human-direct';
+  let viewMode = humanDirect ? 'threaded' : latest;
+  const [visit, setVisit] = useState<{
+    key: typeof viewModeAtom;
+    mode: RoomViewMode;
+    chosen: boolean;
+  }>();
+  if (
+    active &&
+    (visit?.key !== viewModeAtom ||
+      visit.chosen !== chosen ||
+      (humanDirect && visit.mode !== 'threaded'))
+  ) {
+    setVisit({ key: viewModeAtom, mode: viewMode, chosen });
+  } else if (active && visit && !chosen) {
+    viewMode = visit.mode;
+  }
 
-  return { availableViewModes, setViewMode, storedViewMode, viewMode };
+  return {
+    availableViewModes: getAvailableRoomViewModes(humanDirect),
+    setViewMode,
+    storedViewMode,
+    viewMode,
+  };
 };

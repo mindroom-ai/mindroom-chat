@@ -10,7 +10,7 @@ import { createSessionId } from '../matrix/session/sessions';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
-import { hasStoredRoomViewMode, roomViewModeAtomFamily } from '../navigation/roomViewMode';
+import { roomViewModeAtomFamily } from '../navigation/roomViewMode';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { markThreadAsRead } from '../notifications/readReceipts';
 import { getQuickCaptureRoomAtom } from '../preferences/quickCaptureRoom';
@@ -103,10 +103,7 @@ const readCaptureState = (context: HostContext): CaptureState => {
  */
 const showsClassic = ({ mx, store }: HostContext, roomId: string): boolean => {
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
-  return (
-    hasStoredRoomViewMode(sessionId, roomId) &&
-    store.get(roomViewModeAtomFamily(sessionId, roomId)) === 'classic'
-  );
+  return store.get(roomViewModeAtomFamily(sessionId, roomId)) === 'classic';
 };
 
 /** Opens the thread as the sidebar's thread entries do: Classic shows its replies in the room. */

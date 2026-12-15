@@ -306,7 +306,7 @@ function RoomContent() {
     viewMode: chosenViewMode,
     setViewMode,
     availableViewModes,
-  } = useRoomViewMode(roomId, hasMindroomAgents);
+  } = useRoomViewMode(roomId, { active: true });
   const rawCrossRoomFork = useMemo(
     () =>
       parseCrossRoomForkParams(
@@ -1381,15 +1381,15 @@ function RoomContent() {
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
-    viewOverride: roomTimelineFocus
-      ? {
-          viewMode,
-          setViewMode: (mode) => {
+    viewOverride: {
+      viewMode,
+      setViewMode: roomTimelineFocus
+        ? (mode) => {
             if (mode !== chosenViewMode) setViewMode(mode);
             navigateRoom(roomId, undefined, { replace: true });
-          },
-        }
-      : undefined,
+          }
+        : setViewMode,
+    },
     computerAvailable: !!computerTarget.apiUrl,
     computerOpen,
     computerShown,

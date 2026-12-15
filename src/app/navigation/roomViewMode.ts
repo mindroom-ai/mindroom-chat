@@ -11,11 +11,12 @@ import {
   getStorageKeysSafe,
   removeStorageItemSafe,
 } from '../lib/safeLocalStorage';
+import type { RoomDefaultViewMode } from '../matrix/protocol/roomDefaultViewMode';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 
 const ROOM_VIEW_MODE = 'roomViewMode';
 
-export type RoomViewMode = 'compact' | 'threaded' | 'classic';
+export type RoomViewMode = RoomDefaultViewMode | 'classic';
 
 /** The focused room destination can show the timeline without changing the saved view. */
 export const isRoomTimelineFocus = (
@@ -32,7 +33,6 @@ export const isRoomTimelineFocus = (
 export const focusedRoomViewMode = (viewMode: RoomViewMode, focus?: boolean): RoomViewMode =>
   focus && viewMode === 'compact' ? 'threaded' : viewMode;
 
-export const DEFAULT_ROOM_VIEW_MODE: RoomViewMode = 'compact';
 export const ROOM_VIEW_MODES: readonly RoomViewMode[] = ['compact', 'threaded', 'classic'];
 
 /** A saved choice overrides the room view's toolbar default. */
@@ -45,13 +45,13 @@ export const getAvailableRoomViewModes = (humanDirectRoom: boolean): readonly Ro
   return ROOM_VIEW_MODES;
 };
 
-export const sanitizeRoomViewMode = (value: unknown): RoomViewMode => {
+const sanitizeRoomViewMode = (value: unknown): RoomViewMode | undefined => {
   // Legacy 'normal' (pre 2026-05-10 rename) intentionally falls through to the
   // default: it was the storage default at the time and the old two-state
   // toggle materialized it on any round trip, so it does not encode a real
   // per-room choice of the threaded view.
   if (value === 'compact' || value === 'threaded' || value === 'classic') return value;
-  return DEFAULT_ROOM_VIEW_MODE;
+  return undefined;
 };
 
 const getLegacyRoomViewModeStorageKey = (roomId: string): string => `${ROOM_VIEW_MODE}:${roomId}`;
@@ -59,46 +59,34 @@ const getLegacyRoomViewModeStorageKey = (roomId: string): string => `${ROOM_VIEW
 export const getRoomViewModeStorageKey = (sessionId: string, roomId: string): string =>
   `${ROOM_VIEW_MODE}:${sessionId}:${roomId}`;
 
-export const getStoredRoomViewMode = (sessionId: string, roomId: string): RoomViewMode => {
+export const getStoredRoomViewMode = (
+  sessionId: string,
+  roomId: string
+): RoomViewMode | undefined => {
   const key = getRoomViewModeStorageKey(sessionId, roomId);
-  const legacyKey = getLegacyRoomViewModeStorageKey(roomId);
   const storage = getSafeLocalStorage();
   if (getStorageItemSafe(storage, key) !== null) {
-    return sanitizeRoomViewMode(getLocalStorageItem<unknown>(key, DEFAULT_ROOM_VIEW_MODE));
+    return sanitizeRoomViewMode(getLocalStorageItem<unknown>(key, undefined));
   }
-  if (getStorageItemSafe(storage, legacyKey) === null) return DEFAULT_ROOM_VIEW_MODE;
-
-  const migrated = sanitizeRoomViewMode(
-    getLocalStorageItem<unknown>(legacyKey, DEFAULT_ROOM_VIEW_MODE)
-  );
-  if (setLocalStorageItem(key, migrated)) removeStorageItemSafe(storage, legacyKey);
+  const legacyKey = getLegacyRoomViewModeStorageKey(roomId);
+  const migrated = sanitizeRoomViewMode(getLocalStorageItem<unknown>(legacyKey, undefined));
+  if (migrated && setLocalStorageItem(key, migrated)) removeStorageItemSafe(storage, legacyKey);
   return migrated;
 };
-
-/** Whether the reader chose a view for the room; a room without a choice opens in its default. */
-export const hasStoredRoomViewMode = (sessionId: string, roomId: string): boolean => {
-  const storage = getSafeLocalStorage();
-  return [
-    getRoomViewModeStorageKey(sessionId, roomId),
-    getLegacyRoomViewModeStorageKey(roomId),
-  ].some(
-    (key) =>
-      getStorageItemSafe(storage, key) !== null &&
-      ROOM_VIEW_MODES.includes(getLocalStorageItem<unknown>(key, null) as RoomViewMode)
-  );
-};
-
-/** A room with an agent opens as Compact cards, a room of people as Threads in the order sent. */
-export const getDefaultRoomViewMode = (hasMindroomAgent: boolean): RoomViewMode =>
-  hasMindroomAgent ? 'compact' : 'threaded';
 
 const createRoomViewModeAtomFamily = (sessionId: string) =>
   atomFamily((roomId: string) => {
     const storageKey = getRoomViewModeStorageKey(sessionId, roomId);
-    return atomWithLocalStorage<RoomViewMode>(
+    return atomWithLocalStorage<RoomViewMode | undefined>(
       storageKey,
       () => getStoredRoomViewMode(sessionId, roomId),
-      setLocalStorageItem
+      (key, mode) => {
+        // Reset must not let an older unscoped choice reappear.
+        if (mode === undefined) {
+          removeStorageItemSafe(getSafeLocalStorage(), getLegacyRoomViewModeStorageKey(roomId));
+        }
+        setLocalStorageItem(key, mode);
+      }
     );
   });
 
