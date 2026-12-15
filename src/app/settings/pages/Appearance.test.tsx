@@ -54,3 +54,36 @@ it('offers Custom only for its kind, and falls back visibly after the deployment
   fireEvent.click(screen.getByRole('button', { name: 'Light' }));
   expect(screen.getByRole('menuitemradio', { name: 'Custom' })).toBeTruthy();
 });
+
+it('lets the user turn off the system fallback after fixed Custom is removed', () => {
+  const store = createStore();
+  store.set(
+    deploymentThemesAtom,
+    resolveDeploymentThemes({ customTheme: { fonts: { body: 'Georgia' } } })
+  );
+  store.set(settingsAtom, {
+    ...store.get(settingsAtom),
+    useSystemTheme: false,
+    themeId: 'custom-theme',
+  });
+  render(
+    <Provider store={store}>
+      <Appearance requestClose={() => undefined} />
+    </Provider>
+  );
+  expect(screen.getByRole('button', { name: 'Custom' })).toBeTruthy();
+
+  const saved = localStorage.getItem('settings');
+  act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({})));
+  expect(localStorage.getItem('settings')).toBe(saved);
+  const systemSwitch = screen.getByRole('switch', { name: 'System Theme' });
+  expect(systemSwitch.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByText('Dark Theme:')).toBeTruthy();
+
+  fireEvent.click(systemSwitch);
+  expect(systemSwitch.getAttribute('aria-checked')).toBe('false');
+  expect(store.get(settingsAtom).themeId).toBeUndefined();
+  expect(screen.queryByText('Dark Theme:')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Light' }));
+  expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toBeTruthy();
+});

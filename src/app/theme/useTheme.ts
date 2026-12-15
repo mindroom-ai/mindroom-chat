@@ -268,7 +268,8 @@ export const useTheme = (): Theme => {
 /**
  * The settings after the System Theme switch is set. Turned on, the deployment's default theme
  * becomes the pick of its kind, so the switch applies where it was the fixed theme only because no
- * theme had been picked; a stored pick of that kind stays.
+ * theme had been picked; a stored pick of that kind stays. Turned off, replace an unavailable
+ * fixed pick so it no longer forces the system fallback.
  */
 export const withSystemTheme = <T extends ThemeSettings>(
   settings: T,
@@ -276,6 +277,9 @@ export const withSystemTheme = <T extends ThemeSettings>(
   on: boolean,
   customTheme?: Theme
 ): T => {
+  if (!on && settings.themeId && !getThemeById(settings.themeId, customTheme)) {
+    return { ...settings, useSystemTheme: false, themeId: deploymentTheme?.id };
+  }
   const kindPick = deploymentTheme?.kind === ThemeKind.Dark ? 'darkThemeId' : 'lightThemeId';
   return {
     ...settings,

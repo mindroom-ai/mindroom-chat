@@ -104,6 +104,14 @@ describe('withSystemTheme', () => {
     ).toEqual({ useSystemTheme: true, darkThemeId: 'green-theme' });
   });
 
+  it('turned off, replaces a missing fixed pick with the deployment default', () => {
+    const saved = { useSystemTheme: true, themeId: 'custom-theme' };
+    expect(withSystemTheme(saved, GreenTheme, false)).toEqual({
+      useSystemTheme: false,
+      themeId: GreenTheme.id,
+    });
+  });
+
   it('turned off, or without a deployment theme, changes only the switch', () => {
     expect(withSystemTheme({ useSystemTheme: true }, dark, false)).toEqual({
       useSystemTheme: false,
