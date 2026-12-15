@@ -1069,10 +1069,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     threadId,
     opensAtLatest,
-    suspendThreadHistoryAnchor:
-      bottomFollow.isOpeningThread(visit, opensThreadAtLatest) ||
-      !!focusItem?.scrollTo ||
-      !!session.targets.getPending(),
+    threadOpeningVisit: visit,
+    suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
     foldedRowKeys: threadHiddenIds,
     closedBreakKeys,
     explicitFoldIntent: turnFolds.foldIntent,

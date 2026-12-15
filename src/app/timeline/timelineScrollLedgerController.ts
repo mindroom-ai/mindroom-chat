@@ -107,6 +107,7 @@ export type TimelineScrollLedgerControllerOptions = {
   threadId?: string;
   opensAtLatest?: boolean;
   suspendThreadHistoryAnchor?: boolean;
+  threadOpeningVisit?: string;
   explicitFoldIntent?: object;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
@@ -176,6 +177,7 @@ export const useTimelineScrollLedgerController = ({
   threadId,
   opensAtLatest = false,
   suspendThreadHistoryAnchor = opensAtLatest,
+  threadOpeningVisit,
   foldedRowKeys = EMPTY_KEYS,
   closedBreakKeys = EMPTY_KEYS,
   explicitFoldIntent,
@@ -591,6 +593,10 @@ export const useTimelineScrollLedgerController = ({
   const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
   const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
   let historyPlan: ReturnType<typeof planThreadHistoryAnchor>;
+  const openingThread =
+    threadOpeningVisit !== undefined &&
+    bottomFollow?.isOpeningThread(threadOpeningVisit, opensAtLatest);
+  let selectedIndex: number | undefined;
   if (
     threadId &&
     !reflowRebuild &&
@@ -610,22 +616,40 @@ export const useTimelineScrollLedgerController = ({
     const listTop = el && reflow.readCommittedListTop(el, virtualInnerRef.current);
     const lookupOffset =
       el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
-    historyPlan = planThreadHistoryAnchor({
-      before,
-      after: currentFolds,
-      measurements: prev.measurementsCache,
-      cached: prev.itemSizeCache,
-      itemCount,
-      getItemKey,
-      estimateSize,
-      firstIndex: prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0,
-      baseOffset,
-      viewportHeight: el?.clientHeight ?? 0,
-      scrollHeight: el?.scrollHeight ?? 0,
-      holdOffset: readVirtualizerHoldOffset(prev),
-      anchorSkipLeading,
-      prependAnchor: prependAnchorRef.current,
-    });
+    const firstIndex = prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0;
+    const selection = readSelectionRange(false);
+    if (el && selection) {
+      const index = Math.max(firstIndex, selection.start);
+      const row = prev.measurementsCache[index];
+      if (
+        index < selection.end &&
+        row &&
+        row.end > lookupOffset &&
+        row.start < lookupOffset + el.clientHeight
+      ) {
+        // Selection mounting alone is not a reading anchor. A selected row actually in view
+        // stays put even when an underfilled preview has an unchanged root ahead of it.
+        selectedIndex = index;
+      }
+    }
+    if (!openingThread || selectedIndex !== undefined)
+      historyPlan = planThreadHistoryAnchor({
+        before,
+        after: currentFolds,
+        measurements: prev.measurementsCache,
+        cached: prev.itemSizeCache,
+        itemCount,
+        getItemKey,
+        estimateSize,
+        firstIndex,
+        selectedIndex,
+        baseOffset,
+        viewportHeight: el?.clientHeight ?? 0,
+        scrollHeight: el?.scrollHeight ?? 0,
+        holdOffset: readVirtualizerHoldOffset(prev),
+        anchorSkipLeading,
+        prependAnchor: prependAnchorRef.current,
+      });
   }
   // Evict a removed/added inline boundary tile's cached size even when history anchoring is
   // suspended (e.g. open-at-latest unpinning the offscreen root once the final page lands).
@@ -1046,7 +1070,13 @@ export const useTimelineScrollLedgerController = ({
   // Configure only the committed virtualizer; abandoned renders must not mutate it.
   useInsertionEffect(() => {
     staleKeysRef.current = staleKeys?.size ? staleKeys : undefined;
-    if (resettingView || explicitToggle || suspendThreadHistoryAnchor) clearHistoryAnchors();
+    if (
+      resettingView ||
+      explicitToggle ||
+      suspendThreadHistoryAnchor ||
+      (openingThread && selectedIndex === undefined)
+    )
+      clearHistoryAnchors();
     if (resettingView) {
       viewKeyRef.current = viewKey;
       clearRowReportMove(rowReportRef.current);
@@ -1153,6 +1183,8 @@ export const useTimelineScrollLedgerController = ({
     resettingView,
     staleKeys,
     suspendThreadHistoryAnchor,
+    openingThread,
+    selectedIndex,
     threadId,
     viewKey,
     virtualizer,

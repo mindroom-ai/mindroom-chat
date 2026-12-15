@@ -356,9 +356,15 @@ export const useTimelineSelectionRange = ({
     },
     [indexes, minSelectableIndex, revision, viewKey]
   );
-  const getPinnedSelectionRange = useCallback(() => {
+  const getPinnedSelectionRange = useCallback((includeDrag = true) => {
     const list = committed.current;
-    return list && resolveBounds(list.indexes, selectionPins(list, drag.current).pinned);
+    return (
+      list &&
+      resolveBounds(
+        list.indexes,
+        selectionPins(list, includeDrag ? drag.current : undefined).pinned
+      )
+    );
   }, []);
   const isSelectionDragging = useCallback(() => drag.current !== undefined, []);
   return { mergeRange, getPinnedSelectionRange, isSelectionDragging };

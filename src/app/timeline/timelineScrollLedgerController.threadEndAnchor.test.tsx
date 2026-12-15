@@ -606,6 +606,29 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
+  it('keeps the visibly selected reply, not the shared root, when a short preview gains older rows', async () => {
+    const { scrollElement, bottomFollow, render, getVirtualizer } = await mountThread(
+      undefined,
+      true,
+      'visible'
+    );
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    const selected = appendMeasuredRow(scrollElement, 1, ROW_HEIGHT);
+    selected.dataset.messageId = '$latest';
+    selected.textContent = 'Select this example reply';
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(selected.firstChild!, 0, selected.firstChild!, 11);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const reply = getVirtualizer().measurementsCache.at(-1)!;
+    expect(reply.key).toBe('$latest');
+    expect(HEADER_PX + reply.start - scrollElement.scrollTop).toBeLessThan(VIEWPORT_HEIGHT);
+    expect(selection.toString()).toBe('Select this');
+    selection.removeAllRanges();
+  });
+
   it('only an accepted older-page request supersedes opening', async () => {
     const { scrollElement, initialKeys, render, beginPage, lockPage } = await mountThread();
     const request = {
