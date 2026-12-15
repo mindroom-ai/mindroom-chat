@@ -199,44 +199,54 @@ it('clears the filter without collapsing search or leaving focus on the clear bu
   expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
 });
 
-it.each(['First card', 'More options'])(
-  'restores %s after a Columns card remounts during Find',
-  (name) => {
-    const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
-    const toolbar = (inWindow: boolean) => (
-      <Toolbar {...props} hidden={false}>
-        <div data-compact-room-view="true" data-compact-columns-board="true">
-          <div data-compact-column-body="needsYou">
-            {inWindow && (
-              <div data-scroll-anchor="$first">
-                <button type="button" data-thread-root-id="$first">
-                  First card
-                </button>
-                <button type="button" data-compact-thread-more="true">
-                  More options
-                </button>
-              </div>
-            )}
-          </div>
+it.each([
+  { name: 'First card', remount: true },
+  { name: 'More options', remount: true },
+  { name: 'More options', remount: false },
+])('restores $name on Escape from Columns Find (remount: $remount)', ({ name, remount }) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const toolbar = (inWindow: boolean) => (
+    <Toolbar {...props} hidden={!remount}>
+      <div data-compact-room-view="true" data-compact-columns-board="true">
+        <div data-compact-column-body="needsYou">
+          {inWindow && (
+            <div data-scroll-anchor="$first">
+              <button type="button" data-thread-root-id="$first">
+                First card
+              </button>
+              <button type="button" data-compact-thread-more="true">
+                More options
+              </button>
+            </div>
+          )}
         </div>
-      </Toolbar>
-    );
-    const { rerender } = render(toolbar(true));
-    const first = screen.getByRole('button', { name });
-    first.focus();
-    act(() => {
-      expect(runFindTarget('open')).toBe(true);
-    });
-    const search = screen.getByRole('textbox');
+      </div>
+    </Toolbar>
+  );
+  const { rerender } = render(toolbar(true));
+  const first = screen.getByRole('button', { name });
+  first.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const search = screen.getByRole('textbox');
+  if (remount) {
     rerender(toolbar(false));
-    expect(first.isConnected).toBe(false);
     rerender(toolbar(true));
-    const remounted = screen.getByRole('button', { name });
-    const body = remounted.closest('[data-compact-column-body]')!;
-    for (const el of [remounted, body, body.parentElement!])
-      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
-    expect(document.activeElement).toBe(search);
-    fireEvent.keyDown(search, { key: 'Escape' });
-    expect(document.activeElement).toBe(remounted);
   }
-);
+  expect(first.isConnected).toBe(!remount);
+  const target = screen.getByRole('button', { name });
+  const body = target.closest('[data-compact-column-body]')!;
+  const rect = (el: Element, y = 0) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, y, 100, 100));
+  // The temporary toolbar can clip the original control until the next commit.
+  const measure = rect(target, remount ? 0 : 110);
+  rect(body);
+  rect(body.parentElement!);
+  const focus = vi.spyOn(target, 'focus');
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(document.activeElement).toBe(target);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  if (!remount) expect(measure).not.toHaveBeenCalled();
+});

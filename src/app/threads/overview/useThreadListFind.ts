@@ -19,6 +19,8 @@ const rememberOrigin = (element: HTMLElement) => {
   if (!focus || (focus.card !== element && !focus.action)) return element;
   const { id, action } = focus;
   return () => {
+    // The temporary toolbar can clip the original control until it closes.
+    if (element.isConnected) return element;
     const control = compactCardControl(findCompactCard(board, id), action);
     const body = control?.closest('[data-compact-column-body]');
     if (!control || !body) return undefined;
