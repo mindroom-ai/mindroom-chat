@@ -13,8 +13,8 @@ test.describe('live shell i18n', () => {
     test.slow();
 
     test.skip(
-      process.env.E2E_USERNAME === undefined && process.env.E2E_HOMESERVER === undefined,
-      'No live Matrix configuration'
+      !process.env.E2E_USERNAME && process.env.E2E_HOMESERVER === undefined,
+      'No live Matrix homeserver configured'
     );
     const homeserver = getHomeserver();
     expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
