@@ -143,6 +143,27 @@ test('Columns focus the thread button above a live call taller than the viewport
   await expect(thread).toBeInViewport({ ratio: 0.98 });
 });
 
+test('a pushed Columns link reveals the thread above a tall live call', { tag: '@webkit' }, async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?shortColumn=1');
+  const column = page.locator('[data-compact-column-body="needsYou"]');
+  const thread = column.locator('[data-thread-root-id="$thread-1"]');
+  const header = page.locator('[data-compact-column-header="needsYou"]');
+  await header.focus();
+  await thread.evaluate((card) => {
+    const body = card.closest<HTMLElement>('[data-compact-column-body]')!;
+    body.scrollTop += card.getBoundingClientRect().top - body.getBoundingClientRect().top + 20;
+  });
+  await expect(thread).toBeInViewport();
+  await expect(thread).not.toBeInViewport({ ratio: 0.98 });
+
+  await page.getByRole('button', { name: 'Show linked thread' }).evaluate((button) => button.click());
+  await expect(thread).toBeInViewport({ ratio: 0.98 });
+  await expect(header).toBeFocused();
+});
+
 test(
   'Columns Option+Tab follows retained focus across gaps',
   { tag: '@webkit' },

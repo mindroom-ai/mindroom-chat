@@ -416,7 +416,9 @@ const columnSections: CompactThreadSection[] = [
 ];
 const columnArrivals = params.has('columnArrivals');
 const shortColumn = params.has('shortColumn');
-const linkedCard = params.has('columnLink') ? { eventId: '700', entryKey: 'default' } : undefined;
+const linkedCard = params.has('columnLink')
+  ? { eventId: '700', entryKey: 'default', pushed: false }
+  : undefined;
 const longColumn = params.has('longColumns') || columnArrivals || spaceColumns || !!linkedCard;
 const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
 const boardSections: CompactThreadSection[] = columnArrivals
@@ -434,6 +436,7 @@ function ColumnsFixture() {
   const [resolvedId, setResolvedId] = useState<string>();
   const [arrived, setArrived] = useState(false);
   const [threadOpen, setThreadOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(linkedCard);
   const memory = useRef<ScrollAnchorMemory>(new Map());
   const sections: CompactThreadSection[] = arrived
     ? [{ id: 'needsYou', rootIds: ['99', ...longIds] }]
@@ -445,7 +448,7 @@ function ColumnsFixture() {
         variant={spaceColumns ? 'page' : 'room'}
         scopeKey="fixture"
         memory={memory.current}
-        focusRequest={linkedCard}
+        focusRequest={focusRequest}
         sections={sections}
         sectionCounts={new Map(sections.map(({ id, rootIds }) => [id, rootIds.length]))}
         getRowId={(row) => row.getAttribute('data-scroll-anchor')?.replace('$thread-', '')}
@@ -520,6 +523,18 @@ function ColumnsFixture() {
           Receive a new card
         </button>
         {board}
+      </>
+    );
+  if (shortColumn)
+    return (
+      <>
+        {board}
+        <button
+          type="button"
+          onClick={() => setFocusRequest({ eventId: '1', entryKey: 'short-link', pushed: true })}
+        >
+          Show linked thread
+        </button>
       </>
     );
   return board;
