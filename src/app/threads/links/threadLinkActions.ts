@@ -6,7 +6,10 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
+import {
+  confirmThreadLinkRoot,
+  createThreadLinkHistoryReader,
+} from '../../event-store/thread-links/threadLinkHistory';
 import {
   endpointKey,
   hasManualLink,
@@ -183,10 +186,12 @@ export async function resolvePastedThread(
   if (!canWriteThreadLink(mx, room)) return undefined;
   const index = threadLinkIndex(mx);
   const { loadExact } = createThreadLinkHistoryReader(mx, room, signal);
-  await loadExact(ref.eventId);
+  const pointBody = await loadExact(ref.eventId);
   const targetEvent = index.event(room.roomId, ref.eventId);
   const rootId = ref.threadId ?? (targetEvent && messageThread(targetEvent, room));
-  if (rootId && rootId !== ref.eventId) await loadExact(rootId);
+  const rootBody = rootId && rootId !== ref.eventId ? await loadExact(rootId) : pointBody;
+  const anchor = index.locate(room.roomId, ref.eventId, ref.threadId);
+  if (anchor) await confirmThreadLinkRoot(mx, room, index.root(anchor), signal, rootBody);
   const target = index.locate(room.roomId, ref.eventId, ref.threadId);
   return signal.aborted || !target
     ? undefined

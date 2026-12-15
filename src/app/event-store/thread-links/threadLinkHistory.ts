@@ -95,20 +95,24 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
     return Promise.all([...groups.values()].map((group) => record(group)));
   };
   const loadExact = async (id: string) => {
-    if (!active() || index.event(roomId, id)) return;
+    if (!active() || index.event(roomId, id)) return undefined;
     const owned = getThreadRootCandidate(room, id);
-    if (owned && !isUnreadableYet(owned)) index.record(owned);
-    else {
-      const raw = await mx.fetchRoomEvent(roomId, id, options);
-      if (raw.event_id === id) await record([markUncheckedLinkEvent(cloneRawEvent(raw))]);
+    if (owned && !isUnreadableYet(owned)) {
+      index.record(owned);
+      return undefined;
     }
+    const raw = await mx.fetchRoomEvent(roomId, id, options);
+    if (raw.event_id !== id) return undefined;
+    await record([markUncheckedLinkEvent(cloneRawEvent(raw))]);
+    return raw;
   };
   const checkMessage = async (
     id: string,
-    accept: (copies?: readonly MatrixEvent[]) => void
+    accept: (copies?: readonly MatrixEvent[]) => void,
+    pointBody?: Partial<IEvent>
   ) => {
     try {
-      const raw = await mx.fetchRoomEvent(roomId, id, options);
+      const raw = pointBody ?? (await mx.fetchRoomEvent(roomId, id, options));
       if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId))
         return accept();
       if (raw.unsigned?.redacted_because) {
@@ -136,13 +140,14 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
   return { record, recordHistory, loadExact, checkMessage, active, encrypted, relations };
 }
 
-/** A thread with recent replies may have obtained its root only from a point lookup. */
-export function confirmOpenThreadLinkRoot(
+/** Check the revision of a root obtained only from a point lookup or the cache. */
+export function confirmThreadLinkRoot(
   mx: MatrixClient,
   room: Room,
   root: MatrixEvent | undefined,
-  signal: AbortSignal
-): void {
+  signal: AbortSignal,
+  pointBody?: Partial<IEvent>
+): Promise<void> | undefined {
   const id = root?.getId();
   if (!id || !root || signal.aborted || room.getMyMembership?.() !== 'join') return;
   const { roomId } = room;
@@ -152,7 +157,7 @@ export function confirmOpenThreadLinkRoot(
   if (!accept) return;
   signal.addEventListener('abort', () => index.cancelReplay(roomId, signal), { once: true });
   const reader = createThreadLinkHistoryReader(mx, room, signal);
-  void reader.checkMessage(id, accept);
+  return reader.checkMessage(id, accept, pointBody);
 }
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {

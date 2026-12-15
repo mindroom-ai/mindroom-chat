@@ -104,6 +104,7 @@ it.each(['directory', 'advertised'])(
       .spyOn(mx.http, 'authedRequest')
       .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
     const read = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     const { signal } = new AbortController();
 
     await expect(resolvePastedThread(mx, aliasLink, signal)).resolves.toEqual({

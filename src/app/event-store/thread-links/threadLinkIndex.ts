@@ -255,14 +255,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
       return undefined;
     return edit ?? citation.original;
   };
-  const displayRevision = (roomId: string, original: MatrixEvent) => {
+  const displayRevision = (roomId: string, original: MatrixEvent, forPreview = false) => {
     const room = mx.getRoom(roomId);
     const id = original.getId();
     if (!room || !id) return undefined;
     const held = rooms.get(roomId);
     const revisions = held?.edits.get(id);
     const citation = held?.citations.get(wireBody(original.event));
-    const complete = citation?.id === id && citation.original?.source === 'complete';
+    const observed = citation?.id === id ? citation.original : undefined;
+    const complete = observed?.source === 'complete';
+    // An exact jump can render its anchor offline; a passive preview needs confirmed text.
+    const anchorOnly = forPreview && !observed && isUncheckedLinkBody(original);
     const edits = new Set<MatrixEvent>();
     const missingEdits: ReplacementRevision[] = [];
     for (const revision of revisions?.values() ?? []) {
@@ -273,22 +276,25 @@ function createThreadLinkIndex(mx: MatrixClient) {
       else missingEdits.push(revision);
     }
     const timeline = room.getThread(original.threadRootId ?? id)?.getUnfilteredTimelineSet();
-    return resolveThreadRevision(room, id, [original], undefined, timeline ?? room, {
+    const resolved = resolveThreadRevision(room, id, [original], undefined, timeline ?? room, {
       edits: new Map([[id, edits]]),
       missingEdits,
       redacted: held?.redacted,
       // An SDK attachment can carry a confirmed revision, but cannot outvote complete history.
-      acceptsEdit: complete
-        ? (edit) => {
-            const revision = revisions?.get(edit.getId() ?? '');
-            if (!revision || revision.ts !== edit.getTs()) return false;
-            const checked = event(roomId, revision.eventId);
-            return checked && !isUncheckedLinkBody(checked)
-              ? matchesRoomEventBody(checked.event, edit.event)
-              : !isUncheckedLinkBody(edit);
-          }
-        : undefined,
+      acceptsEdit:
+        complete || anchorOnly
+          ? (edit) => {
+              if (!complete) return !isUncheckedLinkBody(edit);
+              const revision = revisions?.get(edit.getId() ?? '');
+              if (!revision || revision.ts !== edit.getTs()) return false;
+              const checked = event(roomId, revision.eventId);
+              return checked && !isUncheckedLinkBody(checked)
+                ? matchesRoomEventBody(checked.event, edit.event)
+                : !isUncheckedLinkBody(edit);
+            }
+          : undefined,
     });
+    return anchorOnly && !resolved?.shown ? undefined : resolved;
   };
   const update = (roomId: string, id: string, original = event(roomId, id), warmOnly = false) => {
     const citation = original && effectiveCitation(roomId, original);
@@ -606,7 +612,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     },
     displayRevision,
     currentContent(roomId: string, original: MatrixEvent) {
-      const content = displayRevision(roomId, original)?.content ?? {};
+      const content = displayRevision(roomId, original, true)?.content ?? {};
       if (!hasLongTextMetadata(content)) return content;
       const source = getLongTextSource(content);
       return (source && getCachedLongTextContent(source, mx)) ?? {};

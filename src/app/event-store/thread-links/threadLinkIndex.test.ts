@@ -495,6 +495,47 @@ describe('connected conversations', () => {
     }
   });
 
+  it('keeps an unchecked anchor but uses only an independently confirmed preview revision', async () => {
+    const { mx, index, event, rooms, redact } = setup();
+    const room = rooms[0]!;
+    const original = event({
+      event_id: '$pointOnly',
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Old plaintext' },
+    });
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original.event);
+    const visit = new AbortController();
+    try {
+      await createThreadLinkHistoryReader(mx, room, visit.signal).loadExact('$pointOnly');
+      const anchor = index.event(local, '$pointOnly')!;
+      expect(index.locate(local, '$pointOnly')).toMatchObject({ threadId: '$pointOnly' });
+      expect(index.currentContent(local, anchor).body).toBeUndefined();
+      const edit = (id: string, ts: number, body: string) =>
+        event({
+          event_id: id,
+          origin_server_ts: ts,
+          type: 'm.room.message',
+          content: {
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$pointOnly' },
+            'm.new_content': { msgtype: 'm.text', body },
+          },
+        });
+      index.record(edit('$confirmed', 2, 'Confirmed edit'));
+      const unchecked = edit('$unverified', 3, 'Unverified replacement');
+      markUncheckedLinkEvent(unchecked.event);
+      anchor.makeReplaced(unchecked);
+      expect(index.currentContent(local, anchor).body).toBe('Confirmed edit');
+      redact('$confirmed');
+      expect(index.currentContent(local, anchor).body).toBeUndefined();
+      index.record(original);
+      expect(index.currentContent(local, index.event(local, '$pointOnly')!).body).toBe(
+        'Old plaintext'
+      );
+    } finally {
+      visit.abort();
+    }
+  });
+
   it.each(['open', 'aborted', 'left'] as const)(
     'reacts to late keys from a detached relations page only while the visit is valid (%s)',
     async (visit) => {

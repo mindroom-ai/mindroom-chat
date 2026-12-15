@@ -234,6 +234,94 @@ it('labels opposite manual halves once for their shared destination', async () =
   expect(await screen.findAllByRole('button', { name: 'Manually linked' })).toHaveLength(1);
 });
 
+it.each(['edited', 'unchanged', 'unavailable'] as const)(
+  'labels a cold pasted thread from checked history only (%s)',
+  async (history) => {
+    const fixture = setup();
+    const { mx, room } = fixture;
+    const roomId = '!remote:example.org';
+    const sender = mx.getSafeUserId();
+    const remote = new Room(roomId, mx, sender);
+    mx.store.storeRoom(remote);
+    remote.updateMyMembership('join');
+    const original = {
+      room_id: roomId,
+      sender,
+      event_id: '$cold',
+      origin_server_ts: 1,
+      type: 'm.room.message',
+      unsigned: {},
+      content: { msgtype: 'm.text', body: 'Archived survey' },
+    } satisfies IEvent;
+    const edit = {
+      ...original,
+      event_id: '$hidden',
+      origin_server_ts: 2,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$cold' },
+        'm.new_content': {
+          ...original.content,
+          format: 'org.matrix.custom.html',
+          formatted_body: '<span data-mx-spoiler>Archived survey</span>',
+        },
+      },
+    };
+    const pending = deferred<{ chunk: IEvent[] }>();
+    const point = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original);
+    const replacements = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation((id, eventId, rel) =>
+        id === roomId && eventId === '$cold' && rel === 'm.replace'
+          ? pending.promise
+          : Promise.resolve({ chunk: [] })
+      );
+    vi.spyOn(mx, 'sendEvent')
+      .mockResolvedValueOnce({ event_id: '$left' })
+      .mockResolvedValueOnce({ event_id: '$right' });
+    function Harness() {
+      const [picker, setPicker] = useState(true);
+      return (
+        <>
+          <LinkedThreadsChip room={room} threadId="$source" />
+          {picker && (
+            <ThreadLinkPicker room={room} threadId="$source" onClose={() => setPicker(false)} />
+          )}
+        </>
+      );
+    }
+    mount(fixture, <Harness />);
+    submitPaste(`https://matrix.to/#/${roomId}/$cold`);
+
+    const index = threadLinkIndex(mx);
+    const endpoint = { roomId, threadId: '$cold' };
+    await waitFor(() => expect(index.root(endpoint)).toBeDefined());
+    expect(index.currentContent(roomId, index.root(endpoint)!).body).toBeUndefined();
+    expect(replacements).toHaveBeenCalledWith(
+      roomId,
+      '$cold',
+      'm.replace',
+      'm.room.message',
+      expect.anything()
+    );
+    await act(async () => {
+      if (history === 'unavailable') pending.reject(new Error('Offline'));
+      else pending.resolve({ chunk: history === 'edited' ? [edit] : [] });
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Linked threads (1)' }));
+    const title =
+      history === 'edited'
+        ? 'Spoiler'
+        : history === 'unchanged'
+          ? 'Archived survey'
+          : 'Thread started';
+    expect(await screen.findByRole('button', { name: title })).toBeTruthy();
+    if (history !== 'unchanged') expect(screen.queryByText('Archived survey')).toBeNull();
+    expect(index.locate(roomId, '$cold')).toMatchObject(endpoint);
+    expect(point).toHaveBeenCalledExactlyOnceWith(roomId, '$cold', expect.anything());
+  }
+);
+
 it.each(['inline', 'sidecar'])(
   'names a detached linked root using its replayed spoiler edit in passive previews (%s)',
   async (kind) => {
