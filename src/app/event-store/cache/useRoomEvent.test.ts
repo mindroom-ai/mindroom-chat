@@ -68,13 +68,15 @@ const EventProbe = ({
   getLocally,
   onEvent,
   options,
+  room = makeRoom(),
 }: {
   eventId: string;
   getLocally?: () => MatrixEvent | undefined;
   onEvent: (event: MatrixEvent | undefined | null) => void;
   options?: { threadId?: string; current?: boolean };
+  room?: Room;
 }) => {
-  const event = useRoomEvent(makeRoom(), eventId, getLocally, options);
+  const event = useRoomEvent(room, eventId, getLocally, options);
 
   useEffect(() => {
     onEvent(event);
@@ -84,41 +86,57 @@ const EventProbe = ({
 };
 
 describe('useRoomEvent', () => {
-  it('does not display a persisted preview when the server has redacted the detached target', async () => {
-    useActiveSessionMock.mockReturnValue({ sessionId: 'session' });
-    loadCachedRoomEventMock.mockResolvedValue(makeRawEvent('$notice'));
-    fetchRoomEventMock.mockResolvedValue({
-      ...makeRawEvent('$notice'),
-      content: {},
-      unsigned: { redacted_because: { event_id: '$deletion' } },
-    });
-    const onEvent = vi.fn();
-    let renderer!: ReturnType<typeof create>;
-    try {
-      await act(async () => {
-        renderer = create(
-          React.createElement(
-            QueryClientProvider,
-            { client: new QueryClient() },
-            React.createElement(EventProbe, {
-              eventId: '$notice',
-              onEvent,
-              options: { current: true },
-            })
-          )
-        );
-        await flushAsyncWork();
+  it.each(['detached', 'restored into the SDK timeline'])(
+    'does not display a persisted target (%s) when the server has redacted it',
+    async (placement) => {
+      const room = new Room('!room:example.org', matrixClientMock, '@alice:example.org');
+      const raw = { ...makeRawEvent('$notice'), room_id: room.roomId };
+      useActiveSessionMock.mockReturnValue({ sessionId: 'session' });
+      loadCachedRoomEventMock.mockResolvedValue(raw);
+      if (placement === 'restored into the SDK timeline') {
+        const stale = new MatrixEvent(raw);
+        room.getUnfilteredTimelineSet().addLiveEvent(stale, { addToState: false });
+        expect(room.findTimelineEventById('$notice')).toBe(stale);
+      }
+      fetchRoomEventMock.mockResolvedValue({
+        ...raw,
+        content: {},
+        unsigned: { redacted_because: { event_id: '$deletion' } },
       });
-      await act(async () => {
-        await flushAsyncWork();
-      });
-      expect(loadCachedRoomEventMock).not.toHaveBeenCalled();
-      expect(onEvent.mock.lastCall?.[0]).toBeInstanceOf(MatrixEvent);
-      expect((onEvent.mock.lastCall?.[0] as MatrixEvent).isRedacted()).toBe(true);
-    } finally {
-      act(() => renderer.unmount());
+      const onEvent = vi.fn<(event: MatrixEvent | undefined | null) => void>();
+      const queryClient = new QueryClient();
+      let renderer: ReturnType<typeof create> | undefined;
+      try {
+        await act(async () => {
+          renderer = create(
+            React.createElement(
+              QueryClientProvider,
+              { client: queryClient },
+              React.createElement(EventProbe, {
+                eventId: '$notice',
+                onEvent,
+                options: { current: true },
+                room,
+              })
+            )
+          );
+        });
+        await act(async () => {
+          await flushAsyncWork();
+        });
+        expect(loadCachedRoomEventMock).not.toHaveBeenCalled();
+        expect(fetchRoomEventMock).toHaveBeenCalledWith(room.roomId, '$notice');
+        expect(onEvent.mock.calls.map(([event]) => event?.getOriginalContent())).toEqual([
+          undefined,
+          {},
+        ]);
+        expect(onEvent.mock.lastCall?.[0]?.isRedacted()).toBe(true);
+      } finally {
+        act(() => renderer?.unmount());
+        queryClient.clear();
+      }
     }
-  });
+  );
 
   it('skips reading a pin from IndexedDB without an active session', async () => {
     pins.ids = ['$old'];

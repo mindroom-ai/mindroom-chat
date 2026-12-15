@@ -1,12 +1,15 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import {
   addedPinIds,
   historicalPinsByRow,
+  includeRedactedPinAnchors,
   isPinnedState,
 } from '../event-store/timeline/roomPinHistory';
+import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
+import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import {
   IMPORT_HISTORY_EVENT,
@@ -37,13 +40,15 @@ export const hiddenRoomHistoryIds = (
   showHidden: boolean,
   enabled: boolean
 ): ReadonlySet<string> => {
-  if (enabled && (!history || showHidden)) return EMPTY_IDS;
+  if (enabled && !history && !showHidden) return EMPTY_IDS;
   const hidden = new Set<string>();
   for (const event of rows) {
     const id = event.getId();
     if (!id || event.getRoomId() !== roomId) continue;
-    if (isPinnedState(event) && (!enabled || history?.pin_batches.has(id))) hidden.add(id);
-    else if (history && isImportSetup(roomId, event, history)) hidden.add(id);
+    if (isPinnedState(event)) {
+      const batch = history?.pin_batches.has(id);
+      if (!enabled || (batch ? !showHidden : addedPinIds(event).length === 0)) hidden.add(id);
+    } else if (!showHidden && history && isImportSetup(roomId, event, history)) hidden.add(id);
   }
   return hidden;
 };
@@ -55,8 +60,10 @@ export function usePinHistoryRows({
   history,
   classic,
   chronological,
-  rows,
+  entries,
+  linkedTimelines,
   ignored,
+  isHiddenByThreadIgnore,
   isHiddenBeforeFolding,
   groupedTailIds,
   renderMessage,
@@ -65,28 +72,49 @@ export function usePinHistoryRows({
   history: History;
   classic: boolean;
   chronological: boolean;
-  rows: MatrixEvent[];
+  entries: TimelineEventEntry[];
+  linkedTimelines: EventTimeline[];
   ignored: ReadonlySet<string>;
+  isHiddenByThreadIgnore: (event: MatrixEvent) => boolean;
   isHiddenBeforeFolding: (event: MatrixEvent) => boolean;
   groupedTailIds?: ReadonlySet<string>;
   renderMessage: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const byRow = useMemo(
-    () =>
-      history?.pins.length
-        ? historicalPinsByRow(
-            room.roomId,
-            rows,
-            history.pins,
-            classic,
-            (event) => isHiddenBeforeFolding(event) || !!groupedTailIds?.has(event.getId() ?? '')
-          )
-        : undefined,
-    [room.roomId, rows, history, classic, isHiddenBeforeFolding, groupedTailIds]
-  );
+  const byRow = useMemo(() => {
+    if (!history?.pins.length) return undefined;
+    const canUseHiddenAnchor = (event: MatrixEvent) =>
+      event.isRedacted() && !ignored.has(event.getSender() ?? '') && !isHiddenByThreadIgnore(event);
+    return historicalPinsByRow(
+      room.roomId,
+      includeRedactedPinAnchors(
+        linkedTimelines,
+        entries,
+        new Set(history.pins.map((pin) => pin.after)),
+        classic,
+        canUseHiddenAnchor
+      ),
+      history.pins,
+      classic,
+      (event) =>
+        isHiddenBeforeFolding(event) ||
+        isRowlessTimelineEvent(event) ||
+        !!groupedTailIds?.has(event.getId() ?? ''),
+      canUseHiddenAnchor
+    );
+  }, [
+    room.roomId,
+    linkedTimelines,
+    entries,
+    history,
+    classic,
+    ignored,
+    isHiddenByThreadIgnore,
+    isHiddenBeforeFolding,
+    groupedTailIds,
+  ]);
   const renderAfterRoomRow = useCallback(
-    (id: string) =>
+    (id?: string) =>
       byRow
         ?.get(id)
         ?.map((pin) => (
@@ -105,7 +133,7 @@ export function usePinHistoryRows({
     (row: TimelineMessageRow, data: TimelineMessageData) => {
       const { event, eventId } = row;
       if (!chronological || !isPinnedState(event)) return renderMessage(row, data);
-      if (history?.pin_batches.has(eventId)) {
+      if (event.getRoomId() === room.roomId && history?.pin_batches.has(eventId)) {
         // The batch is inspectable in Show hidden events, without duplicating its notices.
         return (
           <Text

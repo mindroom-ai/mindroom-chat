@@ -543,8 +543,10 @@ export function RoomRowsTimeline({
     history: importHistory,
     classic: showThreadRepliesInRoom,
     chronological,
-    rows: loadedRoomRows,
+    entries: loadedRoomEntries,
+    linkedTimelines,
     ignored: ignoredUsersSet,
+    isHiddenByThreadIgnore,
     isHiddenBeforeFolding,
     groupedTailIds,
     renderMessage: feature.renderEvent,
@@ -630,7 +632,9 @@ export function RoomRowsTimeline({
   const showRoomIntro =
     state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const hasRoomLeadingIntro = showRoomIntro && !latestAtTop;
-  const hasRoomLeadingTile = !latestAtTop && (hasRoomLeadingIntro || roomWindowRows.length > 0);
+  const leadingPinRows = activeTimelineRange.start === 0 ? renderAfterRoomRow() : undefined;
+  const hasRoomLeadingTile =
+    !latestAtTop && (hasRoomLeadingIntro || roomWindowRows.length > 0 || !!leadingPinRows);
   const roomLeadingOffset = hasRoomLeadingTile ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
   const itemCount = roomWindowRows.length + roomLeadingOffset;
@@ -1102,6 +1106,7 @@ export function RoomRowsTimeline({
           <>
             {hasRoomLeadingIntro && roomIntro}
             {expandAllToggle}
+            {leadingPinRows}
           </>
         ) : undefined,
         roomWindowRows,

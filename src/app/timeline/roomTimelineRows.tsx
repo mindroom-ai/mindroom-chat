@@ -519,7 +519,7 @@ export const isTimelineRowHidden = (
   }
   const sender = event.getSender();
   if (sender && ignoredUsersSet.has(sender)) return true;
-  if (event.isRedacted()) return !showHiddenEvents;
+  if (event.isRedacted() && !showHiddenEvents) return true;
   return isHiddenByPlugin(event);
 };
 

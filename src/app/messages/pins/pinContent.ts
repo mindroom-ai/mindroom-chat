@@ -32,7 +32,7 @@ export const getLoadedDecryptedEvent = (room: Room, event: MatrixEvent) => {
   return { event: loaded, timelineSet: timeline.getTimelineSet() };
 };
 
-/** The pin surfaces share the same resolution of an unreadable original and its current edit. */
+/** Resolve the pin menu's local original and its latest readable edit. */
 export const readPinRevision = (room: Room, event: MatrixEvent) => {
   const loaded =
     event.getType() === 'm.room.encrypted' ? getLoadedDecryptedEvent(room, event) : undefined;
@@ -61,8 +61,15 @@ export const getPinPreview = (
   const sender = event.getSender();
   if (!sender || ignored.has(sender) || event.getRoomId() !== room.roomId || !isPinMessage(event))
     return { kind: 'unavailable' } as const;
-  const { redacted, content } = readPinRevision(room, event);
-  return redacted
-    ? ({ kind: 'deleted' } as const)
-    : ({ kind: 'message', sender, content } as const);
+  const id = event.getId() ?? '';
+  if (event.isRedacted() || isKnownRedactedEventId(room, id)) return { kind: 'deleted' } as const;
+  // History uses the server-backed original, its bundle, and synced edits, not a cache-restored
+  // decrypted copy or timeline relations. Those could still carry content the server removed.
+  const latest = getEditedEvent(id, event, undefined);
+  const editId = latest?.getId();
+  const { content } = getPinContent(
+    event,
+    editId && !isKnownRedactedEventId(room, editId) ? latest : null
+  );
+  return { kind: 'message', sender, content } as const;
 };

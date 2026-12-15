@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
-  RelationType,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import {
-  createPreferLiveEventMapper,
-  loadCachedRoomEvent,
-  loadCachedThreadEvent,
-} from './eventRepository';
+import { onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
   if (!event.shouldAttemptDecryption()) return;
@@ -36,11 +33,9 @@ export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): 
  */
 export const hydrateLoadedEvent = async (
   mx: MatrixClient,
-  raw: Partial<IEvent>,
-  room?: Room
+  raw: Partial<IEvent>
 ): Promise<MatrixEvent> => {
-  const map = mx.getEventMapper({ decrypt: false });
-  const event = room ? createPreferLiveEventMapper(room, map)(raw) : map(raw);
+  const event = mx.getEventMapper({ decrypt: false })(raw);
   await decryptLoadedEvent(mx, event);
   const replacement = event.replacingEvent();
   if (replacement) await decryptLoadedEvent(mx, replacement);
@@ -93,7 +88,7 @@ const isNotFound = (error: unknown): boolean =>
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
   threadId?: string;
-  /** Confirm detached previews with the server instead of displaying a persisted copy. */
+  /** Read a server-backed preview, never a potentially cache-restored SDK event. */
   current?: boolean;
 };
 
@@ -109,9 +104,7 @@ export const useRoomEvent = (
 ): MatrixEvent | null | undefined => {
   const threadId = options?.threadId;
   const current = options?.current === true;
-  // A "known" SDK event can itself be a detached observation from persistent storage.
-  const localEvent =
-    getLocally?.() ?? (current ? room.findTimelineEventById(eventId) : room.findEventById(eventId));
+  const localEvent = current ? undefined : (getLocally?.() ?? room.findEventById(eventId));
   const fetchEvent = useFetchRoomEvent(room);
   const mx = useMatrixClient();
   const queryClient = useQueryClient();
@@ -128,7 +121,14 @@ export const useRoomEvent = (
       if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)) {
         throw new Error('Unexpected event in room preview');
       }
-      return hydrateLoadedEvent(mx, { room_id: room.roomId, ...raw }, room);
+      // Even a timeline copy may come from IndexedDB. The SDK mapper reuses those copies,
+      // including their cached edits, so hydrate the server observation separately.
+      const event = new MatrixEvent({ ...raw, room_id: room.roomId });
+      const edit = event.isRedacted() ? undefined : getSerializedReplacementEvent(event);
+      if (isSameSenderEditEvent(event, edit) && edit.getRoomId() === room.roomId) {
+        event.makeReplaced(edit);
+      }
+      return event;
     },
     enabled: !localEvent,
     staleTime: current ? 0 : Infinity,
@@ -137,25 +137,27 @@ export const useRoomEvent = (
   });
 
   useEffect(() => {
-    if (!current || localEvent) return undefined;
-    const refresh = (event: MatrixEvent) => {
-      const relation = event.getRelation();
+    if (!current) return undefined;
+    const refresh = () => {
+      // Discard the observation, including any in-flight older response, before re-reading it.
+      void queryClient.resetQueries({ queryKey, exact: true });
+    };
+    const onTimeline = (event: MatrixEvent) => {
+      if (!event.isRedaction()) return;
+      const redacts = event.getAssociatedId();
       const shown = queryClient.getQueryData<MatrixEvent>(queryKey);
-      const redacts = event.isRedaction() ? event.getAssociatedId() : undefined;
-      if (
-        (redacts && (redacts === eventId || redacts === shown?.replacingEventId())) ||
-        (relation?.rel_type === RelationType.Replace && relation.event_id === eventId)
-      ) {
-        // A detached result is not in the SDK's timeline and need not be updated by sync.
-        // Discard the observation (also cancels an in-flight older response) before re-reading it.
-        void queryClient.resetQueries({ queryKey, exact: true });
-      }
+      if (redacts && (redacts === eventId || redacts === shown?.replacingEventId())) refresh();
     };
-    room.on(RoomEvent.Timeline, refresh);
+    const stopEdits = onSyncedEdit((client, edit, targetId) => {
+      // Edits to unopened replies need not have a Timeline event or update the detached original.
+      if (client === mx && edit.getRoomId() === room.roomId && targetId === eventId) refresh();
+    });
+    room.on(RoomEvent.Timeline, onTimeline);
     return () => {
-      room.removeListener(RoomEvent.Timeline, refresh);
+      stopEdits();
+      room.removeListener(RoomEvent.Timeline, onTimeline);
     };
-  }, [current, eventId, localEvent, queryClient, queryKey, room]);
+  }, [current, eventId, mx, queryClient, queryKey, room]);
 
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that
@@ -195,7 +197,7 @@ export const useRoomEvent = (
   }, [mx, room, shownEvent, shownEdit]);
 
   if (localEvent) return localEvent;
-  if (current && query.isFetching) return undefined;
-  if (query.isError) return null;
+  if (query.isError || (current && query.isPaused)) return null;
+  if (current && (query.isFetching || !query.isFetchedAfterMount)) return undefined;
   return query.data;
 };

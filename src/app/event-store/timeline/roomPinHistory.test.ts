@@ -1,6 +1,6 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { addedPinIds, historicalPinsByRow } from './roomPinHistory';
+import { addedPinIds, historicalPinsByRow, includeRedactedPinAnchors } from './roomPinHistory';
 import { isImportSetup, readImportHistory } from '../../matrix/protocol/importHistory';
 
 const roomId = '!garden:example.org';
@@ -149,6 +149,41 @@ describe('import history', () => {
       ),
     ]).toEqual([['$earlier', [pin]]]);
   });
+
+  it.each([false, true])(
+    'keeps a pin anchored to its redacted target in the loaded page (Classic: %s)',
+    (classic) => {
+      const room = new Room(roomId, createClient({ baseUrl: 'https://example.org' }), creator);
+      const timelineSet = room.getUnfilteredTimelineSet();
+      const original = message('$original', -20);
+      const next = message('$next', 10);
+      const pinnedHere = { ...pin, after: '$original' };
+      original.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$original' }), room);
+      for (const event of [original, next]) timelineSet.addLiveEvent(event, { addToState: false });
+      const visible = [{ event: next, absoluteIndex: 1 }];
+      const canUseHiddenAnchor = (event: MatrixEvent) => event.isRedacted();
+      const place = (showHidden: boolean) => {
+        const events = includeRedactedPinAnchors(
+          [timelineSet.getLiveTimeline()],
+          showHidden ? [{ event: original, absoluteIndex: 0 }, ...visible] : visible,
+          new Set(['$original']),
+          classic,
+          canUseHiddenAnchor
+        );
+        return historicalPinsByRow(
+          roomId,
+          events,
+          [pinnedHere],
+          classic,
+          (event) => !showHidden && event.isRedacted(),
+          canUseHiddenAnchor
+        );
+      };
+      expect([...place(false)]).toEqual([[undefined, [pinnedHere]]]);
+      expect([...place(true)]).toEqual([['$original', [pinnedHere]]]);
+      expect(visible.map(({ event }) => event.getId())).toEqual(['$next']);
+    }
+  );
 
   it('recognises exact setup actions but not a rename, profile update or departure', () => {
     const history = readImportHistory(roomId, metadata(), create)!;

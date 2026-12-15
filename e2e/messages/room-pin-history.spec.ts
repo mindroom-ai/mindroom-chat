@@ -42,6 +42,10 @@ for (const view of ['threaded', 'classic'] as const) {
       { accessToken: river.token }
     );
     const batch = initial.find(({ type }) => type === 'm.room.pinned_events')!.event_id;
+    await sendStateEvent(HS, river.token, roomId, 'm.room.pinned_events', '', {
+      pinned: [original],
+      reason: 'Pin list checkpoint',
+    });
     const ordinary = await sendRoomMessage(HS, river.token, roomId, {
       msgtype: 'm.text',
       body: 'An ordinary message cannot be hidden by a setup hint.',
@@ -59,6 +63,9 @@ for (const view of ['threaded', 'classic'] as const) {
       `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=40`,
       { accessToken: river.token }
     );
+    const unchangedBatch = chunk.find(
+      (event) => event.type === 'm.room.pinned_events' && event.event_id !== batch
+    )!.event_id;
     const irisEvents = chunk.filter(
       (event) => event.type === 'm.room.member' && event.state_key === iris.userId
     );
@@ -67,6 +74,7 @@ for (const view of ['threaded', 'classic'] as const) {
     expect(leave.unsigned?.replaces_state).toBe(irisJoin.event_id);
     expect(leave.unsigned?.prev_content?.membership).toBe('join');
     const at = chunk.find((event) => event.event_id === reply)!.origin_server_ts + 1;
+    const originalTs = chunk.find((event) => event.event_id === original)!.origin_server_ts;
     const initialName = initial.find(({ type }) => type === 'm.room.name')!.event_id;
     await page.addInitScript(
       ({ room, mode }) => {
@@ -75,7 +83,8 @@ for (const view of ['threaded', 'classic'] as const) {
       { room: roomId, mode: view }
     );
     await loginWithPassword(page, { homeserver: HS, username: river.username, password: PASSWORD });
-    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    const roomPath = `/home/${encodeURIComponent(roomId)}`;
+    await page.goto(roomPath);
     const card = page.locator('[data-pin-history-card]');
     const row = (id: string) => page.locator(`[data-message-id=${JSON.stringify(id)}]`);
     await expect(card).toHaveCount(1);
@@ -83,15 +92,23 @@ for (const view of ['threaded', 'classic'] as const) {
 
     await sendStateEvent(HS, river.token, roomId, 'io.mindroom.import_history', '', {
       version: 1,
-      pins: [{ id: 'notice-1', at, actor: null, target: original, after: earlier }],
-      pin_batches: [batch],
+      pins: [
+        { id: 'notice-1', at, actor: null, target: original, after: earlier },
+        { id: 'notice-2', at: originalTs, actor: fern.userId, target: original, after: original },
+      ],
+      pin_batches: [batch, unchangedBatch],
       setup: [ordinary, initialName, ...irisEvents.map(({ event_id }) => event_id)],
     });
     await expect(row(batch)).toHaveCount(0);
     await expect(row(ordinary)).toBeVisible();
     await expect(row(leave.event_id)).toHaveCount(0);
     await expect(row(initialName)).toHaveCount(0);
-    await expect(card).toHaveCount(1);
+    await expect(row(unchangedBatch)).toHaveCount(0);
+    await expect(card).toHaveCount(2);
+    const atOriginal = card.filter({ hasText: 'Fern pinned a message' });
+    await expect(row(original).locator('xpath=following::button[@data-pin-history-card][1]')).toContainText(
+      'Fern pinned a message'
+    );
     const historical = page.getByRole('button', { name: /A message was pinned.*wooden box/ });
     await expect(historical).toBeVisible();
     const owner = view === 'classic' ? reply : earlier;
@@ -110,6 +127,12 @@ for (const view of ['threaded', 'classic'] as const) {
       decodeURIComponent(url.pathname).endsWith(`/${original}`)
     );
 
+    await expect(row(original)).toBeInViewport();
+    await expect(row(original)).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    // A pinned-event permalink is a focused history view, not the live room timeline.
+    await page.goto(roomPath);
+    await expect(historical).toBeVisible();
+
     // The very same creator later makes a real pin. It must not be treated as another batch.
     await sendStateEvent(HS, river.token, roomId, 'm.room.pinned_events', '', {
       pinned: [original, reply],
@@ -118,18 +141,39 @@ for (const view of ['threaded', 'classic'] as const) {
       name: /River pinned a message.*labels on the shelves/,
     });
     await expect(replyPin).toBeVisible();
-    await replyPin.click();
+
+    // Leave the thread unopened while a remote edit to its pinned reply arrives.
+    const updated = 'The labels are on the top shelf.';
+    await sendRoomMessage(HS, fern.token, roomId, {
+      msgtype: 'm.text',
+      body: `* ${updated}`,
+      'm.new_content': { msgtype: 'm.text', body: updated },
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply },
+    });
+    const editedPin = card.filter({ hasText: 'River pinned a message' });
+    await expect(editedPin).toContainText(updated);
+    await expect(editedPin).not.toContainText('I put labels on the shelves.');
+    await editedPin.click();
     await expect(page).toHaveURL(
       (url) =>
         decodeURIComponent(url.pathname).endsWith(`/${reply}`) &&
         url.searchParams.get('threadId') === earlier
     );
-    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    // Classic can still have an inline copy of this reply behind the panel.
+    const threadRow = row(reply).filter({ visible: true }).last();
+    await expect(threadRow).toBeInViewport();
+    await expect(threadRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.goto(roomPath);
     await redactEvent(HS, river.token, roomId, original);
     await expect(card.filter({ hasText: 'A message was pinned' })).toContainText(
       'This message has been deleted'
     );
     await expect(card.filter({ hasText: 'A message was pinned' })).not.toContainText('wooden box');
+    await expect(row(original)).toHaveCount(0);
+    await expect(atOriginal).toContainText('This message has been deleted');
+    await expect(atOriginal.locator('xpath:following::*[@data-message-id][1]')).not.toHaveAttribute(
+      'data-message-id', original
+    );
 
     await page.evaluate(() => {
       const stored = JSON.parse(localStorage.getItem('settings') ?? '{}') as object;
@@ -138,5 +182,8 @@ for (const view of ['threaded', 'classic'] as const) {
     await page.reload();
     await expect(row(initialName)).toBeVisible();
     await expect(row(batch)).toContainText('Pinned messages updated');
+    await expect(row(unchangedBatch)).toContainText('Pinned messages updated');
+    await expect(row(unchangedBatch).locator('[data-pin-history-card]')).toHaveCount(0);
+    await expect(atOriginal).toContainText('This message has been deleted');
   });
 }
