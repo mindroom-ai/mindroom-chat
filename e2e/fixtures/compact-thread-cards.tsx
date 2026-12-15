@@ -415,6 +415,7 @@ const columnSections: CompactThreadSection[] = [
   { id: 'done', rootIds: ['25'] },
 ];
 const columnArrivals = params.has('columnArrivals');
+const shortColumn = params.has('shortColumn');
 const linkedCard = params.has('columnLink') ? { eventId: '700', entryKey: 'default' } : undefined;
 const longColumn = params.has('longColumns') || columnArrivals || spaceColumns || !!linkedCard;
 const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
@@ -437,8 +438,9 @@ function ColumnsFixture() {
   const sections: CompactThreadSection[] = arrived
     ? [{ id: 'needsYou', rootIds: ['99', ...longIds] }]
     : boardSections;
+  const blockSize = shortColumn ? '180px' : longColumn ? '640px' : '300px';
   const board = (
-    <div className={css.ViewColumns} style={{ blockSize: longColumn ? '640px' : '300px' }}>
+    <div className={css.ViewColumns} style={{ blockSize, flex: shortColumn ? 'none' : undefined }}>
       <CompactRoomColumnsBody
         variant={spaceColumns ? 'page' : 'room'}
         scopeKey="fixture"
@@ -483,6 +485,13 @@ function ColumnsFixture() {
                   <CompactThreadCard
                     viewModel={viewModel}
                     onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
+                    attachment={
+                      shortColumn && id === '1' && (
+                        <div style={{ blockSize: '180px' }}>
+                          <button type="button">Join live call</button>
+                        </div>
+                      )
+                    }
                   />
                 </CompactCardSwipe>
               </div>
@@ -517,7 +526,7 @@ function ColumnsFixture() {
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
   createRoot(document.getElementById('root')!).render(
-    params.has('columns') || longColumn ? <ColumnsFixture /> : <Fixture />
+    params.has('columns') || longColumn || shortColumn ? <ColumnsFixture /> : <Fixture />
   );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';

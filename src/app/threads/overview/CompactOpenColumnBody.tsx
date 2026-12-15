@@ -29,8 +29,17 @@ import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCard
 import * as css from './CompactThreadColumns.css';
 
 export type CompactColumnPosition = { top: number; measurements?: VirtualItem[]; rem?: number };
-type PlaceCard = (id: string, complete: (card: HTMLElement) => void) => boolean;
-export type CompactColumnPlacers = Map<CompactThreadSectionId, PlaceCard>;
+type ColumnCardRequest = {
+  key: string;
+  intent: 'focus' | 'reveal';
+  complete: (card: HTMLElement) => void;
+};
+export type PlaceColumnCard = (
+  key: string,
+  intent: ColumnCardRequest['intent'],
+  complete: ColumnCardRequest['complete']
+) => boolean;
+export type CompactColumnPlacers = Map<CompactThreadSectionId, PlaceColumnCard>;
 
 export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | 'singleRoom'> & {
   section: CompactThreadSection;
@@ -92,7 +101,7 @@ export function CompactOpenColumnBody({
   const bodyRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ key: string; pointerId?: number }>(undefined);
-  const [request, setRequest] = useState<{ key: string; complete: Parameters<PlaceCard>[1] }>();
+  const [request, setRequest] = useState<ColumnCardRequest>();
   const [rem, setRem] = useState(rootRem);
   const hasCleanup = id === 'quiet' && !!quietStaleAction?.count;
   const first = Number(hasCleanup);
@@ -221,31 +230,35 @@ export function CompactOpenColumnBody({
       contentRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
     []
   );
-  const cardIsShown = useCallback((card: HTMLElement) => {
+  const cardIsReady = useCallback((card: HTMLElement, intent: ColumnCardRequest['intent']) => {
     const body = bodyRef.current;
     if (!body?.clientHeight || card.closest('[inert]')) return false;
+    // Keyboard navigation reveals the specific control, which may sit outside the viewport
+    // even when the virtual tile itself is in view (for example a card with a live call).
+    if (intent === 'focus') return true;
     const viewport = body.getBoundingClientRect();
     const { top, bottom, height } = card.getBoundingClientRect();
     return height > viewport.height
       ? bottom > viewport.top && top < viewport.bottom
       : top >= viewport.top - 1 && bottom <= viewport.bottom + 1;
   }, []);
-  const requestCard = useCallback<PlaceCard>(
-    (key, complete) => {
+  const requestCard = useCallback<PlaceColumnCard>(
+    (key, intent, complete) => {
       const index = ids.get(key);
       if (index === undefined) return false;
       const card = findCard(index);
-      if (card && cardIsShown(card)) {
+      if (card && cardIsReady(card, intent)) {
         setRequest(undefined);
+        if (intent === 'focus') virtual.cancelScroll();
         complete(card);
       } else {
-        setRequest({ key, complete });
+        setRequest({ key, intent, complete });
         // Move the whole window so neighbouring cards are measured, not just the target tile.
         virtual.scrollToIndex(index, { align: card ? 'auto' : 'center' });
       }
       return true;
     },
-    [cardIsShown, findCard, ids, virtual]
+    [cardIsReady, findCard, ids, virtual]
   );
   useLayoutEffect(() => {
     placers?.set(id, requestCard);
@@ -266,23 +279,28 @@ export function CompactOpenColumnBody({
     const index = ids.get(request.key);
     if (index !== undefined) {
       const card = findCard(index);
-      if (!card || !cardIsShown(card)) return;
+      if (!card || !cardIsReady(card, request.intent)) return;
+      // The index jump mounted the destination. Let focus reveal its control, not the tile.
+      if (request.intent === 'focus') virtual.cancelScroll();
       request.complete(card);
     }
     setRequest(undefined);
-  }, [cardIsShown, findCard, ids, items, request, virtual.scrollOffset]);
+  }, [cardIsReady, findCard, ids, items, request, virtual, virtual.scrollOffset]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
     if (key)
-      requestCard(key, (card) => focusCompactCardAt(card, reverse ? 'last' : undefined, true));
+      requestCard(key, 'focus', (card) =>
+        focusCompactCardAt(card, reverse ? 'last' : undefined, true)
+      );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') {
       handleCardArrowKey(event);
       return;
     }
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    // Safari also traverses controls with Option+Tab and Option+Shift+Tab.
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     const index = tileIndex(bodyRef.current, event.target);
     const next = index + (event.shiftKey ? -1 : 1);
     if (index < 0 || next < first || next > last || findCard(next)) return;

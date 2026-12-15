@@ -124,6 +124,56 @@ test('long Columns have their full native range and keep only a window of mixed-
   expect(await cards.count()).toBeLessThan(40);
 });
 
+test('Columns focus the thread button above a live call taller than the viewport', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?shortColumn=1');
+  const column = page.locator('[data-compact-column-body="needsYou"]');
+  const first = column.locator('[data-thread-root-id="$thread-0"]');
+  const call = column.locator('[data-scroll-anchor="$thread-1"]');
+  const thread = call.locator('[data-thread-root-id]');
+  await expect(call.getByRole('button', { name: 'Join live call' })).toBeAttached();
+  const viewportHeight = await column.evaluate((el) => el.clientHeight);
+  expect((await call.boundingBox())!.height).toBeGreaterThan(viewportHeight);
+  expect((await thread.boundingBox())!.height).toBeLessThan(viewportHeight);
+  await first.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(thread).toBeFocused();
+  await expect(thread).toBeInViewport({ ratio: 0.98 });
+});
+
+test('Columns Option+Tab follows retained focus across gaps', { tag: '@webkit' }, async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?longColumns=1');
+  const column = page.locator('[data-compact-column-body="done"]');
+  const card = (id: number) => column.locator(`[data-thread-root-id="$thread-${id}"]`);
+  await card(100).focus();
+  await column.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(card(1299)).toBeInViewport({ ratio: 0.98 });
+  await expect(card(100)).toBeFocused();
+  await expect(card(101)).toHaveCount(0);
+  await page.keyboard.press('Alt+Tab');
+  await expect(card(101)).toBeFocused();
+
+  await column.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await card(1299).focus();
+  await column.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(card(100)).toBeInViewport();
+  await expect(card(1299)).toBeFocused();
+  await expect(card(1298)).toHaveCount(0);
+  await page.keyboard.press('Alt+Shift+Tab');
+  await expect(card(1298)).toBeFocused();
+});
+
 test('a Columns deep link stays visible after the destination window is measured', async ({
   page,
 }) => {

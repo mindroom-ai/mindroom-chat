@@ -8,7 +8,11 @@ import {
   type ScrollAnchorSnapshot,
 } from '../../ui/scrollAnchorMemory';
 import { compactCardNavigation, focusCompactCardAt } from './compactCardKeys';
-import type { CompactColumnPlacers, CompactColumnPosition } from './CompactOpenColumnBody';
+import type {
+  CompactColumnPlacers,
+  CompactColumnPosition,
+  PlaceColumnCard,
+} from './CompactOpenColumnBody';
 import {
   isCompactThreadSectionId,
   type CompactThreadSection,
@@ -104,9 +108,9 @@ export const useCompactColumnsBoard = ({
     return sections.flatMap((section) => (foldedSet.has(section.id) ? [] : section.rootIds));
   }, [folded, sections]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
-  const placeCard = useCallback(
-    (id: string, complete: (card: HTMLElement) => void): boolean => {
-      for (const place of placers.values()) if (place(id, complete)) return true;
+  const placeCard = useCallback<PlaceColumnCard>(
+    (id, intent, complete) => {
+      for (const place of placers.values()) if (place(id, intent, complete)) return true;
       return false;
     },
     [placers]
@@ -118,7 +122,7 @@ export const useCompactColumnsBoard = ({
       ids: allOpenIds,
       idOf,
       focus: (id, target) =>
-        id !== undefined && placeCard(id, (card) => focusCompactCardAt(card, target, true)),
+        id !== undefined && placeCard(id, 'focus', (card) => focusCompactCardAt(card, target, true)),
     };
     compactCardNavigation.set(view, nav);
     return () => {
