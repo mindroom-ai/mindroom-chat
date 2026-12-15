@@ -354,11 +354,12 @@ describe('EventSourceViewer', () => {
     expect(byLabel(r, 'Collapse body').props.disabled).toBe(true);
     expect(byLabel(r, 'Collapse string').props.disabled).toBe(true);
 
+    const filterGroup = r.root.findByProps({ className: 'FilterGroup' });
     const stopNonEmpty = vi.fn();
     const preventNonEmpty = vi.fn();
     for (const composition of [{ nativeEvent: { isComposing: true } }, { keyCode: 229 }]) {
       act(() => {
-        r.root.findByType('input').props.onKeyDown({
+        filterGroup.props.onKeyDown({
           ...composition,
           key: 'Escape',
           stopPropagation: stopNonEmpty,
@@ -371,7 +372,7 @@ describe('EventSourceViewer', () => {
     }
 
     act(() => {
-      r.root.findByType('input').props.onKeyDown({
+      filterGroup.props.onKeyDown({
         key: 'Escape',
         stopPropagation: stopNonEmpty,
         preventDefault: preventNonEmpty,
@@ -383,7 +384,7 @@ describe('EventSourceViewer', () => {
 
     const stopEmpty = vi.fn();
     act(() => {
-      r.root.findByType('input').props.onKeyDown({
+      filterGroup.props.onKeyDown({
         key: 'Escape',
         stopPropagation: stopEmpty,
         preventDefault: vi.fn(),

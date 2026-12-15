@@ -456,6 +456,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
 
     const [selectedKind, setSelectedKind] = useState<EventSourceDocKind | undefined>(undefined);
     const [filterQuery, setFilterQuery] = useState('');
+    const filterInputRef = useRef<HTMLInputElement>(null);
     const [tabViews, setTabViews] = useState<Partial<Record<EventSourceDocKind, TabViewState>>>({});
     const tabRefs = useRef<Partial<Record<EventSourceDocKind, HTMLButtonElement | null>>>({});
 
@@ -718,8 +719,18 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             {t('sharedUi.eventSourceViewer.rawJson')}
           </button>
 
-          <div className={css.FilterGroup}>
+          <div
+            className={css.FilterGroup}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || isRaw || !filterQuery || isComposingKey(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setFilterQuery('');
+              filterInputRef.current?.focus();
+            }}
+          >
             <TextField
+              ref={filterInputRef}
               type="search"
               className={css.FilterField}
               value={filterQuery}
@@ -732,13 +743,6 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
                   : undefined
               }
               onChange={(e) => setFilterQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && filterQuery && !isComposingKey(e)) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFilterQuery('');
-                }
-              }}
             />
             {filter && (
               <span className={css.FilterCount} aria-live="polite">

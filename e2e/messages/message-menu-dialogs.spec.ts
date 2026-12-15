@@ -9,6 +9,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { pressTab } from '../helpers/keyboard';
 import { joinRoom, sendReaction, sendRoomMessage } from '../helpers/matrix';
 import { touch } from '../helpers/touch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
@@ -117,7 +118,15 @@ const checkSourceFilter = async (page: Page) => {
   await expect(source.getByText('1 match', { exact: true })).toBeHidden();
   await raw.click();
   await expect(search).toHaveValue('pallets');
-  await source.getByRole('button', { name: 'Clear search' }).click();
+  const clear = source.getByRole('button', { name: 'Clear search' });
+  await clear.click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await search.fill('pallets');
+  await pressTab(page);
+  await expect(clear).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(source, 'Escape on Clear keeps View Source open').toBeVisible();
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
   await search.fill('pallets');
