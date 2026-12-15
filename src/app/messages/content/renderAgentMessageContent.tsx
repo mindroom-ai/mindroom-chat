@@ -114,7 +114,7 @@ export type RenderAgentMessageContentOptions = {
   msgType: string;
   ts?: number;
   edited?: boolean;
-  workflowCardUpdatedAt?: number;
+  contentRevisionTs?: number;
   content: Record<string, unknown>;
   pluginFormattedBody?: string;
   pendingSend?: boolean;
@@ -312,13 +312,22 @@ function AgentReplyBody({
               mEvent={mEvent}
               roomId={options.roomId ?? mEvent.getRoomId()}
               threadId={options.threadId}
+              askedAt={options.contentRevisionTs}
               readOnly={options.readOnly}
               passive={options.passive}
               showText={showText}
             />
           )
         : undefined,
-    [question, mEvent, options.roomId, options.threadId, options.readOnly, options.passive]
+    [
+      question,
+      mEvent,
+      options.roomId,
+      options.threadId,
+      options.contentRevisionTs,
+      options.readOnly,
+      options.passive,
+    ]
   );
 
   // Layer 2: DOM-native structural transforms on the cached canonical DOM.
@@ -650,7 +659,7 @@ export const renderAgentMessageContent = (
           card={runCard}
           sender={mEvent?.getSender()}
           updatedAt={
-            options.workflowCardUpdatedAt ??
+            options.contentRevisionTs ??
             workflowRunCardUpdatedAt(mEvent, mEvent?.replacingEvent() ?? undefined)
           }
           {...common}

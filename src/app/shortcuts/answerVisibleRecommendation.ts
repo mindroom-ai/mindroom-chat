@@ -15,7 +15,10 @@ const onlyVisiblePane = () => {
 };
 
 /** Only the conversation holding focus or reading interaction may act, never a neighboring pane. */
-export function answerVisibleRecommendation(lastInteraction: Element | null): boolean {
+export function answerVisibleRecommendation(
+  lastInteraction: Element | null,
+  isCurrent: (card: Element) => boolean
+): boolean {
   const { activeElement: focus, body } = document;
   const origin = focus === body ? lastInteraction : focus;
   // With no input yet, only a single active pane can own the chord.
@@ -67,7 +70,7 @@ export function answerVisibleRecommendation(lastInteraction: Element | null): bo
   const button = card?.querySelector<HTMLButtonElement>(
     'button[data-question-recommended]:enabled'
   );
-  if (!button || !visible(button)) return false;
+  if (!card || !button || !visible(button)) return false;
   const rect = button.getBoundingClientRect();
   if (rect.left < left || rect.right > right || rect.top < top || rect.bottom > bottom)
     return false;
@@ -77,7 +80,7 @@ export function answerVisibleRecommendation(lastInteraction: Element | null): bo
     (rect.left + rect.right) / 2,
     (rect.top + rect.bottom) / 2
   );
-  if (!button.contains(hit ?? null)) return false;
+  if (!button.contains(hit ?? null) || !isCurrent(card)) return false;
   button.click();
   return true;
 }

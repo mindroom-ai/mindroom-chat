@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { EventType, MsgType, RelationType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import { getPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
+import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { desktopBridge } from '../../lib/nativeShell';
+import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
 import { answerVisibleRecommendation } from '../../shortcuts/answerVisibleRecommendation';
 import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
@@ -25,12 +30,35 @@ import { hasShortcutHandler, runShortcut, useShortcut } from '../../shortcuts/us
 import { instructionMicAtom, liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
 
+const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): boolean => {
+  const roomId = card.getAttribute('data-question-room');
+  const room = roomId && mx?.getRoom(roomId);
+  if (!room) return false;
+  const threadId = card.getAttribute('data-question-thread');
+  const timeline = threadId ? room.getThread(threadId)?.liveTimeline : room.getLiveTimeline();
+  const askedAt = Number(card.getAttribute('data-question-answerable'));
+  // Human text may have answered the question. Its local echo counts before sync, but only
+  // in this conversation. Do not infer an option or close the manual answer controls.
+  const laterText = (event: MatrixEvent) =>
+    (event.status != null || event.getTs() >= askedAt) &&
+    event.getType() === EventType.RoomMessage &&
+    event.getOriginalContent().msgtype === MsgType.Text &&
+    !event.isRelation(RelationType.Replace) &&
+    !isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);
+  return (
+    !!timeline &&
+    !(threadId && getPendingThreadEvents(room, threadId).some(laterText)) &&
+    !getLinkedTimelines(timeline).some((page) => page.getEvents().findLast(laterText))
+  );
+};
+
 /**
  * The one window listener for the app's keyboard shortcuts, after every focused widget has had
  * the key; the help dialog (⌘/ or Ctrl+/); the hints that holding ⌘ or Ctrl shows; and the voice
  * key, ⌃⇧Space (Ctrl+Shift+Space).
  */
 export function ShortcutRoot() {
+  const mx = useOptionalMatrixClient();
   const composing = useComposingCheck();
   const store = useStore();
   const [helpOpen, setHelpOpen] = useAtom(shortcutHelpOpenAtom);
@@ -107,11 +135,13 @@ export function ShortcutRoot() {
           !hasOpenOverlay() &&
           !store.get(liveCaptureAtom) &&
           !store.get(instructionMicAtom) &&
-          answerVisibleRecommendation(lastInteraction.current)
+          answerVisibleRecommendation(lastInteraction.current, (card) =>
+            isCurrentRecommendation(mx, card)
+          )
         )
           event.preventDefault();
       },
-      [composing, store]
+      [composing, mx, store]
     )
   );
 

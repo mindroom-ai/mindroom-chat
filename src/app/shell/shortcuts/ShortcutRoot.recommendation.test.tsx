@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderDom, screen, waitFor } from '@testing-library/react';
+import { EventStatus, MatrixClient, MatrixEvent, MemoryStore, Room, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { QuestionCard } from '../../messages/question/QuestionCard';
 import { useShortcut } from '../../shortcuts/useShortcut';
 import { ShortcutRoot } from './ShortcutRoot';
 
@@ -9,6 +13,34 @@ vi.mock('./ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
 vi.mock('./ShortcutHints', () => ({ ShortcutHints: () => null, useShortcutHintHold: () => false }));
 vi.mock('../../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
 afterEach(cleanup);
+
+const VIEWER = '@reader:example.org';
+const AGENT = '@mindroom_helper:example.org';
+const ROOM = '!files:example.org';
+
+class ThreadEnabledClient extends MatrixClient {
+  constructor(fetchFn: typeof fetch) {
+    super({
+      baseUrl: 'https://example.org',
+      userId: VIEWER,
+      accessToken: 'test',
+      store: new MemoryStore(),
+      fetchFn,
+    });
+    this.clientOpts = { threadSupport: true };
+  }
+}
+
+function render(ui: ReactNode, fetchFn = vi.fn<typeof fetch>()) {
+  const mx = new ThreadEnabledClient(fetchFn);
+  const room = new Room(ROOM, mx, VIEWER, {});
+  mx.store.storeRoom(room);
+  room.on(RoomEvent.LocalEchoUpdated, trackPendingThreadEvent);
+  return {
+    ...renderDom(<MatrixClientProvider value={mx}>{ui}</MatrixClientProvider>),
+    room,
+  };
+}
 
 function Pane({
   covered,
@@ -33,7 +65,7 @@ function Pane({
 
 function Suggested({ name, choose }: { name: string; choose?: () => void }) {
   return (
-    <section aria-label={name} data-question-answerable="">
+    <section aria-label={name} data-question-answerable={2} data-question-room={ROOM}>
       <button type="button" aria-pressed={false}>
         Other {name}
       </button>
@@ -74,6 +106,87 @@ function mockReadingLayout() {
     },
   };
 }
+
+it.each(['room', 'thread'])(
+  'does not answer a %s question by shortcut after a typed reply',
+  async (scope) => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ event_id: '$reaction' }));
+    const threadId = scope === 'thread' ? '$root' : undefined;
+    const text = (id: string, sender: string, body: string, ts: number, rootId?: string) =>
+      new MatrixEvent({
+        event_id: id,
+        room_id: ROOM,
+        sender,
+        type: 'm.room.message',
+        origin_server_ts: ts,
+        content: {
+          msgtype: 'm.text',
+          body,
+          ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+        },
+      });
+    const root = text('$root', VIEWER, 'Export the report', 1);
+    const question = text('$question', AGENT, 'Which file format?', 2, threadId);
+    const { hit, restore } = mockReadingLayout();
+    const { room } = render(
+      <>
+        <ShortcutRoot />
+        <Pane
+          timelineChildren={
+            <QuestionCard
+              question={{
+                text: 'Which file format?',
+                options: [
+                  { key: '📄', label: 'PDF' },
+                  { key: '📝', label: 'Text' },
+                ],
+                recommendedKey: '📝',
+              }}
+              mEvent={question}
+              roomId={ROOM}
+              threadId={threadId}
+              showText
+            />
+          }
+        >
+          <div data-question-composer="idle">
+            <div contentEditable data-slate-editor="true" role="textbox" />
+          </div>
+        </Pane>
+      </>,
+      fetchFn
+    );
+    try {
+      await room.addLiveEvents([root, question], { addToState: false });
+      // Sending "1" creates a local echo before sync, then clears the composer. No reaction arrives.
+      const answer = text('~answer', VIEWER, '1', 3, threadId);
+      answer.setStatus(EventStatus.SENDING);
+      answer.setTxnId('answer');
+      room.addPendingEvent(answer, 'answer');
+      const recommended = screen.getByRole('button', { name: /Text/ });
+      hit.mockReturnValue(recommended);
+      screen.getByRole('textbox').focus();
+      expect(enter()).toBe(true);
+      room.updatePendingEvent(answer, EventStatus.SENT, '$answer');
+      await room.addLiveEvents(
+        [new MatrixEvent({ ...answer.event, unsigned: { transaction_id: 'answer' } })],
+        { addToState: false }
+      );
+      const pdf = screen.getByRole('button', { name: 'PDF' });
+      pdf.focus();
+      expect(enter()).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+
+      fireEvent.click(pdf);
+      await waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+      expect(fetchFn.mock.calls[0]?.[1]).toMatchObject({ body: expect.stringContaining('📄') });
+    } finally {
+      restore();
+    }
+  }
+);
 
 it.each(['Linux', 'MacIntel'])(
   'answers from an open thread’s auto-focused idle composer on %s',

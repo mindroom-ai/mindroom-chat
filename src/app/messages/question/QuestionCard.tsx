@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObjec
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
-import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEventEvent, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
@@ -27,6 +27,7 @@ type QuestionCardProps = {
   mEvent: MatrixEvent;
   roomId: string | undefined;
   threadId: string | undefined;
+  askedAt?: number;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
   /** A peek shows the options as text rather than response controls. */
@@ -181,6 +182,7 @@ export function QuestionCard({
   mEvent,
   roomId,
   threadId,
+  askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
   readOnly = false,
   passive = false,
   showText,
@@ -283,7 +285,9 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
-      data-question-answerable={canAnswer && !answer ? '' : undefined}
+      data-question-answerable={canAnswer && !answer ? askedAt : undefined}
+      data-question-room={roomId}
+      data-question-thread={mEvent.isRelation(RelationType.Thread) ? mEvent.threadRootId : undefined}
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">
