@@ -43,11 +43,7 @@ import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
-import {
-  getSerializedRelationEvent,
-  isSameSenderEditEvent,
-  markChatCacheEvent,
-} from '../../matrix/editEvent';
+import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import {
@@ -162,11 +158,9 @@ export {
 export const createPreferLiveEventMapper =
   (
     room: Room,
-    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent,
-    fromChatCache = false
+    mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent
   ): ((rawEvent: Partial<IEvent>) => MatrixEvent) =>
   (rawEvent) => {
-    if (fromChatCache) markChatCacheEvent(rawEvent);
     const eventId = typeof rawEvent.event_id === 'string' ? rawEvent.event_id : undefined;
     const liveEvent = eventId ? room.findEventById(eventId) : undefined;
     if (!liveEvent) {
@@ -385,9 +379,7 @@ export const mapCachedThreadPageEvents = ({
   rootEvent?: Partial<IEvent>;
   mapEvent: (rawEvent: Partial<IEvent>) => MatrixEvent;
 }): MatrixEvent[] =>
-  normalizeCachedThreadEvents(events, rootEvent).map((rawEvent) =>
-    mapEvent(markChatCacheEvent(rawEvent))
-  );
+  normalizeCachedThreadEvents(events, rootEvent).map((rawEvent) => mapEvent(rawEvent));
 
 export type ThreadCachedSnapshot = {
   cachedPage: CachedThreadSnapshot;
@@ -694,10 +686,10 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
   }
 
   const events = normalizeCachedRoomEvents(rawEventsToHydrate).map((rawEvent) =>
-    mapEvent(markChatCacheEvent(rawEvent))
+    mapEvent(rawEvent)
   );
   const prependEvents = normalizeCachedRoomEvents(rawPrependEvents).map((rawEvent) =>
-    mapEvent(markChatCacheEvent(rawEvent))
+    mapEvent(rawEvent)
   );
 
   return {
@@ -799,7 +791,7 @@ export const loadRoomCachedPaginationSnapshot = async ({
     anchor
   );
   const events = normalizeCachedRoomEvents(cachedPage.events)
-    .map((rawEvent) => mapEvent(markChatCacheEvent(rawEvent)))
+    .map((rawEvent) => mapEvent(rawEvent))
     .reverse();
 
   return {

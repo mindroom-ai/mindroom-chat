@@ -13,7 +13,9 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
+  loadCachedRoomEvent,
   openCacheStore,
+  saveRoomEventsToCache,
   saveThreadEventsToCache,
   META_STORE,
   type CachedMetaRecord,
@@ -21,9 +23,11 @@ import {
 import {
   createPreferLiveEventMapper,
   loadThreadCachedPaginationSnapshot,
+  rememberThreadLinkPointers,
 } from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
 import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
+import { loadRoomStandaloneRoots } from '../threads/roomStandaloneRoots';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
@@ -445,24 +449,39 @@ describe('previously observed links on a cold destination', () => {
       });
       const sourceMessage = new MatrixEvent(structuredClone(original));
       const timeline = room.getLiveTimeline();
+      const readCached = async (id: string) => {
+        const raw = await loadCachedRoomEvent(next.sessionId, roomId, id);
+        if (!raw) throw new Error(`Missing cached event ${id}`);
+        return raw;
+      };
+      if (source !== 'saved sync') {
+        await saveRoomEventsToCache(
+          next.sessionId,
+          roomId,
+          source === 'insert' ? [original, stale] : [bundled]
+        );
+      }
       if (source === 'insert') {
         await insertCachedRoomTimeline({
           mx,
           room,
-          events: [sourceMessage, new MatrixEvent(structuredClone(stale))],
+          events: [
+            new MatrixEvent(await readCached(cite)),
+            new MatrixEvent(await readCached(stale.event_id)),
+          ],
         });
       } else if (source === 'prepend') {
         await prependCachedRoomTimeline({
           mx,
           room,
-          events: [new MatrixEvent(bundled)],
+          events: [new MatrixEvent(await readCached(cite))],
           firstTimeline: timeline,
           beforeToken: undefined,
           showThreadRepliesInRoom: false,
         });
       } else if (source === 'overlay') {
         await room.addLiveEvents([sourceMessage], { addToState: false });
-        expect(createPreferLiveEventMapper(room, mx.getEventMapper(), true)(bundled)).toBe(
+        expect(createPreferLiveEventMapper(room, mx.getEventMapper())(await readCached(cite))).toBe(
           sourceMessage
         );
         room.emit(RoomEvent.TimelineReset, room, timeline.getTimelineSet(), false);
@@ -515,6 +534,47 @@ describe('previously observed links on a cold destination', () => {
       }
     }
   );
+
+  it('does not revive an unchecked backlink when Compact registers a cached root after replay', async () => {
+    const original = text(cite, 'No citation');
+    const next = cold({ citations: [original] });
+    const { mx, room, sessionId, controller } = next;
+    await rememberThreadLinkPointers(
+      sessionId,
+      roomId,
+      { events: [cite, destination], manualRoots: [] },
+      () => true
+    );
+    next.open();
+    const index = threadLinkIndex(mx);
+    await vi.waitFor(() => {
+      expect(index.event(roomId, cite)?.getOriginalContent().body).toBe(original.content.body);
+    });
+    expect(room.getKnownEvent(cite)).toBeUndefined();
+    expect(next.evidence(destination)).toBeUndefined();
+
+    await saveRoomEventsToCache(sessionId, roomId, [
+      {
+        ...original,
+        unsigned: {
+          'm.relations': {
+            'm.replace': {
+              ...edit,
+              content: {
+                ...edit.content,
+                'm.new_content': { ...original.content, body: citation.content.body },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+
+    expect(room.getKnownEvent(cite)?.replacingEvent()?.getId()).toBe(edit.event_id);
+    index.flush();
+    expect(next.evidence(destination)).toBeUndefined();
+  });
 
   it('keeps a published SDK citation through a failed check and stale cache pagination', async () => {
     const session = await observeWarm();

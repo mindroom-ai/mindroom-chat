@@ -87,7 +87,7 @@ export const restoreCachedReplies = async (mx: MatrixClient): Promise<void> => {
         const room = mx.getRoom(roomId);
         if (!room || !raw.event_id || !room.findEventById(raw.event_id)) return;
         try {
-          createPreferLiveEventMapper(room, mx.getEventMapper(), true)({ ...raw, room_id: roomId });
+          createPreferLiveEventMapper(room, mx.getEventMapper())({ ...raw, room_id: roomId });
         } catch {
           // Leave the saved-sync reply as-is if the cached copy cannot be merged.
         }

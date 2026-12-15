@@ -25,14 +25,14 @@ export function restoreCachedRoomThreads(
   const missingRoots = roots.filter(({ rootEvent }) => !room.getThread(rootEvent.getId()!));
   roots.forEach(({ rootEvent }) => adoptCachedThreadRoot(room, rootEvent));
   const missing = missingRoots.map(({ rootEvent }) => rootEvent);
-  hydrateCachedEvents({ room, events: missing, fromChatCache: true });
+  hydrateCachedEvents({ room, events: missing });
   room.processThreadRoots(missing, true);
   missingRoots.forEach(({ rootEvent, latestReply }) => {
     const thread = room.getThread(rootEvent.getId()!);
     if (!thread || !latestReply || thread.replyToEvent || thread.events.length || thread.length)
       return;
     const events = [latestReply];
-    hydrateCachedEvents({ room, events, fromChatCache: true });
+    hydrateCachedEvents({ room, events });
     // Old roots may predate their server bundle. Actual cached replies make
     // them visible while discovery is pending; SDK initialization stays intact.
     thread.timelineSet.addEventsToTimeline(events, true, false, thread.liveTimeline);
@@ -49,7 +49,7 @@ export async function insertCachedRoomTimeline({
   room: Room;
   events: MatrixEvent[];
 }): Promise<{ timeline: EventTimeline; timelineWasEmpty: boolean }> {
-  hydrateCachedEvents({ room, events, fromChatCache: true });
+  hydrateCachedEvents({ room, events });
 
   const timeline = getLiveTimeline(room);
   const timelineWasEmpty = timeline.getEvents().length === 0;
@@ -82,7 +82,7 @@ export async function prependCachedRoomTimeline({
   beforeToken: string | null | undefined;
   showThreadRepliesInRoom: boolean;
 }): Promise<EventTimeline> {
-  const redactedRelationTargets = hydrateCachedEvents({ room, events, fromChatCache: true });
+  const redactedRelationTargets = hydrateCachedEvents({ room, events });
   const paginationToken = firstTimeline.getBackwardPaginationTokenForCache();
   const [timelineEvents, , unknownRelations] = showThreadRepliesInRoom
     ? [events, [], []]

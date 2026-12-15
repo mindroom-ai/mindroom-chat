@@ -27,7 +27,7 @@ const savedRoots = new WeakSet<MatrixEvent>();
 export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void => {
   const thread = room.getThread(rootEvent.getId() ?? '');
   if (!thread || thread.rootEvent) return;
-  hydrateCachedEvents({ room, events: [rootEvent], fromChatCache: true });
+  hydrateCachedEvents({ room, events: [rootEvent] });
   adoptedRoots.add(rootEvent);
   thread.adoptCachedRoot(rootEvent);
 };
@@ -69,7 +69,7 @@ export const requestCachedThreadRoot = (
           const roots = await loadCachedThreadRootsByIds(sessionId, room.roomId, ids).catch(
             () => []
           );
-          const mapper = createPreferLiveEventMapper(room, mx.getEventMapper(), true);
+          const mapper = createPreferLiveEventMapper(room, mx.getEventMapper());
           roots.forEach(({ rootEvent }) => {
             const thread = rootEvent.event_id ? room.getThread(rootEvent.event_id) : null;
             if (thread && !thread.rootEvent) adoptCachedThreadRoot(room, mapper(rootEvent));
