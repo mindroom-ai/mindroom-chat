@@ -391,17 +391,32 @@ describe('keepEveryReceiptInSavedSync', () => {
     ).toBe(2500);
   });
 
-  it('replays the proven event time when an unthreaded receipt shadows a threaded one', async () => {
+  it('keeps the proven event time when a live unthreaded receipt shadows a replayed threaded one', async () => {
     const sync = new SyncAccumulator();
-    const { room, receive } = await connect(sync);
-    room.addKnownEvent(edit('$edit', 2400));
-    receive('$edit', { ts: 3000 });
+    const initial = await connect(sync);
+    initial.room.addKnownEvent(edit('$edit', 2400));
+    initial.receive('$edit', { ts: 3000 });
     expect(readSavedReceiptEventTs(receiptFrom(sync, '$edit'))).toBe(2400);
-    sync.accumulate(
-      syncBatch('unthreaded', [], [receiptEvent('$edit', ReceiptType.Read, { ts: 5000 })])
-    );
+
+    const replay = (room: Room, accumulator: SyncAccumulator) => {
+      const events = accumulator.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
+      trustSavedReceiptEvents(events);
+      room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
+    };
+    const { room, second, receive } = await connect(sync);
+    second.addEvent(message('$unread', 2500, second.id), false);
+    replay(room, sync);
+    expect(room.findEventById('$edit')).toBeUndefined();
+    expect(getThreadUnread(second, READER)).toBe(true);
+
+    const unthreaded = receiptEvent('$edit', ReceiptType.Read, { ts: 5000 });
+    room.addReceipt(new MatrixEvent(unthreaded));
+    sync.accumulate(syncBatch('unthreaded', [], [unthreaded]));
+    expect(getThreadUnread(second, READER)).toBe(true);
+
     // The thread can advance without discarding the unthreaded receipt's inherited event time.
     receive('$new-target', { ts: 5100 });
+    expect(getThreadUnread(second, READER)).toBe(true);
 
     const saved = sync.getJSON(true);
     const reload = new SyncAccumulator();
@@ -414,9 +429,7 @@ describe('keepEveryReceiptInSavedSync', () => {
     expect(receiptFrom(reload, '$edit')).toEqual({ ts: 5000, [SAVED_RECEIPT_EVENT_TS_KEY]: 2400 });
     const warm = await connect(reload);
     warm.second.addEvent(message('$unread', 2500, warm.second.id), false);
-    const events = reload.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
-    trustSavedReceiptEvents(events);
-    warm.room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
+    replay(warm.room, reload);
     expect(warm.room.findEventById('$edit')).toBeUndefined();
     expect(getThreadUnread(warm.second, READER)).toBe(true);
   });

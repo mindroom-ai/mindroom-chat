@@ -1219,48 +1219,62 @@ describe('unread counts of an encrypted room', () => {
     }
   );
 
-  it('reads and saves a retained encrypted finish named in a later sync', async () => {
-    keepEveryReceiptInSavedSync();
-    const f = await fixture(true);
-    const sync = new SyncAccumulator();
-    Object.assign(f.mx.store, { backend: { syncAccumulator: sync } });
-    vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
-      sync.accumulate(data);
-      return Promise.resolve();
-    });
-    await f.deliver([
-      encrypted(ROOT, ME, 10),
-      streamedReply(REPLY, 11),
-      encrypted('$tail', AGENT, 14, inThread),
-      finishingEdit('$done', REPLY, 15),
-      encrypted('$correction', AGENT, 16, editsReply),
-    ]);
-    expect(f.room().findEventById('$done')).toBeUndefined();
-    expect(f.find(REPLY).replacingEvent()).toBeFalsy();
-    expect(f.threadCount()).toBe(2);
-
-    await f.deliver(
-      [],
-      [
-        {
-          type: 'm.receipt',
-          content: { $done: { 'm.read': { [ME]: { ts: 20, thread_id: ROOT } } } },
-        },
-      ]
-    );
-    expect(f.threadCount()).toBe(0);
-    expect(sync.getJSON().roomsData.join[ROOM]?.ephemeral.events).toEqual([
-      expect.objectContaining({
-        content: {
-          $done: {
-            'm.read': {
-              [ME]: { ts: 20, thread_id: ROOT, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 15 },
+  it.each(['later sync', 'same sync with a bundled parent'] as const)(
+    'saves a detached encrypted finish named in the %s',
+    async (delivery) => {
+      keepEveryReceiptInSavedSync();
+      const f = await fixture(true);
+      const sync = new SyncAccumulator();
+      Object.assign(f.mx.store, { backend: { syncAccumulator: sync } });
+      vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
+        sync.accumulate(data);
+        return Promise.resolve();
+      });
+      const root = encrypted(ROOT, ME, 10);
+      const reply = streamedReply(REPLY, 11);
+      const finish = finishingEdit('$done', REPLY, 15);
+      const receipt = {
+        type: 'm.receipt',
+        content: { $done: { 'm.read': { [ME]: { ts: 20, thread_id: ROOT } } } },
+      };
+      if (delivery === 'later sync') {
+        await f.deliver([
+          root,
+          reply,
+          encrypted('$tail', AGENT, 14, inThread),
+          finish,
+          encrypted('$correction', AGENT, 16, editsReply),
+        ]);
+        expect(f.find(REPLY).replacingEvent()).toBeFalsy();
+        expect(f.threadCount()).toBe(2);
+        await f.deliver([], [receipt]);
+        expect(f.threadCount()).toBe(0);
+      } else {
+        root.unsigned = {
+          'm.relations': {
+            'm.thread': { count: 1, current_user_participated: false, latest_event: reply },
+          },
+        };
+        await f.deliver([root]);
+        expect(f.room().getThread(ROOT)?.replyToEvent?.getId()).toBe(REPLY);
+        expect(f.room().findEventById(REPLY)).toBeUndefined();
+        await f.deliver([finish], [receipt]);
+        expect(f.room().findEventById(REPLY)).toBeUndefined();
+      }
+      expect(f.room().findEventById('$done')).toBeUndefined();
+      expect(sync.getJSON().roomsData.join[ROOM]?.ephemeral.events).toEqual([
+        expect.objectContaining({
+          content: {
+            $done: {
+              'm.read': {
+                [ME]: { ts: 20, thread_id: ROOT, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 15 },
+              },
             },
           },
-        },
-      }),
-    ]);
-  });
+        }),
+      ]);
+    }
+  );
 
   it('keeps an unheld terminal-edit receipt read even when followed by an encrypted title notice', async () => {
     const f = await fixture(true);

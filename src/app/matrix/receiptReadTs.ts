@@ -62,8 +62,9 @@ export const prepareThreadReceiptTarget = (
   const eventId = event.getId();
   const ts = event.getTs();
   if (!eventId || event.status || !Number.isFinite(ts)) return;
-  const find = threadTargetLookup(room.getThread?.(threadId), (id) =>
-    parent?.getId() === id ? parent : room.findEventById?.(id)
+  const find = threadTargetLookup(
+    room.getThread?.(threadId),
+    (id) => (parent?.getId() === id ? parent : room.findEventById?.(id))?.event
   );
   if (receiptTargetThreadId(room.roomId, event.event, find) !== threadId) return;
   const candidates = outgoing.get(room) ?? new Map<string, OutgoingTarget>();
@@ -71,12 +72,14 @@ export const prepareThreadReceiptTarget = (
   candidates.set(seenReceiptKey(room.myUserId, type, threadId), { eventId, ts });
 };
 
+type TargetLookup = (id: string) => Record<string, unknown> | undefined;
+
 /** Search only the affected thread for detached bundles and retained edits, after held events. */
 const threadTargetLookup =
-  (thread: Thread | null | undefined, findHeld: (id: string) => MatrixEvent | undefined) =>
+  (thread: Thread | null | undefined, findHeld: TargetLookup): TargetLookup =>
   (id: string) => {
     const held = findHeld(id);
-    if (held) return held.event;
+    if (held) return held;
     for (const event of [thread?.rootEvent, thread?.replyToEvent, ...(thread?.events ?? [])]) {
       if (!event?.event || event.status) continue;
       if (event.getId() === id) return event.event;
@@ -93,7 +96,6 @@ const threadTargetLookup =
     return undefined;
   };
 
-type TargetLookup = ReturnType<typeof threadTargetLookup>;
 const threadTargetTs = (
   roomId: string | undefined,
   threadId: string,
@@ -129,6 +131,7 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
       const ts = typeof data.ts === 'number' ? data.ts : 0;
       if (previous && previous.ts > ts) continue;
       const held = room.findEventById?.(eventId);
+      const kept = namedEventsOf(room);
       let targetTs =
         replayedTs ??
         seenTargetTs(room, userId, threadId, eventId) ??
@@ -139,16 +142,21 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
           const find = threadTargetLookup(
             thread,
             (id) =>
-              thread?.findEventById?.(id) ?? (id === eventId ? held : room.findEventById?.(id))
+              (thread?.findEventById?.(id) ?? (id === eventId ? held : room.findEventById?.(id)))
+                ?.event
           );
           targetTs = threadTargetTs(room.roomId, threadId, eventId, find).ts;
         }
         if (targetTs !== undefined) preserveOwnThreadTarget(room, eventId, type, data, targetTs);
+      } else if (data.thread_id === undefined) {
+        // Keep the event time even after the receipt that proved it moves to another target.
+        targetTs ??= [...(kept?.asked.get(eventId) ?? [])].find(
+          (r) => r.targetTs !== undefined
+        )?.targetTs;
       }
       if (candidate?.eventId === eventId) outgoing.get(room)?.delete(key);
       const receipt = { eventId, ts, type, data, targetTs };
       seen.set(key, receipt);
-      const kept = namedEventsOf(room);
       if (!kept) continue;
       if (previous) {
         const entries = kept.asked.get(previous.eventId);
@@ -200,20 +208,18 @@ const captureTargets = (room: Room, event: MatrixEvent) => {
   for (const raw of targets) {
     const { event_id: id, origin_server_ts: ts } = raw;
     if (typeof id !== 'string' || typeof ts !== 'number' || !Number.isFinite(ts)) continue;
-    const receipts = kept.asked.get(id);
-    if (!receipts) continue;
-    const owner = receiptTargetThreadId(
-      room.roomId,
-      raw,
-      (parent) =>
-        targets.find((target) => target.event_id === parent) ?? room.findEventById(parent)?.event
-    );
-    for (const receipt of receipts) {
-      if (isThreadReceipt(owner) && owner === receipt.data.thread_id && receipt.targetTs !== ts) {
-        receipt.targetTs = ts;
-        kept.version += 1;
-        preserveOwnThreadTarget(room, id, receipt.type, receipt.data, ts);
-      }
+    for (const receipt of kept.asked.get(id) ?? []) {
+      const threadId = receipt.data.thread_id;
+      if (!isThreadReceipt(threadId) || receipt.targetTs === ts) continue;
+      const find = threadTargetLookup(
+        room.getThread(threadId),
+        (parent) =>
+          targets.find((target) => target.event_id === parent) ?? room.findEventById(parent)?.event
+      );
+      if (receiptTargetThreadId(room.roomId, raw, find) !== threadId) continue;
+      receipt.targetTs = ts;
+      kept.version += 1;
+      preserveOwnThreadTarget(room, id, receipt.type, receipt.data, ts);
     }
   }
 };
@@ -409,7 +415,7 @@ export const exactThreadReceiptState = (
       held ? held.getTs() : receiptReadTs(room, thread ?? room, eventId, ts, lookup)
     );
   }
-  const find = threadTargetLookup(thread, findHeld);
+  const find = threadTargetLookup(thread, (id) => findHeld(id)?.event);
   for (const id of threadedReceiptEventIds(room, userId, threadId, thread)) {
     const { owner, ts } = threadTargetTs(room?.roomId ?? thread?.roomId, threadId, id, find);
     const exact =
