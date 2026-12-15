@@ -728,7 +728,7 @@ it.each(['rect residual', 'subpixel width', 'Threads reorder', 'publication shif
       const start = () => Number(tile.dataset.start);
       const initialStart = start();
       const topAtRest = layout.listTop + initialStart - initialTop;
-      const wrap = subpixelWidth ? 24.125 : 24;
+      const wrap = subpixelWidth ? 0.75 : 24;
       const rowTop = () => {
         const drawn = layout.listTop + start() - scroll.scrollTop;
         if (scenario === 'rect residual' && start() !== initialStart)
@@ -1022,3 +1022,71 @@ it('defers a live-edge width correction through a hold without taking later grow
     timeline.unmount();
   }
 });
+
+it.each([
+  { label: 'live edge', width: 650, inset: null, hold: 3201.25, top: 3397.5 },
+  { label: 'inline anchor beyond the end', width: 650, inset: 150, hold: 3201.25, top: 3397.5 },
+  {
+    label: 'inline anchor 0.125px before the end',
+    width: 650,
+    inset: 129.875,
+    hold: 3201.125,
+    top: 3397.5,
+  },
+  {
+    label: 'reachable inline anchor near the end',
+    width: 850,
+    inset: 49.5,
+    hold: 0.75,
+    top: 3398.75,
+  },
+])(
+  'settles a held $label after reflow in a physically clamped viewport',
+  async ({ width, inset, hold, top: expectedTop }) => {
+    const timeline = mount({ threadId: 'harbor', initialTop: 3400, initialListTop: 0 });
+    const { layout, scroll, ledger, widthReflow } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      if (inset !== null) {
+        const button = scroll.querySelector('button')!;
+        const tile = button.closest<HTMLElement>('[data-index]')!;
+        tile.getBoundingClientRect = () =>
+          new DOMRect(0, timeline.innerRect().top + Number(tile.dataset.start), layout.width, 100);
+        button.getBoundingClientRect = () =>
+          new DOMRect(0, tile.getBoundingClientRect().top + (layout.width === 900 ? 50 : inset));
+        button.click();
+      }
+      // CSSOM dimensions are integer CSS pixels. At 80% zoom on a 1x display,
+      // the scroll offset clamps to a physical pixel in a 600.25 CSS px viewport.
+      const dpr = 0.8;
+      vi.stubGlobal('devicePixelRatio', dpr);
+      const inner = ledger.virtualInnerRef.current!;
+      const renderedHeight = () => Number.parseFloat(inner.style.height);
+      Object.defineProperty(layout, 'renderedScrollHeight', {
+        get: () => Math.round(renderedHeight()),
+      });
+      let top = scroll.scrollTop;
+      Object.defineProperty(scroll, 'scrollTop', {
+        get: () => {
+          const physicalMax = Math.floor((renderedHeight() - 600.25) * dpr);
+          top = Math.min(top, physicalMax / dpr);
+          return top;
+        },
+      });
+      scroll.getBoundingClientRect = () => new DOMRect(0, 0, layout.width, 600.25);
+
+      installCanWriteScroll(v);
+      layout.width = width;
+      timeline.commit();
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+
+      expect(widthReflow.isActive?.()).toBe(false);
+      // Rebanking the residual at the physical clamp would just move the bottom up again.
+      expect(readVirtualizerHoldOffset(v)).toBe(hold);
+      expect(scroll.scrollTop).toBe(expectedTop);
+      expect(v.scrollOffset).toBe(expectedTop + hold);
+    } finally {
+      timeline.unmount();
+    }
+  }
+);
