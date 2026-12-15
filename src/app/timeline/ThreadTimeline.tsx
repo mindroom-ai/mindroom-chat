@@ -1262,7 +1262,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       setAtBottom,
       threadId,
       threadInitialRenderMode,
-      threadEventsLength: threadEvents.length,
       threadEvents: readThreadEvents,
       threadTailLoaded,
       timelineAtLiveEnd,

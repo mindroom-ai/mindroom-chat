@@ -1,7 +1,7 @@
-import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
+import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { onNextFrame } from '../lib/nextPaint';

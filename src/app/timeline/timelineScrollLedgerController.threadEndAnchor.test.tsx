@@ -111,8 +111,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
-    latestDestination = true
+    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -161,7 +160,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const readerScrolledRef = useViewScopedFlag(visit);
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
       useLayoutEffect(() => {
-        if (bottomFollow.commitThreadVisit(visit, latestDestination)) backController.reset();
+        if (bottomFollow.commitThreadVisit(visit, true)) backController.reset();
       }, [backController, visit]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
@@ -527,7 +526,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
 
     document.body.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
   });
@@ -556,7 +557,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         message.addEventListener('click', (event) => event.preventDefault());
         message.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       }
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
       render();
       expect(scrollElement.scrollTop).toBe(readerTop);
       document.getSelection()?.removeAllRanges();
