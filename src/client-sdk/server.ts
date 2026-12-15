@@ -8,26 +8,16 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import {
   ComputerApiError,
   createComputerSession,
-  resolveComputerApiUrl,
   type ComputerSessionClient,
 } from '../app/computer/api';
 import { MindroomServerError, tokenError, untilAborted } from '../app/computer/clientSessions';
-import { isDirectOriginEligible } from '../app/computer/mindroomTransport';
 import { useRoomAgentServers } from '../app/computer/useAgentServers';
 import { useRoomComputer } from '../app/computer/useRoomComputer';
+import { useMindroomDeploymentRoute } from '../app/computer/useMindroomDeploymentRoute';
 import { useRoomMindroomServer } from '../app/computer/useRoomMindroomServer';
-import {
-  getClientConfig,
-  useOptionalClientConfig,
-  type ClientConfig,
-} from '../app/config/useClientConfig';
-import { trimTrailingSlash } from '../app/lib/common';
-import { parseHttpUrl } from '../app/lib/httpUrl';
-import { isClientDeactivated } from '../app/matrix/client/closeClient';
 import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import { requestAudienceOpenIdToken } from '../app/matrix/openidAudience';
-import { createSessionId, getActiveSession } from '../app/matrix/session/sessions';
 import { httpForTransport, serverAt, serverForTransport } from './internal/serverAt';
 
 export { ComputerApiError, MindroomServerError };
@@ -131,58 +121,15 @@ export const useMindroomServerStatus = (
   };
 };
 
-const isHomeserverBaseUrl = (value: unknown): value is string =>
-  typeof value === 'string' &&
-  /^https?:\/\/[^/@]+(?:\/|$)/i.test(value) &&
-  !/[\s\\?#]/.test(value) &&
-  !!parseHttpUrl(value);
-
-const deploymentOrigin = (
-  mx: MatrixClient,
-  config: ClientConfig | undefined,
-  sessionId: string
-): string | undefined => {
-  const active = getActiveSession();
-  const list: unknown = config?.homeserverList;
-  const homeservers: unknown[] = Array.isArray(list) ? Array.from(list) : [];
-  const baseUrl = mx.getHomeserverUrl();
-  if (
-    isClientDeactivated(mx) ||
-    active?.sessionId !== sessionId ||
-    !active.deviceId ||
-    active.deviceId !== mx.getDeviceId() ||
-    !mx.getAccessToken() ||
-    !isHomeserverBaseUrl(baseUrl) ||
-    !homeservers.every(isHomeserverBaseUrl)
-  ) {
-    return undefined;
-  }
-  const normalizedBaseUrl = trimTrailingSlash(baseUrl);
-  if (!homeservers.some((url) => trimTrailingSlash(url) === normalizedBaseUrl)) return undefined;
-
-  const apiUrl: unknown = config?.mindroom?.computers?.apiUrl;
-  const origin = isHomeserverBaseUrl(apiUrl) ? resolveComputerApiUrl(apiUrl) : undefined;
-  return origin && isDirectOriginEligible(origin) ? origin : undefined;
-};
-
 /** The explicitly configured direct server for the active account, without room discovery. */
 export const useMindroomDeploymentServer = (): {
   server: MindroomServer | undefined;
   pending: boolean;
 } => {
-  const mx = useOptionalMatrixClient();
-  const config = useOptionalClientConfig();
-  const baseUrl = mx?.getHomeserverUrl();
-  const userId = mx?.getUserId();
-  const sessionId =
-    userId && isHomeserverBaseUrl(baseUrl) ? createSessionId(baseUrl, userId) : undefined;
-  const origin = mx && sessionId ? deploymentOrigin(mx, config, sessionId) : undefined;
+  const route = useMindroomDeploymentRoute(useOptionalMatrixClient());
   const server = useMemo(
-    () =>
-      mx && sessionId && origin
-        ? serverAt(mx, origin, () => deploymentOrigin(mx, getClientConfig(), sessionId) === origin)
-        : undefined,
-    [mx, sessionId, origin]
+    () => (route ? serverAt(route.mx, route.origin, route.authorize) : undefined),
+    [route]
   );
   return { server, pending: false };
 };

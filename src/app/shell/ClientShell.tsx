@@ -31,6 +31,8 @@ import { ThreadResolveUndoNotice } from '../threads/tags/ThreadResolveUndoNotice
 import { DesktopAccessModalRenderer } from '../desktop-access/DesktopAccessModal';
 import { IncomingPairInviteModal } from '../desktop-access/IncomingPairInviteModal';
 import { MacAppOffer } from './MacAppOffer';
+import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
+import { PluginAccountSlot } from '../plugins/PluginAccountSlot';
 import { SkipToContent } from './SkipToContent';
 
 /**
@@ -69,6 +71,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
       <ClientInitStorageAtom>
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
           <ClientNonUIFeatures />
+          <PluginAccountSlot reportFailure={reportBoundaryError} />
           <SkipToContent />
           {children}
           <SettingsModalRenderer />

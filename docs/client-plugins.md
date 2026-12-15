@@ -23,6 +23,20 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 `core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
+`readCallRow(content)` (since version 87) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
+
+### `desktop` (version 87)
+
+`useMeetingCaptureHost()` returns the desktop meeting capture bridge, or `undefined` on web and in desktop windows without that capability. Read `await host.getStatus()` before enabling the feature. The host reports support, microphone and system audio permission state, whether the watcher is enabled, and the active session, if any. Capture requires macOS 14.2 or later and the packaged helper. System audio permission can remain `unknown` until an explicitly consented capture starts.
+
+The watcher is off until the signed-in plugin calls `setWatcherConfig` with `enabled: true` and eligible destinations. Keep it off until the user opts in. Pass up to 20 eligible destinations with clear, distinguishable labels (up to 80 characters), and only set `defaultDestinationId` for a verified private personal destination. With `null`, the user must choose; the host never defaults to the first option. A destination is pinned for the session. Never re-resolve an unknown or revoked destination to another room. Disable and clear the config (`enabled: false`, `destinations: []`, `defaultDestinationId: null`) when the owning plugin/account leaves.
+
+`requestManualPrompt(pid?)` asks the native panel to open; it does not start capture. To allow manual-only use, supply eligible destinations with the watcher disabled. To authorize audio capture, the user must choose **Start, I’ll stop it** on a manual prompt or **Transcribe** on an automatic watcher prompt. App output is scoped to the selected app and its audio processes; for a browser this means the browser, not an individual tab. The native panel remains available while Chat is minimized. `pause(sessionId)`, `resume(sessionId)`, and `stop(sessionId)` act on the current session only. The renderer cannot start arbitrary captures or select a new destination for an active session.
+
+Subscribe before configuring and unsubscribe at teardown. `session-started` includes the app and consented destination; `audio-stretch` carries a 16 kHz signed 16-bit mono WAV as `Uint8Array`, its start time and duration in milliseconds, and `source: 'self' | 'remote'`. Upload only to the pinned eligible destination. There is no replay or disk queue. Pausing clears local buffered audio, and renderer navigation, logout or failure destroys the capture session. `session-ended` includes the reason and optional error code. Call `notifySaved` only after saving to the consented destination, and handle `open-destination` using your room navigation. `openPermissionSettings` opens the appropriate macOS settings pane without changing permissions. For build-only verification, run `bash scripts/build-meeting-helper.sh`; `npm run test:meeting-helper` runs only a separate synthetic test executable.
+
+`MEETING_CAPTURE_PENDING_EVENT` names the cancelable window event the desktop uses to check shutdown. The owning controller calls `preventDefault()` while capture audio is queued or sending, including the transport's leave request, but not while waiting for Matrix delivery. The check does not start, stop, or wait for capture; remove the listener when disposing the controller.
+
 ### `matrix`
 
 `matrix` has the signed-in account's Matrix data, as the app reads it: `useMatrixClient()`, the account's `MatrixClient`;
@@ -250,7 +264,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 86), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 87), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -340,6 +354,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 84 `ClientPlugin.relatedAttachmentKeys`
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 - version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
+- version 87 `desktop`'s `useMeetingCaptureHost` and meeting capture protocol types, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 
 ## Page zoom
 
@@ -501,6 +516,10 @@ A plugin's strings (`translations` in `src/app/plugins/pluginTranslations.ts`): 
 The registry adds them as the i18n namespace `plugin.<id>` (`registerNamespace`, `src/app/i18n/i18n.ts`); a language without strings, or whose `load` fails, shows English, and a change of language waits until `load` settles.
 A component translates with `usePluginTranslation(id)`, whose `t` takes the keys of those strings (`a.b` for nesting) and i18next's options, and renders again in the app's language when it changes, and once strings that were still loading arrive; code outside React uses `getPluginTranslation(id)`, whose `t` translates into the language in use when called.
 A plugin's module runs once, before the strings of the language in use have loaded, and the language can change later, so it translates when its text shows, never when the module loads.
+
+## Account slot
+
+`accountSlot` (since version 87) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions and native configuration when the component unmounts or its account changes.
 
 ## Room header slot
 

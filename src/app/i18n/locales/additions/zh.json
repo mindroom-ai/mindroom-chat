@@ -383,7 +383,11 @@
       "forgotPassword": "忘记密码？",
       "mayUseSso": "此账户可能使用 {{provider}} 登录。请使用上方的 {{provider}} 按钮。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "退出登录将结束会议转录，尚未发送的音频可能会丢失。"
+    },
     "partUnavailable": {
+      "finishMeeting": "请先完成会议转录，再继续。",
       "failed": "无法加载。请检查网络连接后重试。",
       "retry": "重试",
       "reloadNeeded": "需要重新加载页面才能加载此内容。未发送的消息、已添加的文件和进行中的通话将会丢失。",
@@ -881,6 +885,11 @@
       "access": {
         "membersCannotJoin": "此房间的成员无法加入其中的通话。",
         "allowMembers": "允许成员加入"
+      },
+      "external": {
+        "title": "外部通话",
+        "inApp": "{{appName}} 中的通话",
+        "others": "其他人"
       },
       "transcript": {
         "title": "语音通话",

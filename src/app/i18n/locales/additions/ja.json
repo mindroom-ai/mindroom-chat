@@ -383,7 +383,11 @@
       "forgotPassword": "パスワードをお忘れですか?",
       "mayUseSso": "このアカウントは {{provider}} でのサインインを使用している可能性があります。上の {{provider}} ボタンを使ってください。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "ログアウトすると、会議の文字起こしが終了します。未送信の音声が失われる可能性があります。"
+    },
     "partUnavailable": {
+      "finishMeeting": "続行する前に、会議の文字起こしを完了してください。",
       "failed": "読み込めませんでした。接続を確認して、もう一度お試しください。",
       "retry": "再試行",
       "reloadNeeded": "読み込むにはページの再読み込みが必要です。未送信のメッセージ、添付したファイル、通話中の通話は失われます。",
@@ -881,6 +885,11 @@
       "access": {
         "membersCannotJoin": "このルームのメンバーは通話に参加できません。",
         "allowMembers": "メンバーの参加を許可"
+      },
+      "external": {
+        "title": "外部通話",
+        "inApp": "{{appName}} での通話",
+        "others": "ほかの参加者"
       },
       "transcript": {
         "title": "音声通話",

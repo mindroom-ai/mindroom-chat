@@ -392,7 +392,11 @@
       "forgotPassword": "Forgot Password?",
       "mayUseSso": "This account may use {{provider}} sign-in. Use the {{provider}} button above."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Logging out ends meeting transcription. Unsent audio may be lost."
+    },
     "partUnavailable": {
+      "finishMeeting": "Finish meeting transcription before continuing.",
       "failed": "This couldn't load. Check your connection and try again.",
       "retry": "Retry",
       "reloadNeeded": "Loading this needs a page reload. Unsent messages, staged files and a call in progress would be lost.",
@@ -899,6 +903,11 @@
       "access": {
         "membersCannotJoin": "Members of this room can't join its calls.",
         "allowMembers": "Let members join"
+      },
+      "external": {
+        "title": "External call",
+        "inApp": "Call in {{appName}}",
+        "others": "Others"
       },
       "transcript": {
         "title": "Voice call",

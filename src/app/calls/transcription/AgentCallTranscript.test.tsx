@@ -215,6 +215,16 @@ describe('AgentCallTranscript', () => {
     expect(store.get(transcriptPanelAtom)).toBeUndefined();
   });
 
+  it('leaves an external transcript in the conversation when the agent call goes away', () => {
+    const { store, set } = mount();
+    set('connected');
+    const external = { roomId: ORIGIN, replacedCall: false, externalCallId: 'meeting-1' };
+    store.set(transcriptPanelAtom, external);
+
+    act(() => store.set(activeCallAtom, undefined));
+    expect(store.get(transcriptPanelAtom)).toEqual(external);
+  });
+
   it('leaves room calls to their transcriber', () => {
     const { set } = mount('room');
     set('connected');

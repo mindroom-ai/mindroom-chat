@@ -5,11 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { CallRow } from './CallRow';
+import { LiveTranscriptPanel } from './LiveTranscriptPanel';
 import { TranscriptionControls } from './TranscriptionControls';
 import { useLiveTranscript, type LiveTranscriptView } from './useLiveTranscript';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from '../callStore';
 import { callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
-import { transcriptPanelAtom } from './transcriptPanel';
+import { transcriptPanelAtom, useTranscriptPanel } from './transcriptPanel';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import {
   clearCallWindowStore,
@@ -21,12 +22,16 @@ import { CallWindowSizeContext, type CallWindowSize } from '../window/callWindow
 import { WindowTranscript } from '../window/WindowTranscript';
 import type { CallRowContent } from '../../matrix/protocol/callRow';
 import type { CallPhase } from '../RoomCall';
-import type { LiveCall, TranscriptCall, TranscriptLine } from './api';
+import { ClientConfigProvider } from '../../config/useClientConfig';
+import { putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
+import type { LiveCall, TranscriptCall, TranscriptLine, TranscriptionClient } from './api';
 
 const ROOM_ID = '!room:example.org';
 const VIEWER = '@ann:example.org';
 const ROUTER = '@mindroom_router:example.org';
 const BOB = '@bob:example.org';
+const HOMESERVER = 'https://matrix.example.org';
+const DEPLOYMENT = 'https://deployment.example.org';
 
 const state = vi.hoisted(() => ({
   /** The room's MindRoom server, as the device knows it; none it can find. */
@@ -38,7 +43,8 @@ const state = vi.hoisted(() => ({
   navigateRoomThread: vi.fn(),
   /** Each time the row reads the live call. */
   polls: [] as Array<{
-    client: unknown;
+    client: Pick<TranscriptionClient, 'live'>;
+    roomId: string;
     everyMs: number;
     signal: AbortSignal;
     onLive: (live: LiveCall) => void;
@@ -59,8 +65,8 @@ vi.mock('../../computer/useRoomMindroomServer', async () => {
 });
 vi.mock('./liveCallPoll', () => ({
   pollLiveCall: (
-    client: unknown,
-    _roomId: string,
+    client: Pick<TranscriptionClient, 'live'>,
+    roomId: string,
     everyMs: number,
     signal: AbortSignal,
     onLive: (live: LiveCall) => void,
@@ -68,7 +74,7 @@ vi.mock('./liveCallPoll', () => ({
     after?: string
   ) =>
     new Promise((finish) => {
-      state.polls.push({ client, everyMs, signal, onLive, finish, after });
+      state.polls.push({ client, roomId, everyMs, signal, onLive, finish, after });
     }),
 }));
 vi.mock('../../navigation/useSelectedRoom', () => ({
@@ -102,6 +108,10 @@ const mx = {
   getSafeUserId: () => VIEWER,
   getUserId: () => VIEWER,
   mxcUrlToHttp: () => null,
+  getHomeserverUrl: () => HOMESERVER,
+  getDeviceId: () => 'DEVICE',
+  getAccessToken: () => 'test-matrix-token',
+  http: { authedRequest: async () => ({ access_token: 'test-openid-token' }) },
 };
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 
@@ -115,6 +125,11 @@ const ROW = new MatrixEvent({
 });
 
 const LIVE: CallRowContent = { callId: 'call-1' };
+const EXTERNAL_ROW: CallRowContent = {
+  callId: 'meeting-1',
+  source: 'external',
+  appName: 'Example Talk',
+};
 const ENDED: CallRowContent = { callId: 'call-1', ended: { durationSeconds: 720 } };
 const TRANSCRIBED: CallRowContent = {
   callId: 'call-1',
@@ -130,6 +145,26 @@ const CALL: TranscriptCall = {
   members: [BOB, VIEWER],
   pausedBy: null,
 };
+
+const withSpeech = (call: TranscriptCall, text: string): LiveCall => ({
+  call,
+  lines: [
+    {
+      id: `${call.id}-line`,
+      callId: call.id,
+      userId: BOB,
+      speaker: call.source === 'external' ? 'others' : undefined,
+      saidAt: call.startedAt,
+      seconds: 2,
+      kind: 'speech',
+      text,
+    },
+  ],
+  names: {},
+});
+
+const externalCall = (id: string, text: string): LiveCall =>
+  withSpeech({ ...CALL, id, source: 'external', appName: 'Example Talk' }, text);
 
 /** The browser's word on whether the row is in view. */
 let observed: { callback: IntersectionObserverCallback; target?: Element } | undefined;
@@ -199,6 +234,38 @@ const renderBesideWindow = (store: ReturnType<typeof createStore>, size?: CallWi
   });
 };
 
+/** As in Room, the side panel mounts when the row opens it. */
+function RoomTranscript() {
+  const { open, close } = useTranscriptPanel(ROOM_ID);
+  return open ? <LiveTranscriptPanel room={room as unknown as Room} onClose={close} /> : null;
+}
+
+const renderExternal = (
+  store: ReturnType<typeof createStore>,
+  row = EXTERNAL_ROW,
+  apiUrl?: string
+) => {
+  act(() => {
+    root.render(
+      <Provider store={store}>
+        <ClientConfigProvider
+          value={{
+            homeserverList: [HOMESERVER],
+            mindroom: { computers: { apiUrl, trustedApiUrls: [state.apiUrl ?? ''] } },
+          }}
+        >
+          <ScreenSizeProvider value="Desktop">
+            <CallRow mEvent={ROW} row={row} />
+            <RoomTranscript />
+          </ScreenSizeProvider>
+        </ClientConfigProvider>
+      </Provider>
+    );
+  });
+};
+
+const sideTranscript = () => container.querySelector('[data-testid="live-transcript-panel"]');
+
 /** Presses the button as a keyboard does: the focus is on it first. */
 const press = (target: HTMLButtonElement | null | undefined) => {
   act(() => target?.focus());
@@ -245,6 +312,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  localStorage.removeItem(SESSION_STORE_KEY);
   clearCallWindowStore(VIEWER);
 });
 
@@ -568,6 +636,136 @@ describe('CallRow', () => {
     expect(store.get(settings()).rect?.height).toBe(height ?? bar.rect?.height);
   });
 
+  it.each([
+    ['a room', 'room'],
+    ['an agent', 'agent'],
+  ] as const)(
+    'renders the clicked external transcript while this device is in %s call',
+    (_label, kind) => {
+      state.selectedRoom = undefined;
+      const store = createStore();
+      const callRoomId = kind === 'room' ? ROOM_ID : '!agent-call:example.org';
+      store.set(
+        activeCallAtom,
+        kind === 'room' ? ownCall() : { ...ownCall(callRoomId), kind, origin: { roomId: ROOM_ID } }
+      );
+      // A native transcription refused with 409 stays in `joining` with no shared transcript.
+      store.set(callTranscriptionAtom, {
+        roomId: callRoomId,
+        status: kind === 'room' ? 'joining' : 'transcribing',
+      });
+      if (kind === 'agent') {
+        store.set(liveTranscriptAtom, {
+          roomId: callRoomId,
+          ...withSpeech({ ...CALL, roomId: callRoomId }, 'Only said in the agent call.'),
+        });
+      }
+      store.set(settings(), { mode: 'floating' });
+      renderExternal(store);
+
+      expect(container.textContent).toContain('Call in Example Talk');
+      expect(button('Join')).toBeUndefined();
+      act(() => button('Transcript')?.click());
+      expect(state.navigateRoom).toHaveBeenCalledWith(ROOM_ID);
+      expect(store.get(settings()).transcript).toBeUndefined();
+      expect(sideTranscript()).not.toBeNull();
+      expect(sideTranscript()?.textContent).not.toContain('Only said in the agent call.');
+      expect(state.polls).toHaveLength(1);
+      expect(state.polls[0]?.roomId).toBe(ROOM_ID);
+
+      act(() =>
+        state.polls[0]?.onLive(externalCall(EXTERNAL_ROW.callId, 'Decisions are in the notes.'))
+      );
+      expect(sideTranscript()?.textContent).toContain('Decisions are in the notes.');
+      expect(sideTranscript()?.textContent).not.toContain('2 people in the call');
+      expect(sideTranscript()?.querySelector('[data-live-transcript-member]')).toBeNull();
+      expect(sideTranscript()?.querySelector('[aria-label="Pause transcription"]')).toBeNull();
+
+      // A later call in the same room must not replace the one selected from the row.
+      act(() => state.polls[0]?.onLive(externalCall('meeting-2', 'This is a different meeting.')));
+      expect(sideTranscript()?.textContent).toContain('No call is on in this room.');
+      expect(sideTranscript()?.textContent).not.toContain('This is a different meeting.');
+    }
+  );
+
+  it.each([
+    ['on the deployment', DEPLOYMENT, true, 'empty'],
+    ['on the room route when the deployment has no call', DEPLOYMENT, false, 'empty'],
+    ['on the room route when the deployment has another call', DEPLOYMENT, false, 'other'],
+    ['on the room route when the deployment does not transcribe', DEPLOYMENT, false, 404],
+    ['on the room route when the deployment is unavailable', DEPLOYMENT, false, 503],
+    ['on the room route without a deployment', undefined, false, 'empty'],
+  ] as const)('reads the clicked external call %s', async (_label, apiUrl, onDeployment, miss) => {
+    const published = 'https://published.example.org';
+    state.apiUrl = published; // The room route resolved to a different trusted backend.
+    putSession({
+      baseUrl: HOMESERVER,
+      userId: VIEWER,
+      deviceId: 'DEVICE',
+      accessToken: 'test-matrix-token',
+    });
+    const spoken = 'The external recorder heard this.';
+    const live = externalCall(EXTERNAL_ROW.callId, spoken);
+    const expected = onDeployment ? DEPLOYMENT : published;
+    const reads: string[] = [];
+    const path = `/api/call-transcripts/v1/rooms/${encodeURIComponent(ROOM_ID)}/call`;
+    const fetch = vi.fn(async (input: URL | string) => {
+      const url = new URL(input);
+      if (url.origin === HOMESERVER && url.pathname === '/_matrix/client/versions')
+        return Response.json({
+          versions: [],
+          unstable_features: { 'io.mindroom.openid_audience': true },
+        });
+      if (url.pathname === '/api/client-sessions')
+        return Response.json({
+          session_token: 'test-session',
+          expires_at: Date.now() / 1000 + 3600,
+        });
+      if (url.pathname === path) {
+        reads.push(url.origin);
+        if (url.origin === expected) return Response.json(live);
+        if (typeof miss === 'number') return Response.json(null, { status: miss });
+        if (miss === 'other') return Response.json(externalCall('meeting-2', 'Not selected.'));
+        return Response.json({ call: null, lines: [], names: {} });
+      }
+      throw new Error(`Unexpected URL in test: ${url.href}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+    renderExternal(createStore(), EXTERNAL_ROW, apiUrl);
+    act(() => button('Transcript')?.click());
+
+    const poll = state.polls[0]!;
+    const answer = await poll.client.live(poll.roomId, undefined, poll.signal);
+    act(() => poll.onLive(answer));
+    expect(sideTranscript()?.textContent).toContain(spoken);
+    expect(sideTranscript()?.textContent).not.toContain('Not selected.');
+    expect(reads).toEqual(apiUrl && !onDeployment ? [DEPLOYMENT, published] : [expected]);
+  });
+
+  it('starts a fresh room read when another external transcript is selected in the same panel', () => {
+    const store = createStore();
+    renderExternal(store);
+    act(() => button('Transcript')?.click());
+    act(() => state.polls[0]?.onLive(externalCall(EXTERNAL_ROW.callId, 'The earlier transcript.')));
+    expect(sideTranscript()?.textContent).toContain('The earlier transcript.');
+
+    renderExternal(store, { ...EXTERNAL_ROW, callId: 'meeting-2' });
+    act(() => button('Transcript')?.click());
+    expect(state.polls[0]?.signal.aborted).toBe(true);
+    expect(state.polls[1]).toMatchObject({ roomId: ROOM_ID, after: undefined });
+    expect(sideTranscript()?.textContent).not.toContain('The earlier transcript.');
+    act(() => state.polls[1]?.onLive(externalCall('meeting-2', 'The selected transcript.')));
+    expect(sideTranscript()?.textContent).toContain('The selected transcript.');
+  });
+
+  it('keeps the duration and notes link on a nameless external call that ended', () => {
+    render({ ...TRANSCRIBED, source: 'external' });
+    expect(container.textContent).toContain('External call');
+    expect(container.textContent).toContain('12 min');
+    act(() => button('Notes and transcript')?.click());
+    expect(state.navigateRoomThread).toHaveBeenCalledWith(ROOM_ID, '$row', '$notes');
+  });
+
   it('says how long the call lasted once the router edited it for the end', () => {
     render(ENDED);
 
@@ -649,7 +847,7 @@ describe('CallRow', () => {
   it('tells, with the live call, whether this device knows a MindRoom server for the room', () => {
     const views: LiveTranscriptView[] = [];
     function Probe() {
-      views.push(useLiveTranscript(room as unknown as Room, 5_000, false));
+      views.push(useLiveTranscript(room as unknown as Room, 5_000, { reading: false }));
       return null;
     }
     act(() => root.render(<Probe />));

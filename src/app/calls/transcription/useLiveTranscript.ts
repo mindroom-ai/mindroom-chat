@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import type { MindroomTransport } from '../../computer/mindroomTransport';
+import { assertDispatchAuthorized } from '../../computer/clientSessions';
+import { mindroomTransport, type MindroomTransport } from '../../computer/mindroomTransport';
+import { useMindroomDeploymentRoute } from '../../computer/useMindroomDeploymentRoute';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { useActiveCall } from '../callStore';
-import { TranscriptionClient } from './api';
+import { TranscriptionClient, type LiveCall } from './api';
 import { pollLiveCall } from './liveCallPoll';
 import {
   applyLiveUpdate,
@@ -31,9 +33,13 @@ export type LiveTranscriptView = {
 };
 
 type ReadView = Pick<LiveTranscriptView, 'state' | 'live'>;
+type LiveReader = Pick<TranscriptionClient, 'live'>;
 
 /** The server and room reads come from, and the last line they read there. */
-type LastRead = { client: TranscriptionClient; roomId: string; lineId?: string };
+type LastRead = { client: LiveReader; roomId: string; lineId?: string };
+
+const matchesExternalCall = ({ call }: LiveCall, callId: string) =>
+  call?.id === callId && call.source === 'external';
 
 /**
  * One client per account and server, so rows, panels and remounts share it, and reads on the
@@ -63,13 +69,35 @@ const usePageShown = () =>
 const useLiveCallReads = (
   room: Room,
   everyMs: number,
-  wanted: boolean
+  wanted: boolean,
+  externalCallId?: string
 ): Omit<LiveTranscriptView, 'ownCall'> => {
   const mx = useMatrixClient();
   const reading = usePageShown() && wanted;
   const { roomId } = room;
+  const deployment = useMindroomDeploymentRoute(externalCallId === undefined ? undefined : mx);
   const { transport } = useRoomMindroomServer(mx, roomId);
-  const client = useMemo(() => (transport ? sharedClient(transport) : undefined), [transport]);
+  const client = useMemo<LiveReader | undefined>(() => {
+    const roomClient = transport ? sharedClient(transport) : undefined;
+    if (!deployment || externalCallId === undefined) return roomClient;
+    const { origin, authorize } = deployment;
+    const direct = mindroomTransport(mx, { directOrigin: origin });
+    const deploymentClient = new TranscriptionClient({
+      send: (path, init) => direct.send(path, init, authorize),
+      withResponse: (path, init, consume) => direct.withResponse(path, init, consume, authorize),
+      sendNow: (path, init) => (authorize() ? direct.sendNow(path, init) : Promise.resolve()),
+    });
+    if (!roomClient || transport === direct) return deploymentClient;
+    return {
+      async live(...args) {
+        // An unreadable deployment tells us nothing about the independently authorized room route.
+        const live = await deploymentClient.live(...args).catch(() => undefined);
+        args[2]?.throwIfAborted();
+        assertDispatchAuthorized(authorize);
+        return live && matchesExternalCall(live, externalCallId) ? live : roomClient.live(...args);
+      },
+    };
+  }, [deployment, externalCallId, mx, transport]);
   const [view, setView] = useState<ReadView>({ state: 'loading' });
   const lastRead = useRef<LastRead>(undefined);
   useEffect(() => {
@@ -90,6 +118,12 @@ const useLiveCallReads = (
       everyMs,
       stop.signal,
       (live) => {
+        if (externalCallId !== undefined && !matchesExternalCall(live, externalCallId)) {
+          // The room can move on to another call while this row is still selected.
+          read.lineId = undefined;
+          setView({ state: 'live' });
+          return;
+        }
         read.lineId = live.lines[live.lines.length - 1]?.id ?? read.lineId;
         setView((shown) => ({
           state: 'live',
@@ -104,28 +138,31 @@ const useLiveCallReads = (
       setView({ state: 'not-transcribed' });
     });
     return () => stop.abort();
-  }, [client, everyMs, reading, roomId]);
+  }, [client, everyMs, externalCallId, reading, roomId]);
   return client ? { ...view, serverKnown: true } : { state: 'not-transcribed', serverKnown: false };
 };
 
 /**
  * The room's live call: this device's own call as its transcriber (or, with an agent, its reader)
- * reads it, or else one read here every `everyMs` while `reading`.
+ * reads it, or else one read here every `everyMs` while `reading`. A selected external call is
+ * read from the deployment first, then the room's route on a miss, never from this device's call.
  */
 export const useLiveTranscript = (
   room: Room,
   everyMs: number,
-  reading = true
+  { reading = true, externalCallId }: { reading?: boolean; externalCallId?: string } = {}
 ): LiveTranscriptView => {
   const active = useActiveCall();
   const transcription = useAtomValue(callTranscriptionAtom);
   const shared = useAtomValue(liveTranscriptAtom);
   const { roomId } = room;
   const ownStatus =
-    active?.call.room.roomId === roomId && transcription?.roomId === roomId
+    externalCallId === undefined &&
+    active?.call.room.roomId === roomId &&
+    transcription?.roomId === roomId
       ? transcription.status
       : undefined;
-  const read = useLiveCallReads(room, everyMs, reading && !ownStatus);
+  const read = useLiveCallReads(room, everyMs, reading && !ownStatus, externalCallId);
 
   if (ownStatus) {
     const live = shared?.roomId === roomId ? shared : undefined;

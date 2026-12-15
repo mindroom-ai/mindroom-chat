@@ -62,6 +62,7 @@ import {
   type PolicyContext,
 } from './desktopAccessPolicy';
 import { createDesktopAccessTray } from './desktopAccessTray';
+import { MEETING_SHUTDOWN_BLOCKED } from './meetingCaptureIpc';
 import { createDesktopControlHud, type DesktopControlHudHandle } from './desktopControlHud';
 import {
   DesktopBridgeProcess,
@@ -138,6 +139,7 @@ export type DesktopAccessOptions = {
   nativeBinaryPath?: string;
   nativeIconPath?: string;
   isQuitting: () => boolean;
+  relaunchBlocked?: () => Promise<boolean>;
   onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
   resolution: DesktopHelperResolution;
@@ -1690,13 +1692,18 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async relaunch(): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
-      if (setupWork || stopPromise) return { ok: false, code: 'SETUP_IN_PROGRESS' };
+      if (await options.relaunchBlocked?.()) return MEETING_SHUTDOWN_BLOCKED;
+      if (options.isQuitting() || setupWork || (stopPromise && !stopped))
+        return { ok: false, code: 'SETUP_IN_PROGRESS' };
       const auth = knownPairing();
       if (auth) {
         const result = await trackSetupWork(rollbackSetup(auth));
         if (!result.ok) return result;
       }
       await this.stop();
+      // If capture began during teardown, leave the app open. A retry can reuse the stopped helper.
+      if (await options.relaunchBlocked?.()) return MEETING_SHUTDOWN_BLOCKED;
+      if (options.isQuitting()) return { ok: false, code: 'SETUP_IN_PROGRESS' };
       options.onBeforeRelaunch?.();
       app.relaunch();
       app.exit(0);

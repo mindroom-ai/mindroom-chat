@@ -13,6 +13,7 @@ import {
 import { settingsModalAtom } from '../../navigation/settingsModal';
 import { withAddAccountSearch } from '../../navigation/addAccount';
 import { useUserProfile } from '../../members/useUserProfile';
+import { MEETING_CAPTURE_PENDING_EVENT } from '../../lib/meetingCaptureTypes';
 import { ModalLayer, type ModalLayerProps } from '../../ui/ModalLayer';
 
 const navigate = vi.fn();
@@ -354,6 +355,42 @@ describe('SettingsTab', () => {
 
     expect(vi.mocked(setActiveSession)).toHaveBeenCalledWith('session-b');
     expect(navigate).toHaveBeenCalledWith('/space/%23lobby%3Amindroom.chat?threadId=%24abc#reply');
+  });
+
+  it.each([
+    [
+      'Switch to account Bob (@bob:matrix.org)',
+      inactiveSession.lastKnownPath,
+      inactiveSession.sessionId,
+    ],
+    ['Add account', withAddAccountSearch(getLoginPath(activeSession.baseUrl)), undefined],
+  ] as const)('waits for meeting work before %s', async (label, path, sessionId) => {
+    const { renderer } = renderSettingsTab();
+    const choose = async () => {
+      openAccountMenu(renderer);
+      await act(async () => {
+        findButtonByAriaLabel(renderer, label)!.props.onClick();
+      });
+    };
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    const meeting = new AbortController();
+    page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, (event) => event.preventDefault(), {
+      signal: meeting.signal,
+    });
+    try {
+      await choose();
+      expect(setActiveSession).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(renderer.root.findByProps({ role: 'alert' }).children.join('')).toBe(
+        'Finish meeting transcription before continuing.'
+      );
+    } finally {
+      meeting.abort();
+    }
+    await choose();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(path);
+    expect(vi.mocked(setActiveSession).mock.calls).toEqual(sessionId ? [[sessionId]] : []);
   });
 
   it('keeps the account switcher open when the selected account disappeared', async () => {

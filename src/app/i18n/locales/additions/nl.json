@@ -392,7 +392,11 @@
       "forgotPassword": "Wachtwoord vergeten?",
       "mayUseSso": "Dit account gebruikt mogelijk inloggen met {{provider}}. Gebruik de knop {{provider}} hierboven."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Als je uitlogt, stopt de transcriptie van de vergadering. Niet-verzonden audio kan verloren gaan."
+    },
     "partUnavailable": {
+      "finishMeeting": "Rond de transcriptie van de vergadering af voordat je verdergaat.",
       "failed": "Dit kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.",
       "retry": "Opnieuw proberen",
       "reloadNeeded": "Hiervoor moet de pagina opnieuw worden geladen. Niet-verzonden berichten, toegevoegde bestanden en een lopend gesprek gaan dan verloren.",
@@ -899,6 +903,11 @@
       "access": {
         "membersCannotJoin": "Leden van deze ruimte kunnen niet aan de gesprekken deelnemen.",
         "allowMembers": "Leden laten deelnemen"
+      },
+      "external": {
+        "title": "Extern gesprek",
+        "inApp": "Gesprek in {{appName}}",
+        "others": "Anderen"
       },
       "transcript": {
         "title": "Spraakoproep",

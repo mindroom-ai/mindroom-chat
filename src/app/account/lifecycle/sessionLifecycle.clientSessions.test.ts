@@ -73,9 +73,15 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
   );
   steps.length = 0;
 
+  vi.stubGlobal('mindroomDesktop', {
+    releaseMeetingCapture: vi.fn(async () => {
+      steps.push('release-meeting-capture');
+    }),
+  });
   await removeCurrentClientSessionAndReload(mx, alice);
 
   expect(steps).toEqual([
+    'release-meeting-capture',
     'DELETE https://two.example.org/api/client-sessions Bearer session-2',
     'leave',
     'DELETE https://one.example.org/api/client-sessions Bearer session-1',

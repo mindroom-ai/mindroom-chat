@@ -383,7 +383,11 @@
       "forgotPassword": "Lupa kata sandi?",
       "mayUseSso": "Akun ini mungkin menggunakan masuk dengan {{provider}}. Gunakan tombol {{provider}} di atas."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Keluar akan menghentikan transkripsi rapat. Audio yang belum terkirim mungkin hilang."
+    },
     "partUnavailable": {
+      "finishMeeting": "Selesaikan transkripsi rapat sebelum melanjutkan.",
       "failed": "Ini tidak dapat dimuat. Periksa koneksi Anda dan coba lagi.",
       "retry": "Coba lagi",
       "reloadNeeded": "Untuk memuat ini, halaman perlu dimuat ulang. Pesan yang belum terkirim, berkas yang dilampirkan, dan panggilan yang sedang berlangsung akan hilang.",
@@ -881,6 +885,11 @@
       "access": {
         "membersCannotJoin": "Anggota ruangan ini tidak bisa bergabung ke panggilannya.",
         "allowMembers": "Izinkan anggota bergabung"
+      },
+      "external": {
+        "title": "Panggilan eksternal",
+        "inApp": "Panggilan di {{appName}}",
+        "others": "Orang lain"
       },
       "transcript": {
         "title": "Panggilan suara",

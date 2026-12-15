@@ -32,6 +32,7 @@ import * as quickSwitchCss from '../../account/switcher/QuickAccountMenu.css';
 import { useAccountHoldSwitch } from '../../account/switcher/useAccountHoldSwitch';
 import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from '../../account/LogoutDialog';
 import { desktopBridge } from '../../lib/nativeShell';
+import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
 import { useShortcut } from '../../shortcuts/useShortcut';
 
 const AVATAR_SIZE = 96;
@@ -175,13 +176,18 @@ export function SettingsTab({
 
   const closeMenu = useCallback(() => setMenuButton(undefined), []);
 
-  const failed = useCallback(() => {
+  const failed = (reason?: 'meeting') => {
     setMenuButton(undefined);
-    setError(t('accountSwitcher.actionError'));
+    setError(
+      reason === 'meeting'
+        ? t('sharedUi.partUnavailable.finishMeeting')
+        : t('accountSwitcher.actionError')
+    );
     setSwitcherOpen(true);
-  }, [t]);
+  };
 
   const handleSwitch = (session: StoredSession) => {
+    if (meetingCapturePending()) return failed('meeting');
     let next: StoredSession | undefined;
     try {
       next = setActiveSession(session.sessionId);
@@ -201,6 +207,7 @@ export function SettingsTab({
   const closeLeaving = useCallback(() => setLeaving(undefined), []);
 
   const handleAddAccount = () => {
+    if (meetingCapturePending()) return failed('meeting');
     setSwitcherOpen(false);
     void navigate(withAddAccountSearch(getLoginPath(activeSession?.baseUrl)));
   };

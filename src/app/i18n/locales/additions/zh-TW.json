@@ -383,7 +383,11 @@
       "forgotPassword": "忘記密碼？",
       "mayUseSso": "此帳號可能使用 {{provider}} 登入。請使用上方的 {{provider}} 按鈕。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "登出會結束會議轉錄，尚未傳送的音訊可能會遺失。"
+    },
     "partUnavailable": {
+      "finishMeeting": "請先完成會議轉錄，再繼續。",
       "failed": "無法載入。請檢查網路連線後再試一次。",
       "retry": "重試",
       "reloadNeeded": "需要重新載入頁面才能載入此內容。未傳送的訊息、已加入的檔案和進行中的通話將會遺失。",
@@ -881,6 +885,11 @@
       "access": {
         "membersCannotJoin": "此聊天室的成員無法加入其中的通話。",
         "allowMembers": "允許成員加入"
+      },
+      "external": {
+        "title": "外部通話",
+        "inApp": "{{appName}} 中的通話",
+        "others": "其他人"
       },
       "transcript": {
         "title": "語音通話",

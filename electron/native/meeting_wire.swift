@@ -1,0 +1,119 @@
+import Foundation
+
+struct MeetingDestination: Decodable, Equatable {
+    let id: String
+    let label: String
+}
+
+struct MeetingConfig: Equatable {
+    let enabled: Bool
+    let ignored: Set<String>
+    let destinations: [MeetingDestination]
+    let defaultID: String?
+
+    init(enabled: Bool = false, ignored: Set<String> = [], destinations: [MeetingDestination] = [],
+         defaultID: String? = nil) {
+        self.enabled = enabled
+        self.ignored = ignored
+        var seen = Set<String>()
+        self.destinations = destinations.prefix(20).compactMap { destination in
+            let label = destination.label.components(separatedBy: .controlCharacters).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !destination.id.isEmpty, destination.id.utf8.count <= 1024,
+                  destination.id.rangeOfCharacter(from: .controlCharacters) == nil, !label.isEmpty,
+                  seen.insert(destination.id).inserted else { return nil }
+            return MeetingDestination(id: destination.id, label: String(label.prefix(80)))
+        }
+        self.defaultID = self.destinations.first { $0.id == defaultID }?.id
+    }
+
+    func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
+}
+
+enum MeetingCommand {
+    static let maxBytes = 65_536
+    case configure(MeetingConfig), pause(String), resume(String), stop(String), prompt(Int32?)
+    case saved(session: String, room: String, event: String?), quit
+
+    private struct Message: Decodable {
+        let type: String
+        let watcherEnabled: Bool?
+        let ignoredBundleIds: [String]?
+        let destinations: [MeetingDestination]?
+        let defaultDestinationId: String?
+        let sessionId: String?
+        let pid: Int32?
+        let roomId: String?
+        let eventId: String?
+    }
+
+    static func decode(_ data: Data) -> Self? {
+        guard data.count <= maxBytes, let message = try? JSONDecoder().decode(Message.self, from: data) else { return nil }
+        switch message.type {
+        case "configure":
+            guard let enabled = message.watcherEnabled, let destinations = message.destinations else { return nil }
+            return .configure(MeetingConfig(enabled: enabled, ignored: Set(message.ignoredBundleIds ?? []),
+                                            destinations: destinations, defaultID: message.defaultDestinationId))
+        case "pause": return message.sessionId.map(Self.pause)
+        case "resume": return message.sessionId.map(Self.resume)
+        case "stop": return message.sessionId.map(Self.stop)
+        case "prompt-manual":
+            guard message.pid.map({ $0 > 0 }) ?? true else { return nil }
+            return .prompt(message.pid)
+        case "notify-saved":
+            guard let session = message.sessionId, let room = message.roomId else { return nil }
+            return .saved(session: session, room: room, event: message.eventId)
+        case "quit": return .quit
+        default: return nil
+        }
+    }
+}
+
+// An oversized line is discarded through its newline, never parsed as a valid suffix.
+struct MeetingLineReader {
+    private var bytes = Data()
+    private var dropping = false
+
+    mutating func append(_ chunk: Data) -> [Data] {
+        var lines = [Data]()
+        let pieces = chunk.split(separator: 10, omittingEmptySubsequences: false)
+        for (index, piece) in pieces.enumerated() {
+            if !dropping {
+                if bytes.count + piece.count <= MeetingCommand.maxBytes { bytes.append(piece) }
+                else { bytes = Data(); dropping = true }
+            }
+            if index < pieces.count - 1 {
+                if !dropping && !bytes.isEmpty { lines.append(bytes) }
+                bytes = Data()
+                dropping = false
+            }
+        }
+        return lines
+    }
+}
+
+struct MeetingProcessID: Hashable {
+    let pid: Int32
+    let birth: UInt64
+}
+
+struct MeetingEpisode {
+    private var since: TimeInterval?
+    private var off: TimeInterval?
+    var dismissed = false
+
+    mutating func update(input: Bool, now: TimeInterval) {
+        if input {
+            if ended(now: now) { dismissed = false }
+            since = since ?? now
+            off = nil
+        } else if since != nil || off != nil || dismissed {
+            off = off ?? now
+            since = nil
+        }
+    }
+
+    func ready(now: TimeInterval) -> Bool { !dismissed && since.map { now - $0 >= 2.5 } == true }
+    func ended(now: TimeInterval) -> Bool { off.map { now - $0 >= 8 } == true }
+    var usingMic: Bool { since != nil }
+}

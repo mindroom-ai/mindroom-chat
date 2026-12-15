@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Box, Button, Text, config } from 'folds';
 import { reloadForNewVersion } from '../config/appUpdate';
 import type { PartLoadRetry } from '../lib/lazyPart';
+import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 import { retryPart } from './partRetry';
 
 /**
@@ -66,7 +67,9 @@ export function PartUnavailable({ retryLoad, children }: PartLoadRetry & { child
     >
       <Text size="T300" priority="300" aria-live="polite">
         {needsReload
-          ? t('sharedUi.partUnavailable.reloadNeeded')
+          ? meetingCapturePending()
+            ? t('sharedUi.partUnavailable.finishMeeting')
+            : t('sharedUi.partUnavailable.reloadNeeded')
           : t('sharedUi.partUnavailable.failed')}
       </Text>
       <Button

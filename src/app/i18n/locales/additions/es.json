@@ -401,7 +401,11 @@
       "forgotPassword": "¿Has olvidado la contraseña?",
       "mayUseSso": "Es posible que esta cuenta use el inicio de sesión con {{provider}}. Usa el botón {{provider}} de arriba."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Cerrar sesión detiene la transcripción de la reunión. Es posible que se pierda el audio que aún no se haya enviado."
+    },
     "partUnavailable": {
+      "finishMeeting": "Finaliza la transcripción de la reunión antes de continuar.",
       "failed": "No se pudo cargar. Comprueba tu conexión e inténtalo de nuevo.",
       "retry": "Reintentar",
       "reloadNeeded": "Para cargarlo hay que recargar la página. Se perderían los mensajes sin enviar, los archivos adjuntos y la llamada en curso.",
@@ -917,6 +921,11 @@
       "access": {
         "membersCannotJoin": "Los miembros de esta sala no pueden unirse a sus llamadas.",
         "allowMembers": "Permitir que se unan"
+      },
+      "external": {
+        "title": "Llamada externa",
+        "inApp": "Llamada en {{appName}}",
+        "others": "Otras personas"
       },
       "transcript": {
         "title": "Llamada de voz",

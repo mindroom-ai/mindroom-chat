@@ -20,9 +20,10 @@ type Store = ReturnType<typeof useStore>;
 
 /**
  * The room whose live transcript shows in its side panel, and whether it took the place of that
- * room's call panel, which then comes back when it closes.
+ * room's call panel, which then comes back when it closes. An external row selects a specific
+ * call in that room, independently of this device's call.
  */
-export type TranscriptPanel = { roomId: string; replacedCall: boolean };
+export type TranscriptPanel = { roomId: string; replacedCall: boolean; externalCallId?: string };
 
 export const transcriptPanelAtom = atom<TranscriptPanel | undefined>(undefined);
 
@@ -31,12 +32,17 @@ export const transcriptPanelAtom = atom<TranscriptPanel | undefined>(undefined);
  * there; a call view that floats (`callFloats`) is no side panel, and stays. Opened again while it
  * shows, it still brings back the call panel it replaced.
  */
-export const openTranscriptPanel = (store: Store, roomId: string, callFloats = false): void => {
+export const openTranscriptPanel = (
+  store: Store,
+  roomId: string,
+  callFloats = false,
+  externalCallId?: string
+): void => {
   const shown = store.get(transcriptPanelAtom);
   const replacesCall = !callFloats && store.get(callPanelRoomAtom) === roomId;
   if (replacesCall) store.set(callPanelRoomAtom, undefined);
   const replacedCall = replacesCall || (shown?.roomId === roomId && shown.replacedCall);
-  store.set(transcriptPanelAtom, { roomId, replacedCall });
+  store.set(transcriptPanelAtom, { roomId, replacedCall, externalCallId });
 };
 
 /** Closes the room's live transcript; the call panel it replaced comes back. */
@@ -50,6 +56,14 @@ export const closeTranscriptPanel = (store: Store, roomId: string): void => {
 /** Closes the room's live transcript for another panel, which keeps the place. */
 export const dismissTranscriptPanel = (store: Store, roomId: string): void => {
   if (store.get(transcriptPanelAtom)?.roomId === roomId) store.set(transcriptPanelAtom, undefined);
+};
+
+/** Closes this device's side transcript, leaving an external selection alone. */
+export const dismissCallTranscriptPanel = (store: Store, roomId: string): void => {
+  const shown = store.get(transcriptPanelAtom);
+  if (shown?.roomId === roomId && shown.externalCallId === undefined) {
+    store.set(transcriptPanelAtom, undefined);
+  }
 };
 
 /**

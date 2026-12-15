@@ -43,7 +43,7 @@ describe('executable scripts', () => {
     expect(notExecutable).toEqual([]);
   });
 
-  it('the App Store, Xcode Cloud, Gradle and nginx entry points are among them', () => {
+  it('includes the desktop, App Store, Xcode Cloud, Gradle and nginx entry points', () => {
     const executable = new Set(
       trackedRegularFiles()
         .filter(({ mode }) => mode === '100755')
@@ -54,6 +54,7 @@ describe('executable scripts', () => {
       [
         'scripts/appstore-screenshots.sh',
         'scripts/appstore-fixture-up.sh',
+        'scripts/build-meeting-helper.sh',
         'scripts/e2e-matrix-up.sh',
         'scripts/ensure-e2e-account.sh',
         'ios/App/ci_scripts/ci_post_clone.sh',

@@ -401,7 +401,11 @@
       "forgotPassword": "Mot de passe oublié ?",
       "mayUseSso": "Ce compte utilise peut-être la connexion avec {{provider}}. Utilisez le bouton {{provider}} ci-dessus."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "La déconnexion met fin à la transcription de la réunion. L’audio qui n’a pas encore été envoyé peut être perdu."
+    },
     "partUnavailable": {
+      "finishMeeting": "Terminez la transcription de la réunion avant de continuer.",
       "failed": "Impossible de charger cet élément. Vérifiez votre connexion et réessayez.",
       "retry": "Réessayer",
       "reloadNeeded": "Pour le charger, la page doit être rechargée. Les messages non envoyés, les fichiers joints et un appel en cours seraient perdus.",
@@ -917,6 +921,11 @@
       "access": {
         "membersCannotJoin": "Les membres de ce salon ne peuvent pas rejoindre ses appels.",
         "allowMembers": "Autoriser les membres"
+      },
+      "external": {
+        "title": "Appel externe",
+        "inApp": "Appel dans {{appName}}",
+        "others": "Autres personnes"
       },
       "transcript": {
         "title": "Appel vocal",

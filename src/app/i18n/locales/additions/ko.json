@@ -383,7 +383,11 @@
       "forgotPassword": "비밀번호를 잊으셨나요?",
       "mayUseSso": "이 계정은 {{provider}} 로그인을 사용할 수 있습니다. 위의 {{provider}} 버튼을 사용하세요."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "로그아웃하면 회의 녹취가 종료됩니다. 아직 전송하지 않은 오디오가 손실될 수 있습니다."
+    },
     "partUnavailable": {
+      "finishMeeting": "계속하기 전에 회의 녹취를 완료하세요.",
       "failed": "불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.",
       "retry": "다시 시도",
       "reloadNeeded": "이것을 불러오려면 페이지를 새로고침해야 합니다. 보내지 않은 메시지, 첨부한 파일, 진행 중인 통화는 사라집니다.",
@@ -881,6 +885,11 @@
       "access": {
         "membersCannotJoin": "이 방의 멤버는 통화에 참여할 수 없습니다.",
         "allowMembers": "멤버 참여 허용"
+      },
+      "external": {
+        "title": "외부 통화",
+        "inApp": "{{appName}}에서의 통화",
+        "others": "다른 참가자"
       },
       "transcript": {
         "title": "음성 통화",

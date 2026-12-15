@@ -80,6 +80,43 @@ describe('readCallRow and readCallNotes', () => {
     });
   });
 
+  it('retains the external app on an ended row', () => {
+    expect(
+      readCallRow({
+        [CALL_ROW_KEY]: {
+          call_id: 'call-1',
+          source: 'external',
+          app_name: 'Example Talk',
+          duration_seconds: 720,
+        },
+      })
+    ).toEqual({
+      callId: 'call-1',
+      source: 'external',
+      appName: 'Example Talk',
+      ended: { durationSeconds: 720 },
+    });
+  });
+
+  it.each([null, 42, 'Two\nlines', 'A'.repeat(65), '@somebody', '\u202eDisguised'])(
+    'keeps the external source without an invalid app name (%s)',
+    (appName) => {
+      expect(
+        readCallRow({
+          [CALL_ROW_KEY]: { call_id: 'call-1', source: 'external', app_name: appName },
+        })
+      ).toEqual({ callId: 'call-1', source: 'external' });
+    }
+  );
+
+  it('ignores app metadata on a native row', () => {
+    expect(
+      readCallRow({
+        [CALL_ROW_KEY]: { call_id: 'call-1', source: 'native', app_name: 'Example Talk' },
+      })
+    ).toEqual({ callId: 'call-1' });
+  });
+
   it('read an end without a usable duration or event ID as an end alone', () => {
     expect(
       readCallRow({

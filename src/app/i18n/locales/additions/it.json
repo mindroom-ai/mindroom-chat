@@ -401,7 +401,11 @@
       "forgotPassword": "Password dimenticata?",
       "mayUseSso": "Questo account potrebbe usare l'accesso con {{provider}}. Usa il pulsante {{provider}} qui sopra."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "La disconnessione interrompe la trascrizione della riunione. L’audio non ancora inviato potrebbe andare perso."
+    },
     "partUnavailable": {
+      "finishMeeting": "Completa la trascrizione della riunione prima di continuare.",
       "failed": "Impossibile caricare questo elemento. Controlla la connessione e riprova.",
       "retry": "Riprova",
       "reloadNeeded": "Per caricarlo bisogna ricaricare la pagina. I messaggi non inviati, i file allegati e una chiamata in corso andrebbero persi.",
@@ -917,6 +921,11 @@
       "access": {
         "membersCannotJoin": "I membri di questa stanza non possono partecipare alle sue chiamate.",
         "allowMembers": "Consenti ai membri"
+      },
+      "external": {
+        "title": "Chiamata esterna",
+        "inApp": "Chiamata su {{appName}}",
+        "others": "Altre persone"
       },
       "transcript": {
         "title": "Chiamata vocale",

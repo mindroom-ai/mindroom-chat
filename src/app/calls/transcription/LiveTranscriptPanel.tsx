@@ -1,10 +1,12 @@
 import { useTranslation } from 'react-i18next';
+import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { Text } from 'folds';
 import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
 import { useActiveCall } from '../callStore';
 import { LiveTranscriptBody } from './LiveTranscriptBody';
 import { PauseControl } from './PauseControl';
+import { transcriptPanelAtom } from './transcriptPanel';
 import { useLiveTranscript } from './useLiveTranscript';
 import * as panelCss from '../CallPanel.css';
 
@@ -14,17 +16,43 @@ const READ_MS = 2_000;
 /**
  * The live transcript of the room's call, in the room's side panel: a line saying the call is
  * transcribed, who is in it, and what each person said under their name, with the gaps. In the
- * conversation an agent call started from, where its call panel shows, it is that call's. Pause is
- * in its header while it shows this device's call with people.
+ * conversation an agent call started from, it reads that call unless a row selected an external
+ * call. Pause is in its header while it shows this device's call with people.
  */
 export function LiveTranscriptPanel({ room, onClose }: { room: Room; onClose: () => void }) {
+  const selection = useAtomValue(transcriptPanelAtom);
+  const externalCallId = selection?.roomId === room.roomId ? selection.externalCallId : undefined;
+  // Changing the selection starts a new reader, with neither lines nor a cursor from the old one.
+  return (
+    <RoomTranscript
+      key={externalCallId === undefined ? undefined : JSON.stringify([room.roomId, externalCallId])}
+      room={room}
+      onClose={onClose}
+      externalCallId={externalCallId}
+    />
+  );
+}
+
+function RoomTranscript({
+  room,
+  onClose,
+  externalCallId,
+}: {
+  room: Room;
+  onClose: () => void;
+  externalCallId?: string;
+}) {
   const { t } = useTranslation();
   const active = useActiveCall();
-  const callRoom = active?.origin?.roomId === room.roomId ? active.call.room : room;
-  const view = useLiveTranscript(callRoom, READ_MS);
+  const callRoom =
+    externalCallId === undefined && active?.origin?.roomId === room.roomId
+      ? active.call.room
+      : room;
+  const view = useLiveTranscript(callRoom, READ_MS, { externalCallId });
   const { state } = view;
   const pausable = view.ownCall && active?.kind !== 'agent';
   const call = view.live?.call;
+  const nativeCall = call?.source === 'external' ? undefined : call;
   const title = t('featureUi.calls.transcription.liveTranscript');
 
   return (
@@ -34,9 +62,9 @@ export function LiveTranscriptPanel({ room, onClose }: { room: Room; onClose: ()
           <Text as="h2" size="H4" truncate>
             {title}
           </Text>
-          {call && (
+          {nativeCall && (
             <Text size="T200" priority="300" truncate>
-              {t('featureUi.calls.panel.inCall', { count: call.members.length })}
+              {t('featureUi.calls.panel.inCall', { count: nativeCall.members.length })}
             </Text>
           )}
         </div>
@@ -44,7 +72,7 @@ export function LiveTranscriptPanel({ room, onClose }: { room: Room; onClose: ()
           onClose={onClose}
           closeLabel={t('featureUi.calls.transcription.close')}
         >
-          {pausable && state === 'live' && call && <PauseControl room={room} small />}
+          {pausable && state === 'live' && nativeCall && <PauseControl room={room} small />}
         </PanelHeaderControls>
       </header>
       <LiveTranscriptBody room={callRoom} view={view} className={panelCss.Body} />

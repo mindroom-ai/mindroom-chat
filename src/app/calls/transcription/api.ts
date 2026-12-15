@@ -14,6 +14,8 @@ const API_PATH = '/api/call-transcripts/v1';
 /** A call as MindRoom keeps it: who is in it, and who paused it. */
 export type TranscriptCall = {
   id: string;
+  source?: 'external';
+  appName?: string | null;
   roomId: string;
   /** The room's "Call started" row, once posted. */
   rowEventId: string | null;
@@ -31,6 +33,8 @@ export type TranscriptLine = {
   id: string;
   callId: string;
   userId: string;
+  /** Remote app audio uses the recorder's `userId`, not an inferred identity. */
+  speaker?: 'others';
   saidAt: string;
   seconds: number;
 } & ({ kind: 'speech'; text: string } | { kind: 'gap'; reason: 'paused' | 'not-transcribed' });

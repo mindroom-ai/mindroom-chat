@@ -23,6 +23,7 @@ import {
 } from '../../matrix/session/sessions';
 import { clearAppOwnedCacheLocalStorage } from '../../lib/appOwnedStorage';
 import { getAppBasePath } from '../../lib/basePath';
+import { desktopBridge } from '../../lib/nativeShell';
 import { removeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
 import {
   forgetCloudflareAccessToken,
@@ -75,6 +76,13 @@ const getMatrixClientSessionCleanupContext = (
   }
 
   return undefined;
+};
+
+const releaseMeetingCapture = (): void => {
+  // Local IPC only. Do not wait for homeserver logout or permit the outgoing page to rearm it.
+  void desktopBridge()
+    ?.releaseMeetingCapture?.()
+    .catch(() => undefined);
 };
 
 const stopClientRuntime = (mx: MatrixClient): void => {
@@ -225,6 +233,7 @@ export const removeCurrentClientSessionAndReload = async (
   candidate?: SessionCleanupContext,
   nextHref?: string
 ): Promise<void> => {
+  releaseMeetingCapture();
   const session = getMatrixClientSessionCleanupContext(mx, candidate);
   await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
@@ -352,6 +361,7 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
 };
 
 export const logoutClient = async (mx: MatrixClient): Promise<void> => {
+  releaseMeetingCapture();
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());

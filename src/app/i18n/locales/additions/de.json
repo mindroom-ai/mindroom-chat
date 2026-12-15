@@ -392,7 +392,11 @@
       "forgotPassword": "Passwort vergessen?",
       "mayUseSso": "Dieses Konto nutzt möglicherweise die Anmeldung mit {{provider}}. Verwende die Schaltfläche {{provider}} oben."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Durch das Abmelden wird die Meeting-Transkription beendet. Noch nicht gesendete Audiodaten können verloren gehen."
+    },
     "partUnavailable": {
+      "finishMeeting": "Schließe die Meeting-Transkription ab, bevor du fortfährst.",
       "failed": "Das konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
       "retry": "Erneut versuchen",
       "reloadNeeded": "Dafür muss die Seite neu geladen werden. Nicht gesendete Nachrichten, angehängte Dateien und ein laufender Anruf gehen dabei verloren.",
@@ -899,6 +903,11 @@
       "access": {
         "membersCannotJoin": "Mitglieder dieses Raums können seinen Anrufen nicht beitreten.",
         "allowMembers": "Mitglieder beitreten lassen"
+      },
+      "external": {
+        "title": "Externer Anruf",
+        "inApp": "Anruf in {{appName}}",
+        "others": "Andere"
       },
       "transcript": {
         "title": "Sprachanruf",

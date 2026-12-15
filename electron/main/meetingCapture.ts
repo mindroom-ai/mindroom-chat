@@ -1,0 +1,333 @@
+import type { EventEmitter } from 'node:events';
+import { accessSync, constants } from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import type {
+  ActiveMeetingSession,
+  MeetingCaptureEvent,
+  MeetingCaptureHost,
+  MeetingCaptureStatus,
+  MeetingDestinationOption,
+  MeetingWatcherConfig,
+} from '../../src/app/lib/meetingCaptureTypes';
+import {
+  captureErrorCode,
+  endReason,
+  meetingId,
+  meetingPermissions,
+  meetingStretch,
+  permissionKind,
+  readMeetingLines,
+  startedSession,
+  type PermissionKind,
+} from './meetingCaptureWire';
+
+const emptyConfig: MeetingWatcherConfig = {
+  enabled: false,
+  destinations: [],
+  defaultDestinationId: null,
+};
+const unknownPermissions: MeetingCaptureStatus['permissions'] = {
+  microphone: 'unknown',
+  systemAudio: 'unknown',
+};
+const quitGraceMs = 750;
+const savedLimit = 16; // Matches the native helper's bounded ended-session list.
+
+export const meetingUnsupportedReason = (
+  platform: NodeJS.Platform,
+  version: string,
+  available: boolean
+): MeetingCaptureStatus['unsupportedReason'] => {
+  if (platform !== 'darwin') return 'unsupported-platform';
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  if (!(major > 14 || (major === 14 && minor >= 2))) return 'requires-macos-14.2';
+  return available ? undefined : 'helper-missing';
+};
+
+type Options = {
+  spawn: () => Pick<EventEmitter, 'on' | 'once'> & {
+    kill: (signal: NodeJS.Signals) => boolean;
+    stdin: NodeJS.WritableStream;
+    stdout: NodeJS.ReadableStream;
+  };
+  openSettings: (url: string) => Promise<void>;
+  focus: () => void;
+  emit: (event: MeetingCaptureEvent) => void;
+};
+type Helper = ReturnType<Options['spawn']>;
+
+export const createMeetingCapture = (
+  directory: string,
+  version: string,
+  options: Omit<Options, 'spawn'>
+): MeetingCaptureManager => {
+  const binary = path.join(directory, 'mindroom-meeting-helper');
+  let exists = false;
+  if (process.platform === 'darwin') {
+    try {
+      accessSync(binary, constants.X_OK);
+      exists = true;
+    } catch {
+      /* Local or older build. */
+    }
+  }
+  return new MeetingCaptureManager(meetingUnsupportedReason(process.platform, version, exists), {
+    ...options,
+    spawn: () => spawn(binary, [String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] }),
+  });
+};
+
+export class MeetingCaptureManager {
+  private helper: Helper | undefined;
+  private config = emptyConfig;
+  private permissions = unknownPermissions;
+  private active: ActiveMeetingSession | null = null;
+  private destination: MeetingDestinationOption | undefined;
+  private saved = new Map<string, { destination: MeetingDestinationOption; eventId?: string }>();
+  private discarding = false;
+
+  constructor(
+    private readonly reason: MeetingCaptureStatus['unsupportedReason'],
+    private readonly io: Options
+  ) {}
+
+  status(): MeetingCaptureStatus {
+    return {
+      supported: this.reason === undefined,
+      ...(this.reason ? { unsupportedReason: this.reason } : {}),
+      watcherEnabled: this.helper !== undefined && this.config.enabled,
+      permissions: this.permissions,
+      activeSession: this.active,
+    };
+  }
+
+  configure(next: MeetingWatcherConfig): MeetingCaptureStatus {
+    if (this.reason) return this.status();
+    const wasEnabled = this.config.enabled;
+    if (next.destinations.length === 0) {
+      this.release();
+      return this.status();
+    }
+    if (wasEnabled && !next.enabled) {
+      const sessionId = this.active?.sessionId;
+      this.clear();
+      if (sessionId) this.io.emit({ type: 'session-ended', sessionId, reason: 'user-stop' });
+    }
+    this.config = next;
+    if (!this.helper && next.enabled) this.start();
+    else if (this.helper) {
+      if (this.active && !next.destinations.some(({ id }) => id === this.active?.destinationId)) {
+        this.discarding = true;
+        this.control('stop', this.active.sessionId);
+      }
+      this.sendConfig();
+    }
+    return this.publishStatus();
+  }
+
+  prompt(pid?: number): void {
+    if (this.reason || this.config.destinations.length === 0) return;
+    if (!this.helper) this.start();
+    this.write({ type: 'prompt-manual', pid: pid ?? null });
+  }
+
+  control(type: 'pause' | 'resume' | 'stop', sessionId: string): void {
+    if (this.active?.sessionId === sessionId) this.write({ type, sessionId });
+  }
+
+  async openPermissionSettings(kind: PermissionKind): Promise<void> {
+    if (this.reason) return;
+    const pane = kind === 'microphone' ? 'Privacy_Microphone' : 'Privacy_AudioCapture';
+    await this.io.openSettings(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+  }
+
+  notifySaved(sessionId: string, summary: Parameters<MeetingCaptureHost['notifySaved']>[1]): void {
+    const saved = this.saved.get(sessionId);
+    if (!saved || saved.destination.id !== summary.roomId) return;
+    if (summary.eventId !== undefined) saved.eventId = summary.eventId;
+    this.write({
+      type: 'notify-saved',
+      sessionId,
+      roomId: saved.destination.id,
+      destinationLabel: saved.destination.label,
+      eventId: summary.eventId ?? null,
+    });
+  }
+
+  release(): void {
+    const wasLive = this.config !== emptyConfig || this.helper !== undefined;
+    this.clear();
+    if (wasLive) this.publishStatus();
+  }
+
+  private clear(): void {
+    const child = this.helper;
+    this.helper = undefined; // Invalidate callbacks immediately, not when the process exits.
+    this.config = emptyConfig;
+    this.active = null;
+    this.destination = undefined;
+    this.saved.clear();
+    this.discarding = false;
+    this.permissions = unknownPermissions;
+    if (child) {
+      const timer = setTimeout(() => child.kill('SIGKILL'), quitGraceMs).unref();
+      child.once('close', () => clearTimeout(timer));
+      child.stdin.end('{"type":"quit"}\n');
+    }
+  }
+
+  private publishStatus(): MeetingCaptureStatus {
+    const status = this.status();
+    this.io.emit({ type: 'status', status });
+    return status;
+  }
+
+  private start(): void {
+    let child: Helper;
+    try {
+      child = this.io.spawn();
+    } catch {
+      this.clear();
+      return;
+    }
+    this.helper = child;
+    const fail = (): void => {
+      if (this.helper !== child) return;
+      const sessionId = this.active?.sessionId;
+      this.clear();
+      if (sessionId)
+        this.io.emit({
+          type: 'session-ended',
+          sessionId,
+          reason: 'helper-crashed',
+          errorCode: 'HELPER_CRASHED',
+        });
+      this.publishStatus();
+    };
+    const read = readMeetingLines((frame) => {
+      if (this.helper === child) this.receive(frame, fail);
+    });
+    child.stdout.on('data', read);
+    child.stdout.on('error', fail);
+    child.stdin.on('error', fail);
+    child.once('error', fail);
+    // Wait for stdout to drain; a normal exit may still have a final session-ended frame in flight.
+    child.once('close', fail);
+    this.sendConfig();
+  }
+
+  private sendConfig(): void {
+    const { enabled, destinations, defaultDestinationId, ignoredBundleIds = [] } = this.config;
+    this.write({
+      type: 'configure',
+      watcherEnabled: enabled,
+      destinations,
+      defaultDestinationId,
+      ignoredBundleIds,
+    });
+  }
+
+  private write(command: object): void {
+    const input = this.helper?.stdin;
+    if (!input) return;
+    // Do not accumulate unbounded renderer commands if the helper stopped reading.
+    if (!input.write(`${JSON.stringify(command)}\n`)) this.release();
+  }
+
+  private receive(frame: Record<string, unknown>, fail: () => void): void {
+    switch (frame.type) {
+      case 'status': {
+        if (frame.supported === false) {
+          this.release();
+          return;
+        }
+        const permissions = meetingPermissions(frame.permissions);
+        if (permissions) {
+          this.permissions = permissions;
+          this.publishStatus();
+        }
+        return;
+      }
+      case 'capture-error': {
+        const code = captureErrorCode(frame.errorCode);
+        if (code === 'MICROPHONE_DENIED')
+          this.permissions = { ...this.permissions, microphone: 'denied' };
+        else if (code === 'SYSTEM_AUDIO_DENIED')
+          this.permissions = { ...this.permissions, systemAudio: 'denied' };
+        this.publishStatus();
+        return;
+      }
+      case 'session-started': {
+        const started = startedSession(frame);
+        if (!started || this.active) {
+          // Native capture has already started. Do not leave an untracked microphone running.
+          fail();
+          return;
+        }
+        const destination = this.config.destinations.find(({ id }) => id === started.destinationId);
+        if (!destination) {
+          this.write({ type: 'stop', sessionId: started.sessionId });
+          return;
+        }
+        this.active = started;
+        this.destination = destination;
+        this.io.emit({ type: 'session-started', session: started });
+        return;
+      }
+      case 'open-settings': {
+        const kind = permissionKind(frame.kind);
+        if (kind) void this.openPermissionSettings(kind).catch(() => undefined);
+        return;
+      }
+      case 'open-destination': {
+        if (!meetingId(frame.roomId)) return;
+        const threadId = meetingId(frame.threadId) ? frame.threadId : undefined;
+        const live =
+          this.active?.destinationId === frame.roomId && threadId === undefined && !this.discarding;
+        const saved = [...this.saved.values()].some(
+          (entry) => entry.destination.id === frame.roomId && entry.eventId === threadId
+        );
+        if (!live && !saved) return;
+        this.io.focus();
+        this.io.emit({
+          type: 'open-destination',
+          roomId: frame.roomId,
+          ...(threadId ? { threadId } : {}),
+        });
+        return;
+      }
+      default:
+        break;
+    }
+    const active = this.active;
+    if (!active || frame.sessionId !== active.sessionId) return;
+    if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
+      this.active = { ...active, paused: frame.paused };
+      this.io.emit({ type: 'session-paused', sessionId: active.sessionId, paused: frame.paused });
+    } else if (frame.type === 'audio-stretch' && !active.paused && !this.discarding) {
+      const event = meetingStretch(frame, active);
+      if (event) this.io.emit(event);
+    } else if (frame.type === 'session-ended') {
+      const reason = endReason(frame.reason);
+      if (!reason) return;
+      const errorCode = captureErrorCode(frame.errorCode);
+      if (this.destination && !this.discarding) {
+        if (this.saved.size === savedLimit) {
+          const first = this.saved.keys().next();
+          if (!first.done) this.saved.delete(first.value);
+        }
+        this.saved.set(active.sessionId, { destination: this.destination });
+      }
+      this.active = null;
+      this.destination = undefined;
+      this.discarding = false;
+      this.io.emit({
+        type: 'session-ended',
+        sessionId: active.sessionId,
+        reason,
+        ...(errorCode ? { errorCode } : {}),
+      });
+    }
+  }
+}

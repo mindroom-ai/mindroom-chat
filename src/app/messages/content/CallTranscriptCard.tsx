@@ -22,6 +22,7 @@ import {
   type CallTranscriptGroup,
 } from '../../matrix/protocol/callTranscript';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { useExternalCallTitle } from '../../calls/transcription/useExternalCallTitle';
 import { formatCallDuration, formatCallOffset } from '../../lib/time';
 import { nameInitials } from '../../lib/common';
 import { ownDirectionLine, textDirection } from '../../ui/directional';
@@ -172,15 +173,23 @@ type GroupProps = {
 function TranscriptGroup({ group, room, highlightRegex, linkifyOpts }: GroupProps) {
   const client = useMatrixClient();
   const authenticatedMedia = useMediaAuthentication();
-  const { sender, texts, offsetSeconds } = group;
-  const name = (room && getMemberDisplayName(room, sender)) ?? getMxIdLocalPart(sender) ?? sender;
-  const avatarMxc = room ? getMemberAvatarMxc(room, sender) : undefined;
+  const { t } = useTranslation();
+  const { sender, speaker, texts, offsetSeconds } = group;
+  const others = speaker === 'others';
+  const name = others
+    ? t('featureUi.calls.external.others')
+    : ((room && getMemberDisplayName(room, sender)) ?? getMxIdLocalPart(sender) ?? sender);
+  const avatarMxc = room && !others ? getMemberAvatarMxc(room, sender) : undefined;
   const avatarSrc = avatarMxc
     ? (mxcUrlToHttp(client, avatarMxc, authenticatedMedia, 48, 48, 'crop') ?? undefined)
     : undefined;
 
   return (
-    <li className={css.Group} data-call-transcript-group="" data-user-id={sender}>
+    <li
+      className={css.Group}
+      data-call-transcript-group=""
+      data-user-id={others ? undefined : sender}
+    >
       {/* The name follows; the avatar only decorates the group. */}
       <Avatar
         className={css.Avatar}
@@ -189,16 +198,20 @@ function TranscriptGroup({ group, room, highlightRegex, linkifyOpts }: GroupProp
         aria-hidden
         data-call-transcript-avatar=""
       >
-        <UserAvatar
-          alt=""
-          userId={sender}
-          src={avatarSrc}
-          renderFallback={() => (
-            <Text as="span" size="L400">
-              {nameInitials(name)}
-            </Text>
-          )}
-        />
+        {others ? (
+          <Icon size="50" src={Icons.User} />
+        ) : (
+          <UserAvatar
+            alt=""
+            userId={sender}
+            src={avatarSrc}
+            renderFallback={() => (
+              <Text as="span" size="L400">
+                {nameInitials(name)}
+              </Text>
+            )}
+          />
+        )}
       </Avatar>
       <div className={css.GroupBody}>
         <div className={css.NameLine}>
@@ -265,6 +278,7 @@ export function CallTranscriptCard({
   const toggleLabelId = useId();
   const toggleCountId = useId();
   const { durationSeconds, turns, callId, summaryOnly, moreTurns } = transcript;
+  const externalTitle = useExternalCallTitle(transcript);
   // A call between people: the message's body is its notes, not the transcript again; without a
   // notes model it is only the summary the row already gives.
   const peopleCall = callId !== undefined;
@@ -320,9 +334,12 @@ export function CallTranscriptCard({
             <Icon size="100" src={Icons.Phone} aria-hidden />
           </span>
           <Text as="span" size="T300" className={`${css.Label} ${css.Title}`}>
-            {peopleCall
-              ? t('featureUi.calls.transcript.callTitle')
-              : t('featureUi.calls.transcript.title')}
+            {externalTitle ??
+              t(
+                peopleCall
+                  ? 'featureUi.calls.transcript.callTitle'
+                  : 'featureUi.calls.transcript.title'
+              )}
           </Text>
           <Text as="span" size="T300" priority="300" className={css.Label}>
             {formatCallDuration(durationSeconds, language)}

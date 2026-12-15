@@ -392,7 +392,11 @@
       "forgotPassword": "Parolanızı mı unuttunuz?",
       "mayUseSso": "Bu hesap {{provider}} ile oturum açmayı kullanıyor olabilir. Yukarıdaki {{provider}} düğmesini kullanın."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Oturumu kapatmak toplantının yazıya dökülmesini durdurur. Henüz gönderilmemiş ses kaybolabilir."
+    },
     "partUnavailable": {
+      "finishMeeting": "Devam etmeden önce toplantının yazıya dökülmesini tamamlayın.",
       "failed": "Bu yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.",
       "retry": "Tekrar dene",
       "reloadNeeded": "Bunu yüklemek için sayfanın yeniden yüklenmesi gerekiyor. Gönderilmemiş mesajlar, eklenen dosyalar ve devam eden bir arama kaybolur.",
@@ -899,6 +903,11 @@
       "access": {
         "membersCannotJoin": "Bu odanın üyeleri odanın aramalarına katılamıyor.",
         "allowMembers": "Üyelerin katılmasına izin ver"
+      },
+      "external": {
+        "title": "Harici arama",
+        "inApp": "{{appName}} uygulamasında arama",
+        "others": "Diğer katılımcılar"
       },
       "transcript": {
         "title": "Sesli arama",

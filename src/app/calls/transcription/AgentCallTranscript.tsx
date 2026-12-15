@@ -5,7 +5,7 @@ import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
 import { callHomeRoomId, useActiveCall, useCallState, type ActiveCall } from '../callStore';
 import { TranscriptionClient } from './api';
 import { pollLiveCall } from './liveCallPoll';
-import { dismissTranscriptPanel } from './transcriptPanel';
+import { dismissCallTranscriptPanel } from './transcriptPanel';
 import { applyLiveUpdate, callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
 
 /** The pace of a room call transcriber's reads. */
@@ -61,7 +61,7 @@ function AgentCallReads({ active }: { active: ActiveCall }) {
   const homeRoomId = callHomeRoomId(active);
   useEffect(() => {
     if (!connected) return undefined;
-    return () => dismissTranscriptPanel(store, homeRoomId);
+    return () => dismissCallTranscriptPanel(store, homeRoomId);
   }, [connected, homeRoomId, store]);
   return null;
 }

@@ -17,7 +17,8 @@ import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { callPanelRoomAtom, isActiveCallShownIn, useActiveCall } from '../callStore';
 import { CallMemberAvatar } from '../CallTile';
 import { useCallViewFloats, useExpandCallWindow } from '../window/callWindowState';
-import { useCallTranscript } from './transcriptPanel';
+import { openTranscriptPanel, useCallTranscript } from './transcriptPanel';
+import { useExternalCallTitle } from './useExternalCallTitle';
 import { useLiveTranscript } from './useLiveTranscript';
 import * as css from './CallRow.css';
 
@@ -32,6 +33,7 @@ function EndedCallRow({ room, rowEvent, row }: RowProps) {
   const language = useAppLanguageCode();
   const headerId = useId();
   const { navigateRoomThread } = useRoomNavigate();
+  const externalTitle = useExternalCallTitle(row);
   const durationSeconds = row.ended?.durationSeconds;
   const transcriptEventId = row.ended?.transcriptEventId;
   return (
@@ -39,7 +41,7 @@ function EndedCallRow({ room, rowEvent, row }: RowProps) {
       <div id={headerId} className={css.Header}>
         <Icon size="100" src={Icons.Phone} aria-hidden />
         <Text as="span" size="T300" className={css.Title}>
-          {t('featureUi.calls.row.ended')}
+          {externalTitle ?? t('featureUi.calls.row.ended')}
         </Text>
         {durationSeconds !== undefined && (
           <Text as="span" size="T300" priority="300">
@@ -73,6 +75,8 @@ function LiveCallRow({ room, row }: RowProps) {
   const selectedRoomId = useSelectedRoom();
   const navigation = useRoomNavigate();
 
+  const external = row.source === 'external';
+  const externalTitle = useExternalCallTitle(row);
   const rowRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
   useIntersectionObserver(
@@ -83,12 +87,12 @@ function LiveCallRow({ room, row }: RowProps) {
     undefined,
     useCallback(() => rowRef.current, [])
   );
-  const { live, serverKnown } = useLiveTranscript(room, READ_MS, inView);
+  const { live, serverKnown } = useLiveTranscript(room, READ_MS, { reading: inView && !external });
   const shownCall = isActiveCallShownIn(useActiveCall(), room.roomId);
   const transcript = useCallTranscript(room.roomId);
   const floats = useCallViewFloats();
   const expand = useExpandCallWindow();
-  const people = live?.call?.id === row.callId ? live.call.members : [];
+  const people = !external && live?.call?.id === row.callId ? live.call.members : [];
 
   const showRoom = () => {
     if (selectedRoomId !== room.roomId) navigation.navigateRoom(room.roomId);
@@ -99,7 +103,7 @@ function LiveCallRow({ room, row }: RowProps) {
       <div id={headerId} className={css.Header}>
         <Icon size="100" src={Icons.Phone} aria-hidden />
         <Text as="span" size="T300" className={css.Title}>
-          {t('featureUi.calls.row.live')}
+          {externalTitle ?? t('featureUi.calls.row.live')}
         </Text>
       </div>
       {people.length > 0 && (
@@ -120,7 +124,7 @@ function LiveCallRow({ room, row }: RowProps) {
         </div>
       )}
       <div className={css.Actions}>
-        {!shownCall && (
+        {!external && !shownCall && (
           <Button
             size="300"
             radii="Pill"
@@ -144,6 +148,11 @@ function LiveCallRow({ room, row }: RowProps) {
             variant="Secondary"
             fill="Soft"
             onClick={() => {
+              if (external) {
+                showRoom();
+                openTranscriptPanel(store, room.roomId, floats, row.callId);
+                return;
+              }
               // The floating window shows over every page; the side panel only in its room.
               if (!transcript.inWindow) showRoom();
               transcript.open(false);

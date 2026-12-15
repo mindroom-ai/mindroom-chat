@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { MeetingCaptureEvent, MeetingCaptureStatus } from '../src/app/lib/meetingCaptureTypes';
 import type {
   DesktopBridge,
   DesktopPasteSource,
@@ -68,6 +69,13 @@ const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
   : 0;
 const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
 const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
+const hasMeetingCapture = process.argv.includes('--mindroom-meeting-capture=1');
+
+const meetingInvoke = async <T>(method: string, ...args: unknown[]): Promise<T> => {
+  const res = (await ipcRenderer.invoke(`desktop:meeting:${method}`, ...args)) as DesktopResult<T>;
+  if (!res.ok) throw new Error(res.code);
+  return res.value;
+};
 
 let trustedPaste: ClipboardEvent | undefined;
 if (process.argv.includes('--mindroom-smart-paste=1')) {
@@ -96,6 +104,7 @@ const bridge = {
     const handle = (_event: Electron.IpcRendererEvent, payload: DesktopShellEvent): void => {
       if (payload.type === 'desktop-access-status' && !hasDesktopAccess) return;
       if (payload.type === 'shell-approval-status' && !hasShellApproval) return;
+      if (payload.type === 'meeting-capture') return; // Use the separate, gated SDK subscription.
       if ((payload.type === 'profiles-changed' || payload.type === 'open-profiles') && !hasProfiles)
         return;
       listener(payload);
@@ -230,6 +239,33 @@ const bridge = {
           browserDisconnect: (accountKey) =>
             ipcRenderer.invoke('desktop:access-browser-disconnect', accountKey),
           openBrowserExtensionDir: () => ipcRenderer.invoke('desktop:access-open-extension-dir'),
+        },
+      }
+    : {}),
+  ...(hasMeetingCapture
+    ? {
+        releaseMeetingCapture: () => meetingInvoke<void>('release'),
+        meetingCapture: {
+          getStatus: () => meetingInvoke<MeetingCaptureStatus>('status'),
+          setWatcherConfig: (config) => meetingInvoke<MeetingCaptureStatus>('configure', config),
+          pause: (id) => meetingInvoke<void>('pause', id),
+          resume: (id) => meetingInvoke<void>('resume', id),
+          stop: (id) => meetingInvoke<void>('stop', id),
+          requestManualPrompt: (pid) => meetingInvoke<void>('prompt', pid),
+          openPermissionSettings: (kind) => meetingInvoke<void>('settings', kind),
+          notifySaved: (id, summary) => meetingInvoke<void>('saved', id, summary),
+          subscribe: (listener: (event: MeetingCaptureEvent) => void) => {
+            const receive = (
+              _event: Electron.IpcRendererEvent,
+              payload: DesktopShellEvent
+            ): void => {
+              if (payload.type === 'meeting-capture') listener(payload.event);
+            };
+            ipcRenderer.on('desktop:shell-event', receive);
+            return () => {
+              ipcRenderer.removeListener('desktop:shell-event', receive);
+            };
+          },
         },
       }
     : {}),
