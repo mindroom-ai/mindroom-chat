@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
+import { atom, getDefaultStore } from 'jotai';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
@@ -534,7 +536,8 @@ it('uses only the loaded delegation receipt under a live overlay without loading
     AGENT,
     longText('mxc://server/subagent-receipt', { 'io.mindroom.stream_status': 'streaming' })
   );
-  const room = roomOf({ $a: [reply] });
+  const room = roomOf({});
+  const loadedRows = atom<LoadedThreadRows | undefined>(undefined);
   const job: BackgroundJob = {
     ...runningToolJob('job_1', '$a'),
     kind: 'subagent',
@@ -582,19 +585,31 @@ it('uses only the loaded delegation receipt under a live overlay without loading
       </span>
     );
   }
-  act(() => root.render(<Probe showRows={false} />));
+  const render = (showRows: boolean) =>
+    act(() =>
+      root.render(
+        <LoadedThreadRowsContext.Provider value={loadedRows}>
+          <Probe showRows={showRows} />
+        </LoadedThreadRowsContext.Provider>
+      )
+    );
+  render(false);
   expect(signals.listeners.size).toBe(0);
-  act(() => root.render(<Probe showRows />));
+  render(true);
+  expect(container.textContent).toBe('');
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [reply] }));
   expect(container.textContent).toBe('');
   await act(async () =>
     hydrateSidecar(reply, { 'io.mindroom.tool_trace': { version: 3, events: [receipt] } })
   );
   expect(container.textContent).toBe('Cached title');
-  act(() => root.render(<Probe showRows={false} />));
+  render(false);
   expect(container.textContent).toBe('');
   expect(signals.listeners.size).toBe(0);
-  act(() => root.render(<Probe showRows />));
+  render(true);
   expect(container.textContent).toBe('Cached title');
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$elsewhere', rows: [reply] }));
+  expect(container.textContent).toBe('');
   expect(hydrateCachedLongText).not.toHaveBeenCalled();
 });
 

@@ -997,7 +997,12 @@ it('times the new run of a restarted job, not the reused job creation time', asy
       startedAt: new Date(originalStart).toISOString(),
     };
     const elapsed = () => container.querySelector('[data-job-elapsed]')?.textContent;
-    ingestRun('original', { subagent: original.subagent, title: 'Original turn' });
+    ingestRun('original', {
+      subagent: original.subagent,
+      title: 'Original turn',
+      startedAt: (originalStart + 1000) / 1000,
+      model: { modelConfig: 'old-model', modelDisplayName: 'Old Model' },
+    });
     state.jobs = [original];
     render();
     expect(elapsed()).toBe('30s');
@@ -1008,7 +1013,10 @@ it('times the new run of a restarted job, not the reused job creation time', asy
     clock.mockReturnValue(now);
     const restarted = { ...original, run: 'run-restarted' };
     state.jobs = [restarted];
+    act(() => showUsageDetails(true));
     render();
+    expect(toggle()?.textContent).toMatch(/^Original turn · dev #original/);
+    expect(jobModelText()).toBeUndefined();
     expect(elapsed()).toBeUndefined();
     expect(container.querySelector('[data-job-open]')).toBeNull();
 

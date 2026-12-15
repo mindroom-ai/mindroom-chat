@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useAtomValue } from 'jotai';
+import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
@@ -27,6 +28,11 @@ import { getWorkflowRunStore, type WorkflowRunEntry } from '../messages/live/wor
 import { runToolCall, toolActivity } from '../subagents/runActivity';
 import { runOfJob } from '../subagents/runJob';
 import { subscribeRoomSignals } from '../threads/cross-room/threadSignalsReader';
+import {
+  emptyLoadedThreadRows,
+  LoadedThreadRowsContext,
+  type LoadedThreadRows,
+} from '../threads/loadedThreadRows';
 import type { BackgroundJobLookups, JobActivity } from './backgroundJobsPresentation';
 import { readSubagentReceipt, type SubagentJobHint } from './subagentJobHints';
 
@@ -78,14 +84,23 @@ export const indexJobToolCalls = (
 type Scope = readonly [publisher: string, threadId: string | null, session: string];
 const scopeOf = (job: BackgroundJob): Scope => [job.agentId, job.threadId, job.subagent!];
 
-const indexSubagentReceipts = (room: Room, scopes: Scope[], mx: MatrixClient) => {
+const indexSubagentReceipts = (
+  room: Room,
+  scopes: Scope[],
+  mx: MatrixClient,
+  loadedThread?: LoadedThreadRows
+) => {
   const index = new Map<string, SubagentJobHint | null>();
   const keys = new Set(scopes.map((scope) => JSON.stringify(scope)));
   for (const threadId of new Set(scopes.map((scope) => scope[1]))) {
     const publishers = new Set(
       scopes.filter((scope) => scope[1] === threadId).map((scope) => scope[0])
     );
-    for (const reply of loadedMessages(room, threadId)) {
+    const replies =
+      loadedThread?.room === room && loadedThread.threadId === threadId && loadedThread.rows.length
+        ? loadedThread.rows
+        : loadedMessages(room, threadId);
+    for (const reply of replies) {
       const sender = reply.getSender();
       if (
         !sender ||
@@ -188,7 +203,10 @@ const useReplyLookups = (
     [jobs, listed]
   );
   const followsTools = toolJobs.length > 0;
-  const watching = followsTools || receiptScopes !== '[]';
+  const followsReceipts = receiptScopes !== '[]';
+  const watching = followsTools || followsReceipts;
+  const dockRows = useContext(LoadedThreadRowsContext);
+  const loadedThread = useAtomValue((followsReceipts && dockRows) || emptyLoadedThreadRows);
   useEffect(() => {
     if (!watching) return undefined;
     const stops = [
@@ -215,8 +233,8 @@ const useReplyLookups = (
   // Historical receipts can follow message and cache changes, not every live activity frame.
   const receipts = useMemo(() => {
     void changed;
-    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], mx);
-  }, [changed, mx, receiptScopes, room]);
+    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], mx, loadedThread);
+  }, [changed, loadedThread, mx, receiptScopes, room]);
   return {
     receipts,
     toolCallFor: useCallback(
@@ -274,13 +292,12 @@ export const useJobLookups = (
     const hints = new Map<string, SubagentJobHint>();
     const scopes: Scope[] = [];
     for (const [key, { job, prior, tied }] of pending) {
-      // A restarted job can keep its original creation time. If the latest known turn
-      // cannot be placed before the job, don't reach past it to a different model.
-      const meta =
-        !tied && prior && prior.meta.startedAt < Date.parse(job.startedAt) / 1000
-          ? prior.meta
-          : undefined;
-      const { title, model } = meta ?? {};
+      // A session title can survive a restart even when the job's original creation time
+      // cannot establish the previous turn's model.
+      const meta = tied ? undefined : prior?.meta;
+      const title = meta?.title;
+      const model =
+        meta && meta.startedAt < Date.parse(job.startedAt) / 1000 ? meta.model : undefined;
       if (title || model) hints.set(key, { title, previousModel: model });
       // The original receipt can still name a session whose previous turn didn't.
       if (!title || (listed && !model)) scopes.push(scopeOf(job));
