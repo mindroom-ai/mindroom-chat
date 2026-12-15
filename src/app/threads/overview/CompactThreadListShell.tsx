@@ -381,6 +381,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
           boardProps={sharedInteractionProps}
+          menuProtectedId={menuKey}
           onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}

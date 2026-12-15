@@ -1,6 +1,10 @@
 import type { TFunction } from 'i18next';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import {
+  buildRoomThreadSchedules,
+  getRoomThreadSchedules,
+} from '../event-store/threads/threadScheduledStatus';
 import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
@@ -21,6 +25,29 @@ const event = (id: string, workflow: Record<string, unknown>, status = 'pending'
     type: MINDROOM_SCHEDULED_TASK_EVENT,
     state_key: id,
     content: { status, workflow: JSON.stringify(workflow) },
+  });
+
+// From the backend's migrated_slot_id('!example:example.org', 'legacy-🌱').
+const legacyId = 'legacy-🌱';
+const migratedId = 's1_1753hxDAa4oSMUeD_uI5F7SITGCcz4s9p';
+const legacy = new MatrixEvent({
+  ...slot,
+  type: MINDROOM_SCHEDULED_TASK_EVENT,
+  state_key: legacyId,
+  content: { status: 'pending', thread_id: '$old-thread', execute_at: '2030-01-02T11:00:00Z' },
+});
+const migrated = (overrides: Record<string, unknown> = {}, sender = slot.sender) =>
+  new MatrixEvent({
+    ...slot,
+    sender,
+    state_key: 'v1:1753hxDAa4oSMUeD',
+    content: {
+      ...slot.content,
+      legacy_id: legacyId,
+      task_id: migratedId,
+      workflow: slot.content.workflow.replace('$example-thread', '$edited-thread'),
+      ...overrides,
+    },
   });
 
 const mockT = ((key: string, params?: Record<string, unknown>) => {
@@ -47,6 +74,38 @@ const baseTask = (overrides: Partial<ParsedScheduledTask> = {}): ParsedScheduled
 });
 
 describe('pending room schedules', () => {
+  it.each(['pending', 'cancelled', 'completed', 'failed'])(
+    'uses the %s slot over legacy state in either order',
+    (status) => {
+      const events = [legacy, new MatrixEvent(slot), migrated({ status })];
+      const pending = status === 'pending';
+      for (const order of [events, [...events].reverse()]) {
+        expect(getPendingRoomSchedules(order).map((task) => task.taskId)).toEqual(
+          pending ? [migratedId, slot.content.task_id] : [slot.content.task_id]
+        );
+        const { statusMap, nextExpiryTs } = buildRoomThreadSchedules(order, 0);
+        expect([...statusMap.keys()].sort()).toEqual(
+          pending ? ['$edited-thread', '$example-thread'] : ['$example-thread']
+        );
+        expect(nextExpiryTs).toBe(Date.parse('2030-01-02T12:00:00Z'));
+      }
+    }
+  );
+
+  it('keeps a legacy schedule unless the slot is valid, trusted, and in the same room', () => {
+    const alsoPending = (events: MatrixEvent[]) =>
+      expect(getPendingRoomSchedules(events).map((task) => task.taskId)).toContain(legacyId);
+    alsoPending([legacy, migrated({ workflow: '{bad json' })]);
+    alsoPending([legacy, migrated({ task_id: 's1_1753hxDAa4oSMUeD_ABC_DEFGHIJKLMNO' })]);
+    alsoPending([new MatrixEvent({ ...legacy.event, room_id: '!other:example.org' }), migrated()]);
+    const userId = '@viewer:example.org';
+    const client = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room(slot.room_id, client, userId);
+    room.currentState.setStateEvents([legacy, migrated({}, userId)]);
+    expect(getRoomThreadSchedules(room).statusMap.get('$old-thread')?.scheduledTaskCount).toBe(1);
+    expect(getRoomThreadSchedules(room).statusMap.has('$edited-thread')).toBe(false);
+  });
+
   it('includes pending tasks across destinations sorted by time before undated tasks', () => {
     const events = [
       event('recurring', { schedule_type: 'cron', thread_id: '$thread-2' }),

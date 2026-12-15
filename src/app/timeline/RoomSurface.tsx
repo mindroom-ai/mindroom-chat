@@ -19,6 +19,7 @@ import {
 } from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
@@ -230,6 +231,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
         : paused || compactCards
           ? 'rows'
           : 'rows-and-prewarm',
+    currentUserId: mx.getUserId(),
     eventId,
     threadFilterState: threadIndex.effectiveThreadFilterState,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
@@ -620,7 +622,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
-  const hiddenToolbar = settings.hideThreadFilterBar;
+  const hiddenToolbar = roomThreadFilterBarHidden(viewMode, settings.hideThreadFilterBar);
   const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
   const overviewHighlightTerms = useMemo(
     () =>
@@ -646,7 +648,8 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     fallbackFocusRef: defaultFindPaneRef,
     enabled: canFind && offersOverview,
     hidden: hiddenToolbar,
-    scopeKey: `${room.roomId}:${props.viewMode}`,
+    scopeKey: props.filterBarReveal?.scopeKey ?? `${room.roomId}:${viewMode}`,
+    reveal: props.filterBarReveal,
     flushSearch: props.onSearchQueryFlush,
     openFallback: (preferred) => {
       const ids = liveFindIds.current;
@@ -777,6 +780,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     filterBar,
     findListRef: find.listRef,
     defaultFindPaneRef,
+    // Overview Find filters threads, including previews of replies, even in Natural order.
     timelineFindEnabled: canFind && !offersOverview,
     overviewHighlightTerms,
     staleCleanup,

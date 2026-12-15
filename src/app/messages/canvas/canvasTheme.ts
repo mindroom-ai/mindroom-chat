@@ -71,7 +71,7 @@ export const FALLBACK_CANVAS_THEMES: Record<CanvasColorScheme, CanvasTheme> = {
 };
 
 // Values end up inside a style element, so only plain CSS values are accepted.
-const SAFE_VALUE = /^[\w\s#%(),.'"+/-]+$/;
+const SAFE_VALUE = /^[\w\p{L}\p{N}\s#%(),.'"+/-]+$/u;
 const safe = (value: string | undefined, fallback: string): string => {
   const trimmed = value?.trim();
   return trimmed && trimmed.length <= 300 && SAFE_VALUE.test(trimmed) ? trimmed : fallback;

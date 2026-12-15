@@ -55,6 +55,15 @@ export const BlockBody = style({
   overflowX: 'auto',
 });
 
+export const RoomMention = style({
+  borderRadius: config.radii.R300,
+  paddingInline: toRem(3),
+  backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 64%, ${color.Surface.Container})`,
+  fontWeight: config.fontWeight.W500,
+  unicodeBidi: 'isolate',
+  whiteSpace: 'nowrap',
+});
+
 /** Inline chip standing in for a pasted-text attachment marker. */
 export const PasteMarkerBadge = style({
   display: 'inline-flex',

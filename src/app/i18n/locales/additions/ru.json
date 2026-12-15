@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Пользовательская"
+    }
+  },
   "threadFilter": {
     "layout": "Вид списка обсуждений",
     "list": "Список",
@@ -1859,6 +1864,15 @@
       "messageReactionActions": {
         "reactionFailed": "Не удалось изменить вашу реакцию. Повторите попытку."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} закрепил(а) сообщение",
+        "pinned": "Сообщение закреплено",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Сообщение от {{author}}",
+        "loading": "Загрузка сообщения…",
+        "unavailable": "Сообщение недоступно",
+        "pinListUpdated": "Закреплённые сообщения обновлены"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Перейти к сообщению от {{name}}"
       },
@@ -2379,6 +2393,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Возобновлено",
+      "jobAge": "Возраст задачи",
+      "turnElapsed": "Этот ход",
+      "previousModel": "Модель из более раннего запуска: {{model}}",
+      "requestedModel": "Изначально запрошенная модель: {{model}}",
       "serviceRunning": "Сервис запущен",
       "serviceRunningFor": "Сервис запущен: {{tool}}",
       "serviceCount_one": "{{count}} сервис",
@@ -3559,7 +3578,6 @@
     "collapseColumn": "Свернуть {{section}} ({{count}})",
     "expandColumn": "Развернуть {{section}} ({{count}})",
     "foldColumn": "Свернуть",
-    "showMoreInColumn": "Показать ещё {{count}}",
     "live": {
       "title": "Активные ветки",
       "resize": "Изменить размер панели активных веток",

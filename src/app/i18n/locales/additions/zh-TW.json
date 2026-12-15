@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "自訂"
+    }
+  },
   "threadFilter": {
     "layout": "討論串版面",
     "list": "清單",
@@ -1769,6 +1774,15 @@
       "messageReactionActions": {
         "reactionFailed": "無法變更你的反應，請再試一次。"
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} 釘選了一則訊息",
+        "pinned": "一則訊息已釘選",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "來自 {{author}} 的訊息",
+        "loading": "正在載入訊息…",
+        "unavailable": "無法取得訊息",
+        "pinListUpdated": "已更新釘選訊息"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "跳至 {{name}} 的訊息"
       },
@@ -2205,6 +2219,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已繼續",
+      "jobAge": "工作歷時",
+      "turnElapsed": "本輪",
+      "previousModel": "先前出現過的模型：{{model}}",
+      "requestedModel": "最初請求的模型：{{model}}",
       "serviceRunning": "服務執行中",
       "serviceRunningFor": "服務執行中：{{tool}}",
       "serviceCount_other": "{{count}} 個服務",
@@ -3226,7 +3245,6 @@
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
-    "showMoreInColumn": "再顯示 {{count}} 項",
     "live": {
       "title": "活躍討論串",
       "resize": "調整活躍討論串面板大小",

@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Diseño de hilos",
     "list": "Lista",
@@ -1829,6 +1834,15 @@
       "messageReactionActions": {
         "reactionFailed": "No se pudo cambiar tu reacción. Inténtalo de nuevo."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} fijó un mensaje",
+        "pinned": "Se fijó un mensaje",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Mensaje de {{author}}",
+        "loading": "Cargando mensaje…",
+        "unavailable": "Mensaje no disponible",
+        "pinListUpdated": "Se actualizaron los mensajes fijados"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Ir al mensaje de {{name}}"
       },
@@ -2321,6 +2335,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reanudado",
+      "jobAge": "Edad de la tarea",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Servicio en ejecución",
       "serviceRunningFor": "Servicio en ejecución: {{tool}}",
       "serviceCount_one": "{{count}} servicio",
@@ -3448,7 +3467,6 @@
     "collapseColumn": "Contraer {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Plegar",
-    "showMoreInColumn": "Mostrar {{count}} más",
     "live": {
       "title": "Hilos activos",
       "resize": "Cambiar el tamaño de Hilos activos",

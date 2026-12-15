@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef, useState } from 'react';
+import { Activity, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -13,30 +13,40 @@ function Toolbar({
   openPreferred,
   hidden = true,
   loading = false,
+  enabled = true,
+  scopeKey = 'room',
   query = 'tag:todo draft',
   onOpenAndFocus,
+  children,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
+  enabled?: boolean;
+  scopeKey?: string;
   query?: string;
   onOpenAndFocus?: () => void;
+  children?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [revealedScope, setRevealedScope] = useState<string>();
   const find = useThreadListFind({
     containerRef,
-    enabled: true,
+    enabled,
     hidden,
-    scopeKey: 'room',
+    scopeKey,
+    reveal: { revealedScope, setRevealedScope },
     flushSearch,
   });
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
   return (
     <div ref={containerRef} data-search-revealed={find.findSearchRevealed}>
-      <button type="button" data-thread-root-id="$focused" data-key-focus="">
-        Focused card
-      </button>
+      {children ?? (
+        <button type="button" data-thread-root-id="$focused" data-key-focus="">
+          Focused card
+        </button>
+      )}
       {(!hidden || find.findSearchRevealed) && !loading && (
         <ThreadSearchBar
           ref={
@@ -110,6 +120,42 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   } finally {
     window.removeEventListener('keydown', roomListener);
   }
+});
+
+it('hides the filter bar after an explicit show replaces a temporary Find reveal', () => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const { rerender } = render(<Toolbar {...props} />);
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const input = screen.getByRole('textbox');
+  rerender(<Toolbar {...props} hidden={false} />);
+  expect(screen.getByRole('textbox')).toBe(input);
+  rerender(<Toolbar {...props} hidden />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
+});
+
+it.each(['disabled', 'other scope', 'parked'])('drops the temporary reveal when %s', (change) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const frame = (away = false) => (
+    <Activity mode={away && change === 'parked' ? 'hidden' : 'visible'}>
+      <Toolbar
+        {...props}
+        enabled={!away || change !== 'disabled'}
+        scopeKey={away && change === 'other scope' ? 'other' : 'room'}
+      />
+    </Activity>
+  );
+  const { container, rerender } = render(frame());
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(screen.getByRole('textbox')).toBe(document.activeElement);
+  rerender(frame(true));
+  rerender(frame());
+  expect(container.querySelector('[data-search-bar]')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
 });
 
 it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {
@@ -224,4 +270,56 @@ it.each(['edit', 'clear'])('keeps restored search focused on %s', (action) => {
   expect(document.activeElement).toBe(input);
   expect(clear.isConnected).toBe(false);
   expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+});
+
+it.each([
+  { name: 'First card', remount: true },
+  { name: 'More options', remount: true },
+  { name: 'More options', remount: false },
+])('restores $name on Escape from Columns Find (remount: $remount)', ({ name, remount }) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const toolbar = (inWindow: boolean) => (
+    <Toolbar {...props} hidden={!remount}>
+      <div data-compact-room-view="true" data-compact-columns-board="true">
+        <div data-compact-column-body="needsYou">
+          {inWindow && (
+            <div data-scroll-anchor="$first">
+              <button type="button" data-thread-root-id="$first">
+                First card
+              </button>
+              <button type="button" data-compact-thread-more="true">
+                More options
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </Toolbar>
+  );
+  const { rerender } = render(toolbar(true));
+  const first = screen.getByRole('button', { name });
+  first.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const search = screen.getByRole('textbox');
+  if (remount) {
+    rerender(toolbar(false));
+    rerender(toolbar(true));
+  }
+  expect(first.isConnected).toBe(!remount);
+  const target = screen.getByRole('button', { name });
+  const body = target.closest('[data-compact-column-body]')!;
+  const rect = (el: Element, y = 0) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, y, 100, 100));
+  // The temporary toolbar can clip the original control until the next commit.
+  const measure = rect(target, remount ? 0 : 110);
+  rect(body);
+  rect(body.parentElement!);
+  const focus = vi.spyOn(target, 'focus');
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(document.activeElement).toBe(target);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  if (!remount) expect(measure).not.toHaveBeenCalled();
 });

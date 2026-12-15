@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   type WidthReflowControl,
   useTimelineScrollLedgerController,
 } from './timelineScrollLedgerController';
-import { hasPendingVirtualizerAnchor, readVirtualizerHoldOffset } from './virtualizerPort';
+import {
+  canWriteScroll,
+  hasPendingVirtualizerAnchor,
+  readVirtualizerHoldOffset,
+} from './virtualizerPort';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
@@ -45,7 +50,9 @@ const mount = ({
   footer = 0,
   endAligned,
   stickyHeaderHeight = 0,
+  topSpacerHeight = 0,
   tallGrowth,
+  narrowEstimate = () => 180,
   initialListTop = tallGrowth ? 0 : 25,
 }: {
   latestAtTop?: boolean;
@@ -59,18 +66,21 @@ const mount = ({
   footer?: number;
   endAligned?: { headerHeight: number; contentOffset: number };
   stickyHeaderHeight?: number;
+  topSpacerHeight?: number;
   tallGrowth?: 'bare' | 'above' | 'below' | 'shrink';
+  narrowEstimate?: (index: number) => number;
   initialListTop?: number;
 } = {}) => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
   const scroll = document.createElement('div');
-  const topInset = endAligned ? 50 : 0;
+  const topInset = endAligned ? 50 : topSpacerHeight;
   const { headerHeight = stickyHeaderHeight, contentOffset = 0 } = endAligned ?? {};
   const listHeight = () =>
     Number.parseFloat(scroll.querySelector<HTMLElement>('[data-list]')?.style.height ?? '') || 0;
   const layout = {
     itemCount,
+    topSpacerHeight,
     listTop:
       endAligned || stickyHeaderHeight > 0
         ? contentOffset + topInset + headerHeight
@@ -99,12 +109,14 @@ const mount = ({
   });
   scroll.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, layout.width, layout.height));
   const observers: ResizeObserverCallback[] = [];
+  let spacerObserver: ResizeObserverCallback | undefined;
   vi.stubGlobal(
     'ResizeObserver',
     class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(element: Element) {
         if (element === scroll) observers.push(this.report);
+        if (element === topSpacer) spacerObserver = this.report;
       }
       unobserve() {}
       disconnect() {}
@@ -126,6 +138,11 @@ const mount = ({
   const getScrollElement = () => scroll;
   const widthReflowRef = { current: {} as WidthReflowControl };
   const probeRef = { current: document.createElement('div') };
+  const topSpacer = topSpacerHeight
+    ? Object.defineProperty(document.createElement('div'), 'offsetHeight', {
+        get: () => layout.topSpacerHeight,
+      })
+    : null;
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
   const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
   const followLatestRows = vi.fn(() => {
@@ -159,7 +176,15 @@ const mount = ({
   };
   function Timeline({ beforeLedgerCommit }: { beforeLedgerCommit?: () => void }) {
     useLayoutEffect(() => beforeLedgerCommit?.(), [beforeLedgerCommit]);
-    useFooterBottomPin(pinFooter ? scroll : null, probeRef, followLatestRows, widthReflowRef);
+    useFooterBottomPin(
+      pinFooter ? scroll : null,
+      probeRef,
+      followLatestRows,
+      widthReflowRef,
+      undefined,
+      latestAtTop,
+      topSpacer
+    );
     const narrow = scroll.clientWidth < 800;
     const { rowOrder } = layout;
     const sizing = useMemo(
@@ -167,12 +192,12 @@ const mount = ({
         getItemKey: (index: number) => `ferry-log-${rowOrder?.[index] ?? index}`,
         estimateSize: (index = 0) => {
           if (!tallGrowth || tallGrowth === 'shrink')
-            return narrow ? (endAligned ? 200 : 180) : 100;
+            return narrow ? (endAligned ? 200 : narrowEstimate(index)) : 100;
           if (index === 1) return narrow ? 1800 : 1200;
           return index === 0 ? 100 : 800;
         },
       }),
-      [narrow, rowOrder]
+      [narrow, narrowEstimate, rowOrder]
     );
     ledger = useTimelineScrollLedgerController({
       ...sizing,
@@ -271,6 +296,10 @@ const mount = ({
     layout,
     reportWidth: () => reportWidth(pinFooter ? 1 : 0),
     reportFooter: () => reportWidth(0),
+    reportTopSpacer: () => {
+      const entry = { target: topSpacer } as unknown as ResizeObserverEntry;
+      spacerObserver!([entry], {} as ResizeObserver);
+    },
     scroll,
     widthReflow: widthReflowRef.current,
     unmount: () => flushSync(() => root.unmount()),
@@ -728,7 +757,7 @@ it.each(['rect residual', 'subpixel width', 'Threads reorder', 'publication shif
       const start = () => Number(tile.dataset.start);
       const initialStart = start();
       const topAtRest = layout.listTop + initialStart - initialTop;
-      const wrap = subpixelWidth ? 24.125 : 24;
+      const wrap = subpixelWidth ? 0.75 : 24;
       const rowTop = () => {
         const drawn = layout.listTop + start() - scroll.scrollTop;
         if (scenario === 'rect residual' && start() !== initialStart)
@@ -914,6 +943,139 @@ it.each([
   }
 );
 
+it('keeps a detached reading anchor when the top spacer shrinks and partly regrows before a width change', async () => {
+  const timeline = mount({
+    pinFooter: true,
+    initialTop: 3618,
+    stickyHeaderHeight: 88,
+    topSpacerHeight: 133,
+  });
+  const { scroll, layout } = timeline;
+  const gap = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+  const readingRowY = () => {
+    const row = scroll.querySelector<HTMLElement>('[data-index="35"]')!;
+    return layout.listTop + Number(row.dataset.start) - scroll.scrollTop;
+  };
+  try {
+    expect(gap()).toBe(3);
+    for (const delta of [-2, 1]) {
+      layout.topSpacerHeight += delta;
+      layout.listTop += delta;
+      layout.extraHeight += delta;
+      timeline.reportTopSpacer();
+      timeline.commit();
+    }
+    expect(scroll.scrollTop).toBe(3618);
+    expect(gap()).toBe(2);
+    const beforeRewrap = readingRowY();
+
+    layout.width = 650;
+    timeline.reportFooter();
+    timeline.commit();
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(timeline.followLatestRows).not.toHaveBeenCalled();
+    expect(readingRowY()).toBe(beforeRewrap);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it.each([0, 200])(
+  'banks spacer-only growth during a wheel hold without a reflow session (reader movement=%d)',
+  async (readerMovement) => {
+    const ua = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15');
+    _resetIOSDetectionForTests();
+    const timeline = mount({
+      pinFooter: true,
+      initialTop: 3621,
+      stickyHeaderHeight: 88,
+      topSpacerHeight: 133,
+    });
+    const { scroll, layout, ledger, widthReflow, followLatestRows } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      Object.defineProperty(scroll, 'scrollTo', {
+        value: ({ top }: ScrollToOptions) => {
+          scroll.scrollTop = top ?? 0;
+        },
+      });
+      scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -200 }));
+      expect(canWriteScroll(v)).toBe(false);
+      expect(widthReflow.isActive?.()).toBe(false);
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+
+      layout.topSpacerHeight += 3;
+      layout.listTop += 3;
+      layout.extraHeight += 3;
+      timeline.reportTopSpacer();
+      expect(scroll.scrollTop).toBe(3621);
+      expect(readVirtualizerHoldOffset(v)).toBe(3);
+      expect(followLatestRows).toHaveBeenCalledExactlyOnceWith(true);
+
+      if (readerMovement) {
+        scroll.scrollTop -= readerMovement;
+        flushSync(() => scroll.dispatchEvent(new Event('scroll')));
+      }
+      await vi.advanceTimersByTimeAsync(SCROLL_QUIESCENCE_IDLE_MS + 1);
+      expect(readVirtualizerHoldOffset(v)).toBe(0);
+      expect(scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop).toBe(readerMovement);
+    } finally {
+      timeline.unmount();
+      ua.mockRestore();
+      _resetIOSDetectionForTests();
+    }
+  }
+);
+
+it('reprices a held live end when a top spacer grows before the width observer reports', () => {
+  const timeline = mount({
+    pinFooter: true,
+    initialTop: 3621,
+    stickyHeaderHeight: 88,
+    topSpacerHeight: 133,
+  });
+  const { scroll, layout, ledger, widthReflow } = timeline;
+  const v = ledger.virtualizer;
+  const inner = ledger.virtualInnerRef.current!;
+  let writable = false;
+  try {
+    Object.defineProperty(scroll, 'scrollTo', {
+      value: ({ top }: ScrollToOptions) => {
+        scroll.scrollTop = top ?? 0;
+      },
+    });
+    installCanWriteScroll(v, () => writable);
+    layout.width = 1000;
+    layout.height = 700;
+    inner.style.height = '4022px';
+    const clampedTop = scroll.scrollHeight - scroll.clientHeight;
+    scroll.scrollTop = clampedTop;
+    // Row measurement has already banked the shrink at the old inset.
+    v.scrollOffset = clampedTop;
+    const core = v as unknown as HeldCore;
+    expect(core.applyScrollAdjustment(-22)).toBe(true);
+    expect(readVirtualizerHoldOffset(v)).toBe(-22);
+
+    layout.topSpacerHeight += 3;
+    layout.listTop += 3;
+    layout.extraHeight += 3;
+    timeline.reportFooter(); // One delivery for the viewport resize and the late spacer growth.
+    expect(scroll.scrollTop).toBe(clampedTop);
+    expect(readVirtualizerHoldOffset(v)).toBe(-19);
+
+    // Release the banked correction without another width-reflow commit pricing the inset.
+    widthReflow.reset?.();
+    inner.style.height = '4000px';
+    writable = true;
+    flushSync(() => core._flushHoldIfReady(true));
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+  } finally {
+    timeline.unmount();
+  }
+});
+
 it('includes the sticky thread header in the held live end after it sticks', async () => {
   const timeline = mount({ threadId: 'harbor', initialTop: 3550, stickyHeaderHeight: 150 });
   const { layout, scroll, ledger, widthReflow } = timeline;
@@ -1022,3 +1184,112 @@ it('defers a live-edge width correction through a hold without taking later grow
     timeline.unmount();
   }
 });
+
+it.each([1, 2])('keeps %ipx of reachable live-end growth through a hold', async (growth) => {
+  const timeline = mount({
+    threadId: 'harbor',
+    initialTop: 3400,
+    initialListTop: 0,
+    narrowEstimate: (index) => (index === 39 ? 100 + growth : 100),
+  });
+  const { scroll, layout, ledger, widthReflow } = timeline;
+  const v = ledger.virtualizer;
+  let writable = false;
+  try {
+    vi.stubGlobal('devicePixelRatio', 1);
+    Object.defineProperty(scroll, 'scrollTo', {
+      value: ({ top }: ScrollToOptions) => {
+        scroll.scrollTop = top ?? 0;
+      },
+    });
+    installCanWriteScroll(v, () => writable);
+    const adjust = vi.spyOn(v as unknown as HeldCore, 'applyScrollAdjustment');
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+
+    layout.width = 650;
+    timeline.commit();
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+
+    expect(widthReflow.isActive?.()).toBe(false);
+    expect(scroll.scrollTop).toBe(3400);
+    expect(readVirtualizerHoldOffset(v)).toBe(growth);
+    expect(adjust.mock.calls).toEqual([[growth]]);
+    writable = true;
+    flushSync(() => (v as unknown as HeldCore)._flushHoldIfReady(true));
+    expect(readVirtualizerHoldOffset(v)).toBe(0);
+    expect(scroll.scrollTop).toBe(3400 + growth);
+    expect(scroll.scrollTop).toBe(scroll.scrollHeight - scroll.clientHeight);
+  } finally {
+    timeline.unmount();
+  }
+});
+
+it.each([
+  { label: 'live edge', width: 650, inset: null, hold: 3201.25, top: 3397.5 },
+  { label: 'inline anchor beyond the end', width: 650, inset: 150, hold: 3201.25, top: 3397.5 },
+  {
+    label: 'inline anchor 0.125px before the end',
+    width: 650,
+    inset: 129.875,
+    dpr: 2,
+    hold: 3200.375,
+    top: 3399,
+  },
+  {
+    label: 'reachable inline anchor near the end',
+    width: 850,
+    inset: 49.5,
+    hold: 0.75,
+    top: 3398.75,
+  },
+])(
+  'settles a held $label after reflow in a physically clamped viewport',
+  async ({ width, inset, dpr = 0.8, hold, top: expectedTop }) => {
+    const timeline = mount({ threadId: 'harbor', initialTop: 3400, initialListTop: 0 });
+    const { layout, scroll, ledger, widthReflow } = timeline;
+    const v = ledger.virtualizer;
+    try {
+      if (inset !== null) {
+        const button = scroll.querySelector('button')!;
+        const tile = button.closest<HTMLElement>('[data-index]')!;
+        tile.getBoundingClientRect = () =>
+          new DOMRect(0, timeline.innerRect().top + Number(tile.dataset.start), layout.width, 100);
+        button.getBoundingClientRect = () =>
+          new DOMRect(0, tile.getBoundingClientRect().top + (layout.width === 900 ? 50 : inset));
+        button.click();
+      }
+      // CSSOM dimensions round to integer CSS pixels; scrollTop clamps to physical pixels.
+      // At DPR 2 the scroll range contracts by a physical pixel without changing scrollHeight.
+      vi.stubGlobal('devicePixelRatio', dpr);
+      const inner = ledger.virtualInnerRef.current!;
+      const renderedHeight = () => Number.parseFloat(inner.style.height);
+      Object.defineProperty(layout, 'renderedScrollHeight', {
+        get: () => Math.round(renderedHeight()),
+      });
+      let top = scroll.scrollTop;
+      Object.defineProperty(scroll, 'scrollTop', {
+        get: () => {
+          const physicalMax = Math.floor((renderedHeight() - 600.25) * dpr);
+          top = Math.min(top, physicalMax / dpr);
+          return top;
+        },
+      });
+      scroll.getBoundingClientRect = () => new DOMRect(0, 0, layout.width, 600.25);
+      const initialScrollHeight = scroll.scrollHeight;
+
+      installCanWriteScroll(v);
+      layout.width = width;
+      timeline.commit();
+      await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+
+      expect(widthReflow.isActive?.()).toBe(false);
+      // Rebanking the residual at the physical clamp would just move the bottom up again.
+      expect(readVirtualizerHoldOffset(v)).toBe(hold);
+      expect(scroll.scrollTop).toBe(expectedTop);
+      expect(v.scrollOffset).toBe(expectedTop + hold);
+      if (dpr === 2) expect(scroll.scrollHeight).toBe(initialScrollHeight);
+    } finally {
+      timeline.unmount();
+    }
+  }
+);

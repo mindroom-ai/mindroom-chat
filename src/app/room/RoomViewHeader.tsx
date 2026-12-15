@@ -65,7 +65,7 @@ import type { PluginHeaderAction } from '../plugins/headerActions';
 import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { roomThreadFilterBarHidden, type RoomViewMode } from '../navigation/roomViewMode';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -102,6 +102,8 @@ export type RoomViewHeaderProps = {
   openThreadId?: string;
   /** The room's thread filters: the filter button marks them while their bar is hidden. */
   threadFilterState?: ThreadFilterState;
+  /** Present while Find has temporarily shown the room's hidden filter bar. */
+  onDismissFilterBarReveal?: () => void;
   threadSections?: boolean;
   openPoll?: () => void;
   computerAvailable?: boolean;
@@ -235,6 +237,7 @@ export function RoomViewHeader({
   threadId,
   openThreadId = threadId,
   threadFilterState,
+  onDismissFilterBarReveal,
   threadSections: grouped = false,
   openPoll,
   computerAvailable,
@@ -266,7 +269,10 @@ export function RoomViewHeader({
   );
   const mx = useMatrixClient();
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
-  const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
+  const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
+  const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
+  const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
+  const filterBarHidden = savedHidden && !dismissReveal;
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
   const hasFilterBar =
     !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
@@ -505,7 +511,7 @@ export function RoomViewHeader({
       placement: 'auto',
       // Not tinted: the bar itself shows whether it is on; the dot marks hidden filters.
       pressed: !filterBarHidden,
-      run: () => setFilterBarHidden(!filterBarHidden),
+      run: dismissReveal ?? (() => setFilterBarHidden(!filterBarHidden)),
       badge: hiddenFiltersActive && cornerDot('data-hidden-filters-dot'),
       marker: 'data-thread-filter-bar-toggle',
     },

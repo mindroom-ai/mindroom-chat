@@ -73,7 +73,7 @@ globalStyle(`li > ${List}`, {
   marginBlock: 0,
 });
 
-const codeFont = "'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace";
+const codeFont = 'var(--font-mono)';
 
 /** Inline code: a small tinted chip that wraps with the text around it. */
 export const Code = style({

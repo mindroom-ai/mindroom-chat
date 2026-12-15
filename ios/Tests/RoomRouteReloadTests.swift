@@ -226,17 +226,26 @@ final class RoomRouteReloadTests: XCTestCase {
             try await checkNativePlugins(webView)
             let restoredSession = try await storedSession(webView, write: false)
             XCTAssertEqual(restoredSession, "preserved")
-            let snapshot = try await nativeDiagnostics(webView)
+            let deadline = ContinuousClock.now + .seconds(2)
+            var snapshot: [String: Any]
+            var events: [[String: Any]]
+            var reason: [String: Any]?
+            var reasonData: [String: Any]?
+            repeat {
+                snapshot = try await nativeDiagnostics(webView)
+                events = (snapshot["events"] as? [[String: Any]] ?? []).filter {
+                    $0["sessionId"] as? String == nativeSession && ($0["sequence"] as? Int ?? 0) > sequenceBefore
+                }
+                reason = events.first { $0["name"] as? String == "webview.termination_reason" }
+                reasonData = reason?["data"] as? [String: Any]
+                guard reasonData?["osLogStatus"] as? String == "pending", ContinuousClock.now < deadline else { break }
+                try await Task.sleep(nanoseconds: 25_000_000)
+            } while ContinuousClock.now < deadline
             XCTAssertEqual(snapshot["status"] as? String, "available", "The export must retain native process-termination evidence")
             XCTAssertFalse(nativeSession?.isEmpty ?? true, "Native evidence must identify its process session")
-            let events = (snapshot["events"] as? [[String: Any]] ?? []).filter {
-                $0["sessionId"] as? String == nativeSession && ($0["sequence"] as? Int ?? 0) > sequenceBefore
-            }
             let termination = events.first { $0["name"] as? String == "webview.terminated" }
             XCTAssertNotNil(termination)
             let terminationSequence = termination?["sequence"] as? Int ?? Int.max
-            let reason = events.first { $0["name"] as? String == "webview.termination_reason" }
-            let reasonData = reason?["data"] as? [String: Any]
             XCTAssertEqual(reasonData?["terminationReason"] as? String, "crash")
             let availableMemoryBytes = reasonData?["availableMemoryBytes"] as? Int
             XCTAssertNotNil(availableMemoryBytes)
@@ -250,6 +259,15 @@ final class RoomRouteReloadTests: XCTestCase {
 
             let osLogStatus = try XCTUnwrap(reasonData?["osLogStatus"] as? String)
             XCTAssertTrue(["pending", "available", "empty", "unavailable"].contains(osLogStatus))
+            if osLogStatus == "available" {
+                if reasonData?["gpuProcessExitReason"] as? String == "idle_exit" {
+                    XCTAssertNil(reasonData?["gpuProcessExited"])
+                }
+                if let domain = reasonData?["webContentExitDomain"] {
+                    XCTAssertTrue(MindRoomDiagnosticState.isValidWebContentExitDomain(try XCTUnwrap(domain as? String)))
+                    XCTAssertGreaterThanOrEqual(try XCTUnwrap(reasonData?["webContentExitCode"] as? Int), 0)
+                }
+            }
             if let webkitTerminationReason = reasonData?["webkitTerminationReason"] {
                 XCTAssertEqual(webkitTerminationReason as? String, "crash")
             }

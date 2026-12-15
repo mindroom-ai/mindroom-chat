@@ -40,6 +40,22 @@ describe('timeline row sizing', () => {
     }
   );
 
+  it.each([false, true])(
+    'prices the first dated row in a sliced room (compact=%s)',
+    (compactLayout) => {
+      const rows = [message('Notes', '$earlier'), message('Notes', '$shown')];
+      const estimate = (hidden: boolean) =>
+        roomTimelineRowSizing({
+          compactLayout,
+          chronologicalRoom: true,
+          roomRowsRef: { current: rows },
+          activeRangeRef: { current: { start: 1, end: 2 } },
+          hiddenIds: hidden ? new Set(['$earlier']) : undefined,
+        }).estimateSize(0);
+      expect(estimate(true)).toBe(estimate(false) + 26);
+    }
+  );
+
   it('honors room Expand All on the same ordinary text row', () => {
     const rows = [message('line\n'.repeat(11) + 'last line')];
     const room = { compactLayout: false, coarsePointer: true, roomRowsRef: { current: rows } };

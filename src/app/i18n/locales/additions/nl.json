@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Aangepast"
+    }
+  },
   "threadFilter": {
     "layout": "Threadindeling",
     "list": "Lijst",
@@ -1799,6 +1804,15 @@
       "messageReactionActions": {
         "reactionFailed": "Je reactie kon niet worden gewijzigd. Probeer het opnieuw."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} heeft een bericht vastgemaakt",
+        "pinned": "Een bericht is vastgemaakt",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Bericht van {{author}}",
+        "loading": "Bericht laden…",
+        "unavailable": "Bericht niet beschikbaar",
+        "pinListUpdated": "Vastgemaakte berichten bijgewerkt"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Naar bericht van {{name}} springen"
       },
@@ -2263,6 +2277,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Hervat",
+      "jobAge": "Taakleeftijd",
+      "turnElapsed": "Deze beurt",
+      "previousModel": "Eerder gezien model: {{model}}",
+      "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",
       "serviceRunning": "Dienst actief",
       "serviceRunningFor": "Dienst actief: {{tool}}",
       "serviceCount_one": "{{count}} dienst",
@@ -3337,7 +3356,6 @@
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
-    "showMoreInColumn": "Nog {{count}} tonen",
     "live": {
       "title": "Actieve threads",
       "resize": "Grootte van actieve threads aanpassen",

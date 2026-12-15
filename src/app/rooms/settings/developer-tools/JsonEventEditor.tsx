@@ -111,7 +111,7 @@ export function JsonEventEditor({ kind, initial, onSubmit, onDone }: JsonEventEd
           radii="300"
           rows={8}
           spellCheck={false}
-          style={{ fontFamily: 'monospace' }}
+          style={{ fontFamily: 'var(--font-mono)' }}
         />
       </Box>
       {problem && (

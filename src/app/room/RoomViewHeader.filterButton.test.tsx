@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
+import { getRoomCommands } from '../navigation/roomCommands';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { createDefaultRoomThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { Icons } from 'folds';
@@ -121,7 +122,7 @@ afterEach(() => {
 
 const renderHeader = ({
   mode = 'compact',
-  hidden = false,
+  hidden,
   hasMindroomAgents = true,
   threadFilterState = createDefaultRoomThreadFilterState(
     mode === 'compact' ? 'compact' : 'threads'
@@ -170,7 +171,7 @@ const filterButton = (): ReactTestInstance => {
 describe('the room header filter button', () => {
   it('shows the bar by default and hides it on click, as a stored setting', () => {
     const store = renderHeader();
-    expect(getSettings().hideThreadFilterBar).toBe(false);
+    expect(getSettings().hideThreadFilterBar).toBeUndefined();
     expect(filterButton().props['aria-pressed']).toBe(true);
     expect(filterButton().props['aria-label']).toBe('Thread filters');
 
@@ -180,6 +181,44 @@ describe('the room header filter button', () => {
 
     expect(store.get(settingsAtom).hideThreadFilterBar).toBe(true);
     expect(filterButton().props['aria-pressed']).toBe(false);
+  });
+
+  it('starts out of the way in Threads but respects a saved choice to show it', () => {
+    const store = renderHeader({ mode: 'threaded' });
+    expect(filterButton().props['aria-pressed']).toBe(false);
+    act(() => {
+      filterButton().props.onClick();
+    });
+    expect(store.get(settingsAtom).hideThreadFilterBar).toBe(false);
+    expect(filterButton().props['aria-pressed']).toBe(true);
+    renderHeader({ mode: 'threaded', hidden: false });
+    expect(filterButton().props['aria-pressed']).toBe(true);
+  });
+
+  it.each(['header', 'phone menu', 'palette'])('dismisses Find from the %s', async (surface) => {
+    const dismiss = vi.fn();
+    if (surface === 'phone menu') screen.size = 'Mobile';
+    const hidden = surface === 'phone menu' ? true : undefined;
+    const store = renderHeader({
+      mode: 'threaded',
+      hidden,
+      onDismissFilterBarReveal: dismiss,
+      threadFilterState: { ...createDefaultRoomThreadFilterState('threads'), freeText: 'Release' },
+    });
+    expect(byData('data-room-menu-dot')).toHaveLength(0);
+    if (surface === 'phone menu') openMenu();
+    expect(byData('data-hidden-filters-dot')).toHaveLength(0);
+    if (surface === 'palette') {
+      const command = getRoomCommands().find(({ id }) => id === 'filterBar');
+      expect(command).toMatchObject({ pressed: true, label: 'Thread filters' });
+      act(() => command?.run());
+    } else {
+      const { props } = filterButton();
+      expect(props[surface === 'header' ? 'aria-pressed' : 'aria-checked']).toBe(true);
+      await act(() => props.onClick());
+    }
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(store.get(settingsAtom).hideThreadFilterBar).toBe(hidden);
   });
 
   it('appears only in the views with a filter bar', () => {

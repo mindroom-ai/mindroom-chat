@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Özel"
+    }
+  },
   "threadFilter": {
     "layout": "Konuşma dizisi düzeni",
     "list": "Liste",
@@ -1799,6 +1804,15 @@
       "messageReactionActions": {
         "reactionFailed": "Tepkiniz değiştirilemedi. Tekrar deneyin."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} bir mesaj sabitledi",
+        "pinned": "Bir mesaj sabitlendi",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "{{author}} tarafından gönderilen mesaj",
+        "loading": "Mesaj yükleniyor…",
+        "unavailable": "Mesaja ulaşılamıyor",
+        "pinListUpdated": "Sabitlenen mesajlar güncellendi"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} kişisinin mesajına git"
       },
@@ -2263,6 +2277,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Sürdürüldü",
+      "jobAge": "Görev yaşı",
+      "turnElapsed": "Bu tur",
+      "previousModel": "Daha önce görülen model: {{model}}",
+      "requestedModel": "Başta istenen model: {{model}}",
       "serviceRunning": "Hizmet çalışıyor",
       "serviceRunningFor": "Hizmet çalışıyor: {{tool}}",
       "serviceCount_one": "{{count}} hizmet",
@@ -3337,7 +3356,6 @@
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
-    "showMoreInColumn": "{{count}} tane daha göster",
     "live": {
       "title": "Etkin ileti dizileri",
       "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",
