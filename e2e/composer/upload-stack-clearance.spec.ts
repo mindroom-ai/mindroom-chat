@@ -154,7 +154,9 @@ test.describe('short phone Threads view', () => {
       // eslint-disable-next-line no-await-in-loop
       await send(`Shelf ${i}: ${'Check that the shelf labels match the catalogue. '.repeat(4)}`);
     }
-    const latest = await send('The catalogue is ready.');
+    const latest = await send(
+      'The catalogue is ready.\nThe labels are printed.\nThe spare folders are on the desk.\nWe can start sorting tomorrow.'
+    );
     await loginWithPassword(page, { homeserver: HS, ...user });
     await seedRoomOverviewState({ page, roomId, userId: user.userId, viewMode: 'threaded' });
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
