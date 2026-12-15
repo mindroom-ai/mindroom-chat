@@ -173,6 +173,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         roomId: '!room:example.org',
         threadId: visit,
         opensAtLatest,
+        threadOpeningVisit: visit,
+        suspendThreadHistoryAnchor: false,
         anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
       });

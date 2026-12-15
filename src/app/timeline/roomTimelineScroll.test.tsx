@@ -648,8 +648,9 @@ describe('useTimelineLiveEnd in an open thread the reader has scrolled', () => {
     thread.bottomFollow.arm('own-send');
     thread.pins.current.count += 1;
     thread.pins.current.smooth = true;
+    thread.element.scrollHeight = 3010;
     thread.showRows(21);
-    expect(thread.element.scrollTo).toHaveBeenLastCalledWith({ top: 2400, behavior: 'instant' });
+    expect(thread.element.scrollTo).toHaveBeenLastCalledWith({ top: 2410, behavior: 'instant' });
 
     // The timeline's next scroll write cut the smooth scroll short, and a reply streams in below
     // without asking again.
