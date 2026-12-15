@@ -65,7 +65,7 @@ import type { PluginHeaderAction } from '../plugins/headerActions';
 import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import { roomThreadFilterBarHidden, type RoomViewMode } from '../navigation/roomViewMode';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -208,18 +208,14 @@ const useViewSwitch = (
   viewOverride: RoomViewHeaderProps['viewOverride']
 ) => {
   const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { availableViewModes } = stored;
   const { viewMode, setViewMode } = viewOverride ?? stored;
-  const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
-    ? 'threaded'
-    : availableViewModes.find((mode) => mode !== 'compact');
-  if (!availableViewModes.includes('compact') || fullMode === undefined) {
+  if (!stored.availableViewModes.includes('compact')) {
     return { viewMode, viewSwitch: undefined };
   }
   const compact = viewMode === 'compact';
   return {
     viewMode,
-    viewSwitch: { compact, toggle: () => setViewMode(compact ? fullMode : 'compact') },
+    viewSwitch: { compact, toggle: () => setViewMode(compact ? 'threaded' : 'compact') },
   };
 };
 

@@ -6,7 +6,7 @@ import { getSettings, settingsAtom } from '../preferences/settings';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
 import { getRoomCommands } from '../navigation/roomCommands';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { getAvailableRoomViewModes, type RoomViewMode } from '../navigation/roomViewMode';
 import { createDefaultRoomThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { Icons } from 'folds';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
@@ -14,6 +14,7 @@ import { clearToolCallOverrides } from '../messages/toolCallVisibility';
 const { view, screen, navigate, pins, roomMembers } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
+    humanDirect: false,
     setViewMode: () => undefined,
   },
   screen: { size: 'Desktop' },
@@ -106,7 +107,7 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({
     viewMode: view.mode,
     setViewMode: view.setViewMode,
-    availableViewModes: ['compact', 'threaded', 'classic'],
+    availableViewModes: getAvailableRoomViewModes(view.humanDirect),
   }),
 }));
 
@@ -115,6 +116,7 @@ afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
   screen.size = 'Desktop';
+  view.humanDirect = false;
   navigate.mockReset();
   pins.ids = [];
   roomMembers.list = [];
@@ -351,6 +353,17 @@ describe('the room header view switch', () => {
 
   it('goes from a stored Classic view to Compact', () => {
     expect(switchTo('classic', true)).toEqual({ pressed: false, next: 'compact' });
+  });
+
+  it('uses the override for switching but still offers no switch in human DMs', () => {
+    const viewOverride = { viewMode: 'threaded' as const, setViewMode: vi.fn() };
+    view.humanDirect = true;
+    renderHeader({ mode: 'threaded', hasMindroomAgents: false, viewOverride });
+    expect(byData('data-room-view-switch')).toHaveLength(0);
+    view.humanDirect = false;
+    renderHeader({ viewOverride });
+    void act(() => byData('data-room-view-switch')[0]?.props.onClick());
+    expect(viewOverride.setViewMode).toHaveBeenCalledWith('compact');
   });
 });
 
