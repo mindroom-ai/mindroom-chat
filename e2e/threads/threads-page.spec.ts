@@ -412,12 +412,9 @@ test('the first mouse click opens or switches destinations in a collapsed phone-
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
 
-  const dock = page.locator('[data-space-composer]');
-  const composer = dock.locator('[data-composer-expanded="false"]');
-  const glassBox = (await composer.locator(':scope > :has(> [data-editor-layout])').boundingBox())!;
-  const dockBox = (await dock.boundingBox())!;
-  expect(glassBox.x - dockBox.x).toBeCloseTo(16, 0);
-  expect(dockBox.x + dockBox.width - glassBox.x - glassBox.width).toBeCloseTo(16, 0);
+  const composer = page.locator('[data-space-composer] [data-composer-expanded="false"]');
+  await expect(composer).toHaveCSS('margin-inline-start', '16px');
+  await expect(composer).toHaveCSS('margin-inline-end', '16px');
   const picker = composer.locator('[data-space-composer-picker] button');
   await picker.click();
   await expect(page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })).toBeVisible();
