@@ -1,4 +1,10 @@
-import { RelationType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  ConnectionError,
+  RelationType,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import to from 'await-to-js';
 import { hydrateLoadedEvent } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
@@ -39,7 +45,7 @@ export const createThreadOpenTargetSession = ({
   const targetId = eventId === threadId ? undefined : eventId;
   const queue = (id: string) => targets.queue({ threadId, eventId: id, highlight: true });
   let ownedTarget: MatrixEvent | undefined;
-  let stopOfflineRoot: (() => void) | undefined;
+  let stopIndexedTarget: (() => void) | undefined;
 
   const canShowDetached = (id: string) => {
     if (!isCurrentThreadOpen() || isForkDraft || getThreadRootCandidate(room, threadId))
@@ -80,30 +86,44 @@ export const createThreadOpenTargetSession = ({
     return true;
   };
 
-  return {
-    showOfflineRoot() {
-      if (eventId !== threadId || !canShowDetached(threadId) || isClientClosed(mx)) return;
-      const index = threadLinkIndex(mx);
-      const endpoint = { roomId: room.roomId, threadId };
-      if (!index.locate(room.roomId, threadId, threadId)) return;
-      const root = index.root(endpoint);
-      if (!root) return;
-      // A point-read anchor may render for this visit but never joins SDK or cache history.
-      stopOfflineRoot?.();
-      stopOfflineRoot = index.subscribe(() => {
-        if (!isCurrentThreadOpen() || (index.root(endpoint) === root && !isClientClosed(mx)))
-          return;
-        stopOfflineRoot?.();
-        showDetachedTarget(undefined);
-      });
-      showDetachedTarget(root);
-    },
-    onHistoryUnavailable: async (reportMissing: boolean) => {
-      const shown = targetId && (await showVerifiedTarget(targetId));
-      if (!isCurrentThreadOpen()) return;
-      if (shown) queue(targetId);
+  const showIndexedTarget = () => {
+    if (!eventId || !isCurrentThreadOpen() || isForkDraft) return false;
+    const index = threadLinkIndex(mx);
+    const read = () =>
+      mx.getRoom(room.roomId) === room &&
+      !isClientClosed(mx) &&
+      index.locate(room.roomId, eventId, threadId)
+        ? index.event(room.roomId, eventId)
+        : undefined;
+    const anchor = read();
+    if (!anchor) return false;
+    // Point-read anchors belong only to this visit, never to SDK or cache history.
+    stopIndexedTarget?.();
+    stopIndexedTarget = index.subscribe(() => {
+      if (!isCurrentThreadOpen() || read() === anchor) return;
+      stopIndexedTarget?.();
+      showDetachedTarget(undefined);
+    });
+    showDetachedTarget(anchor);
+    return true;
+  };
+  const onHistoryFailure = (error: unknown, reportMissing = false) => {
+    if (error instanceof ConnectionError) {
+      const shown = showIndexedTarget();
+      if (shown && targetId) queue(targetId);
+      return shown;
+    }
+    if (!isThreadHistoryUnavailable(error)) return false;
+    return (targetId ? showVerifiedTarget(targetId) : Promise.resolve(false)).then((shown) => {
+      if (!isCurrentThreadOpen()) return false;
+      if (shown && targetId) queue(targetId);
       else if (reportMissing) onThreadLoadError?.(threadId);
-    },
+      return shown;
+    });
+  };
+
+  return {
+    onHistoryFailure,
     load: async () => {
       if (!targetId) return;
       const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
@@ -111,12 +131,12 @@ export const createThreadOpenTargetSession = ({
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();
-        else if (isThreadHistoryUnavailable(error)) await showVerifiedTarget(targetId);
+        else if (await onHistoryFailure(error)) return;
       }
       if (isCurrentThreadOpen()) queue(targetId);
     },
     cleanup: () => {
-      stopOfflineRoot?.();
+      stopIndexedTarget?.();
       if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)
         room.forgetKnownEvent(targetId);
     },

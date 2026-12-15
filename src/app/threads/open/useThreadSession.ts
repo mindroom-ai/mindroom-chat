@@ -634,13 +634,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
               pinThreadToBottomOnOpen,
-              onHistoryUnavailable: targetSession.onHistoryUnavailable,
+              onHistoryFailure: targetSession.onHistoryFailure,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {
                 if (!isCurrentThreadOpen()) return;
                 if (observation.kind === 'load-error') {
-                  if (observation.offline) targetSession.showOfflineRoot();
                   networkLoadError = true;
                   const thread = room.getThread(threadId);
                   const failedBackward = cacheCompleteForWindow()

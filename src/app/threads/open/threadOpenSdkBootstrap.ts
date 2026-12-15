@@ -8,7 +8,6 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { confirmOpenThreadLinkRoot } from '../../event-store/thread-links/threadLinkHistory';
 import {
   getKnownThreadReplyCount,
@@ -43,7 +42,7 @@ import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
-  | { kind: 'load-error'; retryableCursor?: boolean; offline?: boolean }
+  | { kind: 'load-error'; retryableCursor?: boolean }
   | { kind: 'backward-boundary'; confirmedBackwardStart: EventTimeline | null }
   | { kind: 'no-model-cursor' };
 type RunThreadOpenSdkBootstrapOptions = {
@@ -52,7 +51,7 @@ type RunThreadOpenSdkBootstrapOptions = {
   hasCompleteCache?: () => boolean;
   missingKnownReplies?: () => boolean;
   mx: MatrixClient;
-  onHistoryUnavailable?: (reportMissing: boolean) => Promise<void>;
+  onHistoryFailure?: (error: unknown, reportMissing?: boolean) => boolean | Promise<boolean>;
   persistThreadEventCache: PersistThreadEventCache;
   pinThreadToBottomOnOpen: () => void;
   room: Room;
@@ -72,7 +71,7 @@ export const runThreadOpenSdkBootstrap = async ({
   hasCompleteCache = () => false,
   missingKnownReplies = () => threadSeedHasGap(room, threadId, []),
   mx,
-  onHistoryUnavailable,
+  onHistoryFailure,
   persistThreadEventCache,
   pinThreadToBottomOnOpen,
   room,
@@ -132,10 +131,8 @@ export const runThreadOpenSdkBootstrap = async ({
 
   const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {
     logTimelineDebug(debugTraceId, `thread-sdk-bootstrap-${phase}-error`, { threadId });
-    onBootstrap({ kind: 'load-error', offline: error instanceof ConnectionError });
-    if (isThreadHistoryUnavailable(error)) {
-      await onHistoryUnavailable?.(isThreadNotFoundError(error));
-    }
+    onBootstrap({ kind: 'load-error' });
+    await onHistoryFailure?.(error, isThreadNotFoundError(error));
     return false;
   };
   if (!threadModel) {
@@ -193,6 +190,7 @@ export const runThreadOpenSdkBootstrap = async ({
     if (!isMounted()) return false;
     if (!error) return true;
     onBootstrap({ kind: 'load-error' });
+    if (error instanceof ConnectionError) void onHistoryFailure?.(error);
     return false;
   };
   const pendingReset = flushThreadSyncGap(threadModel, isMounted);
@@ -255,7 +253,7 @@ export const runThreadOpenSdkBootstrap = async ({
         onBootstrap(
           retryableCursor ? { kind: 'load-error', retryableCursor } : { kind: 'load-error' }
         );
-        if (isThreadHistoryUnavailable(err)) await onHistoryUnavailable?.(false);
+        await onHistoryFailure?.(err);
         return false;
       }
     } else {
@@ -278,7 +276,7 @@ export const runThreadOpenSdkBootstrap = async ({
       if (usableOfflineRoot()) {
         if (!publishedRootReady) onBootstrap({ kind: 'root-ready' });
       } else onBootstrap({ kind: 'load-error' });
-      if (isThreadHistoryUnavailable(relErr ?? firstPageError)) await onHistoryUnavailable?.(false);
+      await onHistoryFailure?.(relErr ?? firstPageError);
       return false;
     }
     if (relData?.chunk) {
