@@ -308,8 +308,8 @@ export const useThreadReplyAbove = ({
       if (!ids || ids.includes(threadId)) refreshRef.current();
     };
     room.on(RoomEvent.Receipt, onReceipt);
-    const stop = onReceiptTargetTsChange((roomId, id) => {
-      if (roomId === room.roomId && (!id || id === threadId)) refreshRef.current();
+    const stop = onReceiptTargetTsChange((changedRoom, id) => {
+      if (changedRoom === room && (!id || id === threadId)) refreshRef.current();
     });
     return () => {
       room.removeListener(RoomEvent.Receipt, onReceipt);

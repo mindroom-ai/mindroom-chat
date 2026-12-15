@@ -303,7 +303,9 @@ export const keepEncryptedRoomCounts = (mx: MatrixClient): (() => void) => {
       if (room?.hasEncryptionStateEvent()) recount(mx, room);
     });
   };
-  const stopReceiptTargets = onReceiptTargetTsChange(schedule);
+  const stopReceiptTargets = onReceiptTargetTsChange((room) => {
+    if (room.client === mx) schedule(room.roomId);
+  });
   const onEvent = (event: MatrixEvent) => schedule(event.getRoomId());
   const onRoomChange = (_event: MatrixEvent, room: Room | undefined) => schedule(room?.roomId);
   const unsubscribeTrust = subscribeAgentTrust((roomId) => {

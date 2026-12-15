@@ -648,9 +648,9 @@ export const useCrossRoomThreadIndex = () => {
           if (!nextSummaryMap.has(threadRootId)) enqueueThread(room.roomId, threadRootId);
         });
       };
-      const stopReceiptTargets = onReceiptTargetTsChange((roomId, threadId) => {
-        if (roomId !== room.roomId) return;
-        if (threadId) enqueueThread(roomId, threadId);
+      const stopReceiptTargets = onReceiptTargetTsChange((changedRoom, threadId) => {
+        if (changedRoom !== room) return;
+        if (threadId) enqueueThread(room.roomId, threadId);
         else enqueueRoomThreads(room);
       });
       const unsubscribeSummaryState = sessionId

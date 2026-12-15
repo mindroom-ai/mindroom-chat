@@ -379,7 +379,9 @@ export function useAllThreadsCheckpoint({
       if (visit.rooms.has(id)) refreshWindow();
     };
     const stopSeen = onSeenThreadRootsChange(refreshIfHeld);
-    const stopReceiptTargets = onReceiptTargetTsChange(refreshIfHeld);
+    const stopReceiptTargets = onReceiptTargetTsChange((room) => {
+      if (visit.rooms.get(room.roomId)?.room === room) refreshWindow();
+    });
     const stopEdits = onSyncedEdit(
       (client, edit, targetId) => {
         const roomId = edit.getRoomId();

@@ -59,8 +59,8 @@ const useComputedActivityRows = (): { result: ActivityRowsResult; now: number } 
       if (receiptThreadIds(receipt, userId)?.length !== 0) refreshReceipts();
     };
     mx.on(RoomEvent.Receipt, onReceipt);
-    const stop = onReceiptTargetTsChange((roomId) => {
-      if (mx.getRoom(roomId)) refreshReceipts();
+    const stop = onReceiptTargetTsChange((room) => {
+      if (room.client === mx) refreshReceipts();
     });
     return () => {
       mx.removeListener(RoomEvent.Receipt, onReceipt);

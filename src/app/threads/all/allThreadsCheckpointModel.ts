@@ -542,7 +542,6 @@ export const createCheckpointRoomReader = (
         thread,
         lookup: receipts,
         knownEvents: [detached, finish || undefined],
-        knownReply: fact,
       });
       state.missingTargets.forEach((target) => missingTargets.add(target));
       const readTs = state.readUpToTs ?? -Infinity;

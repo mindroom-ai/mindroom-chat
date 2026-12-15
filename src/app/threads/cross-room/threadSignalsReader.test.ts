@@ -1,12 +1,19 @@
 import { EventEmitter } from 'events';
 import {
   ClientEvent,
+  createClient,
   MatrixEvent,
   MatrixEventEvent,
+  Room,
   RoomEvent,
   RoomMemberEvent,
 } from 'matrix-js-sdk';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
+import {
+  exactThreadReceiptState,
+  keepUnthreadedReceiptEvents,
+  rememberReceiptTargetTs,
+} from '../../matrix/receiptReadTs';
 import { closeClient } from '../../matrix/client/closeClient';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +39,8 @@ vi.mock('../../matrix/client/syncedEdits', async (load) => ({
   },
 }));
 vi.mock('./threadSignals', () => ({ readThreadSignals: mocks.read }));
-vi.mock('../../matrix/receiptReadTs', () => ({
+vi.mock('../../matrix/receiptReadTs', async (load) => ({
+  ...(await load<typeof import('../../matrix/receiptReadTs')>()),
   receiptEventsVersion: () => mocks.receiptEvents.version,
 }));
 
@@ -333,6 +341,42 @@ describe('createThreadSignalsReader', () => {
 });
 
 describe('getThreadSignalsReader', () => {
+  it('notifies only the client whose room resolved a receipt target and stops on close', () => {
+    const reader = '@me:x';
+    const make = () => {
+      const mx = createClient({ baseUrl: 'https://example.org', userId: reader });
+      const room = new Room('!r:x', mx, reader);
+      const stopReceipts = keepUnthreadedReceiptEvents(mx);
+      const receipt = new MatrixEvent({
+        type: 'm.receipt',
+        content: { $target: { 'm.read': { [reader]: { thread_id: '$root', ts: 500 } } } },
+      });
+      mx.emit(RoomEvent.Receipt, receipt, room);
+      expect(exactThreadReceiptState(room, reader, '$root').missingTargets.has('$target')).toBe(
+        true
+      );
+      return { mx, room, stopReceipts };
+    };
+    const own = make();
+    const other = make();
+    const changed = vi.fn();
+    const unsubscribe = subscribeRoomSignals(own.mx, own.room.roomId, changed);
+    try {
+      rememberReceiptTargetTs(other.room, '$target', 250, '$root');
+      expect(changed).not.toHaveBeenCalled();
+      rememberReceiptTargetTs(own.room, '$target', 250, '$root');
+      expect(changed).toHaveBeenCalledOnce();
+      closeClient(own.mx);
+      rememberReceiptTargetTs(own.room, '$target', 251, '$root');
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      own.stopReceipts();
+      other.stopReceipts();
+      closeClient(other.mx);
+    }
+  });
+
   const ME = '@me:x';
   const threadEntry = (threadRootId: string) =>
     ({

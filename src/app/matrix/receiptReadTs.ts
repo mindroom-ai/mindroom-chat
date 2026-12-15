@@ -117,7 +117,7 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
  */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
 
-type TargetListener = (roomId: string, threadId?: string) => void;
+type TargetListener = (room: Room, threadId?: string) => void;
 const targetListeners = new Set<TargetListener>();
 
 export const onReceiptTargetTsChange = (listener: TargetListener): (() => void) => {
@@ -144,7 +144,7 @@ export const rememberReceiptTargetTs = (
   const kept = namedEvents.get(room);
   if (kept?.asked.has(eventId)) {
     kept.version += 1;
-    targetListeners.forEach((listener) => listener(room.roomId, kept.asked.get(eventId)));
+    targetListeners.forEach((listener) => listener(room, kept.asked.get(eventId)));
   } else if (targets.size > 512) {
     // Keep recent observations for event-before-receipt ordering, beside requested targets.
     for (const id of targets.keys())
@@ -347,7 +347,6 @@ export const exactThreadReceiptState = (
     lookup,
     knownEvents = [],
     knownTarget,
-    knownReply,
     loadedReadId,
     unthreadedTs,
   }: {
@@ -355,7 +354,6 @@ export const exactThreadReceiptState = (
     lookup?: RoomReceiptLookup | undefined;
     knownEvents?: readonly (MatrixEvent | undefined)[];
     knownTarget?: (id: string) => MatrixEvent | undefined;
-    knownReply?: { replyId?: string | undefined; replyTs?: number | undefined } | undefined;
     loadedReadId?: string | null;
     unthreadedTs?: number | undefined;
   } = {}
@@ -380,8 +378,7 @@ export const exactThreadReceiptState = (
     const ts =
       (owner === threadId ? held?.getTs() : undefined) ??
       (saved?.threadId === threadId ? saved?.ts : undefined) ??
-      knownTarget?.(id)?.getTs() ??
-      (knownReply?.replyId === id ? knownReply.replyTs : undefined);
+      knownTarget?.(id)?.getTs();
     trackTarget(room, id, held, threadId);
     if (ts !== undefined && Number.isFinite(ts)) {
       readEventIds.add(id);

@@ -19,6 +19,7 @@ import {
   clearAllCacheAndReload,
   removeCurrentClientSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
+import { flushSavedSyncBeforeClose } from '../matrix/client/savedSyncRedactions';
 import { startClient } from '../matrix/client/clientSyncPolicy';
 import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
@@ -71,6 +72,11 @@ vi.mock('focus-trap-react', () => ({
 vi.mock('../lib/startupTimeline', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/startupTimeline')>()),
   claimClientStartup: vi.fn(),
+}));
+
+vi.mock('../matrix/client/savedSyncRedactions', async (load) => ({
+  ...(await load<typeof import('../matrix/client/savedSyncRedactions')>()),
+  flushSavedSyncBeforeClose: vi.fn(async () => undefined),
 }));
 
 vi.mock('../account/lifecycle/initMatrix', () => ({
@@ -372,6 +378,12 @@ describe('ClientRoot', () => {
           finishLeave = resolve;
         })
       );
+      let finishSave!: () => void;
+      vi.mocked(flushSavedSyncBeforeClose).mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishSave = resolve;
+        })
+      );
       const onStatus = vi.fn();
       function JoinedCall() {
         React.useEffect(() => {
@@ -433,6 +445,10 @@ describe('ClientRoot', () => {
       await act(async () => {
         finishLeave();
       });
+      expect(flushSavedSyncBeforeClose).toHaveBeenCalledWith(clientA);
+      expect(clientA.stopClient).not.toHaveBeenCalled();
+      expect(initClient).toHaveBeenCalledTimes(2);
+      await act(async () => finishSave());
       expect(matrixCall.dispose).toHaveBeenCalledTimes(1);
       expect(clientA.stopClient).toHaveBeenCalledTimes(1);
       expect(initClient).toHaveBeenCalledTimes(3);
@@ -859,6 +875,10 @@ describe('ClientRoot', () => {
       client,
       currentSession
     );
+    await act(async () => renderer?.unmount());
+    renderer = undefined;
+    expect(client.stopClient).toHaveBeenCalledOnce();
+    expect(flushSavedSyncBeforeClose).not.toHaveBeenCalled();
   });
 
   it('redirects to login if the active session disappears after startup', async () => {

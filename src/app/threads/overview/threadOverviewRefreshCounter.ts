@@ -202,8 +202,8 @@ export const listenThreadOverview = (
     if (roomId === room.roomId) mark(eventId);
   });
 
-  const stopReceiptTargets = onReceiptTargetTsChange((roomId, threadId) => {
-    if (roomId === room.roomId) mark(threadId);
+  const stopReceiptTargets = onReceiptTargetTsChange((changedRoom, threadId) => {
+    if (changedRoom === room) mark(threadId);
   });
 
   // The events of a batch decrypt one by one: they are marked at once and counted once.
