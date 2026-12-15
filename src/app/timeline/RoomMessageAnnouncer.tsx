@@ -1,4 +1,4 @@
-import { CSSProperties, useEffect, useRef, useState } from 'react';
+import { CSSProperties, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   EventType,
@@ -18,6 +18,9 @@ import { isThreadListTimeline } from '../event-store/timeline/roomLiveEventArriv
 import { readCanvasNoticeTitle } from '../matrix/protocol/chatUiProtocol';
 import { matchesEnum } from '../lib/matchesEnum';
 import { getMemberDisplayName } from '../matrix/room';
+import { eventBelongsToThread } from '../event-store/threads/threadUtils';
+import { THREAD_SUMMARY_METADATA_KEY } from '../matrix/protocol/threadSummary';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 /** Announcements kept in the log; screen readers read each one as it is added. */
 const KEPT = 5;
@@ -27,8 +30,6 @@ const MAX_BODY = 200;
 const STALE_MS = 10_000;
 /** A message whose room key comes this long after it was sent is no longer read out. */
 const KEY_WAIT_MS = 2 * 60_000;
-
-const THREAD_SUMMARY_KEY = 'io.mindroom.thread_summary';
 
 const VISUALLY_HIDDEN: CSSProperties = {
   position: 'absolute',
@@ -86,7 +87,6 @@ export const announcementBody = (
 type Scope = {
   myUserId: string;
   threadId: string | undefined;
-  excludeThreadId?: string;
   since: number;
 };
 
@@ -94,20 +94,11 @@ type Scope = {
  * Whether `event` is a new message from someone else in the open room, or in the open thread
  * when one is open. Thread titles, edits and redactions are not new messages.
  */
-const isAnnounceable = (
-  event: MatrixEvent,
-  { myUserId, threadId, excludeThreadId, since }: Scope
-) => {
+const isAnnounceable = (event: MatrixEvent, { myUserId, threadId, since }: Scope) => {
   if (!matchesEnum(event.getType(), EventType.RoomMessage) || event.isRedacted()) return false;
   if (event.getSender() === myUserId || event.getTs() < since - STALE_MS) return false;
-  if (event.getContent<Content>()[THREAD_SUMMARY_KEY] !== undefined) return false;
-  if (
-    excludeThreadId &&
-    (event.getId() === excludeThreadId || event.threadRootId === excludeThreadId)
-  )
-    return false;
-  if (!threadId) return true;
-  return event.getId() === threadId || event.threadRootId === threadId;
+  if (event.getContent<Content>()[THREAD_SUMMARY_METADATA_KEY] !== undefined) return false;
+  return !threadId || eventBelongsToThread(event, threadId);
 };
 
 type Announcement = { key: string; text: string };
@@ -130,12 +121,14 @@ export function RoomMessageAnnouncer({
 }) {
   const { t } = useTranslation();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-  const translate = useRef(t);
-  translate.current = t;
+  const translate = useLatestRef(t);
+  const excluded = useLatestRef(excludeThreadId);
 
   useEffect(() => {
     setAnnouncements([]);
-    const scope: Scope = { myUserId, threadId, excludeThreadId, since: Date.now() };
+    const scope = { myUserId, threadId, since: Date.now() };
+    const isExcluded = (event: MatrixEvent) =>
+      !!excluded.current && eventBelongsToThread(event, excluded.current);
     const announced = new Set<string>();
     /** Streaming replies, by event ID, waiting for their final edit. */
     const streaming = new Map<string, MatrixEvent>();
@@ -162,10 +155,10 @@ export function RoomMessageAnnouncer({
         const original = streaming.get(target);
         if (!original || isInFlightRun(event.getContent<Content>())) return;
         streaming.delete(target);
-        announce(original, shownContent(event));
+        if (!isExcluded(original)) announce(original, shownContent(event));
         return;
       }
-      if (!isAnnounceable(event, scope)) return;
+      if (isExcluded(event) || !isAnnounceable(event, scope)) return;
       const id = event.getId();
       // A message that arrives waiting for an approval is read at once: it asks for the reader.
       if (id && isAiRunStreaming(event.getContent<Content>())) {
@@ -202,7 +195,7 @@ export function RoomMessageAnnouncer({
       // A message that decrypts after the reader moved on belongs to the view they left.
       decryptions.stop();
     };
-  }, [room, threadId, myUserId, excludeThreadId]);
+  }, [room, threadId, myUserId, excluded, translate]);
 
   return (
     <div role="log" aria-live="polite" aria-relevant="additions" style={VISUALLY_HIDDEN}>
