@@ -1,6 +1,7 @@
 import {
   type ComponentPropsWithoutRef,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ export type CompactListBodyProps = {
   getRowId?: (row: Element) => string | undefined;
   memory: ScrollAnchorMemory;
   onViewport?: ReportScrollViewport;
+  restoreCardFocus?: (view: HTMLElement) => void;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
   notice?: ReactNode;
@@ -94,6 +96,7 @@ export function CompactRoomVerticalBody({
   indexPending,
   deferRestore,
   onViewport,
+  restoreCardFocus,
   menuProtectedId,
   pinError,
   emptyContent,
@@ -212,6 +215,10 @@ export function CompactRoomVerticalBody({
     !pinError &&
     !blocks.progress.placed &&
     !blocks.placeReady;
+
+  useEffect(() => {
+    if (viewRef.current && !placingCheckpoint) restoreCardFocus?.(viewRef.current);
+  });
 
   return (
     <Box

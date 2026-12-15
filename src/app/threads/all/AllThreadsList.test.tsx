@@ -18,6 +18,8 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { runShortcut } from '../../shortcuts/useShortcut';
+import * as threadTagMutations from '../tags/useMutateThreadTags';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
@@ -545,8 +547,56 @@ describe('AllThreadsList', () => {
       shell.querySelector<HTMLButtonElement>('[data-thread-root-id]')!
     );
     act(() => b!.focus());
-    fireEvent.keyDown(b!, { key: 'ArrowUp' });
+    expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(true);
     expect(document.activeElement).toBe(a);
+  });
+
+  it('resolves only a permitted, focused primary card, once per in-flight write', async () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
+    const view = renderList([a, b]);
+    view.roomsById.get(ROOM_A)!.room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        state_key: '',
+        room_id: ROOM_A,
+        content: { state_default: 50, users_default: 0 },
+      }),
+    ]);
+    const roomB = view.roomsById.get(ROOM_B)!.room;
+    roomB.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        state_key: '',
+        sender: ME,
+        room_id: ROOM_B,
+        content: { room_version: '11', creator: ME },
+      }),
+    ]);
+    view.rerenderProps({ metaVersion: 2 });
+    const write = vi.spyOn(threadTagMutations, 'setThreadResolved').mockResolvedValue(undefined);
+    const resolve = () => runShortcut('resolveThread', new KeyboardEvent('keydown'));
+    const buttonOf = (roomId: string) =>
+      view.shellOf(roomId, '$shared').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    buttonOf(ROOM_A).focus();
+    expect(resolve()).toBe(true); // No permission in A, even though the root ID also exists in B.
+    expect(document.activeElement).toBe(buttonOf(ROOM_A));
+    const shell = view.shellOf(ROOM_B, '$shared');
+    shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.focus();
+    expect(resolve()).toBe(false);
+    buttonOf(ROOM_B).focus();
+    shell.setAttribute('inert', '');
+    expect(resolve()).toBe(false);
+    shell.removeAttribute('inert');
+    expect(write).not.toHaveBeenCalled();
+
+    await act(async () => {
+      expect(resolve()).toBe(true);
+      expect(document.activeElement).toBe(buttonOf(ROOM_A));
+      buttonOf(ROOM_B).focus();
+      expect(resolve()).toBe(true);
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(view.mx, roomB, '$shared', true, view.store);
   });
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {

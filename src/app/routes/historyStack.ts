@@ -1,11 +1,23 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigationType, type NavigationType, type Path } from 'react-router-dom';
+import {
+  useLocation,
+  useNavigationType,
+  type Location,
+  type NavigationType,
+  type Path,
+} from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
-import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
+import {
+  decodeRouteParam,
+  isRoomIdOrAliasSegment,
+  joinPathComponent,
+  matchesIndexPath,
+} from './pathUtils';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, THREADS_PATH } from './paths';
 import {
   getRoomThreadExitTargetFromHistoryState,
+  type OverviewCardOrigin,
   type RoomThreadExitTarget,
 } from './roomNavigateState';
 
@@ -78,6 +90,38 @@ export const advanceHistoryStack = (
 
 let current = emptyHistoryStack;
 
+// A keyboard exit can POP to an existing entry, so it can't carry new router state. Keep just
+// one in-memory handoff for that transition, not a focus request on the saved history entry.
+type OverviewCardReturn = OverviewCardOrigin & {
+  client: object;
+  path: string;
+  fromKey: string;
+  toKey?: string;
+};
+let cardReturn: OverviewCardReturn | undefined;
+
+export const requestOverviewCardReturn = (
+  client: object,
+  path: string,
+  card: OverviewCardOrigin
+) => {
+  const from = current.entries[current.index];
+  if (from) cardReturn = { ...card, client, path, fromKey: from.key };
+};
+
+export const overviewCardReturnAt = (client: object, scopeKey: string, location: Location) =>
+  cardReturn?.client === client &&
+  cardReturn.scopeKey === scopeKey &&
+  location.key !== cardReturn.fromKey &&
+  (!cardReturn.toKey || cardReturn.toKey === location.key) &&
+  joinPathComponent(location) === cardReturn.path
+    ? cardReturn
+    : undefined;
+
+export const finishOverviewCardReturn = (request: OverviewCardReturn) => {
+  if (cardReturn === request) cardReturn = undefined;
+};
+
 /**
  * Keeps the stack up to date, with the account `sessionId` names as the one that shows each page;
  * mounted once, around every signed-in page.
@@ -98,6 +142,10 @@ export const useHistoryStackRecorder = (sessionId: string | undefined): void => 
       sessionId: sessionRef.current,
       ...(threadExitTarget?.returnToOrigin ? { threadExitTarget } : {}),
     };
+    if (cardReturn && key !== (cardReturn.toKey ?? cardReturn.fromKey)) {
+      if (cardReturn.toKey || joinPathComponent(entry) !== cardReturn.path) cardReturn = undefined;
+      else cardReturn.toKey = key;
+    }
     current = advanceHistoryStack(current, entry, action, isOpenedFromOutside(state));
   }, [key, pathname, search, hash, state, action, sessionRef]);
 };

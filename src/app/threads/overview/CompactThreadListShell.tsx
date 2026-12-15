@@ -10,6 +10,12 @@ import type { CSSProperties, ReactNode, Ref, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
+import { useStore } from 'jotai';
+import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { conversationHiddenAtom } from '../../navigation/conversationCover';
+import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
+import { useShortcut } from '../../shortcuts/useShortcut';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
@@ -23,6 +29,12 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
+import {
+  compactCardKey,
+  focusCardBeside,
+  isActiveCompactCard,
+  navigationIn,
+} from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -85,6 +97,7 @@ type CompactThreadListShellProps = {
   unreachable?: boolean;
   indexPending?: boolean;
   onViewport?: ReportScrollViewport;
+  restoreCardFocus?: (view: HTMLElement) => void;
   scrollbarClassName?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -109,6 +122,7 @@ type CompactThreadListShellProps = {
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
+  prepareResolve: (id: string) => (() => void) | undefined;
 };
 
 function getMenuSummaryText(
@@ -177,6 +191,43 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+  const paused = usePanePaused();
+  const store = useStore();
+  const focusedCard = (event: KeyboardEvent) => {
+    if (passive || paused || menu || store.get(phoneLayerOpenAtom)) return undefined;
+    if (variant === 'room' && store.get(conversationHiddenAtom)) return undefined;
+    const view = resolvedHostRef.current?.querySelector<HTMLElement>(listSelector) ?? null;
+    const card = view?.ownerDocument.activeElement;
+    if (!view || (event.target && event.target !== card) || !isActiveCompactCard(card, view))
+      return undefined;
+    const nav = navigationIn(view);
+    const id = compactCardKey(card, nav?.idOf);
+    return { card, view, id, nav };
+  };
+  const stepCard = (event: KeyboardEvent, direction: -1 | 1) => {
+    const from = focusedCard(event);
+    return !!from && focusCardBeside(from.view, from.id, direction, true);
+  };
+  useShortcut('previousThread', (event) => stepCard(event, -1));
+  useShortcut('nextThread', (event) => stepCard(event, 1));
+  useShortcut('resolveThread', (event) => {
+    const from = focusedCard(event);
+    if (!from) return false;
+    const { card, view, id, nav } = from;
+    const ids = nav?.ids;
+    // Even when this card can't change, the chord does not resolve a different open thread.
+    if (!ids?.includes(id) || pins.has(id) || !isConfirmedMatrixEventId(card.dataset.threadRootId))
+      return true;
+    const resolve = props.prepareResolve(id);
+    if (!resolve) return true;
+    if (ids.length > 1 && focusCardBeside(view, id, ids.at(-1) === id ? -1 : 1, true)) {
+      // An off-window Columns target mounts on scroll. Don't recover the resolving card.
+      if (card.ownerDocument.activeElement === card && card.closest('[data-compact-column-body]'))
+        view.focus({ preventScroll: true });
+    }
+    resolve();
+    return true;
+  });
   const pinsRef = useRef(pins);
   useLayoutEffect(() => {
     pinsRef.current = pins;
@@ -383,6 +434,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           boardProps={sharedInteractionProps}
           menuProtectedId={menuKey}
           onViewport={props.onViewport}
+          restoreCardFocus={props.restoreCardFocus}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
           onToggleFold={props.onToggleFold}
@@ -403,6 +455,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           indexPending={loading}
           deferRestore={deferArrivals === true}
           onViewport={props.onViewport}
+          restoreCardFocus={props.restoreCardFocus}
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}

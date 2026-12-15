@@ -85,13 +85,11 @@ afterEach(() => {
 });
 
 describe('useThreadKeys', () => {
-  it('moves the focus into the cards and through them', () => {
+  it('moves focus into the list but leaves focused-card stepping to the list itself', () => {
     mount();
     expect(press('nextThread')).toBe(true);
     expect(document.activeElement).toBe(card('$a'));
-    expect(press('nextThread')).toBe(true);
-    expect(document.activeElement).toBe(card('$b'));
-    expect(press('previousThread')).toBe(true);
+    expect(press('nextThread')).toBe(false);
     expect(document.activeElement).toBe(card('$a'));
     expect(onOpenThread).not.toHaveBeenCalled();
   });

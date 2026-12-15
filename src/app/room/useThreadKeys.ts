@@ -3,12 +3,14 @@ import { useStore } from 'jotai';
 import {
   conversationBehindPanelAtom,
   conversationHiddenAtom,
+  conversationOutOfSightAtom,
 } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   compactCardsIn,
+  compactViewOf,
   focusCardBeside,
   focusedCompactCard,
 } from '../threads/overview/compactCardKeys';
@@ -20,7 +22,7 @@ type UseThreadKeysOptions = {
   openThreadId: string | undefined;
   viewMode: RoomViewMode;
   onOpenThread: (threadId: string) => void;
-  onExitThread: () => void;
+  onExitThread: (byKey?: true) => void;
   onFocusComposer: () => void;
   /** Moves the focus into the open thread, beside the cards. */
   onFocusThread: () => void;
@@ -58,13 +60,18 @@ export const useThreadKeys = ({
     return left?.roomId === roomId ? left.threadId : undefined;
   };
 
-  const step = (direction: -1 | 1): boolean => {
-    if (store.get(conversationHiddenAtom)) return false;
-    const focused = focusedCompactCard(areaRef.current)?.dataset.threadRootId;
-    return focusCardBeside(areaRef.current, focused ?? openThreadId ?? leftThreadId(), direction);
+  const step = (event: KeyboardEvent, direction: -1 | 1): boolean => {
+    // A list handles its own card keys. Only the room offers a way in from outside the list.
+    if (
+      store.get(conversationOutOfSightAtom) ||
+      compactViewOf(event.target) ||
+      compactViewOf(areaRef.current?.ownerDocument.activeElement)
+    )
+      return false;
+    return focusCardBeside(areaRef.current, openThreadId ?? leftThreadId(), direction);
   };
-  useShortcut('previousThread', () => step(-1));
-  useShortcut('nextThread', () => step(1));
+  useShortcut('previousThread', (event) => step(event, -1));
+  useShortcut('nextThread', (event) => step(event, 1));
 
   useShortcut('openThread', () => {
     const shown = cards();
@@ -117,14 +124,14 @@ export const useThreadKeys = ({
     });
   });
 
-  useShortcut('leaveThread', () => {
+  useShortcut('leaveThread', (event) => {
     if (openThreadId) {
       if (threadHidden()) return false;
       leftByKey.current = {
         threadId: openThreadId,
         focused: areaRef.current?.ownerDocument.activeElement ?? null,
       };
-      onExitThread();
+      onExitThread(event.target ? true : undefined);
       return true;
     }
     const focused = focusedCompactCard(areaRef.current);

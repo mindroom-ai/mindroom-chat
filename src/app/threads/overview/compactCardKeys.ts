@@ -4,6 +4,11 @@ import { tabbablesOf } from '../../lib/overlayFocus';
 /** The button of a Compact room card (room overview or Thread Board column) that opens its thread. */
 const COMPACT_ROOM_CARD_SELECTOR = '[data-compact-room-view] [data-thread-root-id]';
 const VIEW_SELECTOR = '[data-compact-room-view], [data-space-threads-list]';
+export const compactViewOf = (element: EventTarget | null | undefined) =>
+  typeof Element !== 'undefined' && element instanceof Element
+    ? element.closest<HTMLElement>(VIEW_SELECTOR)
+    : null;
+
 const CARD_SELECTOR = `${COMPACT_ROOM_CARD_SELECTOR}, [data-space-threads-list] [data-thread-root-id]`;
 
 export type CompactCardAction = (button: HTMLButtonElement) => boolean;
@@ -41,10 +46,13 @@ export const isKeyboardFocus = (element: Element): boolean => {
 };
 
 /** Moves the keyboard's focus to `card`, and shows it there. False without a card. */
-export const focusCompactCard = (card: HTMLElement | undefined): boolean => {
+export const focusCompactCard = (
+  card: HTMLElement | undefined,
+  options?: FocusOptions
+): boolean => {
   if (!card) return false;
   card.setAttribute(KEY_FOCUS_ATTRIBUTE, '');
-  card.focus();
+  card.focus(options);
   if (card.ownerDocument.activeElement !== card) {
     card.removeAttribute(KEY_FOCUS_ATTRIBUTE);
     return false;
@@ -91,8 +99,10 @@ export const compactCardsIn = (root: ParentNode | null | undefined): HTMLElement
     (card) => !card.closest('[inert]')
   );
 
-const cardKey = (card: HTMLElement, idOf?: (card: HTMLElement) => string | undefined): string =>
-  idOf?.(card) ?? card.dataset.threadRootId ?? '';
+export const compactCardKey = (
+  card: HTMLElement,
+  idOf?: (card: HTMLElement) => string | undefined
+): string => idOf?.(card) ?? card.dataset.threadRootId ?? '';
 
 const controlMatcher = (element: Element, matchLabel: boolean): CompactCardAction | undefined => {
   if (element.tagName !== 'BUTTON') return undefined;
@@ -111,15 +121,26 @@ export const captureCompactCardFocus = (
     element.closest<HTMLElement>('[data-thread-root-id]') ??
     element.closest('[data-scroll-anchor]')?.querySelector<HTMLElement>('[data-thread-root-id]');
   if (!card) return undefined;
-  const id = cardKey(card, idOf);
+  const id = compactCardKey(card, idOf);
   const action = element === card ? undefined : controlMatcher(element, matchLabel);
   return id ? { card, id, action } : undefined;
 };
 
 export const findCompactCard = (root: HTMLElement | null, id: string): HTMLElement | undefined => {
   const idOf = navigationIn(root)?.idOf;
-  return compactCardsIn(root).find((card) => cardKey(card, idOf) === id);
+  return compactCardsIn(root).find((card) => compactCardKey(card, idOf) === id);
 };
+
+/** The primary card from this exact list, not one of its other controls or a parked card. */
+export const isActiveCompactCard = (
+  card: Element | null | undefined,
+  view: HTMLElement
+): card is HTMLElement =>
+  card instanceof HTMLElement &&
+  card.matches('button[data-thread-root-id]:enabled:not([aria-disabled="true"])') &&
+  compactViewOf(card) === view &&
+  !card.closest('[inert], [hidden], [aria-hidden="true"]') &&
+  card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
 
 /** The Compact room card that has the keyboard's focus, under `root` when one is given. */
 export const focusedCompactCard = (root?: Node | null): HTMLElement | undefined => {
@@ -162,7 +183,7 @@ export const handleCardArrowKey = (event: ReactKeyboardEvent<HTMLElement>): void
   const { key, target } = event;
   if (key !== 'ArrowUp' && key !== 'ArrowDown' && key !== 'Home' && key !== 'End') return;
   const navigation = navigationIn(event.currentTarget);
-  const at = navigation?.ids.indexOf(cardKey(target as HTMLElement, navigation.idOf)) ?? -1;
+  const at = navigation?.ids.indexOf(compactCardKey(target as HTMLElement, navigation.idOf)) ?? -1;
   if (!navigation || at < 0 || !compactCardsIn(event.currentTarget).includes(target as HTMLElement))
     return;
   event.preventDefault();
