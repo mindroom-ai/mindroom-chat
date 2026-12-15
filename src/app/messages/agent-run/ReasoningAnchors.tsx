@@ -4,9 +4,8 @@ import { type HTMLReactParserOptions } from 'html-react-parser';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { Icon, Icons } from 'folds';
-import { renderLiveMarkdown, useLiveMarkdownReady } from '../live/liveMarkdown';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
-import { revealDirectionControls } from '../../ui/directional';
 import { CompactionSeam } from './CompactionSeam';
 import { ReasoningSegmentsContext } from './toolCallStatus';
 import * as css from './Reasoning.css';
@@ -23,20 +22,13 @@ type ReasoningTextProps = {
   htmlReactParserOptions: HTMLReactParserOptions;
 };
 
-/** Reasoning as Markdown once the renderer has loaded, as plain lines until then. */
 function ReasoningText({ text, htmlReactParserOptions }: ReasoningTextProps) {
-  const ready = useLiveMarkdownReady();
-  const html = useMemo(() => (ready ? renderLiveMarkdown(text) : undefined), [ready, text]);
+  const html = useMemo(() => renderLive(text), [text]);
   const rendered = useMemo(
-    () =>
-      html === undefined ? undefined : parseHtml(sanitizeCustomHtml(html), htmlReactParserOptions),
+    () => parseHtml(sanitizeCustomHtml(html), htmlReactParserOptions),
     [html, htmlReactParserOptions]
   );
 
-  if (rendered === undefined) {
-    // As the Markdown renderer's text does, plain lines show direction controls as code points.
-    return <div style={{ whiteSpace: 'pre-wrap' }}>{revealDirectionControls(text)}</div>;
-  }
   return (
     <div style={{ whiteSpace: 'normal' }}>
       <FootnoteScopeProvider isolate>{rendered}</FootnoteScopeProvider>

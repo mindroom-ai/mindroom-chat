@@ -622,7 +622,7 @@ function RoomComputers({ roomId }: { roomId: string }) {
 
 /**
  * A greeting's text as the app renders an agent's reply, Markdown with its HTML sanitized, and with
- * the room's members by name; plain until the app's Markdown renderer has loaded.
+ * the room's members by name.
  */
 function GreetingText({ room, text }: { room: Room | null; text: string }) {
   const named = room ? replaceMatrixUserIdsWithDisplayNames(room, text) : text;

@@ -33,13 +33,13 @@ import {
   ModernLayout,
   UsernameBold,
 } from '../messages/layout/layout';
-import { renderLiveMarkdown, useLiveMarkdownReady } from '../messages/live/liveMarkdown';
 import { liveDocsContent } from '../messages/live/useLiveReplyContent';
 import { Time } from '../messages/Time';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { useSettingValue } from '../preferences/useSettingValue';
+import { renderLive } from '../rich-text/markdown/markdownCore';
 import { textDirection } from '../ui/directional';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { Header as SidePanelHeader } from '../ui/panels/SidePanel.css';
@@ -93,12 +93,6 @@ function RunMessage({
     </MessageBase>
   );
 }
-
-/** The documents as a reply's content, for `RenderMessageContent`: Markdown once its renderer is in. */
-const useDocsContent = (docs: LiveDocs, markdownReady: boolean) => {
-  const content = useMemo(() => liveDocsContent(docs, markdownReady), [docs, markdownReady]);
-  return useCallback(() => content, [content]) as <T>() => T;
-};
 
 type TurnProps = {
   room: Room;
@@ -154,14 +148,13 @@ function RunTurn({ room, turn, newest, now, parserOptions, onOpen }: TurnProps) 
       ? { ...run.docs, md: meta.result, status, tools }
       : { ...run.docs, status, tools };
   }, [didNotComplete, ended, failed, meta.result, run.docs, working]);
-  const markdownReady = useLiveMarkdownReady();
   const { task } = meta;
-  const taskHtml = useMemo(
-    () => (task && markdownReady ? renderLiveMarkdown(task) : undefined),
-    [markdownReady, task]
-  );
+  const taskHtml = useMemo(() => (task ? renderLive(task) : undefined), [task]);
   const taskDirection = useMemo(() => (task ? textDirection(task) : undefined), [task]);
-  const getContent = useDocsContent(docs, markdownReady);
+  const getContent = useMemo(() => {
+    const content = liveDocsContent(docs);
+    return (() => content) as <T>() => T;
+  }, [docs]);
   // A run that wrote nothing has no reply; one at work shows the thinking placeholder.
   const wrote = docs.md !== '' || docs.tools.length > 0 || working;
 
@@ -444,8 +437,7 @@ export function SubagentRunView({
     box.current?.querySelector(`[data-subagent-turn="${openAt}"]`)?.scrollIntoView();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only on each Open
   }, [opened, preview]);
-  // Text that grows without new frames (the Markdown renderer arriving, a block unfolding), or a box
-  // that shrinks (the Usage above it opening).
+  // Text that grows when a block unfolds, or a box that shrinks when the Usage above it opens.
   const getThread = useCallback(
     () =>
       [box.current, box.current?.firstElementChild].filter(

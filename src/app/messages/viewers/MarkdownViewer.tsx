@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { parseHtml } from '../../rich-text/parseHtml';
@@ -11,7 +12,6 @@ import {
 } from '../../rich-text/sanitize';
 import { useBodySanitizeOptions } from '../content/useBodySanitizeOptions';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
-import { renderLiveMarkdown } from '../live/liveMarkdown';
 import { TextAttachmentViewer, type TextAttachmentSourceProps } from './TextAttachmentViewer';
 import * as css from './MarkdownViewer.css';
 
@@ -43,7 +43,7 @@ function MarkdownPage({ text }: { text: string }) {
   const client = useMatrixClient();
   const sanitizeOptions = useBodySanitizeOptions();
   const content = useMemo(() => {
-    const html = renderLiveMarkdown(text, { commonMarkHtml: true }) ?? '';
+    const html = renderLive(text, true);
     const sanitized = sanitizeCustomHtml(html, {
       ...sanitizeOptions,
       policy: MARKDOWN_VIEWER_SANITIZE_POLICY,
