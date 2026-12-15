@@ -11,7 +11,7 @@ import {
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
-import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, matrixFetch, sendRoomMessage, setDirectAccountData } from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -19,11 +19,11 @@ import {
   CHROMIUM_WITH_SCROLLBARS,
 } from '../helpers/disposableAccounts';
 
-// Chronological rooms put the text box and Send on one line at rest on desktop, 12 px above
-// the bottom of the room. The conversation scrolls on beneath that gap. On a phone it shows one row at rest, 8 px above
-// the bottom, and expands to two rows while the user writes; a tap on a control of the expanded
+// On desktop, the text box sits above the controls, and the composer sits 12 px above the bottom
+// of the room. The conversation scrolls on beneath that gap. On a phone it sits 8 px above the bottom,
+// shows one row at rest, and expands while the user writes. A tap on a control of the expanded
 // composer reaches that control even when the press takes focus from the text, as iOS does.
-// Who has read the latest message shows at the end of the dock's row above the composer. Set
+// Who has read the latest message shows at the end of the dock's row above the composer.
 // The formatting toolbar sits on the controls row, after the Formatting button, where the
 // composer is wide enough, and in a row of its own above the controls where it is not. Set
 // COMPOSER_TWO_ROW_SHOTS=<directory> to save the bottom of the screen in the dark theme.
@@ -55,15 +55,25 @@ test.use({
   },
 });
 
-/** A room the author wrote in, which a second member has read to its latest message. */
-const seed = async (tag = '') => {
-  const author = await registerDisposableUser(`ctr_author_${tag}${RUN}`, PASSWORD);
-  const follower = await registerDisposableUser(`ctr_follower_${tag}${RUN}`, PASSWORD);
+/** A room or DM the author wrote in, which a second member has read to its latest message. */
+const seed = async (section: 'home' | 'direct' = 'home') => {
+  const author = await registerDisposableUser(`ctr_author_${section}_${RUN}`, PASSWORD);
+  const follower = await registerDisposableUser(`ctr_follower_${section}_${RUN}`, PASSWORD);
   const roomId = await createRoom(HOMESERVER, author.accessToken, {
     name: 'Launch planning',
-    preset: 'public_chat',
+    preset: section === 'direct' ? 'trusted_private_chat' : 'public_chat',
+    invite: section === 'direct' ? [follower.userId] : undefined,
   });
   await joinRoom(HOMESERVER, follower.accessToken, roomId);
+  if (section === 'direct') {
+    await setDirectAccountData(
+      HOMESERVER,
+      author.accessToken,
+      author.userId,
+      follower.userId,
+      roomId
+    );
+  }
   let latest = '';
   for (const body of MESSAGES) {
     // eslint-disable-next-line no-await-in-loop
@@ -77,7 +87,7 @@ const seed = async (tag = '') => {
     `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(latest)}`,
     { method: 'POST', accessToken: follower.accessToken, body: '{}' }
   );
-  return { author, roomId };
+  return { author, roomId, section };
 };
 
 type World = Awaited<ReturnType<typeof seed>>;
@@ -107,7 +117,7 @@ const signIn = async (
       window.history.pushState(null, '', to);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },
-    `/home/${encodeURIComponent(world.roomId)}`
+    `/${world.section}/${encodeURIComponent(world.roomId)}`
   );
   await expect(page.getByText(LAST, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
   await expect(button(page, 'Send message')).toBeVisible();
@@ -161,23 +171,20 @@ test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
 });
 
-test('a slim desktop composer grows with text, while a phone expands on focus', async ({
+test('a desktop room keeps text above the controls, while a phone expands on focus', async ({
   browser,
   baseURL,
 }) => {
   test.setTimeout(300_000);
   const world = await seed();
 
-  // Desktop: one row, low, the conversation beneath, the last message above the composer.
+  // Desktop: two rows, the conversation beneath, the last message above the composer.
   const desktop = await signIn(browser, baseURL, world, DESKTOP);
   try {
     const { page } = desktop;
     const at = await geometry(page);
     console.log(`desktop: ${JSON.stringify(at)}`);
-    expect(at.layout).toBe('slim');
-    expect(at.sendBelowText, 'Send sits beside the text box').toBe(false);
     expect(at.sendAtEnd, 'Send ends the controls row').toBe(true);
-    expect(at.height, 'the empty composer is one control tall').toBeLessThanOrEqual(44);
     expect(Math.round(at.gapBelow), '12 px under the composer').toBe(12);
     expect(at.underIsConversation, 'the conversation scrolls on beneath the gap').toBe(true);
 
@@ -242,13 +249,18 @@ test('a slim desktop composer grows with text, while a phone expands on focus', 
 
     await textBox(page).click();
     expect((await geometry(page)).height).toBe(at.height);
-    await page.keyboard.type('Can you check why the composer feels cramped at the bottom?');
+    await page.keyboard.type('Pack a notebook.');
     await page.keyboard.press('Shift+Enter');
-    await page.keyboard.type('I think it should extend down into the strip under it,');
+    await page.keyboard.type('Bring a pencil.');
     await page.keyboard.press('Shift+Enter');
-    await page.keyboard.type("and compare against T3 Code's two-row layout.");
+    await page.keyboard.type('Meet at noon.');
     const drafted = await geometry(page);
     expect(drafted.textHeight).toBeGreaterThan(at.textHeight);
+    expect(
+      { empty: at.sendBelowText, multiline: drafted.sendBelowText },
+      'Send sits below the text box, with or without a draft'
+    ).toEqual({ empty: true, multiline: true });
+    expect(drafted.sendAtEnd).toBe(true);
     expect(Math.round(drafted.gapBelow)).toBe(12);
     await shot(page, 'desktop-draft');
   } finally {
@@ -461,18 +473,16 @@ test('the formatting toolbar shares the controls row where the composer is wide 
   baseURL,
 }) => {
   test.setTimeout(240_000);
-  const world = await seed('fmt_');
-  // Wide enough for one controls row with the members panel open beside the room.
+  const world = await seed('direct');
+  // Wide enough for one controls row in a DM.
   const desktop = await signIn(browser, baseURL, world, { viewport: { width: 1600, height: 900 } });
   try {
     const { page } = desktop;
-    // The Compact composer retains its two rows and inline formatting toolbar.
-    await page.locator('[data-room-view-switch]').filter({ visible: true }).click();
     const formatting = button(page, 'Formatting');
     const toolbar = formattingToolbar(page);
 
     const closed = await geometry(page);
-    expect(closed.layout).toBe('stacked');
+    expect(closed.sendBelowText, 'Send sits below the empty DM text box').toBe(true);
     await formatting.click();
     await expect(toolbar).toBeVisible();
     await page.mouse.move(0, 0);
@@ -499,15 +509,14 @@ test('the formatting toolbar shares the controls row where the composer is wide 
     await page.keyboard.press('Tab');
     await expect(toolbar.getByRole('button').first()).toBeFocused();
 
-    // Too narrow for one row (the desktop window beside the members panel): the toolbar has a
-    // row of its own above the controls, as before.
+    // Too narrow for one controls row: the toolbar has a row of its own above the controls.
     await page.setViewportSize(DESKTOP.viewport ?? { width: 1180, height: 800 });
     await expect(button(page, 'Send message')).toBeVisible();
     await expect(toolbar).toBeVisible();
     const narrowWidths = await widths(page);
     console.log(`narrow desktop widths: ${JSON.stringify(narrowWidths)}`);
     expect(narrowWidths.frame, 'the composer frame is under 40rem wide').toBeLessThan(640);
-    expect((await geometry(page)).layout).toBe('stacked');
+    expect((await geometry(page)).sendBelowText).toBe(true);
     await expectOwnRow(page, 'narrow desktop', formatting);
     await shot(page, 'desktop-formatting-row');
 
@@ -539,6 +548,12 @@ test('the formatting toolbar shares the controls row where the composer is wide 
     await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'true');
     await expectWideFrame(page, 'phone');
     await expectOwnRow(page, 'phone', more);
+
+    // With a coarse pointer but without the phone layout, the DM still stacks its composer.
+    await page.setViewportSize({ width: 900, height: 1100 });
+    await expect(button(page, 'Formatting')).toBeVisible();
+    await expect(formattingToolbar(page)).toBeVisible();
+    expect((await geometry(page)).sendBelowText, 'Send sits below the text on a tablet').toBe(true);
 
     // A short landscape window under a coarse pointer, off the phone size class, keeps one row.
     await page.setViewportSize({ width: 1600, height: 480 });

@@ -17,7 +17,7 @@ import {
 
 test('a chronological room keeps tools recoverable and renders rich messages in place', async ({
   page,
-}, testInfo) => {
+}) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const reader = await registerDisposableUser(`room_reader_${Date.now()}`, 'workshop-sample-login');
   const agent = await registerAgentAccount(HOMESERVER, 'workshop_helper');
@@ -64,10 +64,6 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   );
   await expect(row(mention).locator('[data-room-mention]')).toHaveText('@here');
   await expect(page.getByRole('separator', { name: 'Today' })).toBeVisible();
-  await page.screenshot({
-    path: testInfo.outputPath('workshop-threads.png'),
-    animations: 'disabled',
-  });
 
   const bar = page.locator('[data-room-thread-overview]');
   const toggle = page.locator('[data-thread-filter-bar-toggle]').filter({ visible: true });
@@ -97,7 +93,7 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
     viewMode: 'classic',
   });
   await classic.reload();
-  await expect(classic.locator('[data-editor-layout="slim"]')).toBeVisible();
+  await expect(classic.locator('[data-room-footer] [data-editor-layout="stacked"]')).toBeVisible();
   await expect(classic.locator('[data-room-mention]')).toHaveText('@here');
   await expect(classic.locator('[data-room-thread-overview]')).toHaveCount(0);
 
