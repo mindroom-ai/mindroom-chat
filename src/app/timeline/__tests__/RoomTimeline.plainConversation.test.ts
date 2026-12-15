@@ -462,6 +462,46 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   );
 
+  it('shows new import pin marks neutrally, but not a mark carried by an ordinary pin', async () => {
+    const mark = 'io.mindroom.import_pin_batch';
+    const first = { pinned: ['$a'], [mark]: '7d1fac72954644498d22858037a883fe' };
+    const second = { pinned: ['$a', '$b'], [mark]: 'bacf5198eed442c8b87f94dd31bb9271' };
+    const writes = [first, second, { ...second, pinned: [...second.pinned, '$c'] }];
+    const room = makeRoom({
+      liveEvents: [
+        ...['$a', '$b', '$c'].map((id, ts) => makeEvent(id, { ts })),
+        ...writes.map((content, index) =>
+          makeEvent(`$pin-${index}`, {
+            type: 'm.room.pinned_events',
+            stateKey: '',
+            content,
+            unsigned: index
+              ? { prev_content: writes[index - 1], replaces_state: `$pin-${index - 1}` }
+              : {},
+            ts: 10 + index,
+          })
+        ),
+      ],
+    });
+    const rendered = await renderThreadedView(false, undefined, { room });
+    try {
+      const row = (index: number) =>
+        rendered.root.findAllByProps({ 'data-message-id': `$pin-${index}` }).at(-1)!;
+      for (const [index, target] of ['$a', '$b'].entries()) {
+        const disclosure = row(index).find(
+          (node) => node.type === 'button' && node.props['aria-expanded'] === false
+        );
+        act(() => (disclosure.props.onClick as () => void)());
+        const cards = row(index).findAll((node) => typeof node.props['data-pin-target'] === 'string');
+        expect(cards.map((node) => node.props['data-pin-target'])).toEqual([target]);
+        expect(cards[0]!.props['data-pin-time']).toBeUndefined();
+      }
+      expect(row(2).findByProps({ 'data-pin-target': '$c' }).props['data-pin-time']).toBe(12);
+    } finally {
+      act(() => rendered.unmount());
+    }
+  });
+
   it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {
     const renderer = await renderThreadedView(false, {
       ...createDefaultThreadFilterState(),
