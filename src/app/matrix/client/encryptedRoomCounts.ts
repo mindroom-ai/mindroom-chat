@@ -12,6 +12,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import { readsNothingForSender } from 'matrix-js-sdk/lib/models/read-receipt';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import {
   getStreamStatusFromContent,
@@ -249,6 +250,7 @@ const ownLastTsIn = (
       event?.getSender() === userId &&
       !isSilentScheduledEvent(event, room) &&
       !event.isState() &&
+      !readsNothingForSender(event) &&
       event.getId() !== threadId
     ) {
       return event.getTs();

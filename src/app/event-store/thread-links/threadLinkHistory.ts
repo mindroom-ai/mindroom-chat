@@ -1,7 +1,6 @@
 import {
   ClientEvent,
   Direction,
-  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -12,7 +11,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { decryptDetachedEvents } from '../cache/eventRepository';
@@ -25,12 +24,17 @@ import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
 
-/** A bounded, detached read. Cache and SDK still own history and key retries. */
-export function detachedThreadLinkEvents(mx: MatrixClient, roomId: string, signal: AbortSignal) {
+/** Detached reads are bounded by callers. Observe each copy directly until its visit ends. */
+export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, signal: AbortSignal) {
+  const { roomId } = room;
   const index = threadLinkIndex(mx);
   const valid = index.roomLease(roomId);
-  return async (events: readonly Partial<IEvent>[]) => {
-    if (signal.aborted || !valid()) return;
+  const active = () => !signal.aborted && valid();
+  const waits = createDecryptionWaits();
+  signal.addEventListener('abort', waits.stop, { once: true });
+  const options = { abortSignal: signal, localTimeoutMs: 8_000 };
+  const record = async (events: readonly Partial<IEvent>[]) => {
+    if (!active()) return;
     const copies = events
       .filter((raw) => !raw.room_id || raw.room_id === roomId)
       .map((raw) => new MatrixEvent({ ...raw, room_id: roomId }));
@@ -39,9 +43,25 @@ export function detachedThreadLinkEvents(mx: MatrixClient, roomId: string, signa
       if (!copy.isEncrypted() || copy.isRedacted()) index.record(copy, false);
     }
     await decryptDetachedEvents(mx, encrypted, signal);
-    if (signal.aborted || !valid()) return;
-    for (const copy of encrypted) index.record(copy, false);
+    if (!active()) return;
+    for (const copy of encrypted) {
+      if (isUnreadableYet(copy)) {
+        waits.wait(copy, undefined, () => {
+          if (active()) index.record(copy, false);
+        });
+      } else index.record(copy, false);
+    }
   };
+  const loadExact = async (id: string) => {
+    if (!active() || index.event(roomId, id)) return;
+    const owned = getThreadRootCandidate(room, id);
+    if (owned && !isUnreadableYet(owned)) index.record(owned);
+    else {
+      const raw = await mx.fetchRoomEvent(roomId, id, options);
+      if (raw.event_id === id) await record([raw]);
+    }
+  };
+  return { record, loadExact, options };
 }
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {
@@ -166,8 +186,7 @@ export function primeThreadLinks(
   if (!isJoinedRoom(room) || signal.aborted) return;
   const { roomId } = room;
   const index = threadLinkIndex(mx);
-  const read = detachedThreadLinkEvents(mx, roomId, signal);
-  const options = { abortSignal: signal, localTimeoutMs: 8_000 };
+  const { loadExact, options, record } = createThreadLinkHistoryReader(mx, room, signal);
   const attempted = new Set<string>();
   // A cold open may load the destination and its edit, but not the older same-room source.
   // Resolve only the exact IDs carried by original messages in this thread, once per visit.
@@ -176,14 +195,7 @@ export function primeThreadLinks(
       if (attempted.size >= 8) break;
       if (attempted.has(id) || index.event(roomId, id)) continue;
       attempted.add(id);
-      const owned = getThreadRootCandidate(room, id);
-      if (owned && !matchesEnum(owned.getType(), EventType.RoomMessageEncrypted))
-        index.record(owned);
-      else
-        void mx
-          .fetchRoomEvent(roomId, id, options)
-          .then((raw) => (raw.event_id === id ? read([raw]) : undefined))
-          .catch(() => undefined);
+      void loadExact(id).catch(() => undefined);
     }
   };
   const stop = index.subscribe(resolveLocalOrigins);
@@ -197,6 +209,6 @@ export function primeThreadLinks(
       room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
       { ...options, dir: Direction.Backward, limit: 50 }
     )
-    .then(({ chunk }) => read(chunk))
+    .then(({ chunk }) => record(chunk))
     .catch(() => undefined);
 }

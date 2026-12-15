@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -6,10 +7,20 @@ import {
   endpointKey,
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
+import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import {
+  getLocalizedThreadMessagePreviewText,
+  replaceMatrixUserIdsWithDisplayNames,
+} from '../../event-store/threads/threadMessagePreview';
+import {
+  getThreadSummaryStateSnapshot,
+  subscribeToThreadSummaryState,
+} from '../../event-store/threads/threadSummaryState';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
+import { useActiveSession } from '../../matrix/session/useSessionStore';
+import { allRoomsAtom } from '../../matrix/state/roomList';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { moveMenuFocus } from '../../ui/glass/menuBehaviour';
 import { KitButton } from '../../ui/kit/Button';
@@ -33,20 +44,43 @@ export function ThreadLinkPicker({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const index = threadLinkIndex(mx);
+  const sessionId = useActiveSession()?.sessionId;
+  const joinedRooms = useAtomValue(allRoomsAtom);
+  const { roomId } = room;
   const links = useThreadLinks(room, threadId);
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [href, setHref] = useState('');
   const [busy, setBusy] = useState(false);
+  const [sourceChecked, setSourceChecked] = useState(false);
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
   useEffect(() => {
-    const unsubscribe = index.subscribeCatalogue(() => refresh((n) => n + 1));
+    const changed = () => refresh((n) => n + 1);
+    const unsubscribe = index.subscribeCatalogue(changed);
+    const stopTitles = joinedRooms.map((id) =>
+      subscribeToThreadSummaryState(sessionId, id, changed)
+    );
     return () => {
       unsubscribe();
+      stopTitles.forEach((stop) => stop());
+    };
+  }, [index, joinedRooms, sessionId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { loadExact } = createThreadLinkHistoryReader(mx, room, controller.signal);
+    void loadExact(threadId)
+      .catch(() => undefined)
+      .then(() => {
+        if (!controller.signal.aborted) setSourceChecked(true);
+      });
+    return () => {
+      controller.abort();
       attempt.current?.abort();
     };
-  }, [index]);
+  }, [mx, room, threadId]);
+  const source = { roomId, threadId };
+  const sourceReady = !!index.root(source) && canWriteThreadLink(mx, room);
   const options = useMemo(() => {
     void revision;
     const omit = new Set(
@@ -54,28 +88,35 @@ export function ThreadLinkPicker({
         .filter(({ evidence }) => evidence.some(({ manualId }) => manualId))
         .map(({ other }) => endpointKey(other))
     );
-    omit.add(endpointKey({ roomId: room.roomId, threadId }));
-    return mx
-      .getRooms()
-      .flatMap((candidate) => {
+    omit.add(endpointKey({ roomId, threadId }));
+    return joinedRooms
+      .flatMap((id) => {
+        const candidate = mx.getRoom(id);
         if (!canWriteThreadLink(mx, candidate)) return [];
-        return [...(index.roots(candidate.roomId) ?? [])].flatMap((root) => {
-          const id = root.getId();
-          if (!id || root.isRedacted()) return [];
-          const endpoint = { roomId: candidate.roomId, threadId: id };
+        const summaries = getThreadSummaryStateSnapshot(sessionId, id);
+        return [...index.roots(id)].flatMap((root) => {
+          const rootId = root.getId();
+          if (!rootId) return [];
+          const endpoint = { roomId: id, threadId: rootId };
           const value = endpointKey(endpoint);
           if (omit.has(value)) return [];
-          const content = index.currentContent(candidate.roomId, root);
-          const label = revealDirectionControls(
-            getThreadSummaryInfo(content)?.summaryText ??
-              getLocalizedThreadMessagePreviewText(content, t) ??
-              t('threadLinks.untitled')
+          const content = index.currentContent(id, root);
+          const excerpt = getLocalizedThreadMessagePreviewText(content, t);
+          const title =
+            summaries.get(rootId)?.summaryText ?? getThreadSummaryInfo(content)?.summaryText;
+          const label = replaceMatrixUserIdsWithDisplayNames(
+            candidate,
+            title ?? excerpt ?? t('threadLinks.untitled')
           );
+          const detail =
+            title && excerpt && title !== excerpt
+              ? `${candidate.name} · ${excerpt}`
+              : candidate.name;
           return [
             {
               value,
-              label,
-              detail: revealDirectionControls(candidate.name),
+              label: revealDirectionControls(label),
+              detail: revealDirectionControls(detail),
               endpoint,
               ts: root.getTs(),
             },
@@ -83,10 +124,10 @@ export function ThreadLinkPicker({
         });
       })
       .sort((a, b) => b.ts - a.ts);
-  }, [index, links, mx, revision, room.roomId, threadId, t]);
+  }, [index, joinedRooms, links, mx, revision, roomId, sessionId, threadId, t]);
   const selection = options.find(({ value }) => value === selected)?.endpoint;
   const submit = async (picked: ThreadEndpoint | undefined) => {
-    if (attempt.current) return;
+    if (!sourceReady || attempt.current) return;
     const controller = new AbortController();
     attempt.current = controller;
     setBusy(true);
@@ -95,17 +136,18 @@ export function ThreadLinkPicker({
       const target =
         picked ?? (await resolvePastedThread(mx, href, controller.signal).catch(() => undefined));
       if (controller.signal.aborted) return;
-      if (!target || endpointKey(target) === endpointKey({ roomId: room.roomId, threadId })) {
+      if (!target || endpointKey(target) === endpointKey(source)) {
         setError('invalid');
         return;
       }
-      await addThreadLink(mx, { roomId: room.roomId, threadId }, target);
+      await addThreadLink(mx, source, target);
       if (!controller.signal.aborted) onClose();
     } catch {
       if (!controller.signal.aborted) setError('failed');
     } finally {
       attempt.current = undefined;
       if (!controller.signal.aborted) setBusy(false);
+      controller.abort();
     }
   };
   return (
@@ -118,7 +160,7 @@ export function ThreadLinkPicker({
         <SheetActions>
           <KitButton
             tone="primary"
-            disabled={busy || (!selection && !href.trim())}
+            disabled={!sourceReady || busy || (!selection && !href.trim())}
             onClick={() => void submit(selection)}
           >
             {t('threadLinks.link')}
@@ -167,7 +209,7 @@ export function ThreadLinkPicker({
           {...ownDirectionLine}
         />
       </form>
-      {error === 'failed' && (
+      {(error === 'failed' || (sourceChecked && !sourceReady)) && (
         <Text role="alert" size="T300">
           {t('threadLinks.failed')}
         </Text>

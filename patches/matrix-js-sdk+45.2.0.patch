@@ -2088,7 +2088,7 @@ diff --git a/node_modules/matrix-js-sdk/lib/models/read-receipt.js b/node_module
 index 7990ef4..07ad573 100644
 --- a/node_modules/matrix-js-sdk/lib/models/read-receipt.js
 +++ b/node_modules/matrix-js-sdk/lib/models/read-receipt.js
-@@ -18,11 +18,24 @@ import { TypedEventEmitter } from "./typed-event-emitter.js";
+@@ -18,11 +18,29 @@ import { TypedEventEmitter } from "./typed-event-emitter.js";
  import { isSupportedReceiptType } from "../utils.js";
  import { MatrixEvent } from "./event.js";
  import { EventType } from "../@types/event.js";
@@ -2105,6 +2105,11 @@ index 7990ef4..07ad573 100644
 + * read either.
 + */
 +export function readsNothingForSender(event) {
++  // Plain thread-link bookkeeping and its marked encrypted m.reference envelope.
++  const wire = event.getWireContent();
++  if (event.getType() === "io.mindroom.thread.link" ||
++      (event.isEncrypted() && wire["io.mindroom.suppress_push"] === true &&
++        wire["m.relates_to"]?.rel_type === "m.reference")) return true;
 +  if (!event.isState()) return false;
 +  if (event.getType() !== EventType.RoomMember) return true;
 +  return event.getContent().membership !== KnownMembership.Join || event.getPrevContent().membership === KnownMembership.Join;
@@ -2113,7 +2118,7 @@ index 7990ef4..07ad573 100644
  /**
   * Create a synthetic receipt for the given event
   * @param userId - The user ID if the receipt sender
-@@ -112,7 +125,7 @@ export class ReadReceipt extends TypedEventEmitter {
+@@ -112,7 +130,7 @@ export class ReadReceipt extends TypedEventEmitter {
     * threadRootId is consistent with the thread information in the receipt.
     */
    receiptPointsAtConsistentEvent(receipt) {
@@ -8416,7 +8421,7 @@ diff --git a/node_modules/matrix-js-sdk/src/models/read-receipt.ts b/node_module
 index 3da1558..eae4faf 100644
 --- a/node_modules/matrix-js-sdk/src/models/read-receipt.ts
 +++ b/node_modules/matrix-js-sdk/src/models/read-receipt.ts
-@@ -23,12 +23,28 @@ import { type ListenerMap, TypedEventEmitter } from "./typed-event-emitter.ts";
+@@ -23,12 +23,33 @@ import { type ListenerMap, TypedEventEmitter } from "./typed-event-emitter.ts";
  import { isSupportedReceiptType } from "../utils.ts";
  import { MatrixEvent } from "./event.ts";
  import { EventType } from "../@types/event.ts";
@@ -8434,6 +8439,11 @@ index 3da1558..eae4faf 100644
 + * read either.
 + */
 +export function readsNothingForSender(event: MatrixEvent): boolean {
++    // Plain thread-link bookkeeping and its marked encrypted m.reference envelope.
++    const wire = event.getWireContent();
++    if (event.getType() === "io.mindroom.thread.link" ||
++        (event.isEncrypted() && wire["io.mindroom.suppress_push"] === true &&
++          wire["m.relates_to"]?.rel_type === "m.reference")) return true;
 +    if (!event.isState()) return false;
 +    if (event.getType() !== EventType.RoomMember) return true;
 +    return (
@@ -8445,7 +8455,7 @@ index 3da1558..eae4faf 100644
  /**
   * Create a synthetic receipt for the given event
   * @param userId - The user ID if the receipt sender
-@@ -140,7 +156,9 @@ export abstract class ReadReceipt<
+@@ -140,7 +161,9 @@ export abstract class ReadReceipt<
       * threadRootId is consistent with the thread information in the receipt.
       */
      private receiptPointsAtConsistentEvent(receipt: WrappedReceipt): boolean {

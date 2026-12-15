@@ -31,7 +31,7 @@ const relatesTo = (rootId: string) => ({ rel_type: 'm.reference', event_id: root
 const threadPath = (roomId: string, rootId: string) =>
   `/home/${encodeURIComponent(roomId)}/?threadId=${encodeURIComponent(rootId)}`;
 
-test('encrypted thread link and unlink markers are delivered without notifying or becoming unread', async ({
+test('thread link markers leave unread counts alone @webkit', async ({
   page,
   browser,
   baseURL,
@@ -51,12 +51,17 @@ test('encrypted thread link and unlink markers are delivered without notifying o
       sendRoomMessage(HS, writer.accessToken, room, { msgtype: 'm.text', body, ...relation });
     const root = await send(name);
     const reply = await send('A seeded reply', threadRelation(root));
+    await joinRoom(HS, reader.accessToken, room);
     if (encrypted) {
+      // The writer never opens this destination before linking and unlinking it.
+      await sendRoomMessage(HS, reader.accessToken, room, {
+        msgtype: 'm.text',
+        body: 'Remember to bring the field notebook.',
+      });
       await sendStateEvent(HS, writer.accessToken, room, 'm.room.encryption', '', {
         algorithm: 'm.megolm.v1.aes-sha2',
       });
     }
-    await joinRoom(HS, reader.accessToken, room);
     // Deliberately use All Messages so the encrypted client recount must honor suppression too.
     await matrixFetch(HS, `/pushrules/global/room/${encodeURIComponent(room)}`, {
       method: 'PUT',
@@ -114,6 +119,8 @@ test('encrypted thread link and unlink markers are delivered without notifying o
     await expect(column.locator(`[data-message-id="${plain.reply}"]`)).toBeVisible({
       timeout: TIMEOUT,
     });
+    const writerUnread = () => homeRoomBadgeCount(page, secure.room);
+    await expect.poll(writerUnread, { timeout: TIMEOUT }).toBe(1);
     await column.getByRole('button', { name: 'Thread options', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Link a thread…' }).click();
     const picker = page.getByRole('dialog', { name: 'Link a thread…' });
@@ -150,7 +157,8 @@ test('encrypted thread link and unlink markers are delivered without notifying o
       expect(encrypted?.content).not.toHaveProperty('id');
       expect(encrypted?.content).not.toHaveProperty('op');
       expect(encrypted?.content).not.toHaveProperty('v');
-      expect(unread(rooms), `${operation} unread deltas`).toEqual([0, 0]);
+      expect(unread(rooms), `${operation} recipient unread deltas`).toEqual([0, 0]);
+      await expect.poll(writerUnread, { timeout: TIMEOUT }).toBe(1);
       expect(await notificationIds(), `${operation} unread notifications`).toEqual(
         baselineNotifications
       );

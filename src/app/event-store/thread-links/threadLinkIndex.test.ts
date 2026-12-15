@@ -1,7 +1,10 @@
 import { MatrixEvent, Room, createClient, type IEvent } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
-import { createThreadLinkIndex } from './threadLinkIndex';
+import { primeThreadLinks } from './threadLinkHistory';
+import { threadLinkIndex } from './threadLinkIndex';
 
 const local = fixture.sameRoomOrigin.room_id;
 const remote = fixture.unlink.room_id;
@@ -15,7 +18,7 @@ const setup = () => {
     mx.store.storeRoom(room);
     room.updateMyMembership('join');
   });
-  const index = createThreadLinkIndex(mx);
+  const index = threadLinkIndex(mx);
   const event = (raw: Partial<IEvent>) =>
     new MatrixEvent({ origin_server_ts: 1, room_id: local, sender: author, ...raw });
   const put = (raw: Partial<IEvent>) => index.record(event(raw));
@@ -35,8 +38,30 @@ const setup = () => {
   text(planning.threadId);
   text(notes.threadId, {}, remote);
   text('$suggestion', { 'm.relates_to': { rel_type: 'm.thread', event_id: planning.threadId } });
-  return { index, put, text, redact, read, rooms, event };
+  return { mx, index, put, text, redact, read, rooms, event };
 };
+
+const encrypt = (raw: Partial<IEvent>): IEvent =>
+  ({
+    origin_server_ts: 1,
+    unsigned: {},
+    ...raw,
+    type: 'm.room.encrypted',
+    content: { ciphertext: 'opaque', 'm.relates_to': raw.content?.['m.relates_to'] },
+  }) as IEvent;
+
+const decrypt = (event: MatrixEvent, clearEvent?: Partial<IEvent>) =>
+  event.attemptDecryption({
+    decryptEvent: () => {
+      if (!clearEvent) {
+        throw new DecryptionError(
+          DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
+          'No key yet'
+        );
+      }
+      return Promise.resolve({ clearEvent });
+    },
+  } as never);
 
 describe('connected conversations', () => {
   it('pairs manual links by sender and endpoint, collapses duplicates and suppresses a tombstoned ID from either side', () => {
@@ -128,6 +153,100 @@ describe('connected conversations', () => {
     redact('$mention');
     expect(read()[0]?.evidence.map(({ kind }) => kind)).toEqual(['manual']);
   });
+
+  it('requires a readable root and exact reply, even when the SDK exposes a failed message', async () => {
+    const { index, put, read, rooms, event } = setup();
+    const rootData = {
+      type: 'm.room.message',
+      event_id: '$encryptedRoot',
+      content: { msgtype: 'm.text', body: 'Readable root' },
+    };
+    const anchorData = {
+      type: 'm.room.message',
+      event_id: '$encryptedAnchor',
+      content: {
+        msgtype: 'm.text',
+        body: 'Readable reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: rootData.event_id },
+      },
+    };
+    const root = rooms[0]!.addKnownEvent(event(encrypt(rootData)));
+    const anchor = rooms[0]!.addKnownEvent(event(encrypt(anchorData)));
+    await Promise.all([decrypt(root), decrypt(anchor)]);
+    index.record(root);
+    index.record(anchor);
+    put({
+      ...fixture.sameRoomOrigin,
+      content: {
+        ...fixture.sameRoomOrigin.content,
+        'io.mindroom.origin': { v: 1, thread_id: rootData.event_id, event_id: anchorData.event_id },
+      },
+    });
+    const source = { roomId: local, threadId: rootData.event_id };
+    expect([...index.roots(local)]).not.toContain(root);
+    expect(read(source)).toEqual([]);
+
+    // An exact lookup can decrypt a detached copy before the SDK's own copy recovers.
+    const readableRoot = event(encrypt(rootData));
+    await decrypt(readableRoot, rootData);
+    index.record(readableRoot, false);
+    expect(index.root(source)).toBe(readableRoot);
+    expect(read(source)).toEqual([]);
+    await decrypt(anchor, anchorData);
+    index.record(anchor);
+    expect(read(source)).toMatchObject([{ evidence: [{ here: anchorData.event_id }] }]);
+    await decrypt(root, rootData);
+    index.record(root);
+    expect(index.root(source)).toBe(root);
+  });
+
+  it.each(['open', 'aborted', 'left'] as const)(
+    'reacts to late keys from a detached relations page only while the visit is valid (%s)',
+    async (visit) => {
+      const { mx, index, put, read, rooms } = setup();
+      const [first, second] = fixture.manualHalves;
+      put(second!);
+      const controller = new AbortController();
+      const room = rooms[0]!;
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+        chunk: [encrypt(first!)],
+      });
+      let copy: MatrixEvent | undefined;
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((event) => {
+        copy = event;
+        return decrypt(event);
+      });
+      try {
+        primeThreadLinks(mx, room, planning.threadId, controller.signal);
+        // Wait for the failed attempt to finish and the detached listener to be installed.
+        await vi.waitFor(() => expect(copy?.isDecryptionFailure()).toBe(true));
+        expect(read()).toEqual([]);
+        if (visit === 'aborted') controller.abort();
+        if (visit === 'left') {
+          room.updateMyMembership('leave');
+          index.forgetRoom(local);
+          room.updateMyMembership('join');
+          index.record(
+            new MatrixEvent({
+              room_id: local,
+              sender: author,
+              event_id: planning.threadId,
+              type: 'm.room.message',
+              content: { msgtype: 'm.text', body: 'Root in a new visit' },
+            })
+          );
+        }
+        await decrypt(copy!, first);
+        if (visit === 'open') {
+          expect(read()).toMatchObject([{ other: notes, evidence: [{ kind: 'manual' }] }]);
+        } else expect(read()).toEqual([]);
+        expect(relations).toHaveBeenCalledTimes(1);
+      } finally {
+        controller.abort();
+      }
+    }
+  );
 
   it('withdraws a departed room, even when a late read still contains its root and halves', () => {
     const { put, text, read, index, rooms } = setup();

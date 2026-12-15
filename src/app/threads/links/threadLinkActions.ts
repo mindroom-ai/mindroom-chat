@@ -1,5 +1,5 @@
 import { EventType, MatrixEvent, MsgType, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { detachedThreadLinkEvents } from '../../event-store/thread-links/threadLinkHistory';
+import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import {
   endpointKey,
   messageThread,
@@ -135,20 +135,11 @@ export async function resolvePastedThread(
   const room = roomId ? mx.getRoom(roomId) : null;
   if (!canWriteThreadLink(mx, room)) return undefined;
   const index = threadLinkIndex(mx);
-  const read = detachedThreadLinkEvents(mx, room.roomId, signal);
-  const load = async (id: string) => {
-    const loaded =
-      room.getKnownEvent?.(id) ?? room.getThread(id)?.rootEvent ?? room.findEventById(id);
-    if (loaded) index.record(loaded);
-    else if (!index.event(room.roomId, id))
-      await read([
-        await mx.fetchRoomEvent(room.roomId, id, { abortSignal: signal, localTimeoutMs: 8_000 }),
-      ]);
-  };
-  await load(ref.eventId);
+  const { loadExact } = createThreadLinkHistoryReader(mx, room, signal);
+  await loadExact(ref.eventId);
   const targetEvent = index.event(room.roomId, ref.eventId);
   const rootId = ref.threadId ?? (targetEvent && messageThread(targetEvent));
-  if (rootId && rootId !== ref.eventId) await load(rootId);
+  if (rootId && rootId !== ref.eventId) await loadExact(rootId);
   const target = index.locate(room.roomId, ref.eventId, ref.threadId);
   return signal.aborted || !target
     ? undefined

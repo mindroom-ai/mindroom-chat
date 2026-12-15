@@ -25,9 +25,10 @@ export type DecryptionWaits = {
    * Calls `onDecrypted` once an attempt to decrypt `event` succeeds. A failed attempt also
    * announces itself as decrypted, so the wait goes on after one, until `timeoutMs` passes; an
    * attempt still running then, or when the wait starts with no time left, is waited for to its
-   * end. An event already waited for and a wait after `stop` do nothing.
+   * end. With no timeout, wait until success or `stop`. An event already waited for and a wait
+   * after `stop` do nothing.
    */
-  wait: (event: MatrixEvent, timeoutMs: number, onDecrypted: () => void) => void;
+  wait: (event: MatrixEvent, timeoutMs: number | undefined, onDecrypted: () => void) => void;
   /** Ends every wait without calling anything, for good: the listener's view or account went. */
   stop: () => void;
 };
@@ -51,7 +52,8 @@ export const createDecryptionWaits = (): DecryptionWaits => {
       timeUp = true;
       if (!event.isBeingDecrypted()) end();
     };
-    const timer = timeoutMs > 0 ? setTimeout(endOfTime, timeoutMs) : undefined;
+    const timer =
+      timeoutMs !== undefined && timeoutMs > 0 ? setTimeout(endOfTime, timeoutMs) : undefined;
     const end = () => {
       clearTimeout(timer);
       event.removeListener(MatrixEventEvent.Decrypted, onAttempt);
@@ -59,7 +61,7 @@ export const createDecryptionWaits = (): DecryptionWaits => {
     };
     event.on(MatrixEventEvent.Decrypted, onAttempt);
     pending.set(event, end);
-    if (timer === undefined) endOfTime();
+    if (timeoutMs !== undefined && timer === undefined) endOfTime();
   };
 
   const stop = () => {

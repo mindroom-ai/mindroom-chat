@@ -1,6 +1,7 @@
 import { EventType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isEventId, isUserId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { parseMatrixConversationPermalink } from '../../matrix/matrix-to';
 import {
   MINDROOM_THREAD_LINK,
@@ -28,6 +29,7 @@ export const endpointKey = ({ roomId, threadId }: ThreadEndpoint) =>
 export const messageThread = (event: MatrixEvent): string | undefined => {
   if (
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
+    isUnreadableYet(event) ||
     event.isState() ||
     event.isRedacted() ||
     isHiddenReferenceEvent(event)

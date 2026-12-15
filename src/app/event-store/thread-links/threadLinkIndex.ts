@@ -2,6 +2,7 @@ import { EventType, RelationType, type MatrixClient, type MatrixEvent } from 'ma
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
@@ -19,8 +20,6 @@ import {
 
 const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
-const isEncrypted = (event: MatrixEvent | undefined) =>
-  matchesEnum(event?.getType(), EventType.RoomMessageEncrypted);
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
 
 /** One projection of observed Matrix events, not another source of room history. Reading a row
@@ -73,7 +72,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     const owned = getThreadRootCandidate(room, eventId);
     if (owned?.isRedacted()) return undefined;
     const copy = detached.get(keyOf(roomId, eventId));
-    return owned && held.observed.has(owned) && (!isEncrypted(owned) || !copy) ? owned : copy;
+    return owned && held.observed.has(owned) && !isUnreadableYet(owned) ? owned : copy;
   };
   const root = ({ roomId, threadId }: ThreadEndpoint) => {
     const found = event(roomId, threadId);
@@ -185,13 +184,14 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       redact(roomId, id);
       return;
     }
+    if (isUnreadableYet(incoming)) return;
     const type = incoming.getType();
     if (!matchesEnum(type, EventType.RoomMessage) && type !== MINDROOM_THREAD_LINK) return;
     const held = roomEvents(roomId);
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
-    if (owned === incoming || (owned && !isEncrypted(owned) && !live)) {
+    if (owned === incoming || (owned && !isUnreadableYet(owned) && !live)) {
       held.observed.add(owned);
       detached.delete(key);
     } else if (type !== MINDROOM_THREAD_LINK) {
