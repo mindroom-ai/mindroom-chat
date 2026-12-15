@@ -17,21 +17,31 @@ Use Bun 1.4.3, Node 26.14.0, and npm 11.21.3 to reproduce the bytes.
 The subshell uses `umask 022` so your shell's umask does not change the archived file modes or the archive hash.
 
 ```sh
+scratch=$(mktemp -d)
+name=mindroom-connections-ui-0.0.0-g$sha.tgz
 (
   umask 022
-  chat=$PWD
-  scratch=$(mktemp -d)
-  git -C "$backend" archive "$sha" LICENSE frontend | tar -xf - -C "$scratch"
-  (cd "$scratch/frontend" && bun install --frozen-lockfile --ignore-scripts && \
-    bun run test --run --maxWorkers=1 scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch")
-  name=mindroom-connections-ui-0.0.0-g$sha.tgz
-  tar -tzf "$scratch/$name"
-  cmp "$scratch/$name" "$chat/vendor/connections/$name"
+  git -C "$backend" archive "$sha" LICENSE frontend | tar -xf - -C "$scratch" &&
+    cd "$scratch/frontend" && bun install --frozen-lockfile --ignore-scripts && \
+    bun run test --run --maxWorkers=1 scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch"
 )
+tar -tzf "$scratch/$name"
 ```
 
-For an update, inspect the archive before replacing the old pin, copy it to `vendor/connections/` and run `npm install --package-lock-only "./vendor/connections/$name"`.
-Commit the new archive and lockfile together and drop the old archive.
+To reproduce the current pin, compare against the archive already in Chat:
+
+```sh
+cmp "$scratch/$name" "vendor/connections/$name"
+```
+
+To update the pin, skip `cmp`. After inspecting the new archive, copy it into Chat and update both manifests:
+
+```sh
+cp "$scratch/$name" vendor/connections/
+npm install --save --package-lock-only "./vendor/connections/$name"
+```
+
+Commit `package.json`, `package-lock.json`, and the new archive together, and remove the old archive in the same commit.
 Normal `npm ci` needs neither the backend tree nor Bun, even in a Chat source archive without `.git`.
 The Docker build copies the archive before `npm ci`; changing the source pin also changes the lockfile used by CI and build caches.
 
