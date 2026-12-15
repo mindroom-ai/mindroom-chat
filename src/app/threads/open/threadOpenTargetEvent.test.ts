@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { event, reply, setup } from '../../timeline/test-utils/matrixSdkContextTimelineFixture';
 import {
   makeEvent,
   makeRoom,
@@ -12,7 +14,7 @@ describe('createThreadOpenTargetSession', () => {
     const threadTimeline = makeTimeline([]);
     const threadTimelineSet = {
       getLiveTimeline: () => threadTimeline,
-      isDetachedContextTimeline: () => false,
+      isTimelineInLiveChain: () => true,
     };
     const thread = {
       id: '$root',
@@ -67,6 +69,47 @@ describe('createThreadOpenTargetSession', () => {
     await targetSession('$root').load();
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(pending).not.toHaveBeenCalled();
+  });
+
+  it('projects an indexed reply retained outside the live chain after limited sync', async () => {
+    const { mx, room, sync } = await setup();
+    room.updateMyMembership('join');
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'back', end: 'end', chunk: [] });
+    const threadId = '$old1';
+    const eventId = '$target';
+    const root = room.findEventById(threadId)!;
+    const anchor = reply(eventId, 3);
+    const thread = room.createThread(threadId, root, [anchor], false);
+    const timelineSet = thread.getUnfilteredTimelineSet();
+    const oldLive = timelineSet.getLiveTimeline();
+    const index = threadLinkIndex(mx);
+    index.record(root);
+    index.record(anchor);
+
+    await sync([event('$afterGap', 8)], { limited: true });
+    await thread.flushPendingTimelineReset();
+    expect(timelineSet.getTimelineForEvent(eventId)).toBe(oldLive);
+    expect(timelineSet.isTimelineInLiveChain(oldLive)).toBe(false);
+    expect(timelineSet.isDetachedContextTimeline(oldLive)).toBe(false);
+    expect(index.locate(room.roomId, eventId, threadId)).toBeDefined();
+
+    const showDetachedTarget = vi.fn();
+    await createThreadOpenTargetSession({
+      eventId,
+      threadId,
+      room,
+      mx,
+      isCurrentThreadOpen: () => true,
+      notifyEventsChanged: vi.fn(),
+      showDetachedTarget,
+      targets: { queue: vi.fn() },
+    }).load();
+
+    expect(showDetachedTarget).toHaveBeenCalledExactlyOnceWith(
+      anchor,
+      expect.objectContaining({ event: anchor })
+    );
   });
 
   it('aborts without queuing scroll when the thread route changes during context load', async () => {

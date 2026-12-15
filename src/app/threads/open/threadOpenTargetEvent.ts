@@ -138,7 +138,7 @@ export const createThreadOpenTargetSession = ({
           // The thread view reads the live chain. Project only the verified anchor from this gap.
           if (
             timeline &&
-            timelineSet.isDetachedContextTimeline(timeline) &&
+            !timelineSet.isTimelineInLiveChain(timeline) &&
             timelineSet.getTimelineForEvent(targetId) === timeline
           )
             showIndexedTarget();
