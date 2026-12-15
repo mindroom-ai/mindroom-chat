@@ -3607,6 +3607,65 @@ const coldVisit = (children = [ORCHARD]) => {
   return { room, space, multi, compact, store, wrapper };
 };
 
+it('keeps the mounted All checkpoint when Space links change without changing its rooms', async () => {
+  const { room, multi, store, space } = coldVisit();
+  await save(ORCHARD, 'Orchard bench');
+  const restore = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(1));
+  const { entries, roots } = view.result.current.checkpoint;
+  restore.mockClear();
+
+  act(() => {
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, '!unjoined:example.org'],
+      chatRoom: false,
+    });
+  });
+  expect.soft(restore).not.toHaveBeenCalled();
+  expect.soft(view.result.current.checkpoint.entries).toBe(entries);
+  expect(view.result.current.checkpoint.roots).toBe(roots);
+
+  const replacement = new Room(ORCHARD, room.client, ME);
+  replacement.updateMyMembership(KnownMembership.Join);
+  room.client.store.storeRoom(replacement);
+  act(() => {
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD],
+      chatRoom: false,
+    });
+  });
+  expect(restore).toHaveBeenCalledOnce();
+  expect(view.result.current.roomsById.get(ORCHARD)?.room).toBe(replacement);
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(1));
+});
+
+it('ignores cache removals outside the mounted All checkpoint but honors removals inside it', async () => {
+  const { multi, space } = coldVisit();
+  await save(ORCHARD, 'Orchard bench');
+  await save(GARDEN, 'Garden gate');
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(2));
+  const { checkpoint, result } = view.result.current;
+
+  await act(async () => deleteRoomEventsFromCache(SESSION, space.roomId, ['$root']));
+  expect.soft(view.result.current.checkpoint.entries).toBe(checkpoint.entries);
+  expect.soft(view.result.current.checkpoint.roots).toBe(checkpoint.roots);
+  expect.soft(view.result.current.result).toBe(result);
+
+  await act(async () => deleteRoomEventsFromCache(SESSION, ORCHARD, ['$root']));
+  expect(view.result.current.result.orderedKeys).toEqual([
+    getCrossRoomThreadIndexKey(GARDEN, '$root'),
+  ]);
+  expect(view.result.current.checkpoint.entries[0]).toBe(
+    checkpoint.entries.find(({ roomId }) => roomId === GARDEN)
+  );
+});
+
 it('promotes a Compact standalone once, without overwriting an edit or a confirmed thread', async () => {
   const event = root();
   const edit = reply('$edit', 250, '* Grow sage', {
