@@ -43,7 +43,6 @@ export function detachedThreadLinkEvents(mx: MatrixClient, roomId: string, signa
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {
   const index = threadLinkIndex(mx);
-  const active = new AbortController();
   const watchers = new Map<Room, () => void>();
   const departed = new WeakSet<Room>();
   const onEvent = (event: MatrixEvent) => index.record(event);
