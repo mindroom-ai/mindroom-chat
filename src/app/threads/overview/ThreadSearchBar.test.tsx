@@ -13,12 +13,14 @@ function Toolbar({
   openPreferred,
   hidden = true,
   loading = false,
+  query = 'tag:todo draft',
   onOpenAndFocus,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
+  query?: string;
   onOpenAndFocus?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -52,8 +54,9 @@ function Toolbar({
               : find.searchRef
           }
           crossRoomDsl
-          filtering
-          searchQuery="tag:todo draft"
+          filtering={!!query}
+          temporarilyRevealed={hidden}
+          searchQuery={query}
           onSearchQueryChange={() => undefined}
           onToggleCollapse={find.concealSearch}
           onSubmit={find.submitSearch}
@@ -110,7 +113,7 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
 });
 
 it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {
-  render(<Toolbar hidden={false} flushSearch={vi.fn()} openPreferred={vi.fn()} />);
+  render(<Toolbar hidden={false} query="" flushSearch={vi.fn()} openPreferred={vi.fn()} />);
   const card = screen.getByRole('button', { name: 'Focused card' });
   const magnifier = screen.getByRole('button', { expanded: false });
   const open = () =>
@@ -132,6 +135,30 @@ it('restores the card on Escape after reopening visible Find, and the magnifier 
   fireEvent.click(magnifier);
   fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
   expect(document.activeElement).toBe(magnifier);
+});
+
+it('focuses visible active search on magnifier click without concealing it', () => {
+  const flushSearch = vi.fn();
+  render(<Toolbar hidden={false} flushSearch={flushSearch} openPreferred={vi.fn()} />);
+  const magnifier = screen.getByRole('button', { expanded: true });
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  expect(document.activeElement).not.toBe(input);
+  fireEvent.click(magnifier);
+  expect(document.activeElement).toBe(input);
+
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  card.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(input.selectionStart).toBe('tag:todo '.length);
+  fireEvent.click(magnifier);
+  expect(screen.getByRole('textbox')).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(flushSearch).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(flushSearch).toHaveBeenCalledExactlyOnceWith('tag:todo draft', true);
+  expect(document.activeElement).toBe(card);
 });
 
 it('restores a temporarily hidden toolbar when search is collapsed with the magnifier', () => {
@@ -171,7 +198,7 @@ it('focuses a revealed search once when the toolbar mounts after loading', () =>
   expect(onOpenAndFocus).toHaveBeenCalledOnce();
 });
 
-it('clears the filter without collapsing search or leaving focus on the clear button', () => {
+it.each(['edit', 'clear'])('keeps restored search focused on %s', (action) => {
   function Search() {
     const [query, setQuery] = useState('draft');
     return (
@@ -184,11 +211,15 @@ it('clears the filter without collapsing search or leaving focus on the clear bu
     );
   }
   render(<Search />);
-  fireEvent.click(screen.getByRole('button', { expanded: false }));
   const input = screen.getByRole<HTMLInputElement>('textbox');
   const clear = screen.getByRole('button', { name: 'Clear search' });
-  clear.focus();
-  fireEvent.click(clear);
+  if (action === 'edit') {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: '' } });
+  } else {
+    clear.focus();
+    fireEvent.click(clear);
+  }
   expect(input.value).toBe('');
   expect(document.activeElement).toBe(input);
   expect(clear.isConnected).toBe(false);
