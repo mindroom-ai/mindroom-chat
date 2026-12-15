@@ -4,7 +4,6 @@ import { chromium, expect, test, type Browser, type Page } from '@playwright/tes
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
-  createDefaultThreadFilterState,
   createPrivateRoom,
   joinRoom,
   loginToMatrix,
@@ -453,7 +452,6 @@ test.describe('compact filter timing', () => {
           roomId: seeded.roomId,
           userId: reader.userId,
           viewMode: 'compact',
-          filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
         });
         await page.goto(`/home/${encodeURIComponent(seeded.roomId)}`);
         const view = page.locator('[data-compact-room-view="true"]');
@@ -466,7 +464,6 @@ test.describe('compact filter timing', () => {
           'aria-pressed',
           'true'
         );
-        // Compact opens with done threads hidden; the timing starts with every thread shown.
         await showResolvedThreads(overview);
         await expect(view, 'all threads listed').toHaveAttribute(
           'data-compact-card-count',

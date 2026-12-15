@@ -38,11 +38,6 @@ const makeRecord = (
   threadRootId: '$thread',
   rootEventId: '$thread',
   absoluteIndex: 0,
-  cache: {
-    eventCount: 0,
-    relationSnapshotComplete: false,
-    tailLoaded: false,
-  },
   ...overrides,
   presentation: {
     ...basePresentation,

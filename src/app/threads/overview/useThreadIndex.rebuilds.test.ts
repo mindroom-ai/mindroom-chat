@@ -289,7 +289,7 @@ describe('useThreadIndex record builds', () => {
       act(() => setKnownMindroomAgents(room.myUserId, new Set([agent])));
       expect(record()?.presentation.latestReplyPreviewText).toBeUndefined();
       await waitFor(() => {
-        expect(record()?.cache.eventCount).toBe(1);
+        expect(record()?.eventBounds?.newestTs).toBe(2000);
         expect(record()?.presentation.latestReplyPreviewText).toBeUndefined();
         expect(record()?.presentation.lastSenderId).toBeUndefined();
         expect(record()?.presentation.messageCount).toBe(0);

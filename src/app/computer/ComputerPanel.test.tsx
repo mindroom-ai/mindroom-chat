@@ -257,18 +257,19 @@ describe('ComputerPanel', () => {
     await click(screen.getByRole<HTMLButtonElement>('menuitemradio', { name }));
   };
 
-  const renderPanel = (overrides: Partial<ComputerPanelProps> = {}) => {
-    const props: ComputerPanelProps = {
-      agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
-      apiUrl: 'https://computer.example.org',
-      mx: makeMatrixClient(),
-      onClose: vi.fn(),
-      request: createGateway(),
-      roomId: '!room:example.org',
-      ScreenComponent: TestScreen,
-      threadId: '$thread',
-      ...overrides,
-    };
+  const makePanelProps = (overrides: Partial<ComputerPanelProps> = {}): ComputerPanelProps => ({
+    agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
+    apiUrl: 'https://computer.example.org',
+    mx: makeMatrixClient(),
+    onClose: vi.fn(),
+    request: createGateway(),
+    roomId: '!room:example.org',
+    ScreenComponent: TestScreen,
+    threadId: '$thread',
+    ...overrides,
+  });
+  const renderPanel = (overrides?: Partial<ComputerPanelProps>) => {
+    const props = makePanelProps(overrides);
     act(() => root.render(<ComputerPanel {...props} />));
     return props;
   };
@@ -353,37 +354,9 @@ describe('ComputerPanel', () => {
     expect(agentPicker().textContent).toBe('Second');
   });
 
-  it('shows Expand computer as a pressed toggle only when given one', async () => {
-    const onToggleExpanded = vi.fn();
-    const expandButton = () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Expand computer"]');
-
-    renderPanel({ onToggleExpanded, expanded: false });
-    await waitFor(() => expect(container.textContent).toContain('Watch mode'));
-    expect(expandButton()!.getAttribute('aria-pressed')).toBe('false');
-    await click(expandButton()!);
-    expect(onToggleExpanded).toHaveBeenCalledTimes(1);
-
-    renderPanel({ onToggleExpanded, expanded: true });
-    await waitFor(() => expect(expandButton()!.getAttribute('aria-pressed')).toBe('true'));
-
-    renderPanel({ onToggleExpanded: undefined });
-    await waitFor(() => expect(expandButton()).toBeNull());
-  });
-
-  it('uses PanelFrame Fill and Fold controls instead of a duplicate Expand button when framed', async () => {
+  it('uses the room frame controls when framed', async () => {
     const setLayout = vi.fn();
-    const props: ComputerPanelProps = {
-      agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
-      apiUrl: 'https://computer.example.org',
-      mx: makeMatrixClient(),
-      onClose: vi.fn(),
-      onToggleExpanded: vi.fn(),
-      request: createGateway(),
-      roomId: '!room:example.org',
-      ScreenComponent: TestScreen,
-      threadId: '$thread',
-    };
+    const props = makePanelProps();
     act(() => {
       root.render(
         <PanelFrameProvider value={{ label: 'Computer', layout: 'beside', setLayout }}>
@@ -392,14 +365,16 @@ describe('ComputerPanel', () => {
       );
     });
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
-    expect(container.querySelector('[aria-label="Expand computer"]')).toBeNull();
-    await click(
-      container.querySelector<HTMLButtonElement>('[aria-label="Fill the room with Computer"]')!
-    );
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('.Header button')];
+    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual([
+      'Fill the room with Computer',
+      'Fold Computer to the edge',
+      'Close computer',
+    ]);
+    const [fill, fold] = actions;
+    await click(fill!);
     expect(setLayout).toHaveBeenLastCalledWith('filled');
-    await click(
-      container.querySelector<HTMLButtonElement>('[aria-label="Fold Computer to the edge"]')!
-    );
+    await click(fold!);
     expect(setLayout).toHaveBeenLastCalledWith('folded');
   });
 
@@ -414,7 +389,6 @@ describe('ComputerPanel', () => {
     renderPanel({
       agents,
       requestedAgent: { userId: agents[0]!.userId },
-      onToggleExpanded: vi.fn(),
     });
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
 
@@ -443,7 +417,6 @@ describe('ComputerPanel', () => {
         element.textContent?.trim()
     );
     expect(readingOrder).toEqual([
-      'Expand computer',
       'Close computer',
       'Agent',
       'computer-screen',

@@ -59,7 +59,7 @@ export function partitionLiveThreadWorkflow(
       scoped.push({
         entry,
         section: 'working',
-        sortTs: entry.rootTs ?? entry.threadRecord.cache.oldestTs ?? entry.lastActivityTs,
+        sortTs: entry.rootTs ?? entry.threadRecord.eventBounds?.oldestTs ?? entry.lastActivityTs,
       });
     } else {
       scoped.push({

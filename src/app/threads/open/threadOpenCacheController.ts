@@ -151,19 +151,10 @@ export const refreshLatestThreadSlice = async (
     persistThreadEventCache: PersistThreadEventCache;
     shouldAbortRefresh: () => boolean;
   },
-  expectedThreadId: string,
-  opts?: { allowWhenThreadClosed?: boolean }
+  expectedThreadId: string
 ): Promise<ThreadLatestSlice | undefined> => {
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-start');
-  const allowWhenThreadClosed = opts?.allowWhenThreadClosed === true;
-  let currentThread = room.getThread(expectedThreadId);
-  if (!currentThread && allowWhenThreadClosed) {
-    const [threadErr] = await to(
-      mx.getThreadTimeline(room.getUnfilteredTimelineSet(), expectedThreadId)
-    );
-    if (threadErr) return undefined;
-    currentThread = room.getThread(expectedThreadId);
-  }
+  const currentThread = room.getThread(expectedThreadId);
   if (!currentThread) return undefined;
   const threadTimelineSet = currentThread.getUnfilteredTimelineSet();
   let paginatedWindow: EventTimeline | undefined;

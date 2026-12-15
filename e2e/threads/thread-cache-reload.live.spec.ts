@@ -4,7 +4,6 @@ import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import {
-  createHiddenOverviewFilterState,
   joinRoom,
   loginToMatrix,
   matrixFetch,
@@ -366,7 +365,6 @@ const check = async (page: Page, world: World, engine: string) => {
     roomId: world.roomId,
     userId: world.reader.userId,
     viewMode: 'compact',
-    filterState: createHiddenOverviewFilterState(),
   });
   await openRoom(page, world);
 

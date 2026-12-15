@@ -367,13 +367,7 @@ test.describe('persistent thread navigation', () => {
     await loginWithPassword(page, { homeserver, username, password });
 
     for (const fixture of fixtures) {
-      await seedRoomOverviewState({
-        page,
-        roomId: fixture.roomId,
-        userId: session.userId,
-        viewMode: 'threaded',
-        filterState: createDefaultThreadFilterState(),
-      });
+      await seedRoomOverviewState({ page, roomId: fixture.roomId, userId: session.userId });
     }
     const now = Date.now();
     await page.clock.setFixedTime(now);
@@ -792,7 +786,7 @@ test.describe('persistent thread navigation', () => {
         const storedFilters = [
           [
             getRoomThreadFilterStorageKey(session.userId, 'all-threads'),
-            { ...createDefaultThreadFilterState(), searchQuery: 'unrelated saved query' },
+            { ...createDefaultThreadFilterState(), freeText: 'unrelated saved query' },
           ],
           [
             getRoomThreadFilterStorageKey(session.userId, spaceId),

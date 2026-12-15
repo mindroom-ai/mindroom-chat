@@ -17,7 +17,7 @@ The app fetches `/config.json` from the root of its origin before it shows anyth
 - **Failures.** If the fetch fails, the app shows an error with a retry button, plus a button to go on with the stored copy when there is one. A redirect or a 401 or 403 answer counts as an expired sign-in at an authenticating proxy and starts sign-in recovery (see `__AUTHENTICATION_RECOVERY_CONFIG__` below).
 - **Requests.** `cache: no-store`, same-origin credentials, and redirects are not followed.
 
-The configuration this repository ships (`config/mindroom.json`) sets `homeserverList` (`mindroom.chat`, `matrix.org`), `defaultHomeserver`, `allowCustomHomeservers`, `hashRouter` (off), `auth.allowRegistration`, `auth.requireAppleProvider`, `sidebar.showMindRoom`, `sidebar.mindRoomProvisioningUrl` (`https://mindroom.chat`), `welcome`, `splash`, `mindroom` (its own thinking messages, canvases on with canvas libraries off, no computer API origin), `messageRendering` (`obsidian`, `readdlespark`) and `push.ios` (push on, through MindRoom's push gateway `push.mindroom.chat`).
+The configuration this repository ships (`config/mindroom.json`) sets `homeserverList` (`mindroom.chat`, `matrix.org`), `defaultHomeserver`, `allowCustomHomeservers`, `hashRouter` (off), `auth.allowRegistration`, `auth.requireAppleProvider`, `sidebar.showMindRoom`, `sidebar.mindRoomProvisioningUrl` (`https://mindroom.chat`), `welcome`, `splash`, `mindroom` (its own thinking messages, canvases on with canvas libraries off, no computer API origin), and `messageRendering` (`obsidian`, `readdlespark`). It enables `push.ios` and `push.android` through MindRoom's gateway `push.mindroom.chat`.
 
 ### Sign-in
 
@@ -85,7 +85,9 @@ An example:
 }
 ```
 
-The MindRoom web client Helm chart (`cluster/k8s/client` in the MindRoom repository) deep-merges `config.values` over the `config.json` it renders, so a deployment sets the same keys there:
+The MindRoom web client Helm chart (`cluster/k8s/client` in the MindRoom repository) deep-merges `config.values` into its generated `config.json`. A nonempty `config.values` requires `config.create: true` and both `config.data` and `config.existingConfigMap` to be empty.
+
+If you supply your own JSON, edit it in `config.data` or the external ConfigMap. To switch to `config.values`, move your settings there and let the chart generate the file:
 
 ```yaml
 config:
@@ -129,7 +131,11 @@ After live server sync, accounts see a quiet notice linking to Local MindRoom se
 
 On top of these, each person picks which of Threads, Canvases, Explore Community, Create Space, Search (the command palette) and Local MindRoom their own rail shows, in Settings > App > Sidebar. The choice is stored in the account's `io.mindroom.settings` account data, so it follows the account to every device; a button the deployment hides has no switch there. A hidden page stays reachable: Threads and Explore Community from the ⋮ menu of Home, Create Space from the command palette, the command palette from its keyboard shortcut (Ctrl + K, or ⌘ K on Apple devices), and Local MindRoom from its Settings page. The rail's account button opens a menu that names the signed-in account and offers Settings, Add Account and Logout (which asks for confirmation first). With more than one account on the device, the menu also lists the other accounts, each of which switches to that account, under an "Other accounts" heading with a Manage link that opens the Accounts dialog, where an inactive account can be removed.
 
-Eight more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, link previews (in rooms without encryption), hiding typing and read receipts, the 24-hour clock and the date format. Settings labels each of them "Your account (all devices)". They are stored in the account's `io.mindroom.client.settings` account data, apart from `io.mindroom.settings`, which other MindRoom clients write too. A change applies at once, also offline, and reaches the homeserver as soon as the device is online; for each setting the last change sent wins. Each time a device starts, it adds its own earlier choices that differ from the defaults wherever the account has no value yet; where the account has one, the account's value wins. Every other setting, such as the theme, zoom, message layout, media loading, link previews in encrypted rooms, notifications, the language, developer tools and error reports, stays on the device. Account data is not encrypted, so the homeserver can read these preferences.
+Thirteen more preferences follow the account to every device: Markdown, Enter for a new line, hiding membership changes, hiding profile changes, Show Tool Calls, Show usage details, link previews in unencrypted rooms, hiding typing and read receipts, the 24-hour clock, the date format, what Send does while an agent replies, Media compression, and Compress large files (.zip). Settings labels each of them "Your account (all devices)".
+
+Chat stores these preferences in `io.mindroom.client.settings`, separate from `io.mindroom.settings`, which other MindRoom clients also write. A change applies right away, even offline, and syncs when the device is back online. When a session first syncs, Chat copies earlier device choices that differ from the defaults only where the account has no value yet. Account data is not encrypted, so the homeserver can read these preferences.
+
+Other app preferences, such as language, theme, zoom, layout, media loading, link previews in encrypted rooms, and developer tools, stay on the device. Matrix settings such as notification rules are stored separately on the homeserver.
 
 ### Explore
 
@@ -144,7 +150,7 @@ Eight more preferences follow the account to every device: Markdown, Enter for a
 
 | Key                               | Type    | Default | Effect                                                                                          |
 | --------------------------------- | ------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `createRoom.defaultEncryption`    | boolean | `true`  | Initial state of the encryption switch for new private rooms. Public rooms are never encrypted. |
+| `createRoom.defaultEncryption`    | boolean | `true`  | Initial encryption switch value for private rooms. Chat creates public rooms unencrypted.       |
 | `createRoom.showEncryptionOption` | boolean | `true`  | `false` hides the encryption switch; the default above still applies.                           |
 | `createRoom.defaultFederation`    | boolean | `true`  | Initial state of the federation switch for new rooms and spaces.                                |
 | `createRoom.showFederationOption` | boolean | `true`  | `false` hides the federation switch for rooms and spaces.                                       |
@@ -153,9 +159,11 @@ With `showEncryptionOption: false` and `defaultEncryption: false` together, the 
 
 ### Encryption
 
-| Key                                | Type    | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `encryptionRecovery.promptAtStart` | boolean | `true`  | The app opens the recovery password Set up or Unlock dialog by itself once per app start, as soon as the user has joined an encrypted room (at start, or once a room is joined or turns encryption on); `false` stops it. Closing either one before the session is verified (Not now, the close button, Escape) keeps it from opening by itself for that account on that browser for 7 days; verifying the session or signing out ends that. The welcome page notices and Settings still offer them. |
+| Key                                | Type    | Default | Effect                                                                  |
+| ---------------------------------- | ------- | ------- | ----------------------------------------------------------------------- |
+| `encryptionRecovery.promptAtStart` | boolean | `true`  | Automatically prompts unverified sessions to set up or unlock recovery. |
+
+The prompt appears once per account per app start when the account is in an encrypted room. Setting both `createRoom.defaultEncryption` and `createRoom.showEncryptionOption` to `false` also turns off the prompt. Dismissing it before verification pauses it for 7 days for that account on this browser. Verification or signing out clears the delay. Recovery is still available in Settings.
 
 ### Tour
 
@@ -266,8 +274,34 @@ Each account's pusher also puts the account's random tag on the device into its 
 | `push.ios.deviceDisplayName` | string             | `MindRoom iOS`                                 | The pusher's `device_display_name`.                                                                                       |
 | `push.ios.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                                               |
 | `push.ios.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                                                    |
-| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` sends the whole event to the gateway; anything else sends only its ID, and the notification reads "New message". |
+| `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Otherwise, `event_id_only` omits content and shows "New message".                        |
 | `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                                                      |
+
+Publishing a Cloudflare Access advert does not change push behavior on a fresh Chat install: the app does not discover it. The override applies only if Chat already has a saved policy for the homeserver. In that case, `"push": false` hides the push switch and blocks registration; otherwise new or updated pushers use `event_id_only` even when configured for `"full"`.
+
+Before moving a homeserver behind Access, remove its existing full-format pushers that point to a public gateway. Removing them does not stop a client without a saved policy from registering in `full` again. For app builds you control, configure `event_id_only` or disable push explicitly.
+
+### Push notifications (Android app)
+
+Android reads `push.android`, not `push.ios`. It uses Firebase Cloud Messaging (FCM). Before building, put a Firebase `google-services.json` for the Android application ID (`com.mindroom_ai.app` for MindRoom Chat) in `android/app/`. Without Firebase configured in the build, the app does not register or show the Android Push Notifications switch in Settings. See [Native shells](development.md#native-shells).
+
+Matching the Android package name is not enough. If you build against your own Firebase project, the gateway app selected by `push.android.appId` must send through that same project. Set `push.android.appId` and `push.android.gatewayUrl` to the app and HTTPS endpoint you configured for it.
+
+The shipped `config/mindroom.json` enables Android push with app ID `com.mindroom_ai.app`, the MindRoom gateway and `"format": "full"`. The defaults below apply when keys are missing from your configuration.
+
+| Key                              | Type               | Default                                        | Effect                                                                                          |
+| -------------------------------- | ------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `push.android.enabled`           | boolean            | `false`                                        | Turns push on when the app ID, gateway and Firebase build configuration are in place.           |
+| `push.android.appId`             | string             | none                                           | The pusher's `app_id`, as the push gateway knows the app.                                       |
+| `push.android.gatewayUrl`        | string (HTTPS URL) | none                                           | The push gateway's notify URL (pusher `data.url`).                                              |
+| `push.android.appDisplayName`    | string             | `MindRoom Android`                             | The pusher's `app_display_name`.                                                                |
+| `push.android.deviceDisplayName` | string             | `MindRoom Android`                             | The pusher's `device_display_name`.                                                             |
+| `push.android.profileTag`        | string             | a random tag per account, stored on the device | The pusher's `profile_tag`.                                                                     |
+| `push.android.append`            | boolean            | `true`                                         | The pusher's `append`.                                                                          |
+| `push.android.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Other values request `event_id_only`, without message content. |
+| `push.android.lang`              | string             | the app language                               | The pusher's `lang`.                                                                            |
+
+The [saved Cloudflare Access override](#push-notifications-ios-app) applies to Android push as well.
 
 ## runtime-config.js
 

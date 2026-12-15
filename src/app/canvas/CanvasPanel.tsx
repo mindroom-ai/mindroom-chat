@@ -20,8 +20,6 @@ import * as css from './CanvasPanel.css';
 import { ExternalLinkDialog } from '../rich-text/ExternalLinkDialog';
 import { IconTooltip } from '../ui/IconTooltip';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
-import { usePanelFrame } from '../ui/panels/panelFrameContext';
-import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { ownDirectionLine } from '../ui/directional';
 import { PAGE_ZOOM_DEFAULT, settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
@@ -39,8 +37,6 @@ export type CanvasPanelProps = {
   remote?: boolean;
   onClose: () => void;
   onRetry?: () => void;
-  expanded?: boolean;
-  onToggleExpanded?: () => void;
   /** Which of the canvas's versions is shown, when it has more than one. */
   version?: { current: number; total: number };
   /** The canvas's saved state, read whenever a page loads, so it holds what the previous page saved. */
@@ -63,8 +59,6 @@ export function CanvasPanel({
   remote = false,
   onClose,
   onRetry,
-  expanded = false,
-  onToggleExpanded,
   version,
   onSelectVersion,
   savedState,
@@ -72,7 +66,6 @@ export function CanvasPanel({
   shared = false,
 }: CanvasPanelProps) {
   const { t } = useTranslation();
-  const frame = usePanelFrame();
   const [pageZoom] = useSetting(settingsAtom, 'pageZoom');
   const zoom = pageZoom / PAGE_ZOOM_DEFAULT;
   const [reloads, setReloads] = useState(0);
@@ -172,26 +165,7 @@ export function CanvasPanel({
             <span className={css.VersionSeparator} aria-hidden="true" />
           </div>
         )}
-        <PanelHeaderControls onClose={handleClose} closeLabel={t('mindroomUi.canvas.close')}>
-          {onToggleExpanded && !frame && (
-            <IconTooltip label={t('mindroomUi.canvas.expand')}>
-              {(triggerRef) => (
-                <IconButton
-                  ref={triggerRef}
-                  onClick={onToggleExpanded}
-                  aria-label={t('mindroomUi.canvas.expand')}
-                  aria-pressed={expanded}
-                  size="300"
-                  radii="300"
-                  variant="Surface"
-                  fill="None"
-                >
-                  <Icon size="200" src={expanded ? ShrinkIcon : ExpandIcon} />
-                </IconButton>
-              )}
-            </IconTooltip>
-          )}
-        </PanelHeaderControls>
+        <PanelHeaderControls onClose={handleClose} closeLabel={t('mindroomUi.canvas.close')} />
       </div>
 
       <CanvasUpdateNotice host={host} agentName={agentName} />

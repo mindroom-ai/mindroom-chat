@@ -2,7 +2,7 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
 
-// The panel's own size picks the layout, so it follows the window, Expand and the resize handle.
+// The panel's own size picks the layout, so it follows the window, Fill and the resize handle.
 // Only `PanelWithScreen` names the container, so without a screen every rule below is off.
 const panel = createContainer('computerPanel');
 

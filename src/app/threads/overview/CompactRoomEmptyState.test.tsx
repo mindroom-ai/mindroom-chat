@@ -63,12 +63,7 @@ const makeRecord = (
     tags: [],
     snoozedUntilTs: options.snoozedUntilTs,
   },
-  cache: {
-    eventCount: 2,
-    oldestTs: options.oldestTs,
-    relationSnapshotComplete: true,
-    tailLoaded: true,
-  },
+  eventBounds: { oldestTs: options.oldestTs },
   absoluteIndex: 0,
 });
 
@@ -204,6 +199,24 @@ describe('classifyCompactRoomEmptyState', () => {
       '$resolved-tie-b',
     ]);
   });
+
+  it.each([
+    [undefined, undefined],
+    [NOW - 5_000, NOW - 5_000],
+    [NOW - 45_000, undefined],
+  ])(
+    'ranks resolved threads by oldest bound when activity is missing or tied (%s, %s)',
+    (activityA, activityB) => {
+      const records = new Map(
+        [
+          makeRecord('$a', { isResolved: true, lastActivityTs: activityA, oldestTs: NOW - 60_000 }),
+          makeRecord('$b', { isResolved: true, lastActivityTs: activityB, oldestTs: NOW - 30_000 }),
+        ].map((record) => [record.threadRootId, record])
+      );
+      const model = classifyCompactRoomEmptyState(records, unresolvedFilter(), NOW);
+      expect(model.recentlyResolved.map((record) => record.threadRootId)).toEqual(['$b', '$a']);
+    }
+  );
 
   it('never classifies as Inbox Zero when open threads exist or another filter hides threads', () => {
     const allResolved = new Map<string, ThreadRecord>([

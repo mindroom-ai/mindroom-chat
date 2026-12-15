@@ -5,8 +5,7 @@ import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-s
 import { MessageEvent, StateEvent } from '../../matrix/types/room';
 import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import { getLatestMessageContent } from '../../matrix/room';
-import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
@@ -134,39 +133,21 @@ export const getVisibleThreadEventBodyPreviewText = (
   event: MatrixEvent | undefined
 ): string | undefined => getThreadMessagePreviewText(getEventPreviewContent(event));
 
-export const isRenderableThreadReplyPreviewEvent = (
-  event: MatrixEvent,
-  viewerUserId?: string
-): boolean =>
-  !!getVisibleThreadEventBodyPreviewText(event) &&
-  !isThreadSummaryEvent(event) &&
-  !isFoldedSecretRequestEvent(event, viewerUserId);
-
-export const getLatestRenderableVisibleThreadReplyEvent = (
-  replyEvents: MatrixEvent[],
-  viewerUserId?: string
-): MatrixEvent | undefined =>
-  // Title notices show on the card's title line, and answered anchored secret requests fold into
-  // their reply's tool call, so neither replaces the conversational reply preview.
-  replyEvents.findLast((event) => isRenderableThreadReplyPreviewEvent(event, viewerUserId));
+export const getLoadedThreadEvents = (
+  thread: Pick<VisibleThreadEventCollectionLike, 'events' | 'timeline'> | null | undefined
+): MatrixEvent[] | undefined =>
+  thread?.events?.length ? thread.events : thread?.timeline?.length ? thread.timeline : undefined;
 
 export const getPreferredVisibleThreadReplyEvents = (
   thread: VisibleThreadEventCollectionLike | null | undefined
-): MatrixEvent[] => {
-  const replyEvents = thread?.events?.length
-    ? thread.events
-    : thread?.timeline?.length
-      ? thread.timeline
-      : (thread?.events ?? thread?.timeline ?? []);
-  return replyEvents.filter((event) => isVisibleThreadReplyEvent(event, thread?.room));
-};
+): MatrixEvent[] =>
+  (getLoadedThreadEvents(thread) ?? []).filter((event) =>
+    isVisibleThreadReplyEvent(event, thread?.room)
+  );
 
 export const hasLoadedThreadReplyEvents = (
   thread: Pick<VisibleThreadEventCollectionLike, 'events' | 'timeline'> | null | undefined
-): boolean => {
-  if (thread?.events && thread.events.length > 0) return true;
-  return !!thread?.timeline && thread.timeline.length > 0;
-};
+): boolean => getLoadedThreadEvents(thread) !== undefined;
 
 /**
  * The SDK puts the root first once back-pagination reaches the thread's start,

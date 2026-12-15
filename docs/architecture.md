@@ -100,7 +100,7 @@ src/
     canvas/              agent canvases: panel, room canvas panel, index, state; page/ (the Canvases route)
     composer/            the room input: drafts, send session, extensions; commands/, upload/, voice/ (the account
                          owns a live voice recording; the composer whose Send is pressed owns its delivery)
-    notifications/       unread title, chimes, read receipts and mark-read items; inbox/ (invites), notices/, push/ (iOS),
+    notifications/       unread title, chimes, read receipts and mark-read items; inbox/ (invites), notices/, push/ (iOS and Android),
                          settings/
     schedules/           the scheduled tasks dialog and button
     search/              message search page, filters, results, highlighting

@@ -46,11 +46,6 @@ const makeRecord = (threadRootId: string, overrides: Partial<ThreadRecord> = {})
     lastActivityTs: undefined,
     tags: [],
   },
-  cache: {
-    eventCount: 0,
-    relationSnapshotComplete: false,
-    tailLoaded: false,
-  },
   ...overrides,
 });
 

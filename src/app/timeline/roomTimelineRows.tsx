@@ -30,6 +30,8 @@ import type { TimelineMessageData, TimelineMessageRow } from './message-renderin
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
 import { hasThreadReplies } from './message-rendering/useTimelineMessageFeature';
 import type { ThreadRecord } from '../event-store/threads/types';
+import { memberTimelineSet } from '../event-store/timeline/attachmentSendPresentation';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import {
   getRenderableEventEntries,
   type TimelineEventEntry,
@@ -227,7 +229,8 @@ type SharedRowSizingOptions = Omit<
 > & {
   compactLayout: boolean;
   manualExpansionState?: ReadonlyMap<string, boolean>;
-  inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
+  pasteAttachments?: TimelineMessageData['pasteAttachments'];
+  attachmentSendsByAnchor?: AttachmentSendRows['byAnchor'];
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
 };
@@ -245,7 +248,7 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
   membershipFoldsRef?: MutableRefObject<MembershipFoldView>;
   /** The room's list as it last rendered (`useMembershipFoldRowSizes`). */
   renderedRoomRowsRef?: MutableRefObject<RenderedRoomRows>;
-  timelineSet?: MessageRowEstimateOptions['timelineSet'];
+  timelineSet?: EventTimelineSet;
   expandAll?: boolean;
 };
 
@@ -256,7 +259,7 @@ export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
-  getRowTimelineSet?: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
+  getRowTimelineSet?: (event: MatrixEvent) => EventTimelineSet | undefined;
 };
 
 export type TimelineRowSizing = {
@@ -277,12 +280,50 @@ const sharedEstimateOptions = (o: SharedRowSizingOptions) => ({
   matchMessageLink: o.matchMessageLink,
 });
 
+const rowContentSizing = (
+  o: SharedRowSizingOptions,
+  id: string,
+  timelineSet: EventTimelineSet | undefined,
+  priceCaption = true
+) => {
+  const send = o.attachmentSendsByAnchor?.get(id);
+  const caption = send?.caption;
+  const captionId = caption?.getId() ?? id;
+  const pastes = o.pasteAttachments?.byCaption.get(captionId);
+  let attachmentCaption: MessageRowEstimateOptions['attachmentCaption'];
+  let anchorSet = timelineSet;
+  if (priceCaption && send && caption && caption !== send.anchor) {
+    const setFor = (event: MatrixEvent) =>
+      timelineSet?.room ? memberTimelineSet(timelineSet.room, event, timelineSet) : timelineSet;
+    // Keep a single media allowance, but not for a file already drawn inline in the caption.
+    const file = send.members.find(
+      (member) =>
+        member !== caption &&
+        !captionShowsHiddenPaste(o.pasteAttachments, captionId, member.getId() ?? '')
+    );
+    attachmentCaption = {
+      event: caption,
+      timelineSet: setFor(caption),
+      file: file && { event: file, timelineSet: setFor(file) },
+    };
+    anchorSet = setFor(send.anchor);
+  }
+  return {
+    pastePx: (pastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX,
+    contentOpts: {
+      timelineSet: anchorSet,
+      manualExpanded: o.manualExpansionState?.get(captionId),
+      hasInlinePastes: !!pastes,
+      attachmentCaption,
+    },
+  };
+};
+
 export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizing => {
   const leadingOffset = o.hasRoomIntro ? 1 : 0;
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     expandAll: o.expandAll,
-    timelineSet: o.timelineSet,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
@@ -312,8 +353,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     }
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-    const inlinePastes = o.inlinePastesByCaption?.get(id);
-    const pastePx = (inlinePastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX;
+    const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + breakPx + pastePx;
     if (!event || position === undefined) {
       return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
@@ -323,9 +363,8 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     return (
       estimateRoomRowHeight(event, rows[position - 1], {
         ...estimateOpts,
+        ...contentOpts,
         threadBadge,
-        manualExpanded: o.manualExpansionState?.get(id),
-        hasInlinePastes: !!inlinePastes,
       }) +
       ROOM_ROW_UNMEASURED_PX +
       breakPx +
@@ -375,19 +414,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       }
     );
     if (silentFold) return estimateSilentBreak(event, above);
-    const inlinePastes = o.inlinePastesByCaption?.get(id);
-    const row = estimateThreadRowHeight(event, above, {
-      ...estimateOpts,
-      timelineSet: o.getRowTimelineSet?.(event),
-      manualExpanded: o.manualExpansionState?.get(id),
-      hasInlinePastes: !!inlinePastes,
-    });
-    return (
-      row +
-      (inlinePastes?.size ?? 0) * INLINE_PASTE_ESTIMATE_PX +
-      (open ? TURN_BREAK_ESTIMATE_PX : 0) +
-      boundaryPx
-    );
+    const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
+    const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
+    return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;

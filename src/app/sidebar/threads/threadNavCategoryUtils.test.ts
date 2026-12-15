@@ -113,7 +113,7 @@ const makeSectionEntry = ({
         nextScheduledTs,
         replyCount,
       },
-      cache: oldestTs !== undefined ? { oldestTs } : {},
+      eventBounds: { oldestTs },
     },
   }) as CrossRoomThreadIndexEntry;
 
