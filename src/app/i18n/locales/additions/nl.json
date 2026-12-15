@@ -2543,6 +2543,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Kamermodel gebruiken",
+        "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
         "effortFor": "Inspanning voor {{model}}",
         "effortLevel": "Inspanning: {{level}}",

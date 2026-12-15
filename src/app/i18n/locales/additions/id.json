@@ -2452,6 +2452,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Gunakan model ruangan",
+        "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
         "effortFor": "Upaya untuk {{model}}",
         "effortLevel": "Upaya: {{level}}",

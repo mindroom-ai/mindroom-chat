@@ -793,6 +793,24 @@ describe('composer model picker', () => {
     expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
   });
 
+  it('offers an explicit keyboard reset without marking or naming a current model', async () => {
+    const state = createState({ selectionUnknown: true, loading: true });
+    await open(state);
+    expect(screen.getByRole('button', { name: 'Choose model' })).toBe(trigger());
+    expect(screen.getByRole('status').textContent).toBe(
+      'This thread’s current model is not known yet.'
+    );
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('option', { selected: true })).toBeNull();
+    const reset = screen.getByRole('option', { name: /^Use room model/ });
+    expect(reset.getAttribute('aria-disabled')).toBe('false');
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(reset.id);
+    await keyDown(list()!, 'Enter');
+    expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
+    expect(state.selectModel).not.toHaveBeenCalled();
+  });
+
   it('shows only loading status while discovery has no models to list', async () => {
     await open(createState({ models: [], loading: true, error: 'Previous discovery failed.' }));
 
@@ -1034,6 +1052,34 @@ describe('composer model picker', () => {
         optionNamed(title).dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       );
     };
+
+    it.each([false, true])(
+      'chooses explicit effort without a current level (mobile: %s)',
+      async (mobile) => {
+        const state = levelled({
+          selectionUnknown: true,
+          inherited: [{ entity: 'assistant', model: 'sol' }],
+        });
+        act(() =>
+          root.render(
+            <ScreenSizeProvider value={mobile ? ScreenSize.Mobile : ScreenSize.Desktop}>
+              <ModelPicker state={state} />
+            </ScreenSizeProvider>
+          )
+        );
+        await click(trigger());
+        expect(container.querySelector('[data-effort-entry]')).toBeNull();
+        expect(group()).toBeNull();
+        for (let step = 0; step < 4; step += 1) await keyDown(list()!, 'ArrowDown');
+        await keyDown(list()!, 'Enter');
+        expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
+        expect(radios().every((row) => row.getAttribute('aria-checked') === 'false')).toBe(true);
+        const defaultLevel = radio('High, default');
+        expect(document.activeElement).toBe(defaultLevel);
+        await click(defaultLevel);
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('sol', 'high');
+      }
+    );
 
     it('shows no column while no model has levels', async () => {
       await open(createState());

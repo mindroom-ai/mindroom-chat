@@ -2452,6 +2452,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "ルームのモデルを使う",
+        "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
         "effortFor": "{{model}} の推論レベル",
         "effortLevel": "推論レベル：{{level}}",

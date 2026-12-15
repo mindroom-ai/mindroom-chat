@@ -2543,6 +2543,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Odanın modelini kullan",
+        "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
         "effortFor": "{{model}} için çaba",
         "effortLevel": "Çaba: {{level}}",

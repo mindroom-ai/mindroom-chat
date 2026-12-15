@@ -134,7 +134,7 @@ const DEFAULT_LABELS = {
  * reasoning level it runs it at; no level without such a model, or while the agents' levels differ.
  */
 const currentChoice = (state: ModelPickerState) => {
-  if (!state.runtime) return { model: undefined, level: undefined };
+  if (!state.runtime || state.selectionUnknown) return { model: undefined, level: undefined };
   const model =
     state.override === null
       ? sharedRoomDefault(state)
@@ -212,9 +212,11 @@ function ModelPickerPanel({
   const listId = useId();
   const filterShown = state.models.length > FILTER_AFTER;
   // Discovery without models has no results or error to show until the wait ends.
-  const waitingForCatalog = state.loading && state.models.length === 0;
+  const waitingForCatalog = state.loading && !state.selectionUnknown && state.models.length === 0;
   const showLoading =
-    state.loading && (!state.canMutate || state.models.length === 0 || Boolean(state.error));
+    state.loading && (!state.canMutate || waitingForCatalog || Boolean(state.error));
+  const showUnknown =
+    !roomSetting && state.selectionUnknown && !showLoading && !state.pending && !state.error;
   // A catalog that shrinks under the field (another runtime, a refresh) takes its filter with it.
   const normalizedQuery = filterShown ? query.trim().toLocaleLowerCase() : '';
   // Found by its own words, not by the names of the models it falls back to.
@@ -242,8 +244,8 @@ function ModelPickerPanel({
   );
   const isCurrent = (item: PickerItem): boolean =>
     item.kind === 'default'
-      ? state.override === null && (!!roomSetting || !!state.runtime)
-      : !!state.runtime && state.override === item.model.key;
+      ? state.override === null && (!!roomSetting || (!!state.runtime && !state.selectionUnknown))
+      : !!state.runtime && !state.selectionUnknown && state.override === item.model.key;
   // Follow the current choice until the user moves. A filter edit or missing moved item starts at
   // the first result, while a moved item that is still listed keeps its highlight across refreshes.
   const [movedId, setMovedId] = useState<string | null>();
@@ -468,7 +470,8 @@ function ModelPickerPanel({
     );
   };
 
-  const controls = filterShown || state.runtimes.length > 1 || showLoading || state.pending;
+  const controls =
+    filterShown || state.runtimes.length > 1 || showLoading || state.pending || showUnknown;
 
   // What the menu waits for and what went wrong, with Retry, shown over the models and the levels.
   const status = (
@@ -479,6 +482,12 @@ function ModelPickerPanel({
           {state.pending
             ? t('mindroomUi.models.modelPicker.pending')
             : t('mindroomUi.models.modelPicker.loading')}
+        </div>
+      )}
+
+      {showUnknown && (
+        <div className={css.StatusRow} role="status">
+          {t('mindroomUi.models.modelPicker.currentChoiceUnknown')}
         </div>
       )}
 
@@ -636,7 +645,7 @@ function ModelPickerPanel({
     <>
       <div className={css.Picker}>{picker}</div>
       {!stacked && effort('column')}
-      {stacked && levels && (
+      {stacked && levels && !state.selectionUnknown && (
         <ModelEffortEntry
           levels={levels}
           active={effortActive}
@@ -670,7 +679,7 @@ function ModelPickerPanel({
       {panes && levelsOpen ? (
         <>
           {effort('view')}
-          {(showLoading || state.pending || state.error) && (
+          {(showLoading || state.pending || state.error || showUnknown) && (
             // Retry here sits outside the levels' keys, so it takes the same way back.
             <div
               className={`${css.Controls} ${css.ViewStatus}`}
@@ -749,8 +758,12 @@ export function ModelPicker({
     ({ entity, user_id: userId }) => (userId && membersRoom?.getMember(userId)?.name) || entity
   );
   const defaults: DefaultWords = {
-    label: t(`mindroomUi.models.modelPicker.${DEFAULT_LABELS[described.source]}`),
-    agents: described.agents,
+    label: t(
+      state.selectionUnknown
+        ? 'mindroomUi.models.modelPicker.useRoomModel'
+        : `mindroomUi.models.modelPicker.${DEFAULT_LABELS[described.source]}`
+    ),
+    agents: state.selectionUnknown ? '' : described.agents,
     description: newThread
       ? t('mindroomUi.models.modelPicker.nextThreadOnly')
       : described.roomOverride
@@ -776,7 +789,7 @@ export function ModelPicker({
         level: t(`mindroomUi.models.modelPicker.levels.${active}`),
       })
     : modelLabel;
-  const label = state.runtime ? modelAndLevel : undefined;
+  const label = state.runtime && !state.selectionUnknown ? modelAndLevel : undefined;
   const chooseModel = t(
     newThread
       ? 'mindroomUi.models.modelPicker.chooseNextThread'

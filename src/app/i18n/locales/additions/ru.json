@@ -2725,6 +2725,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Использовать модель комнаты",
+        "currentChoiceUnknown": "Пока неизвестно, какая модель используется в этой ветке.",
         "effort": "Усилие",
         "effortFor": "Усилие для {{model}}",
         "effortLevel": "Усилие: {{level}}",

@@ -130,8 +130,8 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     });
   };
   const request = () => modelRequestOf(sent.at(-1)!);
-  const discover = async (changes?: object, target = room) => {
-    const unsubscribe = controller.subscribe(target, '$root', () => {});
+  const discover = async (changes?: object, target = room, threadId = '$root') => {
+    const unsubscribe = controller.subscribe(target, threadId, () => {});
     await flush();
     response(request(), changes);
     await flush();
@@ -905,7 +905,10 @@ describe('persisted room catalogs', () => {
     await other.discover();
 
     initial.controller.retain();
-    expect(initial.controller.getSnapshot(other.room, '$seed').eligible).toBe(true);
+    expect(initial.controller.getSnapshot(other.room, '$seed')).toMatchObject({
+      eligible: true,
+      canMutate: false,
+    });
   });
 
   it('reads only once and does not write for unrelated membership or device events', async () => {
@@ -1076,7 +1079,7 @@ describe('shared model discovery', () => {
     h.devices.set(other, new Map([['OTHER', h.device(other, 'OTHER', 'other-curve')]]));
 
     h.controller.subscribe(h.room, '$new', () => {});
-    expect(h.snapshot('$new')).toMatchObject({ eligible: true, canMutate: false });
+    expect(h.snapshot('$new')).toMatchObject({ eligible: true, canMutate: true });
     await flush();
     h.response(h.request(), {}, { senderCurve25519KeyBase64: 'other-curve' }, other);
     await flush();
@@ -1155,7 +1158,7 @@ describe('shared model discovery', () => {
       h.controller
         .runtimeModels(h.room, '$second', router, deviceId)
         .map((model) => model.display_name);
-    expect(h.snapshot('$second').runtime).toBeUndefined();
+    expect(h.snapshot('$second')).toMatchObject({ selectionUnknown: true, canMutate: true });
     expect(names('DEVICE')).toEqual(['Quick', 'Reset model']);
     expect(names('SECOND')).toEqual([]);
   });
@@ -1190,11 +1193,14 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot('$second').eligible).toBe(true);
     expect(h.snapshot('$second').override).toBeNull();
-    expect(h.snapshot('$second').runtime).toBeUndefined();
+    expect(h.snapshot('$second').inherited).toEqual([]);
+    expect(h.snapshot('$second').selectionUnknown).toBe(true);
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$second')).toEqual([]);
     expect(h.snapshot('$second').loading).toBe(true);
     h.controller.selectModel(h.room, '$second', 'fast');
     await flush();
-    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.send.mock.calls[1]?.[1]).toBe('$second');
   });
   it('registers listener before a synchronous transport response', async () => {
     const h = setup();
@@ -1484,8 +1490,8 @@ describe('shared model discovery', () => {
     await flush();
     h.controller.subscribe(h.room, '$ninth', () => {});
     await flush();
-    expect(h.snapshot('$ninth')).toMatchObject({ eligible: true, canMutate: false });
-    expect(h.snapshot('$ninth').error).toBeDefined();
+    expect(h.snapshot('$ninth')).toMatchObject({ eligible: true, canMutate: true });
+    expect(h.snapshot('$ninth').error).toBeUndefined();
     const asked = h.sent.length;
     for (let wake = 0; wake < 6; wake += 1) {
       h.mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
@@ -1526,27 +1532,63 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ eligible: true, canMutate: true });
   });
-  it('gives up on one thread without evicting the room cache another thread just verified', async () => {
+  it('keeps verified choices usable when an unvisited thread never answers', async () => {
     const h = setup();
     await h.discover();
     h.controller.subscribe(h.room, '$a', () => {});
     await flush();
-    expect(h.snapshot('$a').eligible).toBe(true);
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, loading: true, canMutate: true });
     // Four unanswered attempts: 12 s, then retries after 3, 10 and 30 s.
     for (const delay of [0, 3000, 10000, 30000]) await vi.advanceTimersByTimeAsync(delay + 12000);
-    expect(h.snapshot('$a')).toMatchObject({ eligible: true, canMutate: false });
-    h.controller.subscribe(h.room, '$b', () => {});
-    await flush();
-    expect(h.request().thread_id).toBe('$b');
-    h.response(h.request());
-    await flush();
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: true });
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, loading: false, canMutate: true });
+    expect(h.snapshot('$a').error).toBeUndefined();
     // The fifth attempt, 60 s later, also goes unanswered.
     await vi.advanceTimersByTimeAsync(60000 + 12000);
-    expect(h.snapshot('$a').eligible).toBe(false);
-    expect(h.snapshot('$b').eligible).toBe(true);
-    h.controller.subscribe(h.room, '$c', () => {});
-    expect(h.snapshot('$c').eligible).toBe(true);
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, canMutate: true });
+    h.controller.selectModel(h.room, '$a', 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledWith(
+      h.room.roomId,
+      '$a',
+      expect.objectContaining({ body: '!model fast' })
+    );
+  });
+  it('updates an already-open thread as composer offers are learned, become ambiguous, and are withdrawn', async () => {
+    const h = setup();
+    h.devices.set(helper, new Map([['SECOND', h.device(helper, 'SECOND', 'curve2')]]));
+    const heard = vi.fn(() => h.snapshot());
+    h.controller.subscribe(h.room, '$root', heard);
+    await flush();
+    expect(h.snapshot().eligible).toBe(false);
+
+    const leave = h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(heard).toHaveLastReturnedWith(expect.objectContaining({ canMutate: true }));
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' }, helper);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ models: [], canMutate: false });
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    leave();
+
+    h.devices.delete(router);
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    expect(h.snapshot()).toMatchObject({ runtime: { deviceId: 'SECOND' }, canMutate: true });
+
+    h.controller.subscribe(h.room, undefined, () => {});
+    await flush();
+    const roomQuery = h.sent.map(modelRequestOf).findLast((request) => !request?.thread_id);
+    h.response(
+      roomQuery,
+      { capabilities: ['thread_model_on_root'] },
+      { senderCurve25519KeyBase64: 'curve2' },
+      helper
+    );
+    await flush();
+    expect(h.snapshot()).toMatchObject({ eligible: false, canMutate: false });
   });
   it('hides a revalidating button after 5 failed attempts and shows it on a later answer', async () => {
     const h = setup();
@@ -1591,18 +1633,18 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ eligible: true, canMutate: true });
   });
-  it('keeps a button opened from the room cache through its first membership change', async () => {
+  it('rediscovers selection after a join while the room offer still has the same agents', async () => {
     const h = setup();
     (await h.discover())();
     h.controller.subscribe(h.room, '$b', () => {});
     await flush();
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: false });
+    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: true });
     const asked = h.request().request_id;
     h.member('@someone:test');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember('@someone:test')!);
     await flush();
     expect(h.request().request_id).not.toBe(asked);
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, loading: true, canMutate: false });
+    expect(h.snapshot('$b')).toMatchObject({ eligible: true, loading: true, canMutate: true });
   });
   it('shows a revisited thread its last selection at once after a membership change while away', async () => {
     const h = setup();
@@ -1632,7 +1674,7 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ override: 'fast', canMutate: true });
   });
-  it('shows a thread first opened from the room cache the room default at once', async () => {
+  it('shows choices from the live room catalog before learning this thread’s selection', async () => {
     const h = setup();
     (await h.discover())();
     h.controller.subscribe(h.room, '$second', () => {});
@@ -1640,9 +1682,10 @@ describe('shared model discovery', () => {
     expect(h.snapshot('$second')).toMatchObject({
       eligible: true,
       override: null,
-      inherited: [{ entity: 'helper', model: 'fast' }],
+      inherited: [],
+      selectionUnknown: true,
       loading: true,
-      canMutate: false,
+      canMutate: true,
     });
     expect(h.snapshot('$second').models).toHaveLength(2);
     h.response(h.request(), {
@@ -1650,6 +1693,7 @@ describe('shared model discovery', () => {
     });
     await flush();
     expect(h.snapshot('$second')).toMatchObject({ override: 'reset', canMutate: true });
+    expect(h.snapshot('$second').selectionUnknown).toBeUndefined();
   });
   it('keeps the room cache through a membership change that keeps its agents, not a departure', async () => {
     const h = setup();
@@ -1660,7 +1704,8 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot('$second')).toMatchObject({
       eligible: true,
-      inherited: [{ entity: 'helper', model: 'fast' }],
+      inherited: [],
+      canMutate: true,
     });
     h.member(helper, 'leave');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(helper)!);
@@ -1749,7 +1794,9 @@ describe('shared model discovery', () => {
   });
   it('drops the room cache when a command finds its runtime device gone', async () => {
     const h = setup();
-    await h.discover();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot().canMutate).toBe(true);
     h.devices.set(router, new Map());
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
@@ -1967,11 +2014,10 @@ describe('shared model discovery', () => {
 describe('model mutation acknowledgement', () => {
   it('exposes recovery-blocked mutation availability after a settled send loses its acknowledgement', async () => {
     const h = setup();
-    await h.discover();
-    expect(h.snapshot().canMutate).toBe(true);
-    h.controller.refresh(h.room, '$root');
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.snapshot().canMutate).toBe(true);
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
@@ -1989,13 +2035,13 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
-    const { error } = h.snapshot();
     h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     h.controller.refresh(h.room, '$root');
     await flush();
     h.response(h.request());
     await flush();
-    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: false, error });
+    // Only an authenticated answer to this post-settlement query unblocks the room offer.
+    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: true, error: undefined });
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot().canMutate).toBe(true);
     h.controller.resetToRoomDefault(h.room, '$root');
@@ -2115,7 +2161,8 @@ describe('model mutation acknowledgement', () => {
         }),
       ]);
       expect(h.room.currentState.getStateEvents('m.room.encryption', '')).not.toBeNull();
-      await h.discover();
+      await h.discover(undefined, h.room, '$earlier');
+      h.controller.subscribe(h.room, '$root', () => {});
       h.controller.selectModel(h.room, '$root', 'fast');
       await flush();
       const clear = h.ack();
@@ -2350,23 +2397,98 @@ describe('model mutation acknowledgement', () => {
     expect(h.snapshot().override).toBe('reset');
     expect(h.snapshot().pending).toBe(false);
   });
-  it('buffers authenticated early acknowledgement until send yields event ID', async () => {
+  it('applies only the matching early result to a choice made from the room offer', async () => {
     const h = setup();
-    await h.discover();
+    await h.discover(
+      {
+        models: [
+          {
+            key: 'fast',
+            provider: 'openai',
+            id: 'example-model',
+            reasoning_levels: ['low'],
+            reasoning_default: 'low',
+          },
+        ],
+      },
+      h.room,
+      '$earlier'
+    );
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'high');
+    expect(h.snapshot().pending).toBe(false);
     let resolve!: (value: { event_id: string }) => void;
     h.send.mockImplementation(
       () =>
         new Promise((done) => {
           h.ack();
+          h.ack({ command_event_id: '$other', model: 'fast@low', override: 'fast@low' });
+          h.ack({ model: 'fast@low', override: 'fast@low' });
           resolve = done;
         })
     );
-    h.controller.selectModel(h.room, '$root', 'fast');
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
     await flush();
-    expect(h.snapshot().pending).toBe(true);
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({ body: '!model fast@low' })
+    );
+    expect(h.snapshot()).toMatchObject({ pending: true, selectionUnknown: true, override: null });
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual([]);
     resolve({ event_id: '$command' });
     await flush();
-    expect(h.snapshot().override).toBe('fast');
+    expect(h.snapshot()).toMatchObject({ pending: false, override: 'fast', reasoning: 'low' });
+    expect(h.snapshot().selectionUnknown).toBeUndefined();
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual([
+      { runtimeId: h.snapshot().runtime?.id, override: 'fast' },
+    ]);
+  });
+  it('sends reset explicitly for an unknown selection and leaves rejection available for retry', async () => {
+    const h = setup();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({
+        body: '!model reset',
+        'io.mindroom.model_selection': {
+          version: 1,
+          operation: 'reset',
+          runtime_user_id: router,
+          runtime_device_id: 'DEVICE',
+        },
+      })
+    );
+    h.ack({
+      operation: 'reset',
+      model: undefined,
+      override: undefined,
+      status: 'rejected',
+      error: 'Selection denied',
+    });
+    await flush();
+    h.controller.refresh(h.room, '$root');
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.snapshot()).toMatchObject({
+      canMutate: true,
+      selectionUnknown: true,
+      error: 'Selection denied',
+    });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    h.ack({ operation: 'reset', model: undefined, override: null });
+    await flush();
+    expect(h.snapshot().selectionUnknown).toBeUndefined();
+    expect(h.snapshot()).toMatchObject({
+      canMutate: true,
+      override: null,
+      inherited: [],
+      error: undefined,
+    });
   });
   it.each([
     { command_event_id: '$other' },
@@ -2401,8 +2523,10 @@ describe('model mutation acknowledgement', () => {
   });
   it('waits for a joined agent result for the typed !model, even from another runtime', async () => {
     const h = setup();
-    await h.discover();
-    expect(h.snapshot().override).toBeNull();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    expect(h.snapshot()).toMatchObject({ selectionUnknown: true, override: null });
     const asked = h.sent.length;
     h.message(viewer, '!model fast', '$typed');
     h.message(helper, 'Something else', '$unrelated');
@@ -2414,6 +2538,7 @@ describe('model mutation acknowledgement', () => {
     h.ack({ command_event_id: '$typed', runtime_user_id: helper }, { sender: helper });
     await flush();
     expect(h.sent.length).toBe(asked + 1);
+    expect(h.snapshot()).toMatchObject({ selectionUnknown: true, override: null });
     h.response(h.request(), { selection: { override: 'fast', inherited: [] } });
     await flush();
     expect(h.snapshot().override).toBe('fast');
