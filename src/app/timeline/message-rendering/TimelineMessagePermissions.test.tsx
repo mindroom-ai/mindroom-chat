@@ -1,5 +1,12 @@
 import { createRef } from 'react';
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventType,
+  MatrixEvent,
+  Room,
+  RoomStateEvent,
+  type EventTimelineSet,
+} from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +27,7 @@ const permissionState = vi.hoisted(() => ({
 
 // The shared timeline fixtures grant every permission. This suite checks the real rules.
 vi.doUnmock('../../matrix/hooks/useRoomPermissions');
+vi.doUnmock('../../matrix/hooks/useStateEvent');
 vi.doMock('../../matrix/hooks/usePowerLevels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/hooks/usePowerLevels')>()),
   usePowerLevelsContext: () => permissionState.powerLevels,
@@ -55,10 +63,8 @@ const emptyData = () => ({
   modelChanges: NO_MODEL_CHANGES,
 });
 
-/** Renders the rows and returns the `canDelete` and `canPinEvent` props each message received. */
-const renderPermissions = async (events: MatrixEvent[]) => {
+const mountMessages = async (events: MatrixEvent[], room: Room, threadId?: string) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
-  const room = makeRoom({ liveEvents: [] }) as unknown as Room;
   const editor = createEditor();
   const scrollRef = createRef<HTMLDivElement>();
   const data = emptyData() as never;
@@ -66,6 +72,7 @@ const renderPermissions = async (events: MatrixEvent[]) => {
   function Harness() {
     const feature = useTimelineMessageFeature({
       room,
+      threadId,
       editor,
       scrollRef,
       showThreadRepliesInRoom: false,
@@ -79,6 +86,12 @@ const renderPermissions = async (events: MatrixEvent[]) => {
   act(() => {
     renderer = create(<Harness />);
   });
+  return renderer;
+};
+
+/** The `canDelete` and `canPinEvent` props each message received. */
+const renderPermissions = async (events: MatrixEvent[]) => {
+  const renderer = await mountMessages(events, makeRoom({ liveEvents: [] }) as unknown as Room);
   return Object.fromEntries(
     events.map((event) => {
       const { props } = renderer.root.findByProps({ 'data-message-id': event.getId() });
@@ -137,6 +150,42 @@ describe('timeline message permissions', () => {
     permissionState.powerLevels = { events: { 'm.room.redaction': 50 }, users: { [ME]: 0 } };
     const result = await renderPermissions([message('$mine')]);
     expect(result.$mine.canDelete).toBe(false);
+  });
+
+  it('withdraws Start linked thread when the joined room is upgraded', async () => {
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(roomId, mx, ME);
+    room.updateMyMembership('join');
+    // Sync re-emits room state changes on the client.
+    mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
+    const root = new MatrixEvent({
+      event_id: '$root',
+      room_id: roomId,
+      sender: ME,
+      type: EventType.RoomMessage,
+      content: { msgtype: 'm.text', body: 'Thread root' },
+    });
+    const renderer = await mountMessages([root], room, '$root');
+    const startAction = () =>
+      renderer.root.findByProps({ 'data-message-id': '$root' }).props.onStartLinkedThread;
+    expect(startAction()).toBeTypeOf('function');
+
+    act(() => {
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: '$upgrade',
+          room_id: roomId,
+          sender: ME,
+          type: EventType.RoomTombstone,
+          state_key: '',
+          content: { replacement_room: '!replacement:example.org' },
+        }),
+      ]);
+    });
+
+    expect(startAction()).toBeUndefined();
+    act(() => renderer.unmount());
   });
 
   it('keeps delete off for an already redacted message', async () => {
