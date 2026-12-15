@@ -3448,7 +3448,6 @@
     "collapseColumn": "Replier {{section}} ({{count}})",
     "expandColumn": "Déplier {{section}} ({{count}})",
     "foldColumn": "Replier",
-    "showMoreInColumn": "Afficher {{count}} de plus",
     "live": {
       "title": "Fils actifs",
       "resize": "Redimensionner les fils actifs",

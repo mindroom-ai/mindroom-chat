@@ -3448,7 +3448,6 @@
     "collapseColumn": "Comprimi {{section}} ({{count}})",
     "expandColumn": "Espandi {{section}} ({{count}})",
     "foldColumn": "Riduci",
-    "showMoreInColumn": "Mostra altri {{count}}",
     "live": {
       "title": "Discussioni attive",
       "resize": "Ridimensiona le discussioni attive",

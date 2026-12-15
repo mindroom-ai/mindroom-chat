@@ -3226,7 +3226,6 @@
     "collapseColumn": "{{section}} 접기 ({{count}})",
     "expandColumn": "{{section}} 펼치기 ({{count}})",
     "foldColumn": "접기",
-    "showMoreInColumn": "{{count}}개 더 보기",
     "live": {
       "title": "활성 스레드",
       "resize": "활성 스레드 크기 조절",

@@ -3448,7 +3448,6 @@
     "collapseColumn": "Contraer {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Plegar",
-    "showMoreInColumn": "Mostrar {{count}} más",
     "live": {
       "title": "Hilos activos",
       "resize": "Cambiar el tamaño de Hilos activos",

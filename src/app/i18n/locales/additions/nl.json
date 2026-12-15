@@ -3337,7 +3337,6 @@
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
-    "showMoreInColumn": "Nog {{count}} tonen",
     "live": {
       "title": "Actieve threads",
       "resize": "Grootte van actieve threads aanpassen",

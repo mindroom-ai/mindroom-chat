@@ -3226,7 +3226,6 @@
     "collapseColumn": "{{section}}を折りたたむ ({{count}})",
     "expandColumn": "{{section}}を展開する ({{count}})",
     "foldColumn": "折りたたむ",
-    "showMoreInColumn": "さらに{{count}}件表示",
     "live": {
       "title": "進行中のスレッド",
       "resize": "進行中のスレッドの表示サイズを変更",

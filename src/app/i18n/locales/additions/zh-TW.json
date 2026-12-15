@@ -3226,7 +3226,6 @@
     "collapseColumn": "摺疊{{section}} ({{count}})",
     "expandColumn": "展開{{section}} ({{count}})",
     "foldColumn": "摺疊",
-    "showMoreInColumn": "再顯示 {{count}} 項",
     "live": {
       "title": "活躍討論串",
       "resize": "調整活躍討論串面板大小",

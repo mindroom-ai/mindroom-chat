@@ -3559,7 +3559,6 @@
     "collapseColumn": "Свернуть {{section}} ({{count}})",
     "expandColumn": "Развернуть {{section}} ({{count}})",
     "foldColumn": "Свернуть",
-    "showMoreInColumn": "Показать ещё {{count}}",
     "live": {
       "title": "Активные ветки",
       "resize": "Изменить размер панели активных веток",

@@ -3226,7 +3226,6 @@
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
-    "showMoreInColumn": "Tampilkan {{count}} lainnya",
     "live": {
       "title": "Utas aktif",
       "resize": "Ubah ukuran panel utas aktif",
