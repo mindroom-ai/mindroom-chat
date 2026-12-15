@@ -62,6 +62,7 @@ import {
   MINDROOM_TOOL_REF_ICON as TOOL_ICON,
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
+import { readCanvasResponse } from '../messages/canvas/canvasMessages';
 import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
 import i18n from '../i18n/i18n';
 import {
@@ -411,6 +412,7 @@ type RowPricingFacts = {
   previewPx: number;
   isAgent: boolean;
   isSummaryMarker: boolean;
+  isCanvasReceipt: boolean;
   hasSummary: boolean;
   question?: { total: number; shown: number };
   poll?: ParsedPollStart;
@@ -425,6 +427,7 @@ const priceMessageRow = ({
   previewPx,
   isAgent,
   isSummaryMarker,
+  isCanvasReceipt,
   hasSummary,
   question,
   poll,
@@ -445,6 +448,7 @@ const priceMessageRow = ({
     return base + estimatePollPx(poll, wrap, pollState);
   }
   if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted)) return base + LINE_PX;
+  if (isCanvasReceipt) return base + LINE_PX; // Its native details stay closed under Expand All.
   const alwaysExpanded = isAgent || hasSummary;
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const mediaPx = estimateMediaPx(content, type);
@@ -626,6 +630,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const answered = !!q && isAnswered(q);
   const qCounts = q && { total: q.options.length, shown: answered ? 1 : q.options.length };
   const isSummaryMarker = !!getThreadSummaryInfo(content)?.summaryText;
+  const isCanvasReceipt =
+    matchesEnum(type, EventType.RoomMessage) && !longTextSource && !!readCanvasResponse(base);
   const hasSummary = hasThreadSummary(content);
   const poll =
     isPoll && !redacted && !decryptionFailed ? parsePollStartContent(content) : undefined;
@@ -633,6 +639,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const previewUrls =
     urlPreviewCacheOwner &&
     !isPoll &&
+    !isCanvasReceipt &&
     type !== 'm.sticker' &&
     hasMessageBodyUrlHint(content) &&
     !hasSummary &&
@@ -659,6 +666,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     previewPx,
     isAgent,
     isSummaryMarker,
+    isCanvasReceipt,
     hasSummary,
     question: qCounts,
     poll,

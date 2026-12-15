@@ -423,6 +423,24 @@ describe('message row estimation', () => {
     expect(continuedH(agentEv('$long', text(seq(12, () => 'line'))), layout)).toBe(8 + 264);
   });
 
+  it('prices only the closed canvas receipt, but prices an edited body that no longer validates', () => {
+    const above = ev({ id: '$canvas', ts: BASE_TS - 1_000 });
+    const content = buildCanvasResponseContent(
+      { eventId: '$canvas', revisionEventId: '$canvas', agentUserId: AGENT, agentName: 'Guide' },
+      { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
+    );
+    const message = ev({ content });
+    const full = { expandAll: true, wrapChars: 38 };
+    expect(roomH(message, above, full)).toBe(8 + 22);
+    expect(roomH(message, above)).toBe(8 + 22);
+
+    const body = seq(12, (i) => `ordinary line ${i + 1}`);
+    message.makeReplaced(
+      editEv('$edit', '$e', { ...content, body, format: undefined, formatted_body: undefined })
+    );
+    expect(roomH(message, above, full)).toBe(8 + 12 * 22);
+  });
+
   it('handles plain text, edits, reactions, folded human vs full agent replies, and media', () => {
     const short = ev({ id: '$short', content: text('hello') });
     expect(continuedH(short)).toBe(8 + 22);
