@@ -2,7 +2,6 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { controlsTopInset, headerInset } from '../../ui/styles/RoomOverlay.css';
-import { LATEST_ROW_HEIGHT } from '../../ui/styles/threadHeaderInset';
 
 // Upload panels float above the composer. Their shared anchor takes no clicks, so the
 // timeline under the empty area stays usable; only the cards themselves take them.
@@ -19,8 +18,9 @@ const dockHeight = `calc(${physicalFooter} - var(--room-composer-height, 0px))`;
 const panelGutter = config.space.S200;
 export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
 const roomAboveDock = `calc(100cqh - ${headerInset} - ${physicalFooter})`;
-// Leave space for the latest row or the Jump target, whichever needs more room, plus the end gap.
-const timelineBand = `calc(max(44px, 3rem, var(${LATEST_ROW_HEIGHT}, 0px)) + ${config.space.S400})`;
+const expandedBoardMin = `calc(${boardHeaderHeight} + 3rem)`;
+// Give the timeline as much room as one expanded file panel, including stack gutters.
+const timelineBand = `max(calc(${expandedBoardMin} + 2 * ${panelGutter}), calc(44px + ${config.space.S400}))`;
 const stackWithTimeline = `calc(100cqh - ${controlsTopInset} - ${physicalFooter} - ${timelineBand})`;
 // Even when the chrome leaves very little room, keep a scrollport for the file controls.
 const stackControls = `calc(${boardHeaderHeight} + 2 * ${panelGutter})`;
@@ -104,7 +104,7 @@ export const UploadBoardContent = style({
 // An expanded board must keep enough of its list scrollport for the file name and actions.
 // If that minimum won't fit, the floating stack scrolls instead of clipping the list.
 globalStyle(`${floatingBoard}:has(> ${UploadBoardContent})`, {
-  minBlockSize: `calc(${boardHeaderHeight} + 3rem)`,
+  minBlockSize: expandedBoardMin,
 });
 
 // Give any remaining shrinkage to the list viewport, not to the individual file cards.

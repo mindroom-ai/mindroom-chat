@@ -172,11 +172,14 @@ test.describe('short phone Threads view', () => {
     // Short enough to cap the uploads, with room for a multiline row and one file-control strip.
     const shortKeyboardHeight = 460;
 
+    const distanceFromEnd = () =>
+      scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
     await expect(filters).toBeVisible();
     await expect(last).toBeInViewport({ ratio: 1 });
-    await scroll.evaluate((el) => {
-      el.scrollTop -= 500;
-    });
+    await expect.poll(distanceFromEnd).toBeLessThan(2);
+    await scroll.hover();
+    await page.mouse.wheel(0, -500);
+    await expect.poll(distanceFromEnd).toBeGreaterThan(2);
     await expect(jump).toBeVisible();
     await editor.fill('Here are the shelf labels.');
     const names = Array.from({ length: 12 }, (_, i) => `shelf-${i + 1}.txt`);
@@ -192,9 +195,7 @@ test.describe('short phone Threads view', () => {
     // Jump can blur the editor; measure the final row with the keyboard taking space again.
     await editor.focus();
     await expect.poll(keyboardHeight).toBe(shortKeyboardHeight);
-    await expect
-      .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
-      .toBeLessThan(2);
+    await expect.poll(distanceFromEnd).toBeLessThan(2);
     await expect(last).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () => {

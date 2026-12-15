@@ -80,7 +80,6 @@ import { NO_REPLY_CARDS } from './replyCards';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { InsetScrollbar } from '../ui/InsetScrollbar';
 import * as overlay from '../ui/styles/RoomOverlay.css';
-import { LATEST_ROW_HEIGHT } from '../ui/styles/threadHeaderInset';
 import { TimelineMinimap } from './TimelineMinimap';
 import { notifyTimelineRowsChanged } from './typing/RoomViewTyping';
 import type { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
@@ -115,10 +114,8 @@ import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { ChronologicalRows, VirtualGeometry } from './RoomTimeline.css';
 import classNames from 'classnames';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
-import { useLatestRowHeight } from './useLatestRowHeight';
 
 const FIND_CLEARANCE = '--timeline-find-clearance';
-const latestRowHeightStop = { [LATEST_ROW_HEIGHT]: '0px' } as CSSProperties;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGE_DATA = {
   threadRecordMap: new Map<string, ThreadRecord>(),
@@ -611,7 +608,6 @@ export function TimelineViewport(p: TimelineViewportProps) {
   useEffect(() => () => notifyTimelineRowsChanged(), []);
   const { env, room, scroll, list, feature, find, minimap, latestAtTop = false } = p;
   const { threadId } = p.tiles;
-  useLatestRowHeight(list.virtualizer, list.ledger.virtualInnerRef, !latestAtTop && !p.hideRows);
   const runErrorReceipts = useRunErrorReceipts(
     room,
     mx.getUserId(),
@@ -787,7 +783,6 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   data-testid={p.virtualInnerTestId}
                   style={{
                     ...overlay.overviewInsetStop,
-                    ...latestRowHeightStop,
                     position: 'relative',
                     overflowAnchor: 'none',
                     height: list.heldLayout.listHeight,
