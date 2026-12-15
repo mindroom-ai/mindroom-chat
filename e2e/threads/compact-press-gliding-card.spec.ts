@@ -246,18 +246,22 @@ test.describe('a press on a Compact card in motion', () => {
       { tag: '@webkit' },
       async ({ page, context }) => {
         test.setTimeout(120_000);
-        // The answers of /sync wait at a gate while it is shut, so the new card's arrival can be
-        // let in right after the pointer went down.
+        // Room history can deliver the new card before /sync, so hold both responses until the
+        // pointer goes down. Only a buffered /sync response counts as ready to release.
         let shut: Promise<void> | undefined;
         let open: () => void = () => undefined;
         const waiting: string[] = [];
-        await context.route(/\/_matrix\/client\/(?:v3|r0)\/sync(?:\?|$)/, async (route) => {
+        const delivery = /\/_matrix\/client\/(?:v3|r0)\/(?:sync|rooms\/[^/]+\/messages)(?:\?|$)/;
+        await context.route(delivery, async (route) => {
           // A page that closed meanwhile has no request left to answer.
           const response = await route.fetch({ timeout: 60_000 }).catch(() => undefined);
           if (!response) return;
-          if (shut) {
-            waiting.push(await response.text());
-            await shut;
+          const gate = shut;
+          if (gate) {
+            if (new URL(route.request().url()).pathname.endsWith('/sync')) {
+              waiting.push(await response.text());
+            }
+            await gate;
           }
           await route.fulfill({ response }).catch(() => undefined);
         });
@@ -275,6 +279,7 @@ test.describe('a press on a Compact card in motion', () => {
           msgtype: 'm.text',
           body: 'Heads up: the exporter restarts in five minutes.',
         });
+        const arrivalCard = page.locator(`${CARDS}[data-thread-root-id="${arrival}"]`);
         await expect.poll(() => waiting.some((answer) => answer.includes(arrival))).toBe(true);
 
         // The new card pushes the first one down: a press near its upper edge is left behind by it.
@@ -282,9 +287,10 @@ test.describe('a press on a Compact card in motion', () => {
         if (!box) throw new Error('the first card has no box');
         await page.mouse.move(box.x + box.width / 2, box.y + FROM_EDGE);
         await page.mouse.down();
+        expect(await arrivalCard.count(), 'the arriving card is absent at pointerdown').toBe(0);
         open();
         shut = undefined;
-        await expect(page.locator(`${CARDS}[data-thread-root-id="${arrival}"]`)).toHaveCount(1);
+        await expect(arrivalCard).toHaveCount(1);
         await page.waitForTimeout(ARRIVAL_HOLD_MS);
         await page.mouse.up();
 

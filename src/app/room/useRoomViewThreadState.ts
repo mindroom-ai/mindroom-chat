@@ -74,7 +74,8 @@ import {
 } from '../threads/overview/compactRoomSections';
 import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import { useDebouncedThreadSearch } from '../threads/overview/useDebouncedThreadSearch';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { isRoomTimelineFocus, type RoomViewMode } from '../navigation/roomViewMode';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
@@ -91,6 +92,7 @@ import { useRecordRecentThread } from './useRecordRecentThread';
 export type LiveRoomPeekFocus = {
   eventId: string;
   onlyIfUnsaved?: boolean;
+  focusRoomTimeline?: boolean;
 };
 
 type UseRoomViewThreadStateOptions = {
@@ -103,10 +105,12 @@ type UseRoomViewThreadStateOptions = {
   room: Room;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
+  viewOverride?: RoomViewMode;
 };
 
 export type RoomViewThreadState = {
   effectiveThreadId?: string;
+  getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -161,6 +165,7 @@ export const useRoomViewThreadState = ({
   room,
   threadBodySwipeWithin,
   threadId,
+  viewOverride,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
   const { roomId } = room;
   const mx = useMatrixClient();
@@ -169,7 +174,8 @@ export const useRoomViewThreadState = ({
   const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
     useRoomNavigate();
 
-  const { viewMode: effectiveViewMode } = useRoomViewMode(roomId, hasMindroomAgents);
+  const { viewMode } = useRoomViewMode(roomId, hasMindroomAgents);
+  const effectiveViewMode = viewOverride ?? viewMode;
   const threadFilterAtom = useMemo(
     () => roomThreadFilterAtomFamily(userId, roomId),
     [roomId, userId]
@@ -273,6 +279,20 @@ export const useRoomViewThreadState = ({
     const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
     const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
     const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
+    const originTimelineFocus =
+      returnsToRoom &&
+      isRoomTimelineFocus(
+        mx,
+        roomId,
+        routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
+        new URLSearchParams(originPage.search)
+      );
+    const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
+      ? {
+          eventId: originFocusEventId,
+          ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
+        }
+      : undefined;
     const openedForOrigin =
       !!overview || (origin ? openingTarget?.returnToOrigin : currentTarget?.returnToOrigin);
     const returnsToOverview = !!openedForOrigin && !!originPage && isThreadOverviewPage(originPage);
@@ -280,8 +300,8 @@ export const useRoomViewThreadState = ({
     return {
       exitTarget: returnsToOverview ? overviewTarget : currentTarget,
       origin,
-      originFocusEventId,
       originPath,
+      originPeekFocus,
       returnsToRoom,
       returnsToOverview,
       returnsToSpaceThreads,
@@ -346,7 +366,7 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originFocusEventId, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
+    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
       resolveThreadExit();
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
@@ -354,11 +374,7 @@ export const useRoomViewThreadState = ({
     if (returnsToOverview) {
       return allThreadsUnderLayerRef.current?.enterLiveAllThreadsPeek() ?? null;
     }
-    const peekFocus: LiveRoomPeekFocus | undefined = !returnsToRoom
-      ? { eventId: effectiveThreadId }
-      : originFocusEventId
-        ? { eventId: originFocusEventId, onlyIfUnsaved: true }
-        : undefined;
+    const peekFocus = returnsToRoom ? originPeekFocus : { eventId: effectiveThreadId };
     return enterLiveRoomPeekRef.current?.(peekFocus) ?? null;
   }, [
     allThreadsUnderLayerRef,
@@ -693,6 +709,12 @@ export const useRoomViewThreadState = ({
 
   return {
     effectiveThreadId,
+    getFocusedRoomExit: () => {
+      const { exitTarget, originPath, originPeekFocus } = resolveThreadExit();
+      return exitTarget?.exitPath === originPath && originPeekFocus?.focusRoomTimeline
+        ? originPeekFocus
+        : undefined;
+    },
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,

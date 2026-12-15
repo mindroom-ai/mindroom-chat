@@ -8,7 +8,6 @@ import {
   type FocusEvent,
   type ReactElement,
 } from 'react';
-import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
@@ -52,24 +51,13 @@ import {
   RoomSchedulesOverlay,
   usePendingRoomSchedules,
 } from '../schedules/RoomSchedulesButton';
-import { getRoomScheduleCount, isCommandSafeTaskId } from '../schedules/roomSchedules';
+import { getRoomScheduleCount } from '../schedules/roomSchedules';
 import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverlay';
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
 import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
-import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
-import {
-  composerOfferAtom,
-  getRoomInputDraftKey,
-  pendingVoiceSendDraftAtom,
-  roomIdToMsgDraftAtomFamily,
-} from '../composer/roomInputDrafts';
-import { confirmedVoiceThreadId } from '../composer/RoomInputExtensions';
-import { liveCaptureAtom } from '../composer/capture/liveCapture';
-import { toPlainText } from '../editor/output';
-import { createParagraphElement } from '../editor/utils';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';
 import type { CanvasListEntry } from '../canvas/canvasIndexStore';
@@ -103,6 +91,7 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -114,10 +103,6 @@ export type RoomViewHeaderProps = {
   /** The room's thread filters: the filter button marks them while their bar is hidden. */
   threadFilterState?: ThreadFilterState;
   threadSections?: boolean;
-  /** Focuses the target conversation composer after an action closes a header dialog. */
-  onFocusComposer?: (targetThreadId?: string) => void;
-  /** False when the active view has no eligible composer to receive an edit command. */
-  canEditSchedule?: boolean;
   openPoll?: () => void;
   computerAvailable?: boolean;
   computerOpen?: boolean;
@@ -215,11 +200,14 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
  * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
  * it the switch goes to Compact.
  */
-const useViewSwitch = (room: Room, hasMindroomAgents: boolean | undefined) => {
-  const { viewMode, setViewMode, availableViewModes } = useRoomViewMode(
-    room.roomId,
-    hasMindroomAgents
-  );
+const useViewSwitch = (
+  room: Room,
+  hasMindroomAgents: boolean | undefined,
+  viewOverride: RoomViewHeaderProps['viewOverride']
+) => {
+  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
+  const { availableViewModes } = stored;
+  const { viewMode, setViewMode } = viewOverride ?? stored;
   const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
     ? 'threaded'
     : availableViewModes.find((mode) => mode !== 'compact');
@@ -242,13 +230,12 @@ const useViewSwitch = (room: Room, hasMindroomAgents: boolean | undefined) => {
  */
 export function RoomViewHeader({
   hasMindroomAgents,
+  viewOverride,
   joinRequestCount = 0,
   threadId,
   openThreadId = threadId,
   threadFilterState,
   threadSections: grouped = false,
-  onFocusComposer,
-  canEditSchedule = true,
   openPoll,
   computerAvailable,
   computerOpen,
@@ -278,7 +265,7 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
+  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const filterBarHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
@@ -490,32 +477,6 @@ export function RoomViewHeader({
     (task: ParsedScheduledTask) => sendCancelScheduledTask(mx, room, task),
     [mx, room]
   );
-  const editScheduledTask = (task: ParsedScheduledTask): EditScheduledTaskResult => {
-    if (!isCommandSafeTaskId(task.taskId)) return undefined;
-    if (
-      store.get(liveCaptureAtom) !== undefined ||
-      store.get(pendingVoiceSendDraftAtom)?.recovered
-    ) {
-      return 'draft-busy';
-    }
-    const prefix = `!edit_schedule ${task.taskId} `;
-    const draftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey(myUserId, room.roomId, threadId)
-    );
-    const existing = store.get(draftAtom);
-    const offer = [createParagraphElement(prefix)];
-    const targetOffer = toPlainText(existing).startsWith(prefix) ? existing : offer;
-    const offerState = store.get(
-      composerOfferAtom([myUserId, room.roomId, threadId], targetOffer, confirmedVoiceThreadId)
-    );
-    if (offerState === 'busy') return 'draft-busy';
-    const opener = schedules?.opener;
-    flushSync(() => setSchedules(undefined));
-    if (onFocusComposer) onFocusComposer(threadId);
-    else restoreFocusAfterDismiss(opener);
-    if (offerState === 'empty') store.set(draftAtom, offer);
-    return 'prefilled';
-  };
 
   // The header's actions, in the order both the row and the room menu use.
   const triggerCount = roomTriggers.triggers.length;
@@ -939,7 +900,6 @@ export function RoomViewHeader({
           }}
           onOpenThread={openScheduledThread}
           onCancelTask={canManageSchedules ? cancelScheduledTask : undefined}
-          onEditTask={canManageSchedules && canEditSchedule ? editScheduledTask : undefined}
         />
       )}
       {triggersOpen && (

@@ -1,15 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { localDateTimeOnPage } from '../helpers/localDateTime';
-import { setAccountData } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  registerAgentAccount,
+  sendRoomMessage,
+  sendStateEvent,
+  setAccountData,
+  type MatrixSession,
+} from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { expectRoomCompact, setRoomCompact, toggleRoomView } from '../helpers/roomViewSwitch';
 
 const apiUrl = 'http://127.0.0.1:29598';
 const auditPath = '/api/audit/agent-actions';
@@ -43,7 +51,8 @@ const fixtureAction = (roomId: string) => ({
 
 const signInForActivity = async (
   page: Page,
-  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number }
+  audit: (url: URL, action: ReturnType<typeof fixtureAction>) => { json: unknown; status?: number },
+  prepare?: (roomId: string, user: MatrixSession) => Promise<void>
 ) => {
   const user = await registerDisposableUser(
     `audit_${randomUUID().slice(0, 8)}`,
@@ -52,7 +61,16 @@ const signInForActivity = async (
   await setAccountData(HOMESERVER, user.accessToken, user.userId, 'io.mindroom.settings', {
     showUsageInSidebar: true,
   });
-  const roomId = await createRoom(HOMESERVER, user.accessToken, { name: roomName });
+  const { room_id: roomId } = await matrixFetch<{ room_id: string }>(HOMESERVER, '/createRoom', {
+    method: 'POST',
+    accessToken: user.accessToken,
+    body: JSON.stringify({
+      name: roomName,
+      preset: 'private_chat',
+      power_level_content_override: { events: { 'io.mindroom.server': 0 } },
+    }),
+  });
+  await prepare?.(roomId, user);
   const action = fixtureAction(roomId);
   const hits = { sessions: 0, probes: [] as URL[], list: [] as URL[], detail: [] as URL[] };
 
@@ -168,8 +186,16 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   const first = auditView.getByRole('button', { name: /Read the checklist/ });
   await expect(first).toBeVisible();
   expect(hits.list).toHaveLength(1);
-  await auditView.getByRole('button', { name: 'Room', exact: true }).click();
-  await page.getByRole('menuitemradio', { name: roomName, exact: true }).click();
+  const until = auditView.getByRole('button', { name: 'Until', exact: true });
+  const filters = auditView.getByRole('button', { name: 'Filters', exact: true });
+  await expect(filters).toHaveAttribute('aria-expanded', 'false');
+  await expect(until).toHaveCount(0);
+  await filters.click();
+  await auditView.getByRole('button', { name: 'Room', exact: true, expanded: false }).click();
+  await page
+    .getByRole('menu', { name: 'Room', exact: true })
+    .getByRole('menuitemradio', { name: roomName, exact: true })
+    .click();
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('room_id')).toBe(roomId);
   await auditView.getByRole('textbox', { name: 'Agent name' }).fill('Workshop helper');
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('agent_name')).toBe('Workshop helper');
@@ -201,7 +227,6 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   expect(hits.list).toHaveLength(7);
   expect(hits.list[6]?.searchParams.has('cursor')).toBe(false);
 
-  const until = auditView.getByRole('button', { name: 'Until', exact: true });
   const untilPicker = page.getByRole('dialog', { name: 'Until', exact: true });
   const day = await localDateTimeOnPage(page, 0, 23, 59);
   await until.click();
@@ -214,6 +239,9 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   await untilPicker.getByRole('button', { name: 'Apply' }).click();
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('until')).toBe(day.iso);
   expect(hits.list.at(-1)?.searchParams.has('since')).toBe(false);
+
+  await auditView.getByRole('button', { name: 'Reset filters', exact: true }).press('Enter');
+  await expect(filters).toBeFocused();
 
   await first.click();
   const dialog = page.getByRole('dialog', { name: 'Action detail' });
@@ -233,6 +261,48 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   expect(hits.sessions).toBeGreaterThan(0);
 });
 
+test('returns keyboard focus to Agent actions when redaction removes the opener', async ({ page }) => {
+  let masked = false;
+  const { auditView, hits } = await signInForActivity(page, (url, action) => {
+    const detail = url.pathname !== auditPath;
+    if (detail) masked = true;
+    const record = {
+      ...action,
+      event_id: '$checklist',
+      ...(masked && { summary: '[redacted]', redacted_args_preview: null }),
+    };
+    if (detail)
+      return {
+        json: {
+          ...record,
+          redacted_result_preview: null,
+          redacted_error_preview: null,
+          duration_ms: 12,
+          metadata: {},
+        },
+      };
+    // This search only matched the now-masked summary, not the tool or agent name.
+    const items = masked && url.searchParams.has('q') ? [] : [record];
+    return { json: { items, has_more: false, next_cursor: null } };
+  });
+
+  await page.goto('/audit/');
+  await auditView.getByRole('button', { name: 'Filters', exact: true }).click();
+  const search = auditView.getByRole('searchbox', { name: 'Search activity' });
+  await search.fill('Read the checklist');
+  await search.press('Enter');
+  await expect.poll(() => hits.list.at(-1)?.searchParams.get('q')).toBe('Read the checklist');
+  const opener = auditView.getByRole('button', { name: /Read the checklist/ });
+  await opener.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Action detail' });
+  await expect(dialog.getByRole('heading', { name: 'Action redacted' })).toBeVisible();
+  await expect(auditView.getByText('No agent activity matches these filters.')).toHaveCount(1);
+  await expect(opener).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(auditView.locator(':focus')).toHaveCount(1);
+});
+
 test('opens Agent actions from the command palette', async ({ page }) => {
   const { auditView } = await signInForActivity(page, successfulAudit);
   await pressPaletteShortcut(page);
@@ -245,7 +315,7 @@ test('opens Agent actions from the command palette', async ({ page }) => {
 });
 
 test('closes the phone sheet when opening Agent actions from Saved', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 360, height: 844 });
   const { auditView } = await signInForActivity(page, successfulAudit);
   await page
     .locator('[data-phone-top-bar]')
@@ -295,4 +365,271 @@ test('hides the bell entry on a 404 but shows the fallback at the direct address
   ).toBeVisible();
   expect(hits.list).toHaveLength(1);
   expect(hits.detail).toHaveLength(0);
+});
+
+const inviteWorkshopAgent = async (roomId: string, user: MatrixSession) => {
+  const agent = await registerAgentAccount(HOMESERVER, 'maker');
+  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
+    method: 'PUT',
+    accessToken: agent.accessToken,
+    body: JSON.stringify({ displayname: 'Mira' }),
+  });
+  await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    accessToken: user.accessToken,
+    body: JSON.stringify({ user_id: agent.userId }),
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendStateEvent(
+    HOMESERVER,
+    agent.accessToken,
+    roomId,
+    'io.mindroom.server',
+    agent.userId,
+    { api_origin: apiUrl }
+  );
+  return agent;
+};
+
+const sendWorkshopApproval = async (
+  roomId: string,
+  user: MatrixSession,
+  agent: MatrixSession,
+  threadId?: string
+) => {
+  const card = await matrixFetch<{ event_id: string }>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/send/io.mindroom.tool_approval/checklist-approval`,
+    {
+      method: 'PUT',
+      accessToken: agent.accessToken,
+      body: JSON.stringify({
+        msgtype: 'io.mindroom.tool_approval',
+        body: 'Approval required: gmail_send',
+        approval_id: 'checklist-approval',
+        tool_name: 'gmail_send',
+        agent_name: 'maker',
+        status: 'pending',
+        approvable: true,
+        requester_id: user.userId,
+        approver_user_id: user.userId,
+        arguments: { subject: 'Supply checklist' },
+        requested_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        ...(threadId && {
+          thread_id: threadId,
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: threadId,
+            'm.in_reply_to': { event_id: threadId },
+          },
+        }),
+      }),
+    }
+  );
+  return card.event_id;
+};
+
+test('shows a grouped timeline with local context and opens the original approval card', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const title = 'Supplies for the workshop';
+  let threadId = '';
+  let approvalId = '';
+  const { auditView, hits } = await signInForActivity(
+    page,
+    (url, action) => {
+      const command = {
+        ...action,
+        agent_name: 'maker',
+        timestamp: new Date().toISOString(),
+        thread_id: threadId,
+        event_id: threadId,
+        tool_name: 'run_shell_command',
+        summary: 'Tool call completed',
+      };
+      const approval = {
+        ...command,
+        action_id: 'approval:fixture:4',
+        source_kind: 'approval',
+        category: 'approval',
+        status: 'running',
+        event_id: approvalId,
+        tool_name: 'gmail_send',
+        summary: 'Tool approval requested',
+        redacted_args_preview: null,
+      };
+      const masked = {
+        ...command,
+        action_id: 'tool:fixture:3',
+        summary: '[redacted]',
+        redacted_args_preview: null,
+      };
+      const commands = Array.from({ length: 6 }, (_, index) => ({
+        ...command,
+        action_id: `tool:command:${index}`,
+      }));
+      return {
+        json: {
+          items:
+            url.searchParams.get('category') === 'approval'
+              ? [approval]
+              : [approval, ...commands, masked],
+          has_more: false,
+          next_cursor: null,
+        },
+      };
+    },
+    async (roomId, user) => {
+      const agent = await inviteWorkshopAgent(roomId, user);
+      threadId = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'Make a list for the workshop',
+      });
+      await sendStateEvent(
+        HOMESERVER,
+        user.accessToken,
+        roomId,
+        'io.mindroom.thread_summary',
+        threadId,
+        {
+          version: 1,
+          summary: title,
+          generated_at: new Date().toISOString(),
+          message_count: 1,
+        }
+      );
+      approvalId = await sendWorkshopApproval(roomId, user, agent, threadId);
+    }
+  );
+  await page.goto('/audit/');
+  await expect(auditView.getByRole('heading', { name: 'Today' })).toBeVisible();
+  const group = auditView.getByRole('button', {
+    name: /maker.*ran 6 commands.*Supplies for the workshop/i,
+  });
+  await expect(group).toBeVisible();
+  await group.press('Enter');
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+  await expect(auditView.getByRole('button', { name: /Ran a command/ })).toHaveCount(6);
+  const redacted = auditView.getByRole('listitem').filter({ hasText: 'Action redacted' });
+  await expect(redacted).not.toContainText(title);
+  await expect(redacted.getByRole('button', { name: 'Thread' })).toHaveCount(0);
+  const toggle = auditView.getByRole('switch', { name: 'Show every call' });
+  await toggle.press('Space');
+  await expect(
+    auditView.getByRole('button', { name: /Tool call completed.*run_shell_command/ })
+  ).toHaveCount(6);
+  await expect(
+    auditView.getByRole('button', { name: /\[redacted\].*run_shell_command/ })
+  ).toBeVisible();
+  await toggle.press('Space');
+  await auditView.getByRole('button', { name: 'Approvals', exact: true }).click();
+  await expect.poll(() => hits.list.at(-1)?.searchParams.get('category')).toBe('approval');
+  await expect(
+    auditView.getByRole('button', { name: /maker.*asked for approval to send an email.*Pending/i })
+  ).toBeVisible();
+  const review = auditView.getByRole('button', { name: 'Review', exact: true });
+  await expect(review).toBeInViewport();
+  expect(await review.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
+  const reviewLines = await review.getByText('Review', { exact: true }).evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size;
+  });
+  expect(reviewLines, 'Review fits on one line at 360px').toBe(1);
+  const approvalRow = auditView.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: 'Review', exact: true }),
+  });
+  expect(
+    await approvalRow.evaluate((row) => row.scrollWidth - row.clientWidth)
+  ).toBeLessThanOrEqual(1);
+  await review.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(threadId);
+  const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
+  await expect(originalCard.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  await expect(originalCard).toBeInViewport();
+  expect(hits.detail).toHaveLength(0);
+});
+
+const expectStandaloneReviewTogglesCompact = async (page: Page, startsCompact: boolean) => {
+  let approvalId = '';
+  let rootId = '';
+  const { auditView, roomId } = await signInForActivity(
+    page,
+    (_url, action) => ({
+      json: {
+        items: [
+          {
+            ...action,
+            action_id: 'approval:standalone',
+            agent_name: 'maker',
+            category: 'approval',
+            status: 'running',
+            source_kind: 'approval',
+            tool_name: 'gmail_send',
+            summary: 'Tool approval requested',
+            event_id: approvalId,
+          },
+        ],
+        has_more: false,
+        next_cursor: null,
+      },
+    }),
+    async (id, user) => {
+      const agent = await inviteWorkshopAgent(id, user);
+      rootId = await sendRoomMessage(HOMESERVER, user.accessToken, id, {
+        msgtype: 'm.text',
+        body: 'An unrelated room message',
+      });
+      approvalId = await sendWorkshopApproval(id, user, agent);
+    }
+  );
+
+  const roomPath = `/home/${encodeURIComponent(roomId)}`;
+  await page.goto(roomPath);
+  await setRoomCompact(page, startsCompact);
+  const compactCard = page.locator(`[data-thread-root-id="${rootId}"]`);
+  if (startsCompact) await expect(compactCard).toBeVisible();
+  await page.goto('/audit/');
+  await auditView.getByRole('button', { name: 'Review', exact: true }).click();
+  const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
+  const approve = originalCard.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approve).toBeVisible();
+  await expect(originalCard).toBeInViewport();
+  await expectRoomCompact(page, false);
+  const { pathname, search } = new URL(page.url());
+  if (startsCompact) {
+    // Leave the review URL first: a reload of the same entry can keep its router state.
+    await page.goto(roomPath);
+    await expectRoomCompact(page, true);
+    // Like iOS Back from a thread, only the saved path and query are available here.
+    await page.goto(`${pathname}${search}`);
+    await expect(approve).toBeVisible();
+    await expect(originalCard).toBeInViewport();
+  }
+  await toggleRoomView(page);
+  await expectRoomCompact(page, true);
+  await expect(compactCard).toBeVisible();
+  await expect(originalCard).not.toBeVisible();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('focusEvent'));
+  if (startsCompact) {
+    await page.goto(`${pathname}?focusEvent=1`);
+    await expectRoomCompact(page, true);
+    await expect(compactCard).toBeVisible();
+    await expect(originalCard).not.toBeVisible();
+  }
+  await page.goto(roomPath);
+  await expectRoomCompact(page, true);
+  await expect(compactCard).toBeVisible();
+};
+
+test('Review opens a standalone approval from a populated Compact room', async ({ page }) => {
+  await expectStandaloneReviewTogglesCompact(page, true);
+});
+
+test('Review opens a standalone approval from Threads and one click enables Compact', async ({
+  page,
+}) => {
+  await expectStandaloneReviewTogglesCompact(page, false);
 });

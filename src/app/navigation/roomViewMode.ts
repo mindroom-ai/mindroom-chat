@@ -1,4 +1,5 @@
 import { atomFamily } from 'jotai-family';
+import type { MatrixClient } from 'matrix-js-sdk';
 import {
   atomWithLocalStorage,
   getLocalStorageItem,
@@ -10,10 +11,26 @@ import {
   getStorageKeysSafe,
   removeStorageItemSafe,
 } from '../lib/safeLocalStorage';
+import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 
 const ROOM_VIEW_MODE = 'roomViewMode';
 
 export type RoomViewMode = 'compact' | 'threaded' | 'classic';
+
+/** The focused room destination can show the timeline without changing the saved view. */
+export const isRoomTimelineFocus = (
+  mx: MatrixClient,
+  roomId: string,
+  roomIdOrAlias: string | undefined,
+  search: URLSearchParams
+): boolean =>
+  search.get('focusRoomTimeline') === '1' &&
+  search.get('focusEvent') === '1' &&
+  !search.has('threadId') &&
+  resolveKnownRoomId(mx, roomIdOrAlias) === roomId;
+
+export const focusedRoomViewMode = (viewMode: RoomViewMode, focus?: boolean): RoomViewMode =>
+  focus && viewMode === 'compact' ? 'threaded' : viewMode;
 
 export const DEFAULT_ROOM_VIEW_MODE: RoomViewMode = 'compact';
 export const ROOM_VIEW_MODES: readonly RoomViewMode[] = ['compact', 'threaded', 'classic'];

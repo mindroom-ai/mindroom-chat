@@ -844,7 +844,7 @@ export function RoomInput({
         setCommandProblem(undefined);
       } else if (!ask) {
         // A `/word` that is no command, such as a typo of one, stays in the composer unsent; one
-        // of MindRoom's commands (`/schedule`) has no `run` and goes out as typed.
+        // of MindRoom's commands (`/list_schedules`) has no `run` and goes out as typed.
         const unknownCommand = readUnknownCommand(editor.children, commands, mindroomCommands);
         if (unknownCommand !== undefined) {
           showCommandProblem(unknownCommandProblem(t, unknownCommand, explicitMode));

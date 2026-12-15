@@ -94,8 +94,8 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   await expect(page).toHaveURL(/\/audit\/$/);
   const audit = page.getByTestId('agent-audit-view');
   await expect(audit.getByRole('heading', { name: 'Agent actions', level: 1 })).toBeVisible();
-  const matching = audit.getByRole('button', {
-    name: new RegExp(`Tool approval decided.*${tool}.*Approved`),
+  const matching = audit.getByRole('button').filter({
+    has: page.getByText(`Approval granted: ${tool}`, { exact: true }),
   });
   const lobby = await matrixFetch<{ name: string }>(
     stack.homeserver,
@@ -103,37 +103,46 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
     { accessToken: stack.tester.accessToken }
   );
   const choose = async (filter: string, option: string) => {
-    await audit.getByRole('button', { name: filter, exact: true }).click();
+    await audit.getByRole('button', { name: filter, exact: true, expanded: false }).click();
     await page
       .getByRole('menu', { name: filter, exact: true })
       .getByRole('menuitemradio', { name: option, exact: true })
       .click();
   };
   const filterApproval = async () => {
+    await audit.getByRole('button', { name: 'Approvals', exact: true }).click();
+    await audit.getByRole('button', { name: /^Filters/ }).click();
     await choose('Room', lobby.name);
-    await choose('Category', 'Approval');
     await choose('Status', 'Approved');
     // The feed is newest first. Jump from detail below to prove it's this run even on a reused slot.
     await expect(matching.first()).toBeVisible({ timeout: 30_000 });
   };
   await filterApproval();
   await choose('Status', 'Denied');
-  const denied = page.getByText('Denied', { exact: true });
-  const deniedList = audit.getByRole('list', { name: 'Agent actions', exact: true }).filter({
-    hasNot: page.getByRole('listitem').filter({ hasNot: denied }),
-  });
+  const rows = audit.getByRole('listitem');
+  const deniedStatus = page.getByText('Denied', { exact: true });
+  const denied = rows.filter({ has: deniedStatus }).first();
   const empty = audit.getByText('No agent activity matches these filters.', { exact: true });
-  // No list is rendered while loading. Require the loaded empty state or only denied rows.
-  await expect(empty.or(deniedList)).toBeVisible({ timeout: 30_000 });
+  await expect(empty.or(denied)).toBeVisible({ timeout: 30_000 });
+  await expect(rows.filter({ hasNot: deniedStatus })).toHaveCount(0);
   await choose('Status', 'Approved');
   await expect(matching.first()).toBeVisible();
 
   const detail = page.getByRole('dialog', { name: 'Action detail' });
   const openDetail = async () => {
-    await matching.first().click();
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.ok() &&
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname.startsWith('/api/audit/agent-actions/')
+      ),
+      matching.first().click(),
+    ]);
+    await expect(detail.getByText('Loading action detail…', { exact: true })).toHaveCount(0);
     await expect(detail.getByText(tool, { exact: true })).toBeVisible();
     await expect(detail.getByText('Approved', { exact: true })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Metadata', exact: true })).toBeVisible();
+    await expect(detail.getByText(rootId, { exact: true })).toBeVisible();
     await expect(detail.getByRole('alert')).toHaveCount(0);
   };
   await openDetail();
@@ -145,7 +154,7 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
     await filterApproval();
     await openDetail();
   });
-  await detail.getByRole('button', { name: 'Jump to room / message', exact: true }).click();
+  await detail.getByRole('button', { name: 'Open thread', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
   await expect(receipt).toBeVisible();
   assertNoJourneyErrors();

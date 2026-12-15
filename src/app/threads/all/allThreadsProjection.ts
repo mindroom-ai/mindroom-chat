@@ -17,7 +17,10 @@ import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
-import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
+import {
+  createCrossRoomThreadEntrySnapshot,
+  type CrossRoomThreadIndexEntry,
+} from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { hasPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
@@ -129,18 +132,18 @@ export const createCheckpointProjections = () => {
       const { roomId } = room;
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
       const runs = roomActiveRuns(room);
-      const inputs = roomInputs(snapshot, userId, runs);
+      const memoInputs = roomInputs(snapshot, userId, runs);
       const pins = getRoomPinnedEventIds(room);
       // A tombstone can name content only present in an SDK bundle, not in either fact.
       const redactions = [...room.redactedBundledEdits];
       let bucket = rooms.get(snapshot);
       if (
         !bucket ||
-        !sameInputs(bucket.inputs, inputs) ||
+        !sameInputs(bucket.inputs, memoInputs) ||
         !arePlainValuesEqual(bucket.pins, pins) ||
         !arePlainValuesEqual(bucket.redactions, redactions)
       ) {
-        bucket = { inputs, pins, redactions, rows: new WeakMap() };
+        bucket = { inputs: memoInputs, pins, redactions, rows: new WeakMap() };
         rooms.set(snapshot, bucket);
       }
       const rows = bucket.rows;
@@ -169,7 +172,12 @@ export const createCheckpointProjections = () => {
             now < (cached.result.waitsUntil ?? Infinity)
           )
             return cached.result;
-          reader ??= createCheckpointRoomReader(room, userId, statusMap, snapshot.removed);
+          reader ??= createCheckpointRoomReader(
+            room,
+            userId,
+            createCrossRoomThreadEntrySnapshot(room, statusMap, memoInputs),
+            snapshot.removed
+          );
           const result = reader(fact, live, row?.local, row?.replies);
           const key = result.next?.fact ?? fact;
           if (key && reusable) {

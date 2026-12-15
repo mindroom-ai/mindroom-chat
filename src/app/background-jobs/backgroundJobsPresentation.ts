@@ -9,7 +9,7 @@ import type { WorkflowRunEntry } from '../messages/live/workflowRunStore';
 import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
 import { runToolCall, type ToolActivity } from '../subagents/runActivity';
 import { runOfJob } from '../subagents/runJob';
-import { plainToolName } from './toolNames';
+import { plainToolName } from '../ui/toolNames';
 
 export type BackgroundJobsBarItem = {
   jobId: string;
