@@ -451,7 +451,7 @@ describe('CompactThreadColumns', () => {
     [16, 800, 800, 32, 'estimated'],
     [24, -600, 540, 16, 'measured'],
     [24, 600, 540, 16, 'measured'],
-  ])('rem %spx: covers a %spx flick before scroll delivery', (rem, delta, height, limit, sizing) => {
+  ])('%spx rem covers a %spx flick before scroll delivery', (rem, delta, height, limit, sizing) => {
     const zoomedOut = rem === 9;
     restoreLayout();
     restoreLayout = stubColumnLayout(height);
