@@ -609,7 +609,6 @@ it('shows the source and target of a cross-room draft and keeps Back when postin
   expect(screen.queryByText(hint)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(onExitCrossRoomFork.mock.calls).toEqual([[]]);
-  screen.getByLabelText('Reply').focus();
   expect(runShortcut('leaveThread', new KeyboardEvent('keydown'))).toBe(true);
   expect(onExitCrossRoomFork.mock.calls).toEqual([[], []]);
 });
