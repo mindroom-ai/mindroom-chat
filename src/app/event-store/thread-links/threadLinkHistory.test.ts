@@ -33,6 +33,7 @@ import { markChatCacheEvent } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
+import { buildRoomTimelineReplyDraft } from '../../timeline/roomTimelineReplyDraft';
 import {
   createThreadLinkHistoryReader,
   primeThreadLinks,
@@ -267,18 +268,25 @@ it.each(['bare', 'bundled edit'] as const)(
 );
 
 it('resolves a citation to a sticker root opened by a normal SDK thread reply', async () => {
-  const { mx, room, sync, evidence } = start();
+  const { mx, room, evidence } = start();
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-  const sticker = { ...text(origin, 'Wave'), type: 'm.sticker' };
-  sticker.content.url = 'mxc://example.org/wave';
+  const sticker = raw(origin, 'm.sticker', { body: 'Wave', url: 'mxc://example.org/wave' });
   await room.addLiveEvents([new MatrixEvent(sticker)], { addToState: false });
-  await room.addLiveEvents([new MatrixEvent(text('$stickerReply', 'Hello', origin))], {
-    addToState: false,
-    fromCache: false,
-  });
+  const draft = buildRoomTimelineReplyDraft(room, origin, true);
+  expect(draft?.threadRootId).toBe(origin);
+  const sent = text('$stickerReply', 'Hello');
+  sent.content['m.relates_to'] = draft?.draft.relation;
+  await room.addLiveEvents([new MatrixEvent(sent)], { addToState: false, fromCache: false });
   expect(room.getThread(origin)?.rootEvent?.getType()).toBe(sticker.type);
-  sync(b, text(cite, `See https://matrix.to/#/${roomId}/${origin}`, destination));
+  expect(threadLinkIndex(mx).locate(roomId, origin)).toEqual({
+    roomId,
+    threadId: origin,
+    eventId: origin,
+  });
+
+  const citation = text(cite, `See https://matrix.to/#/${roomId}/${origin}`);
+  await room.addLiveEvents([new MatrixEvent(citation)], { addToState: false });
   expect(evidence(origin)).toMatchObject([{ kind: 'reference', here: origin, there: cite }]);
 });
 
