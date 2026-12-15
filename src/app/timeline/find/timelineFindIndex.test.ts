@@ -112,6 +112,16 @@ it.each([undefined, agent])(
   }
 );
 
+it('indexes a displayed alias after inline math in the same text node', () => {
+  const event = message('$math', {
+    ...formatted('<p>Check $x+1$, then tell @room.</p>'),
+    body: 'Check $x+1$, then tell @here.',
+    'm.mentions': { room: true },
+  });
+  expect(buildTimelineFindIndex([{ event, chronologicalRoom: true }], '@here')).toHaveLength(1);
+  expect(buildTimelineFindIndex([{ event, chronologicalRoom: true }], '@room')).toHaveLength(0);
+});
+
 it.each([
   ['Bring a pencil', 'Bring a pencil'],
   ['Bring a pencil\n> Bring a ruler', 'Bring a pencil<br>Bring a ruler'],

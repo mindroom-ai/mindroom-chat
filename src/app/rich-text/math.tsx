@@ -27,6 +27,8 @@ export type LatexTextSegment =
       type: 'math';
       content: string;
       displayMode: boolean;
+      /** The original length, including delimiters and any trimmed newlines. */
+      sourceLength: number;
     };
 
 const isEscaped = (text: string, index: number): boolean => {
@@ -251,6 +253,7 @@ export const tokenizeTextWithLatex = (
         type: 'math',
         content: displayMatch.latex,
         displayMode: true,
+        sourceLength: displayMatch.fullMatch.length,
       });
 
       index = displayMatch.end;
@@ -265,6 +268,7 @@ export const tokenizeTextWithLatex = (
         type: 'math',
         content: inlineMatch.latex,
         displayMode: false,
+        sourceLength: inlineMatch.fullMatch.length,
       });
 
       index = inlineMatch.end;

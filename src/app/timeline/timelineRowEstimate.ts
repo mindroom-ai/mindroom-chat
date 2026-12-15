@@ -43,7 +43,6 @@ import {
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
-import { inSameDay } from '../lib/time';
 import {
   isPollRelationEventType,
   isPollStartEventType,
@@ -68,7 +67,7 @@ import { MESSAGE_AVATAR_WIDTH_PX, MESSAGE_LAYOUT_GAP_PX } from '../messages/layo
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
+import { genuineReplyEventId, startsAuthorGroup, startsTimelineDay } from './timelineRowFold';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
  * SenderLine 22/44 px, ModelBadge 94/114 px, ReadingLayout stacked header 64/68 px,
@@ -662,10 +661,9 @@ export const estimateThreadRowHeight = (
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
   const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
+  // Chronological rooms price dividers separately: a day can also start with a notice or fold.
   const dayPx =
-    above && !inSameDay(above.getTs(), event.getTs())
-      ? DAY_DIVIDER_ESTIMATE_PX - (opts.chronologicalRoom ? 8 : 0)
-      : 0;
+    !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
   if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
   // The chronological room trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.

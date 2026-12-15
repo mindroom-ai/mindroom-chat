@@ -6,6 +6,7 @@ import { createComposerEditor } from '../../editor/Editor';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { ScrollableTable } from '../../rich-text/ScrollableTable';
+import { MathInline } from '../../rich-text/matrixMath.css';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { buildForwardContent } from '../forward/forwardContent';
@@ -121,21 +122,25 @@ describe('RenderMessageContent with a plain body', () => {
 
   const mentions = () => renderer!.root.findAllByProps({ 'data-room-mention': '' });
 
-  it.each(['@all', '@here'])(
-    'shows an unambiguous original %s instead of rendered @room',
-    (label) => {
-      const content = Object.freeze({
-        msgtype: 'm.text',
-        body: `${label}, a calendar note.`,
-        format: 'org.matrix.custom.html',
-        formatted_body: '<p>@room, a <strong>calendar</strong> note.</p>',
-        'm.mentions': Object.freeze({ room: true }),
-      });
-      render(PERSON, content, true);
-      expect(mentions().map(renderedText)).toEqual([label]);
-      expect(content.formatted_body).toContain('@room');
-    }
-  );
+  it.each([
+    ['@all', '@all, check $x+1$ in the calendar.'],
+    ['@here', 'Check $x+1$, then tell @here about the calendar.'],
+  ])('restores an original %s alongside inline math', (label, body) => {
+    const html = body.replace(label, '@room').replace('calendar', '<strong>calendar</strong>');
+    const content = Object.freeze({
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${html}</p>`,
+      'm.mentions': Object.freeze({ room: true }),
+    });
+    const root = render(PERSON, content, true);
+    expect(mentions().map(renderedText)).toEqual([label]);
+    expect(content.formatted_body).toContain('@room');
+    expect(
+      root.findAll((node) => node.type === 'span' && node.props.className === MathInline)
+    ).toHaveLength(1);
+  });
 
   it.each([
     ['Bring a pencil', 'Bring a pencil'],

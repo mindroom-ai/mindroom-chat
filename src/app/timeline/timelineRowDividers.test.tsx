@@ -148,6 +148,49 @@ describe('the dividers above a row that renders nothing', () => {
   );
 });
 
+it('keeps one first-day divider while the first chronological message waits for decryption', () => {
+  const pending = event('$pending', 'm.room.encrypted', START);
+  const rows = [pending, event('$readable', 'm.room.message', START + 60_000)];
+  const frame = () => (
+    <ChronologicalRoom value>
+      {renderTimelineTiles({
+        virtualItems: rows.map((_, index) => ({
+          index,
+          key: index,
+          start: index * 40,
+          end: (index + 1) * 40,
+          size: 40,
+          lane: 0,
+        })),
+        roomWindowRows: rows,
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet: {} as EventTimelineSet,
+        focusItem: undefined,
+        messageData,
+        renderEvent: (row) =>
+          row.event.getType() === 'm.room.encrypted' ? null : renderEvent(row),
+        isQuietMarkerRow: () => false,
+        measureElement: () => undefined,
+        showFirstDate: true,
+      })}
+    </ChronologicalRoom>
+  );
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(frame());
+  });
+  const separators = () => renderer.root.findAllByProps({ role: 'separator' });
+  const messages = () => renderer.root.findAllByType('p').map(text);
+  expect(separators()).toHaveLength(1);
+  expect(messages()).toEqual(['$readable']);
+  vi.spyOn(pending, 'getType').mockReturnValue('m.room.message');
+  act(() => renderer.update(frame()));
+  expect(separators()).toHaveLength(1);
+  expect(messages()).toEqual(['$pending', '$readable']);
+  act(() => renderer.unmount());
+});
+
 describe('the dividers above a run of quiet markers', () => {
   const quiet = new Set(['$title', '$review']);
   const events = [

@@ -634,6 +634,9 @@ export function RoomRowsTimeline({
       threadRecordMapRef,
       membershipFoldsRef,
       hiddenIds: groupedTailIds,
+      isHiddenForDate: (event) =>
+        isHiddenBeforeFolding(event) ||
+        !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
       renderedRoomRowsRef,
       wrapChars,
       readingLayout,
@@ -655,6 +658,7 @@ export function RoomRowsTimeline({
     feature.matchMessageLink,
     feature.showUrlPreview,
     hasRoomLeadingTile,
+    isHiddenBeforeFolding,
     membershipFolds.view,
     membershipFoldsRef,
     mx,
@@ -670,6 +674,7 @@ export function RoomRowsTimeline({
     showToolCalls,
     threadIndex.threadRecordMap,
     threadRecordMapRef,
+    workflowRunShelves,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {

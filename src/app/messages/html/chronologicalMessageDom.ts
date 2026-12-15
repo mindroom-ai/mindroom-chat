@@ -14,13 +14,12 @@ type Token = { start: number; end: number; value: string };
 /** Do not cut through literal links, backticks or unstructured math in a text node. */
 const mentionNodes = (node: Text, tokens: Token[]): ChildNode[] => {
   const segments = tokenizeTextWithLatex(node.data);
-  if (segments.some(({ type }) => type === 'math')) return [node];
   let offset = 0;
   let cursor = 0;
   let index = 0;
   const result: ChildNode[] = [];
   for (const segment of segments) {
-    const end = offset + segment.content.length;
+    const end = offset + (segment.type === 'math' ? segment.sourceLength : segment.content.length);
     while (tokens[index] && tokens[index]!.start < end) {
       const token = tokens[index++]!;
       if (segment.type !== 'text' || token.start < offset || token.end > end) continue;

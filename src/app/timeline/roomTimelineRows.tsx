@@ -25,7 +25,7 @@ import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
 import { RoomDayDivider } from './RoomTimeline.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
-import { inSameDay, today, timeDayMonthYear, yesterday } from '../lib/time';
+import { today, timeDayMonthYear, yesterday } from '../lib/time';
 import { localDigits } from '../lib/localDigits';
 import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { settingsAtom } from '../preferences/settings';
@@ -61,6 +61,7 @@ import {
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
   rowOwnsDate,
+  startsTimelineDay,
 } from './timelineRowFold';
 import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
@@ -195,9 +196,14 @@ const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 /** A turn's break (`TurnBreak`): its pill and the padding around it. */
 const TURN_BREAK_ESTIMATE_PX = 42;
 const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
-const estimateSilentBreak = (event: MatrixEvent, above: MatrixEvent | undefined) =>
-  SILENT_BREAK_ESTIMATE_PX +
-  (above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0);
+const estimateDayDivider = (
+  event: MatrixEvent,
+  above: MatrixEvent | undefined,
+  chronologicalRoom = false
+) =>
+  startsTimelineDay(event, above, chronologicalRoom)
+    ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
+    : 0;
 const isDatedFold = (state: MembershipFoldState | undefined) => !!state && 'runs' in state.fold;
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
@@ -239,6 +245,8 @@ type SharedRowSizingOptions = Omit<
 
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
   chronologicalRoom?: boolean;
+  /** Extra rows to look past for dates, without changing their usual size estimates. */
+  isHiddenForDate?: (event: MatrixEvent) => boolean;
   showThreadRepliesInRoom?: boolean;
   /** Whether index 0 of the room virtualizer is the room start intro. */
   hasRoomIntro?: boolean;
@@ -293,6 +301,16 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     chronologicalRoom: o.chronologicalRoom,
     timelineSet: o.timelineSet,
   };
+  const skipsDate = (row: MatrixEvent): boolean => {
+    const id = row.getId() ?? '';
+    const fold = o.membershipFoldsRef?.current.breaks.get(id);
+    return (
+      !rowOwnsDate(row, isUndatedBreak(fold)) ||
+      (!!o.chronologicalRoom &&
+        !isDatedFold(fold) &&
+        !!(o.hiddenIds?.has(id) || o.isHiddenForDate?.(row)))
+    );
+  };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return ROOM_LEADING_ESTIMATE_PX;
     const rows = o.roomRowsRef.current;
@@ -300,39 +318,40 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const position =
       rowIndex === undefined ? undefined : (o.activeRangeRef?.current.start ?? 0) + rowIndex;
     const event = position === undefined ? undefined : rows[position];
-    const id = event?.getId() ?? '';
-    const breaks = o.membershipFoldsRef?.current.breaks;
-    const membershipFold = event && breaks?.get(id);
-    if (event && position !== undefined && membershipFold?.open === false) {
+    if (!event || position === undefined) {
+      return o.compactLayout
+        ? ROOM_ROW_ESTIMATE_PX.compact
+        : ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
+    }
+    const id = event.getId() ?? '';
+    const membershipFold = o.membershipFoldsRef?.current.breaks.get(id);
+    const dayPx = () =>
+      estimateDayDivider(
+        event,
+        previousVisible((i) => rows[i], position, skipsDate),
+        o.chronologicalRoom
+      );
+    if (membershipFold?.open === false) {
       const heldPx = o.renderedRoomRowsRef
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
       if (!isDatedFold(membershipFold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      return estimateSilentBreak(
-        event,
-        previousVisible(
-          (i) => rows[i],
-          position,
-          (candidate) =>
-            !rowOwnsDate(candidate, isUndatedBreak(breaks?.get(candidate.getId() ?? '')))
-        )
-      );
+      return SILENT_BREAK_ESTIMATE_PX + dayPx();
     }
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
-    if (o.compactLayout)
-      return ROOM_ROW_ESTIMATE_PX.compact + breakPx + inlinePastePx(o.inlinePastesByCaption, id);
-    if (!event || position === undefined) {
-      return ROOM_ROW_ESTIMATE_PX.comfortable + ROOM_ROW_UNMEASURED_PX;
-    }
+    const extraPx =
+      breakPx +
+      inlinePastePx(o.inlinePastesByCaption, id) +
+      (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
+    if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
     return (
       estimateRoomRowHeight(event, rows[position - 1], { ...estimateOpts, threadBadge }) +
       ROOM_ROW_UNMEASURED_PX +
-      breakPx +
-      inlinePastePx(o.inlinePastesByCaption, id)
+      extraPx
     );
   };
   const getItemKey = (index: number): string | number => {
@@ -377,7 +396,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         );
       }
     );
-    if (silentFold) return estimateSilentBreak(event, above);
+    if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
     const row = estimateThreadRowHeight(event, above, {
       ...estimateOpts,
       timelineSet: o.getRowTimelineSet?.(event),
@@ -597,6 +616,7 @@ const sameRow = (a: TimelineMessageRow | undefined, b: TimelineMessageRow | unde
 
 function TimelineRowContent(p: TimelineRowContentProps) {
   const { row, turnBreakFold, membershipFold, captureRowEvents, tileKey } = p;
+  const chronologicalRoom = useContext(ChronologicalRoom);
   const [rowScope] = useState<SecretRequestRowScope>(() => ({ mounted: true }));
   useLayoutEffect(() => {
     rowScope.mounted = true;
@@ -614,14 +634,16 @@ function TimelineRowContent(p: TimelineRowContentProps) {
       );
     }
   }, [secretRequestPlan.drawn, plannedSecrets, row, p.rowDataRevision, p.renderEvent]);
+  const dayDivider = p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />;
   const renderMessage = (message: TimelineMessageRow) => {
     const rendered = p.renderEvent(message, p.messageData);
-    if (rendered === null) return null;
+    // A row waiting for its first decryption still owns its day in a chronological room.
+    if (rendered === null) return chronologicalRoom ? dayDivider : null;
     return (
       <>
         {p.forkDividerNode}
         {p.unreadDivider && <UnreadDivider separatorRef={p.unreadMarkerRef} />}
-        {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
+        {dayDivider}
         {p.forkDraftPrefixClassName ? (
           <div className={p.forkDraftPrefixClassName} data-fork-draft-prefix="true">
             {rendered}
@@ -636,7 +658,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
   // MessageRowBoundary calls render in its child, not while we build its JSX.
   const content = p.silentRunFold ? (
     <>
-      {p.dayDividerTs !== undefined && <DayDivider ts={p.dayDividerTs} />}
+      {dayDivider}
       <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
     </>
   ) : row ? (

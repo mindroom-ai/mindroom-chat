@@ -81,6 +81,12 @@ export const rowOwnsDate = (
   undatedBreak: boolean
 ): event is MatrixEvent => !undatedBreak && !!event?.getId() && !isRowlessTimelineEvent(event);
 
+export const startsTimelineDay = (
+  event: MatrixEvent,
+  above: MatrixEvent | undefined,
+  showFirstDate = false
+): boolean => (above ? !inSameDay(above.getTs(), event.getTs()) : showFirstDate);
+
 /**
  * The reply quote state after a row. `targetId` is the displayed row ID that the rows down to
  * `rowId` all reply to, starting right below it: a message, the router's transcript, and the agent's
@@ -313,7 +319,7 @@ export const foldTimelineRowContexts = ({
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
-  let needsFirstDate = showFirstDate && before < 0;
+  let dateAbove = showFirstDate ? previousDatedRow(Math.max(before, 0)) : undefined;
   let replyRun = primeReplyRun(
     getEvent,
     before,
@@ -342,11 +348,10 @@ export const foldTimelineRowContexts = ({
       endQuietRun();
       const absoluteIndex = getAbsoluteIndex?.(index);
       const dated = isDatedFold(index);
-      const previous = dated ? previousDatedRow(index) : undefined;
+      const previous = dated ? (showFirstDate ? dateAbove : previousDatedRow(index)) : undefined;
       contexts.set(index, {
         collapse: false,
-        dayDivider:
-          dated && (previous ? !inSameDay(previous.getTs(), event.getTs()) : needsFirstDate),
+        dayDivider: dated && startsTimelineDay(event, previous, showFirstDate),
         unreadDivider: shouldRenderUnreadDividerAt({
           readUptoAbsoluteIndex,
           eventAbsoluteIndex: absoluteIndex,
@@ -355,7 +360,7 @@ export const foldTimelineRowContexts = ({
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (dated) {
-        needsFirstDate = false;
+        dateAbove = event;
         above = event;
         dayChanged = false;
       } else above ??= event;
@@ -364,10 +369,6 @@ export const foldTimelineRowContexts = ({
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !isRowlessTimelineEvent(event);
-      if (hasRow && needsFirstDate) {
-        const previous = getDatedRowBeforeWindow?.();
-        needsFirstDate = !previous || !inSameDay(previous.getTs(), event.getTs());
-      }
       const absoluteIndex = getAbsoluteIndex?.(index);
       const groupsWithAbove =
         hasRow &&
@@ -388,12 +389,13 @@ export const foldTimelineRowContexts = ({
         inPlaceReplyEventId: hasRow
           ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
           : undefined,
-        dayDivider: hasRow && (dayChanged || needsFirstDate),
+        dayDivider:
+          hasRow && (showFirstDate ? startsTimelineDay(event, dateAbove, true) : dayChanged),
         unreadDivider,
       };
       contexts.set(index, context);
       if (hasRow) {
-        needsFirstDate = false;
+        dateAbove = event;
         const marker = isRunMarker(event);
         const joinsRun =
           marker &&

@@ -77,7 +77,7 @@ import type { PluginHeaderAction } from '../plugins/headerActions';
 import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { roomThreadFilterBarHidden, type RoomViewMode } from '../navigation/roomViewMode';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -280,7 +280,7 @@ export function RoomViewHeader({
   const mx = useMatrixClient();
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
-  const filterBarHidden = hideFilterBar ?? viewMode === 'threaded';
+  const filterBarHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
   const hasFilterBar =
     !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));

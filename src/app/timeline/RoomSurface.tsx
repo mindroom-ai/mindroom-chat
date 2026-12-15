@@ -19,6 +19,7 @@ import {
 } from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { useThreadListGapReady } from '../matrix/client/threadListGaps';
@@ -620,7 +621,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
-  const hiddenToolbar = settings.hideThreadFilterBar ?? viewMode === 'threaded';
+  const hiddenToolbar = roomThreadFilterBarHidden(viewMode, settings.hideThreadFilterBar);
   const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
   const overviewHighlightTerms = useMemo(
     () =>
@@ -776,6 +777,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     filterBar,
     findListRef: find.listRef,
     defaultFindPaneRef,
+    // Overview Find filters threads, including previews of replies, even in Natural order.
     timelineFindEnabled: canFind && !offersOverview,
     overviewHighlightTerms,
     staleCleanup,
