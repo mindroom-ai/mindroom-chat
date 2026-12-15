@@ -37,6 +37,10 @@ vi.mock('./app/native/nativeSso', () => ({
   registerNativeAppUrlCallbacks: mocks.registerNativeAppUrlCallbacks,
 }));
 
+vi.mock('./app/native/desktopHistoryButtons', () => ({
+  walkHistoryOnMouseButtons: vi.fn(),
+}));
+
 vi.mock('./app/diagnostics/flightRecorder', () => ({
   installFlightRecorder: mocks.installFlightRecorder,
 }));
