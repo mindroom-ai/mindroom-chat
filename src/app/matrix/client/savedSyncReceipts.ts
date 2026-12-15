@@ -108,19 +108,23 @@ const relationOf = (event: Record<string, unknown>) => {
     : undefined;
 };
 
-/** Wire relations are available on encrypted events. Edits and reactions inherit the parent's thread. */
+/** Follow wire relations to prove thread ownership, even for encrypted events. */
 export const receiptTargetThreadId = (
   event: Record<string, unknown>,
   findParent: (id: string) => Record<string, unknown> | undefined
 ): string | undefined => {
-  let relation = relationOf(event);
-  if (relation?.type === 'm.replace' || relation?.type === 'm.annotation') {
+  let seen: Set<unknown> | undefined;
+  while (event.state_key === undefined) {
+    const relation = relationOf(event);
+    if (typeof relation?.type !== 'string' || !relation.type) break;
+    if (relation.id === event.event_id || seen?.has(relation.id)) return undefined;
+    if (relation.type === 'm.thread') return relation.id;
     const parent = findParent(relation.id);
     if (!parent) return undefined;
+    (seen ??= new Set([event.event_id])).add(relation.id);
     event = parent;
-    relation = relationOf(parent);
   }
-  return relation?.type === 'm.thread' && relation.id !== event.event_id ? relation.id : 'main';
+  return 'main';
 };
 
 const bundlesOf = (event: Record<string, unknown>) => {

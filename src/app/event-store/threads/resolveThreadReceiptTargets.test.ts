@@ -136,3 +136,17 @@ it.each([
     stop();
   }
 );
+
+it('looks up ancestors beyond the fetched parent by their own IDs', async () => {
+  const { room, fetchEvent, resolve, scheduler } = setup();
+  vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+    id === '$poll' ? new MatrixEvent(raw('$poll', 190)) : undefined
+  );
+  fetchEvent
+    .mockResolvedValueOnce(raw('$target', 400, '$vote', 'm.annotation'))
+    .mockResolvedValueOnce(raw('$vote', 300, '$poll', 'm.reference'));
+  resolve('$target');
+  await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
+  expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$target', '$vote']);
+  expect(receiptReadTs(room, room, '$target', -1)).toBe(400);
+});

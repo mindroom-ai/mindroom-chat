@@ -4,6 +4,9 @@ import {
   EventStatus,
   EventTimelineSet,
   MatrixEvent,
+  M_POLL_RESPONSE,
+  M_POLL_START,
+  ReceiptType,
   Room,
   RoomEvent,
   ThreadEvent,
@@ -11,7 +14,12 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAVED_RECEIPT_EVENT_TS_KEY, trustSavedReceiptEvents } from './client/savedSyncReceipts';
+import { buildPollResponseContent, buildPollStartContent } from '../event-store/polls/pollProtocol';
+import {
+  receiptTargetThreadId,
+  SAVED_RECEIPT_EVENT_TS_KEY,
+  trustSavedReceiptEvents,
+} from './client/savedSyncReceipts';
 import {
   contextReceiptReadTs,
   exactThreadReceiptState,
@@ -65,6 +73,99 @@ describe('receiptReadTs', () => {
     expect(find.mock.calls).toEqual([['$named'], ['$missing']]);
     expect(stats).toMatchObject({ receipt_lookups: 2, receipt_cache_hits: 2 });
   });
+});
+
+describe('poll receipt targets', () => {
+  const poll = (rootId?: string) =>
+    new MatrixEvent({
+      ...message('$poll', 2000, rootId).event,
+      type: M_POLL_START.name,
+      content: {
+        ...buildPollStartContent({
+          question: 'Ready?',
+          kind: 'disclosed',
+          maxSelections: 1,
+          answers: [
+            { id: 'a', text: 'Yes' },
+            { id: 'b', text: 'No' },
+          ],
+        }),
+        ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+      },
+    });
+  const vote = () =>
+    new MatrixEvent({
+      ...message('$vote', 3000).event,
+      type: M_POLL_RESPONSE.name,
+      sender: room.myUserId,
+      content: buildPollResponseContent('$poll', ['a']),
+    });
+
+  it('reads a threaded poll through the vote named by a real SDK receipt', async () => {
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    mx.store.storeRoom(room);
+    const root = message('$root', 1000);
+    await room.addLiveEvents([root], { addToState: false });
+    const thread = room.createThread('$root', root, [poll('$root')], false, true);
+    await vi.waitFor(() => expect(thread.findEventById('$poll')).toBeDefined());
+    const response = vote();
+    await room.addLiveEvents([response], { addToState: false });
+    await vi.waitFor(() => expect(thread.findEventById('$vote')).toBe(response));
+    room.addLocalEchoReceipt(room.myUserId, response, ReceiptType.Read);
+    expect(thread.getReadReceiptForUserId(room.myUserId)?.data.thread_id).toBe('$root');
+    expect(exactThreadReceiptState(room, room.myUserId, '$root', { thread })).toMatchObject({
+      readUpToTs: 3000,
+      missingTargets: new Set(),
+    });
+  });
+
+  it.each([false, true])(
+    'keeps a vote on the main timeline (poll is a thread root: %s)',
+    async (isRoot) => {
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const start = poll();
+      await room.addLiveEvents([start], { addToState: false });
+      if (isRoot)
+        room.createThread('$poll', start, [message('$reply', 2500, '$poll')], false, true);
+      const response = vote();
+      expect(
+        room.eventShouldLiveIn(response, undefined, isRoot ? new Set(['$poll']) : undefined)
+      ).toMatchObject({
+        shouldLiveInRoom: true,
+        shouldLiveInThread: false,
+      });
+      expect(receiptTargetThreadId(response.event, (id) => room.findEventById(id)?.event)).toBe(
+        'main'
+      );
+    }
+  );
+
+  it('does not assume ownership when a vote’s poll is missing', () => {
+    expect(receiptTargetThreadId(vote().event, () => undefined)).toBeUndefined();
+  });
+});
+
+it('keeps state and rich replies on main and rejects cyclic relations', () => {
+  const relate = (id: string, target: string, type = 'm.reference') => ({
+    ...message(id, 2000).event,
+    content: { 'm.relates_to': { rel_type: type, event_id: target } },
+  });
+  const start = relate('$one', '$two');
+  const stateEvent = { ...start, state_key: '' };
+  const richReply = {
+    ...start,
+    content: { 'm.relates_to': { 'm.in_reply_to': { event_id: '$two' } } },
+  };
+  const find = vi.fn(() => relate('$two', '$one'));
+  expect(receiptTargetThreadId(stateEvent, find)).toBe('main');
+  expect(
+    receiptTargetThreadId(relate('$one', '$two'), () => ({ ...stateEvent, event_id: '$two' }))
+  ).toBe('main');
+  expect(receiptTargetThreadId(richReply, find)).toBe('main');
+  expect(receiptTargetThreadId(relate('$one', '$one'), find)).toBeUndefined();
+  expect(find).not.toHaveBeenCalled();
+  expect(receiptTargetThreadId(start, find)).toBeUndefined();
+  expect(find).toHaveBeenCalledExactlyOnceWith('$two');
 });
 
 it('keeps replayed receipt targets separate from the speculative observation budget', () => {

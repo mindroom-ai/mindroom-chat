@@ -63,7 +63,9 @@ export const resolveThreadReceiptTargets = (
         const parentId = event.content?.['m.relates_to']?.event_id;
         if (!eventThread && parentId && parentId !== id) {
           const parent = await load(parentId, signal);
-          eventThread = receiptTargetThreadId(event, () => parent);
+          eventThread = receiptTargetThreadId(event, (lookupId) =>
+            lookupId === parentId ? parent : room.findEventById(lookupId)?.event
+          );
         }
         signal.throwIfAborted();
         if (!eventThread || typeof ts !== 'number' || !Number.isFinite(ts))
