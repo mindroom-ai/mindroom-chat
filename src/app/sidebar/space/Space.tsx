@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { Line } from '../../ui/glass/GlassPrimitives';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
+import { useScrolledBeneath } from '../../ui/glass/useScrolledBeneath';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { useRoomListShortcuts } from '../useRoomListShortcuts';
@@ -60,7 +61,7 @@ import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from '.
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
 import { TopNavCategory } from '../home/HomeSections.css';
 import { AllThreadsIcon } from '../home/HomeSectionChrome';
-import { ListInset, ListNavigation } from '../ListNavigation.css';
+import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
@@ -285,6 +286,7 @@ export function Space() {
     !getSpaceThreadsSearchParams(searchParams).needsYouOutside;
   const listScrollRef = useRef<HTMLDivElement>(null);
   const chromeRef = useRef<HTMLDivElement>(null);
+  const stickyChromeRef = useScrolledBeneath(chromeRef, true);
   useNavScrollPosition(
     makeNavScrollMemoryKey(client.getSafeUserId(), space.roomId),
     listScrollRef,
@@ -331,7 +333,7 @@ export function Space() {
         scrollRef={listScrollRef}
         className={ListInset}
         header={
-          <div ref={chromeRef}>
+          <div ref={stickyChromeRef} className={ListChrome}>
             <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
             <NavCategory className={TopNavCategory}>
               <SidebarSearchLauncher phone={phone} />
