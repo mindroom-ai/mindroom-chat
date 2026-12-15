@@ -903,7 +903,8 @@ it('leaves focus where the person moved it when the jobs change later', async ()
 const ingestRun = (
   subagent: string,
   extra: Partial<SubagentMeta> = {},
-  tools: ToolTraceEvent[] = []
+  tools: ToolTraceEvent[] = [],
+  seq = 0
 ) =>
   act(() =>
     getSubagentRunStore(mx as never).ingest(
@@ -912,7 +913,7 @@ const ingestRun = (
       {
         run: `run-${subagent}`,
         sid: 'sid',
-        seq: 0,
+        seq,
         meta: {
           agent: 'mindroom_dev',
           subagent,
@@ -996,71 +997,98 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
   expect(container.querySelector('[data-job-open]')).not.toBeNull();
 });
 
-it('times the new run of a restarted job, not the reused job creation time', async () => {
-  const now = Date.parse(turnStart) + 12_000;
-  const originalStart = now - 60_000;
-  vi.useFakeTimers();
-  vi.setSystemTime(originalStart + 30_000);
-  try {
-    const original = {
-      ...continuation,
-      subagent: 'run-original',
-      run: 'run-original',
-      startedAt: new Date(originalStart).toISOString(),
-    };
-    const elapsed = () => container.querySelector('[data-job-elapsed]')?.textContent;
-    ingestRun('original', {
-      subagent: original.subagent,
-      title: 'Original turn',
-      startedAt: (originalStart + 1000) / 1000,
-      model: { modelConfig: 'old-model', modelDisplayName: 'Old Model' },
-    });
-    state.jobs = [original];
-    render();
-    expect(elapsed()).toBe('30s');
-    state.jobs = [];
-    render();
-    expect(elapsed()).toBe('30s');
+it.each(['frame first', 'removal first'] as const)(
+  'times the exact run of a restarted job through its terminal frame (%s)',
+  async (order) => {
+    const now = Date.parse(turnStart) + 12_000;
+    const originalStart = now - 60_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(originalStart + 30_000);
+    try {
+      const original = {
+        ...continuation,
+        subagent: 'run-original',
+        run: 'run-original',
+        startedAt: new Date(originalStart).toISOString(),
+      };
+      const elapsed = () => container.querySelector('[data-job-elapsed]')?.textContent;
+      ingestRun('original', {
+        subagent: original.subagent,
+        title: 'Original turn',
+        startedAt: (originalStart + 1000) / 1000,
+        model: { modelConfig: 'old-model', modelDisplayName: 'Old Model' },
+      });
+      state.jobs = [original];
+      render();
+      expect(elapsed()).toBe('30s');
+      state.jobs = [];
+      render();
+      expect(elapsed()).toBe('30s');
 
-    vi.setSystemTime(now);
-    const restarted = { ...original, run: 'run-restarted' };
-    state.jobs = [restarted];
-    act(() => showUsageDetails(true));
-    render();
-    expect(toggle()?.textContent).toMatch(/^Original turn · dev #original/);
-    expect(jobModelText()).toBeUndefined();
-    expect(elapsed()).toBe('1m 0s');
-    expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
-    await act(() => vi.advanceTimersByTime(1_000));
-    expect(elapsed()).toBe('1m 1s');
-    expect(container.querySelector('[data-job-open]')).toBeNull();
+      vi.setSystemTime(now);
+      const restarted = { ...original, run: 'run-restarted' };
+      state.jobs = [restarted];
+      act(() => showUsageDetails(true));
+      render();
+      expect(toggle()?.textContent).toMatch(/^Original turn · dev #original/);
+      expect(jobModelText()).toBeUndefined();
+      expect(elapsed()).toBe('1m 0s');
+      expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
+      await act(() => vi.advanceTimersByTime(1_000));
+      expect(elapsed()).toBe('1m 1s');
+      expect(container.querySelector('[data-job-open]')).toBeNull();
 
-    ingestRun('restarted', {
-      subagent: original.subagent,
-      title: 'Restarted turn',
-      startedAt: Date.parse(turnStart) / 1000,
-    });
-    expect(elapsed()).toBe('13s');
-    expect(container.querySelector('.Elapsed .VisuallyHidden')?.textContent).toMatch(
-      /turnElapsed.*13s.*2026/
-    );
-    state.jobs = [];
-    render();
-    expect(elapsed()).toBe('13s');
+      ingestRun('restarted', {
+        subagent: original.subagent,
+        title: 'Restarted turn',
+        startedAt: Date.parse(turnStart) / 1000,
+      });
+      expect(elapsed()).toBe('13s');
+      expect(container.querySelector('.Elapsed .VisuallyHidden')?.textContent).toMatch(
+        /turnElapsed.*13s.*2026/
+      );
+      const removeJob = () => {
+        state.jobs = [];
+        render();
+      };
+      if (order === 'removal first') {
+        removeJob();
+        expect(elapsed()).toBe('13s');
+      }
+      ingestRun(
+        'restarted',
+        {
+          subagent: original.subagent,
+          title: 'Restarted turn',
+          startedAt: Date.parse(turnStart) / 1000,
+          endedAt: Date.parse(turnStart) / 1000 + 7,
+          status: 'completed',
+        },
+        [],
+        1
+      );
+      expect(elapsed()).toBe('7s');
+      if (order === 'frame first') {
+        await act(() => vi.advanceTimersByTime(1_000));
+        expect(elapsed()).toBe('7s');
+        removeJob();
+      }
+      expect(elapsed()).toBe('7s');
 
-    state.jobs = [restarted];
-    render();
-    await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'Restarted turn' }));
-    expect(state.send).toHaveBeenCalledWith(
-      room.roomId,
-      'io.mindroom.background_job_cancel',
-      { job_id: original.jobId, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
-      'txn'
-    );
-  } finally {
-    vi.useRealTimers();
+      state.jobs = [restarted];
+      render();
+      await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'Restarted turn' }));
+      expect(state.send).toHaveBeenCalledWith(
+        room.roomId,
+        'io.mindroom.background_job_cancel',
+        { job_id: original.jobId, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+        'txn'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   }
-});
+);
 
 it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }], [undefined]])(
   'never skips a failed predecessor to show an older turn model (%j)',
