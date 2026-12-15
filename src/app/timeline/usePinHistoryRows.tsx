@@ -84,7 +84,8 @@ export function usePinHistoryRows({
   const byRow = useMemo(() => {
     if (!history?.pins.length) return undefined;
     const canUseHiddenAnchor = (event: MatrixEvent) =>
-      (event.isRedacted() || ignored.has(event.getSender() ?? '')) && !isHiddenByThreadIgnore(event);
+      (event.isRedacted() || ignored.has(event.getSender() ?? '')) &&
+      !isHiddenByThreadIgnore(event);
     return historicalPinsByRow(
       room.roomId,
       includeHiddenPinAnchors(
