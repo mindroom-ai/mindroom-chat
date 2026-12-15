@@ -1,13 +1,11 @@
-import { isTag, isText, type ChildNode } from 'domhandler';
+import { isTag, isText, type ChildNode, type Element } from 'domhandler';
 import { find as findLinks } from 'linkifyjs';
 import { parseHttpUrl } from '../lib/httpUrl';
 import { isExplicitWebUrl } from '../lib/regex';
 import { containsSpoiler } from './linkFaviconPolicy';
 import { parseHtmlToDom } from './parseHtml';
 
-const SKIP_TAGS = new Set([
-  'code',
-  'pre',
+const NON_TEXT_TAGS = new Set([
   'mx-reply',
   'style',
   'script',
@@ -17,6 +15,7 @@ const SKIP_TAGS = new Set([
   'iframe',
   'template',
 ]);
+const SKIP_TAGS = new Set([...NON_TEXT_TAGS, 'code', 'pre']);
 const BLOCK_TAGS = new Set([
   'br',
   'p',
@@ -40,6 +39,12 @@ const BLOCK_TAGS = new Set([
   'ol',
   'table',
 ]);
+
+const closedDetailsChildren = ({ name, attribs, children }: Element): ChildNode[] | undefined => {
+  if (name !== 'details' || 'open' in attribs) return undefined;
+  const summary = children.find((child) => isTag(child) && child.name === 'summary');
+  return summary ? [summary] : [];
+};
 
 const isCredentialFreeWebUrl = (url: string): boolean => {
   const parsed = parseHttpUrl(url);
@@ -100,10 +105,10 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
         text += ' ';
         continue;
       }
-      if (name === 'details' && !('open' in attribs)) {
-        const summary = children.find((child) => isTag(child) && child.name === 'summary');
+      const disclosure = closedDetailsChildren(node);
+      if (disclosure) {
         text += ' ';
-        if (summary) walk([summary]);
+        walk(disclosure);
         text += ' ';
         continue;
       }
@@ -128,6 +133,29 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
   }
   walk(nodes);
   flushText();
+};
+
+/** Visible text when a real closed disclosure makes the plain fallback unsafe. */
+export const getClosedDetailsPreviewText = (html: string): string | undefined => {
+  if (!/<details[\s/>]/i.test(html)) return undefined;
+  let closed = false;
+  const text = (nodes: readonly ChildNode[]): string =>
+    nodes
+      .map((node) => {
+        if (isText(node)) return node.data;
+        if (!isTag(node) || NON_TEXT_TAGS.has(node.name)) return '';
+        const disclosure = closedDetailsChildren(node);
+        closed ||= disclosure !== undefined;
+        const body = text(disclosure ?? node.children);
+        return BLOCK_TAGS.has(node.name) || node.name === 'pre' ? ` ${body} ` : body;
+      })
+      .join('');
+  try {
+    const shown = text(parseHtmlToDom(html));
+    return closed ? shown : undefined;
+  } catch {
+    return ''; // Do not fall back to text that may include the hidden body.
+  }
 };
 
 /** RenderBody uses the plain body when this HTML alternative is absent or empty. */

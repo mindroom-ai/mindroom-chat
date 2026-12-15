@@ -14,6 +14,13 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import {
+  contentBytes,
+  getLongTextSource,
+  MAX_EVENT_CONTENT_BYTES,
+} from '../../matrix/protocol/longText';
+import { MINDROOM_THREAD_ORIGIN } from '../../matrix/protocol/threadLinks';
+import { deferred } from '../open/test-utils/deferred';
 import { resolvePastedThread, startLinkedThread } from './threadLinkActions';
 
 const alias = '#directory:example.org';
@@ -176,6 +183,74 @@ it('does not start a linked thread from a redacted reply', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+const largeBody = '0123456789\n'.repeat(8_000).trimEnd();
+
+it('uploads the entire first message, and sends a bounded preview with the same origin', async () => {
+  const { mx, roomId, root } = setup();
+  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$newRoot' });
+  const uploads: Blob[] = [];
+  vi.spyOn(mx, 'uploadContent').mockImplementation(async (file) => {
+    uploads.push(file as Blob);
+    return { content_uri: 'mxc://example.org/first-message' };
+  });
+  const origin = { v: 1, thread_id: '$root', event_id: '$root' };
+  const pending = startLinkedThread(mx, { roomId, threadId: '$root', event: root }, largeBody);
+  expect(send).not.toHaveBeenCalled();
+  await expect(pending).resolves.toEqual({ event_id: '$newRoot' });
+  expect(uploads).toHaveLength(1);
+  expect(JSON.parse(await uploads[0]!.text())).toEqual({
+    msgtype: 'm.text',
+    body: largeBody,
+    [MINDROOM_THREAD_ORIGIN]: origin,
+  });
+  expect(send).toHaveBeenCalledOnce();
+  const sent = send.mock.calls[0]?.[1] as Record<string, unknown>;
+  expect(sent).toMatchObject({ msgtype: 'm.file', [MINDROOM_THREAD_ORIGIN]: origin });
+  expect(contentBytes(sent)).toBeLessThan(MAX_EVENT_CONTENT_BYTES);
+  expect(getLongTextSource(sent)).toMatchObject({
+    mxcUri: 'mxc://example.org/first-message',
+    isV2ContentJson: true,
+  });
+});
+
+it.each(['left', 'redacted', 'cancelled'])(
+  'does not send if the source was %s during upload',
+  async (change) => {
+    const { mx, room, roomId, root } = setup();
+    const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$newRoot' });
+    const upload = deferred<{ content_uri: string }>();
+    const started = deferred<void>();
+    vi.spyOn(mx, 'uploadContent').mockImplementation(async () => {
+      started.resolve();
+      return upload.promise;
+    });
+    const visit = new AbortController();
+    const pending = startLinkedThread(
+      mx,
+      { roomId, threadId: '$root', event: root },
+      largeBody,
+      visit.signal
+    );
+    expect(send).not.toHaveBeenCalled();
+    await started.promise;
+    if (change === 'left') room.updateMyMembership('leave');
+    else if (change === 'cancelled') visit.abort();
+    else
+      threadLinkIndex(mx).record(
+        new MatrixEvent({
+          ...root.event,
+          event_id: '$redaction',
+          type: EventType.RoomRedaction,
+          redacts: '$root',
+          content: {},
+        })
+      );
+    upload.resolve({ content_uri: 'mxc://example.org/first-message' });
+    await expect(pending).rejects.toThrow(change === 'cancelled' ? /abort/i : 'Unavailable source');
+    expect(send).not.toHaveBeenCalled();
+  }
+);
+
 it('discards the failed first-message echo before the form can retry', async () => {
   const { mx, room, roomId, root } = setup();
   threadLinkIndex(mx).record(root);
@@ -186,7 +261,10 @@ it('discards the failed first-message echo before the form can retry', async () 
     .mockResolvedValueOnce({ event_id: '$newRoot' });
   const source = { roomId, threadId: '$root', event: root };
 
-  await expect(startLinkedThread(mx, source, 'A new conversation')).rejects.toThrow('Send failed');
+  const message = vi.spyOn(mx, 'sendMessage');
+  const first = startLinkedThread(mx, source, 'A new conversation');
+  expect(message).toHaveBeenCalledOnce(); // No await before a small message starts sending.
+  await expect(first).rejects.toThrow('Send failed');
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(cancel.mock.calls[0]?.[0].status).toBe(EventStatus.CANCELLED);
   expect(room.getPendingEvents()).toEqual([]);

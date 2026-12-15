@@ -9,7 +9,7 @@ import { endpointKey, hasManualLink } from '../../event-store/thread-links/threa
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import {
-  getLocalizedThreadMessagePreviewText,
+  getLocalizedLinkedThreadPreviewText,
   replaceMatrixUserIdsWithDisplayNames,
 } from '../../event-store/threads/threadMessagePreview';
 import {
@@ -96,7 +96,7 @@ export function ThreadLinkPicker({
           const value = endpointKey(endpoint);
           if (omit.has(value)) return [];
           const content = index.currentContent(id, root);
-          const excerpt = getLocalizedThreadMessagePreviewText(content, t);
+          const excerpt = getLocalizedLinkedThreadPreviewText(content, t);
           const title =
             summaries.get(rootId)?.summaryText ?? getThreadSummaryInfo(content)?.summaryText;
           const label = replaceMatrixUserIdsWithDisplayNames(

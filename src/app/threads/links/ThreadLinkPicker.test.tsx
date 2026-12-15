@@ -234,6 +234,54 @@ it('labels opposite manual halves once for their shared destination', async () =
   expect(await screen.findAllByRole('button', { name: 'Manually linked' })).toHaveLength(1);
 });
 
+it('shows visible citation and title text, never the body of a closed disclosure', async () => {
+  const fixture = setup();
+  const { mx, room } = fixture;
+  const index = threadLinkIndex(mx);
+  const formatted = (id: string, body: string, html: string, threadId?: string) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: room.roomId,
+      sender: mx.getSafeUserId(),
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.text',
+        body,
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+        ...(threadId && { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } }),
+      },
+    });
+  index.record(
+    formatted(
+      '$reference',
+      'Public root Root summary Private root Open summary Open prose <details>',
+      '<p>Public root</p><details><summary>Root summary</summary>Private root</details>' +
+        '<details open><summary>Open summary</summary>Open prose</details><code>&lt;details&gt;</code>'
+    )
+  );
+  const href = `https://matrix.to/#/${room.roomId}/$source`;
+  index.record(
+    formatted(
+      '$citation',
+      `Public reply ${href} Reply summary Private reply`,
+      `<p><a href="${href}">Public reply</a></p><DETAILS><summary>Reply summary</summary>Private reply</DETAILS>`,
+      '$reference'
+    )
+  );
+  index.flush();
+
+  mount(fixture, <LinkedThreadsChip room={room} threadId="$source" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+  expect(
+    await screen.findByRole('button', {
+      name: 'Public root Root summary Open summary Open prose <details>',
+    })
+  ).toBeTruthy();
+  expect(screen.getByTitle('Public reply Reply summary')).toBeTruthy();
+  expect(screen.queryByText(/Private (root|reply)/)).toBeNull();
+});
+
 it.each(['edited', 'unchanged', 'unavailable'] as const)(
   'labels a cold pasted thread from checked history only (%s)',
   async (history) => {

@@ -10,7 +10,7 @@ import {
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { useMatrixClient, useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { BottomSheet } from '../../ui/BottomSheet';
@@ -65,7 +65,7 @@ function ConnectionRow({
   if (!strongest || !root) return null;
   const anchor = index.event(room.roomId, strongest.there);
   const preview =
-    anchor && getLocalizedThreadMessagePreviewText(index.currentContent(room.roomId, anchor), t);
+    anchor && getLocalizedLinkedThreadPreviewText(index.currentContent(room.roomId, anchor), t);
   const canUnlink =
     hasManualLink(connection) &&
     [room, mx.getRoom(source.roomId)].some((candidate) => canWriteThreadLink(mx, candidate));
@@ -137,7 +137,7 @@ function ConnectionRow({
           const message = index.event(room.roomId, item.there);
           const description =
             message &&
-            getLocalizedThreadMessagePreviewText(index.currentContent(room.roomId, message), t);
+            getLocalizedLinkedThreadPreviewText(index.currentContent(room.roomId, message), t);
           const time = message && new Date(message.getTs()).toLocaleString(i18n.language);
           return (
             <KitButton

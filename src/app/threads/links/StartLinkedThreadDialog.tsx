@@ -30,7 +30,7 @@ export function StartLinkedThreadDialog({
     setError(false);
     setBusy(true);
     try {
-      const { event_id: rootId } = await startLinkedThread(mx, source, body);
+      const { event_id: rootId } = await startLinkedThread(mx, source, body, controller.signal);
       if (controller.signal.aborted) return;
       onClose();
       navigateRoomThread(source.roomId, rootId, undefined, {

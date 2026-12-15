@@ -1,6 +1,7 @@
 import type { EventAttachmentOwner } from './eventAttachments';
 import { IEncryptedFile } from '../types/common';
 import { THREAD_FORK_KEY } from './threadFork';
+import { MINDROOM_THREAD_ORIGIN } from './threadLinks';
 import { MID_TURN_MODE_KEY } from './midTurn';
 import { SUBMISSION_CONTENT_KEY } from './submission';
 import { THREAD_MODEL_KEY } from './threadModel';
@@ -356,6 +357,9 @@ export const buildLongTextPreview = (content: Record<string, unknown>) => {
     body: `${start}${LONG_TEXT_CONTINUATION_NOTE}`,
     ...(content['m.mentions'] === undefined ? {} : { 'm.mentions': content['m.mentions'] }),
     ...(content['m.relates_to'] === undefined ? {} : { 'm.relates_to': content['m.relates_to'] }),
+    ...(content[MINDROOM_THREAD_ORIGIN] === undefined
+      ? {}
+      : { [MINDROOM_THREAD_ORIGIN]: content[MINDROOM_THREAD_ORIGIN] }),
     ...(content[THREAD_FORK_KEY] === undefined
       ? {}
       : { [THREAD_FORK_KEY]: content[THREAD_FORK_KEY] }),

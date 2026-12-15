@@ -15,7 +15,10 @@ import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
-import { getFormattedMessageBody } from '../../rich-text/visibleBodyUrls';
+import {
+  getClosedDetailsPreviewText,
+  getFormattedMessageBody,
+} from '../../rich-text/visibleBodyUrls';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
 export const ENCRYPTED_MESSAGE_PREVIEW: ThreadPreview = {
@@ -359,7 +362,8 @@ const hasFormattedSpoiler = (content: Record<string, unknown>): boolean => {
 const resolvePreview = (
   content: Record<string, unknown> | null | undefined,
   tidy: (text: string) => string,
-  allowPostToolAnswer: boolean
+  allowPostToolAnswer: boolean,
+  passiveLink?: 'linked-thread'
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -390,7 +394,12 @@ const resolvePreview = (
     );
 
   const { body } = previewContent;
-  if (typeof body === 'string') {
+  const disclosed =
+    passiveLink && getClosedDetailsPreviewText(getFormattedMessageBody(previewContent) ?? '');
+  if (disclosed !== undefined) {
+    const text = tidy(disclosed);
+    if (text) return { text, localization: undefined };
+  } else if (typeof body === 'string') {
     const isAgentContent = hasMindroomAgentMessageMetadata(content);
     const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
     const isLongText = hasLongTextMetadata(previewContent);
@@ -469,11 +478,18 @@ export const localizeThreadPreview = (
 
 export const getLocalizedThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined,
-  t?: TFunction
+  t?: TFunction,
+  surface?: 'linked-thread'
 ): string | undefined => {
-  const { text, localization } = resolveThreadPreview(content);
+  const { text, localization } = resolvePreview(content, toOneLine, true, surface);
   return localizeThreadPreview(text, localization, t);
 };
+
+/** Linked-thread titles, excerpts and tooltips are passive views of the checked content. */
+export const getLocalizedLinkedThreadPreviewText = (
+  content: Record<string, unknown>,
+  t: TFunction
+) => getLocalizedThreadMessagePreviewText(content, t, 'linked-thread');
 
 const MATRIX_USER_ID_CANDIDATE = /@[^\s:]+:\S+/;
 const MATRIX_USER_ID_CANDIDATE_GLOBAL = new RegExp(MATRIX_USER_ID_CANDIDATE, 'g');

@@ -3,7 +3,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import type { ThreadConnection } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
@@ -52,7 +52,7 @@ function JoinedOriginChip({
   const target = ordinal !== undefined && index.event(other.roomId, item.there);
   const preview =
     target &&
-    (getLocalizedThreadMessagePreviewText(index.currentContent(other.roomId, target), t) ??
+    (getLocalizedLinkedThreadPreviewText(index.currentContent(other.roomId, target), t) ??
       new Date(target.getTs()).toLocaleString(i18n.language));
   return (
     <KitButton

@@ -4,7 +4,7 @@ import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { primeThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import type { ThreadEndpoint } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLocalizedLinkedThreadPreviewText } from '../../event-store/threads/threadMessagePreview';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useThreadTitle } from '../fork/ThreadForkDivider';
@@ -30,7 +30,7 @@ export function useLinkedThreadTitle(room: Room, threadId: string, root: MatrixE
   const index = threadLinkIndex(useMatrixClient());
   return useThreadTitle(room, threadId, root, undefined, (t) =>
     root
-      ? getLocalizedThreadMessagePreviewText(index.currentContent(room.roomId, root), t)
+      ? getLocalizedLinkedThreadPreviewText(index.currentContent(room.roomId, root), t)
       : undefined
   );
 }

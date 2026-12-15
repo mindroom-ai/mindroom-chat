@@ -6,6 +6,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import {
   confirmThreadLinkRoot,
   createThreadLinkHistoryReader,
@@ -19,6 +20,11 @@ import {
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { abortDeadline } from '../../lib/combineAbortSignals';
 import { untilAborted } from '../../lib/mindroomRequestError';
+import {
+  buildLongTextPreview,
+  contentBytes,
+  MAX_EVENT_CONTENT_BYTES,
+} from '../../matrix/protocol/longText';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { parseMatrixConversationPermalink } from '../../matrix/matrix-to';
 import {
@@ -203,14 +209,15 @@ export type LinkedThreadSource = ThreadEndpoint & { event: MatrixEvent };
 export async function startLinkedThread(
   mx: MatrixClient,
   source: LinkedThreadSource,
-  body: string
+  body: string,
+  signal?: AbortSignal
 ) {
+  signal?.throwIfAborted();
   const room = mx.getRoom(source.roomId);
   if (!body.trim() || !room || !canStartLinkedThread(mx, room))
     throw new Error('Unavailable source');
   const index = threadLinkIndex(mx);
   index.record(source.event);
-  if (!index.root(source)) throw new Error('Unavailable source root');
   const id = source.event.getId();
   const anchor = id ? index.locate(source.roomId, id, source.threadId) : undefined;
   if (!anchor) throw new Error('Unavailable source message');
@@ -223,5 +230,20 @@ export async function startLinkedThread(
       event_id: anchor.eventId,
     },
   };
-  return sendFromLinkForm(mx, room, (txnId) => mx.sendMessage(room.roomId, content, txnId));
+  let eventContent: Record<string, unknown> = content;
+  if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) {
+    const { uploadLongTextSidecar } = await import('../../matrix/send/longTextSidecarUpload');
+    signal?.throwIfAborted();
+    eventContent = await uploadLongTextSidecar(mx, room, content, buildLongTextPreview(content));
+    signal?.throwIfAborted();
+    if (
+      mx.getRoom(room.roomId) !== room ||
+      !canStartLinkedThread(mx, room) ||
+      !index.locate(room.roomId, anchor.eventId, source.threadId)
+    )
+      throw new Error('Unavailable source');
+  }
+  return sendFromLinkForm(mx, room, (txnId) =>
+    mx.sendMessage(room.roomId, eventContent as RoomMessageEventContent, txnId)
+  );
 }
