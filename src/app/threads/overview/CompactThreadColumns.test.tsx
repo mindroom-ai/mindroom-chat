@@ -440,14 +440,24 @@ describe('CompactThreadColumns', () => {
     }
   });
 
-  it.each([-480, 480])('covers a %spx flick before scroll delivery with a 9px rem', (delta) => {
+  it.each([
+    [9, -480],
+    [9, 480],
+    [24, -600],
+    [24, 600],
+  ])('with a %spx rem, covers a %spx flick before scroll delivery', (rem, delta) => {
+    const zoomedOut = rem === 9;
     restoreLayout();
-    restoreLayout = stubColumnLayout(376);
+    restoreLayout = stubColumnLayout(zoomedOut ? 376 : 540);
     const html = document.documentElement;
     const fontSize = html.style.fontSize;
-    html.style.fontSize = '9px';
-    const tileHeight = (index: number) =>
-      index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
+    html.style.fontSize = `${rem}px`;
+    const scale = rem / 16;
+    const gap = 4 * scale;
+    const tileHeight = (index: number) => {
+      if (!zoomedOut) return 129;
+      return index === 84 || index === 105 ? 0 : 36 + (index % 3) * 8;
+    };
     const bounds = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement
@@ -458,29 +468,31 @@ describe('CompactThreadColumns', () => {
       return new DOMRect(0, top, 320, tileHeight(Number(this.dataset.index)));
     });
     const ids = Array.from({ length: 400 }, (_, i) => `$item-${i}`);
-    let offset = 4.5;
+    let offset = 8 * scale;
     const measurements = ids.map((key, index) => {
       const size = tileHeight(index);
       const start = offset;
-      offset += size + 2.25;
+      offset += size + gap;
       return { index, key, start, end: start + size, size, lane: 0 };
     });
+    // At 150% zoom, align the edge in the flick direction with a card edge.
+    const initialTop = zoomedOut ? 4_200 : measurements[100]!.start - (delta > 0 ? gap : 0);
     try {
       const { container } = render(
         <CompactThreadColumns
           sections={[{ id: 'done', rootIds: ids }]}
           folded={[]}
-          positions={new Map([['done', { top: 4_200, rem: 9, measurements }]])}
+          positions={new Map([['done', { top: initialTop, rem, measurements }]])}
           onToggleFold={vi.fn()}
           onReorder={vi.fn()}
           renderCard={(id) => (tileHeight(ids.indexOf(id)) ? <div>{id}</div> : null)}
         />
       );
       const body = container.querySelector<HTMLElement>('[data-compact-column-body]')!;
-      body.scrollTop = 4_200;
+      body.scrollTop = initialTop;
       fireEvent.scroll(body);
       const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
-      expect(tiles.length).toBeLessThan(40);
+      expect(tiles.length).toBeLessThan(zoomedOut ? 40 : 16);
 
       // Move the native viewport without delivering a scroll event or running an animation frame.
       body.scrollTop += delta;
@@ -488,10 +500,10 @@ describe('CompactThreadColumns', () => {
       for (const tile of tiles) {
         const { top, bottom } = tile.getBoundingClientRect();
         if (bottom <= 0 || top >= body.clientHeight || bottom === top) continue;
-        expect(top - edge).toBeLessThanOrEqual(4.5); // Up to two gaps around a zero-height tile.
+        expect(top - edge).toBeLessThanOrEqual(2 * gap); // Up to two gaps around a zero-height tile.
         edge = bottom;
       }
-      expect(edge).toBeGreaterThanOrEqual(body.clientHeight - 4.5);
+      expect(edge).toBeGreaterThanOrEqual(body.clientHeight - 2 * gap);
     } finally {
       cleanup();
       html.style.fontSize = fontSize;

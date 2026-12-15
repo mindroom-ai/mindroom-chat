@@ -68,8 +68,15 @@ const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Ele
   if (height <= 0 || !first || !last) return defaultRangeExtractor(range);
 
   const buffer = Math.min(compactFlickBuffer(height), MAX_COLUMN_FLICK_BUFFER_PX);
-  const start = virtual.getVirtualItemForOffset(first.start - buffer)?.index ?? 0;
-  const end = virtual.getVirtualItemForOffset(last.end + buffer)?.index ?? range.count - 1;
+  // Extend the usual row overscan only where the pixel buffer reaches farther.
+  const start = Math.min(
+    Math.max(0, range.startIndex - range.overscan),
+    virtual.getVirtualItemForOffset(first.start - buffer)?.index ?? 0
+  );
+  const end = Math.max(
+    Math.min(range.count - 1, range.endIndex + range.overscan),
+    virtual.getVirtualItemForOffset(last.end + buffer)?.index ?? range.count - 1
+  );
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
 };
 const rootRem = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;

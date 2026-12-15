@@ -10,7 +10,7 @@ import {
 } from '../helpers/disposableAccounts';
 import { sendRoomMessage } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
-import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // Into a thread and out of it by keyboard, in a Compact room against the disposable homeserver of
@@ -29,6 +29,10 @@ const TOPICS = [
   'Fix the cider press',
   'Paint the barn',
 ];
+const LONG_ORCHARD_TOPICS = Array.from(
+  { length: 60 },
+  (_, index) => `Row ${index + 1} of the orchard`
+);
 
 const cards = (page: Page) => page.locator('[data-compact-room-view] [data-thread-root-id]');
 const card = (page: Page, threadId: string) =>
@@ -328,8 +332,7 @@ const tabStops = async (page: Page, key: string): Promise<string[]> => {
 // tabs past buttons without Option.
 const checkTabOrder = async (page: Page, tag: string, tab = 'Tab') => {
   const back = `Shift+${tab}`;
-  const topics = Array.from({ length: 60 }, (_, index) => `Row ${index + 1} of the orchard`);
-  const order = await openOrchard(page, tag, 1280, topics);
+  const order = await openOrchard(page, tag, 1280, LONG_ORCHARD_TOPICS);
   const view = page.locator(COMPACT_VIEW);
   const scrollTo = (top: number) =>
     view.evaluate(async (scroller, to) => {
@@ -396,12 +399,19 @@ test('the cards a long list has not mounted are a named button that shows them',
 }) => {
   test.skip(!fs.existsSync(AXE_PATH), 'axe-core is not installed');
   test.setTimeout(240_000);
-  const topics = Array.from({ length: 30 }, (_, index) => `Row ${index + 1} of the orchard`);
-  const order = await openOrchard(page, 'axe', 1280, topics);
-  // At the top, the list mounts its first 24 cards: one button stands for the other six.
-  const spacer = page.locator(`${COMPACT_VIEW} [data-compact-spacer]`);
+  const order = await openOrchard(page, 'axe', 1280, LONG_ORCHARD_TOPICS);
+  const view = page.locator(COMPACT_VIEW);
+  await expectCompactCardCount(view, order.length);
+  await expect(card(page, order[0] ?? '')).toBeInViewport();
+  const spacer = view.locator('[data-compact-spacer]');
   await expect(spacer).toHaveCount(1);
-  await expect(spacer).toHaveAccessibleName('6 more threads');
+  const mounted = await cardOrder(page);
+  expect(mounted).toEqual(order.slice(0, mounted.length));
+  const omitted = order.slice(mounted.length);
+  expect(omitted.length).toBeGreaterThan(0);
+  await expect(spacer).toHaveAccessibleName(
+    `${omitted.length} more thread${omitted.length === 1 ? '' : 's'}`
+  );
   // No critical or serious finding names it (aria-hidden-focus, button-name), in any rule.
   const findings = await axeFindings(page);
   expect(findings.filter((finding) => finding.includes('data-compact-spacer'))).toEqual([]);
@@ -409,17 +419,17 @@ test('the cards a long list has not mounted are a named button that shows them',
     []
   );
   // A screen reader activates it without moving the focus to it: its first card takes the focus.
+  const firstOmitted = card(page, omitted[0]!);
   await spacer.evaluate((button: HTMLElement) => button.click());
-  await expect(card(page, order[24] ?? '')).toBeFocused();
-  await expect(card(page, order[24] ?? '')).toBeInViewport();
+  await expect(firstOmitted).toBeFocused();
+  await expect(firstOmitted).toBeInViewport();
 });
 
 test('a thread left far down a long list hands the focus to its card', async ({ page }) => {
   test.setTimeout(240_000);
   // More cards than the list mounts at first on the way back from a thread.
-  const topics = Array.from({ length: 30 }, (_, index) => `Row ${index + 1} of the orchard`);
-  const order = await openOrchard(page, 'long', 1280, topics);
-  const deep = order[27] ?? '';
+  const order = await openOrchard(page, 'long', 1280, LONG_ORCHARD_TOPICS);
+  const deep = order.at(-3) ?? '';
   const first = order[0] ?? '';
   const last = order.at(-1) ?? '';
   await expect(card(page, last)).toHaveCount(0);
@@ -442,7 +452,8 @@ test('a thread left far down a long list hands the focus to its card', async ({ 
 
   // With the thread open beside a scrolled-away list, Alt+ArrowLeft reveals its card in view.
   await page.setViewportSize({ width: 1600, height: 800 });
-  await expect(page.locator(COMPACT_VIEW)).toHaveAttribute('data-compact-card-count', '30', {
+  const view = page.locator(COMPACT_VIEW);
+  await expect(view).toHaveAttribute('data-compact-card-count', String(order.length), {
     timeout: 30_000,
   });
   await page.keyboard.press('Alt+ArrowRight');
@@ -451,7 +462,7 @@ test('a thread left far down a long list hands the focus to its card', async ({ 
   await page
     .getByRole('menuitem', { name: 'Show the thread beside the messages', exact: true })
     .click();
-  await page.locator(COMPACT_VIEW).evaluate((element) => {
+  await view.evaluate((element) => {
     element.scrollTop = 0;
   });
   await expect(card(page, deep)).not.toBeInViewport();
