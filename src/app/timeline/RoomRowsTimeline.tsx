@@ -1,3 +1,4 @@
+import { useImportHistory, usePinHistoryRows, hiddenRoomHistoryIds } from './usePinHistoryRows';
 import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
@@ -123,9 +124,15 @@ export function RoomRowsTimeline({
     activeTimelineRange: stateRange,
     naturalHiddenThreadRootIds,
   } = windowState;
+  const chronological = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
+  const importHistory = useImportHistory(room, chronological);
+  const hiddenHistory = useMemo(
+    () => hiddenRoomHistoryIds(room.roomId, loadedRoomRows, importHistory, settings.showHiddenEvents, chronological),
+    [room.roomId, loadedRoomRows, importHistory, settings.showHiddenEvents, chronological]
+  );
   const isHiddenByThreadIgnoreId = useCallback(
-    (id: string) => naturalHiddenThreadRootIds.has(id),
-    [naturalHiddenThreadRootIds]
+    (id: string) => naturalHiddenThreadRootIds.has(id) || hiddenHistory.has(id),
+    [hiddenHistory, naturalHiddenThreadRootIds]
   );
   const isHiddenByThreadIgnore = useCallback(
     (event: MatrixEvent) => isHiddenByThreadIgnoreId(event.getId() ?? ''),
@@ -335,10 +342,13 @@ export function RoomRowsTimeline({
     for (const id of [eventId, focusEventId, returnEventId]) {
       if (id) membershipRevealedRef.current.add(id);
     }
+    if (importHistory?.pins.length) {
+      return new Set([...membershipRevealedRef.current, ...importHistory.pins.map((pin) => pin.after)]);
+    }
     return membershipRevealedRef.current.size === 0
       ? EMPTY_IDS
       : new Set(membershipRevealedRef.current);
-  }, [eventId, focusEventId, returnEventId]);
+  }, [eventId, focusEventId, importHistory, returnEventId]);
   const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
   const attachmentThreadRecords = relatedAttachments ? threadIndex.threadRecordMap : undefined;
   const attachmentEditId = relatedAttachments ? feature.editingEventId : undefined;
@@ -513,9 +523,14 @@ export function RoomRowsTimeline({
   const groupedTailIds = useMemo(() => {
     const { hiddenEventIds } = attachmentSends;
     const pluginIds = pluginGroups?.hiddenEventIds;
+    if (hiddenHistory.size) return new Set([...hiddenHistory, ...hiddenEventIds, ...(pluginIds ?? [])]);
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
-  }, [attachmentSends, pluginGroups]);
+  }, [attachmentSends, hiddenHistory, pluginGroups]);
+  const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
+    room, history: importHistory, classic: showThreadRepliesInRoom, chronological, rows: loadedRoomRows,
+    ignored: ignoredUsersSet, isHiddenBeforeFolding, groupedTailIds, renderMessage: feature.renderEvent,
+  });
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
@@ -616,7 +631,7 @@ export function RoomRowsTimeline({
     void threadIndex.threadRecordMap;
     void membershipFolds.view;
     void rowDataRevision;
-    return roomTimelineRowSizing({
+    const sizing = roomTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
       compactLayout: env.compactLayout,
       showThreadRepliesInRoom,
@@ -639,11 +654,19 @@ export function RoomRowsTimeline({
       urlPreviewCacheOwner: feature.showUrlPreview ? mx : undefined,
       matchMessageLink: feature.matchMessageLink,
     });
+    return {
+      ...sizing,
+      estimateSize: (index?: number) => {
+        const event = index === undefined ? undefined : roomWindowRows[index - (hasRoomLeadingTile ? 1 : 0)];
+        return sizing.estimateSize(index) + (event && !groupedTailIds?.has(event.getId() ?? '') ? extraHeight(event) : 0);
+      },
+    };
   }, [
     activeRangeRef,
     activeTimelineRange.start,
     coarsePointer,
     env.compactLayout,
+    extraHeight,
     feature.expandAll,
     feature.matchMessageLink,
     feature.showUrlPreview,
@@ -1060,6 +1083,8 @@ export function RoomRowsTimeline({
           </>
         ) : undefined,
         roomWindowRows,
+        renderEvent,
+        renderAfterRoomRow,
         roomRowEntries: roomProjection.entries,
         windowStart: activeTimelineRange.start,
         readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,

@@ -684,6 +684,8 @@ export const renderTimelineTiles = (p: {
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
+  /** Real state notices and view-only annotations that stay inside their owning tile. */
+  renderAfterRoomRow?: (eventId: string) => ReactNode;
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
@@ -881,6 +883,7 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
+        {row && !threadId && p.renderAfterRoomRow?.(id)}
         {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
           <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
             {p.threadLoadOlderNode}

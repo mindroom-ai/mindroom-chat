@@ -24,8 +24,7 @@ import {
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
-import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
+import { useOpenPin } from './useOpenPin';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import { Time } from '../Time';
@@ -336,8 +335,6 @@ function PinnedEntry({ room, eventId, timeFormat, onOpen, unpin }: PinnedEntryPr
 export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
   const { pinnedEventIds, canPin, setPinned, updating } = useThreadPinning(room);
   const [clock24] = useSetting(settingsAtom, 'hour24Clock');
-  const { navigateRoom, navigateRoomFocusEvent, navigateRoomThread } = useRoomNavigate();
-  const { eventId: routedEventId } = useRoomRouteParams();
   const [datePattern] = useSetting(settingsAtom, 'dateFormatString');
   const { t } = useTranslation();
   const timeFormat = useMemo(
@@ -350,27 +347,10 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
 
   const title = t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages');
 
-  // A permalink route, which loads the history around the message when needed and highlights
-  // it. A message of the room is focused in the room, also in the thread views (as leaving a
-  // thread focuses its root); a thread reply opens in its thread, as a search hit does.
+  const openPin = useOpenPin(room.roomId);
   const openMessage = (eventId: string, threadRootId?: string) => {
     requestClose('navigate');
-    const open = () => {
-      if (threadRootId && threadRootId !== eventId) {
-        navigateRoomThread(room.roomId, threadRootId, eventId);
-      } else {
-        navigateRoomFocusEvent(room.roomId, eventId);
-      }
-    };
-    if (routedEventId !== eventId) {
-      open();
-      return;
-    }
-    // The address already names this message (the reader opened it before and scrolled away),
-    // and the timeline acts only on a change of it: drop the permalink first, as Jump to
-    // Latest does, and open the message on the next frame.
-    navigateRoom(room.roomId, undefined, { replace: true });
-    requestAnimationFrame(open);
+    openPin(eventId, threadRootId);
   };
 
   const unpinMessage = (eventId: string, from: HTMLElement) => {

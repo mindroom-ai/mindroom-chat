@@ -1,0 +1,80 @@
+import type { MatrixEvent } from 'matrix-js-sdk';
+import { isEventId } from '../../lib/matrixIds';
+import { isRecord } from '../../lib/isRecord';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
+import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
+import { reactionOrEditEvent } from '../../matrix/room';
+import type { HistoricalPin } from '../../matrix/protocol/importHistory';
+import { isThreadReplyEvent } from '../threads/threadUtils';
+
+export const isPinnedState = (event: MatrixEvent): boolean =>
+  event.getType() === 'm.room.pinned_events' && event.getStateKey() === '';
+
+/** Use the event's predecessor, never the live pin list or the previous row on a page. */
+export const addedPinIds = (event: MatrixEvent): string[] => {
+  if (!isPinnedState(event) || event.isRedacted()) return [];
+  const pinned: unknown = event.getContent().pinned;
+  if (!Array.isArray(pinned) || !pinned.every(isEventId)) return [];
+  const { prev_content: prev, replaces_state: replaces, prev_sender: prevSender } = event.getUnsigned();
+  // With no predecessor fields this is the first write. A known predecessor with omitted or
+  // invalid content (for example a redacted state) cannot tell us what this write added.
+  if (prev === undefined) return replaces === undefined && prevSender === undefined ? [...new Set(pinned)] : [];
+  if (!isRecord(prev)) return [];
+  const before = prev.pinned;
+  if (!Array.isArray(before) || !before.every(isEventId)) return [];
+  const had = new Set(before);
+  return [...new Set(pinned)].filter((id) => !had.has(id));
+};
+
+const PIN_TYPES = new Set(['m.room.message', 'm.room.encrypted', 'm.sticker', ...POLL_START_EVENT_TYPES, MINDROOM_TOOL_APPROVAL_EVENT]);
+
+export const isPinMessage = (event: MatrixEvent): boolean =>
+  event.getStateKey() === undefined && !reactionOrEditEvent(event) && PIN_TYPES.has(event.getType());
+
+/** Attach to real rows, without giving a notice a timeline position or a receipt target. */
+export const historicalPinsByRow = (
+  roomId: string,
+  events: readonly MatrixEvent[],
+  pins: readonly HistoricalPin[],
+  classic: boolean,
+  isSkipped: (event: MatrixEvent) => boolean
+): Map<string, HistoricalPin[]> => {
+  const byAnchor = new Map<string, HistoricalPin[]>();
+  for (const pin of pins) {
+    const notes = byAnchor.get(pin.after);
+    if (notes) notes.push(pin);
+    else byAnchor.set(pin.after, [pin]);
+  }
+  const result = new Map<string, HistoricalPin[]>();
+  if (!byAnchor.size) return result;
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]!;
+    const id = event.getId();
+    if (!id) continue;
+    const pinsHere = byAnchor.get(id);
+    if (!pinsHere || event.getRoomId() !== roomId || event.isRedacted() ||
+        !isPinMessage(event) || isThreadReplyEvent(id, event.threadRootId) || isSkipped(event)) continue;
+    byAnchor.delete(id);
+    pinsHere.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+    let next = i + 1;
+    let owner = id;
+    for (const pin of pinsHere) {
+      // A Classic reply can sit between the imported root and the notice. Do not move any real
+      // rows or let a notice escape the anchor's run of replies onto an unrelated page.
+      if (classic) {
+        while (next < events.length) {
+          const reply = events[next]!;
+          if (isSkipped(reply)) { next += 1; continue; }
+          const replyId = reply.getId();
+          if (!replyId || reply.getRoomId() !== roomId || !isThreadReplyEvent(replyId, reply.threadRootId) || reply.getTs() > pin.at) break;
+          if (isPinMessage(reply) && !reply.isRedacted()) owner = replyId;
+          next += 1;
+        }
+      }
+      const notes = result.get(owner);
+      if (notes) notes.push(pin);
+      else result.set(owner, [pin]);
+    }
+  }
+  return result;
+};

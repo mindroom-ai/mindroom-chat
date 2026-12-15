@@ -1749,6 +1749,15 @@
       "messageReactionActions": {
         "reactionFailed": "Couldn't change your reaction. Try again."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} pinned a message",
+        "pinned": "A message was pinned",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Message from {{author}}",
+        "loading": "Loading message…",
+        "unavailable": "Message unavailable",
+        "pinListUpdated": "Pinned messages updated"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Jump to message from {{name}}"
       },

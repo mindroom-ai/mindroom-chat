@@ -542,7 +542,6 @@ export type TimelineViewportProps = {
   imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
-    | 'renderEvent'
     | 'captureRowEvents'
     | 'isLiveExpansionCandidate'
     | 'isQuietMarkerRow'
@@ -569,6 +568,7 @@ export type TimelineViewportProps = {
     | 'measureElement'
     | 'messageData'
   > & {
+    renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
     messageData: Pick<
       TimelineMessageData,
       'approvalTimeline' | 'voiceTranscripts' | 'handleOpenReply'
@@ -684,7 +684,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
     virtualItems,
     ignoredUsersSet: env.ignoredUsersSet,
     showHiddenEvents: env.settings.showHiddenEvents,
-    renderEvent: feature.renderEvent,
+    renderEvent: p.tiles.renderEvent ?? feature.renderEvent,
     isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,

@@ -5,6 +5,7 @@ import {
   isMembershipChanged,
   reactionOrEditEvent,
 } from '../../matrix/room';
+import { addedPinIds, isPinnedState } from './roomPinHistory';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { isPollRelationEventType } from '../polls/pollProtocol';
 import { THREAD_MESSAGE_EVENT_TYPES, isThreadReplyEvent } from '../threads/threadUtils';
@@ -72,6 +73,7 @@ export const isRenderableEvent = (
     if (!membershipChanged && hideNickAvatarEvents) return false;
   }
 
+  if (isPinnedState(mEvent)) return !threadId && addedPinIds(mEvent).length > 0;
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && !showHiddenEvents) return false;
 
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && typeof mEvent.getStateKey() !== 'string') {
