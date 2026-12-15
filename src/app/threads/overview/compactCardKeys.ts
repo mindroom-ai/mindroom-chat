@@ -142,6 +142,20 @@ export const isActiveCompactCard = (
   !card.closest('[inert], [hidden], [aria-hidden="true"]') &&
   card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false;
 
+/** A focused card can stay mounted beyond the scrollport for Tab navigation. */
+export const isCompactCardInView = (card: HTMLElement, view: HTMLElement): boolean => {
+  const rects = [
+    card,
+    view,
+    card.closest('[data-compact-column-body]'),
+    card.closest('[data-compact-columns-board]'),
+  ].flatMap((element) => (element ? [element.getBoundingClientRect()] : []));
+  return (
+    Math.max(...rects.map(({ top }) => top)) < Math.min(...rects.map(({ bottom }) => bottom)) &&
+    Math.max(...rects.map(({ left }) => left)) < Math.min(...rects.map(({ right }) => right))
+  );
+};
+
 /** The Compact room card that has the keyboard's focus, under `root` when one is given. */
 export const focusedCompactCard = (root?: Node | null): HTMLElement | undefined => {
   if (typeof document === 'undefined' || root === null) return undefined;

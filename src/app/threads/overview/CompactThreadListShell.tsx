@@ -32,6 +32,7 @@ import {
   compactCardKey,
   focusCardBeside,
   isActiveCompactCard,
+  isCompactCardInView,
   navigationIn,
 } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
@@ -197,7 +198,12 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     const view = resolvedHostRef.current?.querySelector<HTMLElement>(listSelector) ?? null;
     const card = view?.ownerDocument.activeElement;
     // Covers make the hidden subtree inert, but a side-panel list can still be visible.
-    if (!view || (event.target && event.target !== card) || !isActiveCompactCard(card, view))
+    if (
+      !view ||
+      (event.target && event.target !== card) ||
+      !isActiveCompactCard(card, view) ||
+      !isCompactCardInView(card, view)
+    )
       return undefined;
     const nav = navigationIn(view);
     const id = compactCardKey(card, nav?.idOf);

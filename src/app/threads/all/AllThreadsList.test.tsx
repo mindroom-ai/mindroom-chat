@@ -11,6 +11,7 @@ import {
 import {
   stubColumnLayout,
   stubCompactLayout,
+  stubVisibleCompactCard,
   tickFrames,
 } from '../overview/compactBlocks.test.shared';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
@@ -586,6 +587,15 @@ describe('AllThreadsList', () => {
     fireEvent.keyDown(b!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(a);
     act(() => b!.focus());
+    stubVisibleCompactCard(b!);
+    if (columns) {
+      const board = b!.closest('[data-compact-columns-board]')!;
+      const rect = vi.spyOn(board, 'getBoundingClientRect');
+      rect.mockReturnValue(new DOMRect(300, 0, 300, 300));
+      expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(false);
+      expect(document.activeElement).toBe(b);
+      rect.mockReturnValue(new DOMRect(0, 0, 300, 300));
+    }
     expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(true);
     expect(document.activeElement).toBe(a);
   });
@@ -617,6 +627,8 @@ describe('AllThreadsList', () => {
     const resolve = () => runShortcut('resolveThread', new KeyboardEvent('keydown'));
     const buttonOf = (roomId: string) =>
       view.shellOf(roomId, '$shared').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    stubVisibleCompactCard(buttonOf(ROOM_A));
+    stubVisibleCompactCard(buttonOf(ROOM_B));
     buttonOf(ROOM_A).focus();
     expect(resolve()).toBe(true); // No permission in A, even though the root ID also exists in B.
     expect(document.activeElement).toBe(buttonOf(ROOM_A));

@@ -3,6 +3,19 @@ import { vi } from 'vitest';
 import { ScrollExtentStrut } from './CompactRoomView.css';
 import { ColumnExtent } from './CompactThreadColumns.css';
 
+/** Give a shortcut's card and its scrollports overlapping boxes in jsdom. */
+export const stubVisibleCompactCard = (card: HTMLElement) => {
+  for (const element of [
+    card,
+    card.closest('[data-compact-room-view], [data-space-threads-list]'),
+    card.closest('[data-compact-column-body]'),
+    card.closest('[data-compact-columns-board]'),
+  ]) {
+    if (element)
+      vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 300));
+  }
+};
+
 export type CompactLayoutOptions = {
   viewAttr?: string;
   width?: () => number;

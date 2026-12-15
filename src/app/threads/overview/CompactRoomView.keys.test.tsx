@@ -6,7 +6,7 @@ import type { CompactThreadCardViewModel } from '../../event-store/threads/types
 import { runShortcut } from '../../shortcuts/useShortcut';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import type { CompactThreadSection } from './compactThreadSections';
-import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
+import { stubCompactLayout, stubVisibleCompactCard, tickFrames } from './compactBlocks.test.shared';
 import { CompactRoomView } from './CompactRoomView';
 
 const state = vi.hoisted(() => ({
@@ -125,12 +125,14 @@ describe('the thread keys on the compact thread list', () => {
     // No card has the focus: the keys are the open thread's.
     expect(resolveKeys()).toBe(false);
 
+    stubVisibleCompactCard(card('$a'));
     card('$a').focus();
     expect(resolveKeys()).toBe(true);
     expect(state.setResolved).toHaveBeenLastCalledWith('$a', true);
     expect(document.activeElement).toBe(card('$b'));
 
     // The last card hands the focus to the one above it, reopened as well as resolved.
+    stubVisibleCompactCard(card('$c'));
     card('$c').focus();
     expect(resolveKeys()).toBe(true);
     expect(state.setResolved).toHaveBeenLastCalledWith('$c', false);
@@ -200,6 +202,7 @@ describe('the thread keys on the compact thread list', () => {
       fireEvent.keyDown(first, { key: 'End' });
       expect(document.activeElement).toBe(card('$card95'));
       expect(card('$card93')).toBeNull();
+      stubVisibleCompactCard(card('$card95'));
       act(() => {
         expect(resolveKeys()).toBe(true);
       });
@@ -290,6 +293,7 @@ describe('the thread keys on the compact thread list', () => {
   it('keeps the keys from the open thread, and changes nothing, on a pinned card', () => {
     state.pinned = ['$a'];
     render(list('!pinned:example.org', ['$a', '$b']));
+    stubVisibleCompactCard(card('$a'));
     card('$a').focus();
     expect(resolveKeys()).toBe(true);
     expect(state.setResolved).not.toHaveBeenCalled();

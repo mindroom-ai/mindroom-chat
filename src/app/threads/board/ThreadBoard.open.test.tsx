@@ -12,6 +12,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { ThreadContextBanner } from '../ThreadContextBanner';
+import { stubVisibleCompactCard } from '../overview/compactBlocks.test.shared';
 import { ThreadBoard } from './ThreadBoard';
 
 // The board with the Compact view's real cards, so each way a card opens its thread runs as it
@@ -214,7 +215,10 @@ describe("ThreadBoard's onOpenThread", () => {
     mocks.setResolved.mockClear();
     mocks.bannerSetResolved.mockClear();
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('is told the root of a card that is chosen, before the board opens its thread', () => {
     const onOpenThread = vi.fn();
@@ -252,6 +256,7 @@ describe("ThreadBoard's onOpenThread", () => {
     const onOpenThread = vi.fn();
     renderBoard(onOpenThread);
     fireEvent.click(document.querySelector('[data-compact-thread-resolve]')!);
+    stubVisibleCompactCard(card('$b'));
     act(() => {
       card('$b').focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));
@@ -293,6 +298,7 @@ describe("ThreadBoard's onOpenThread", () => {
       </Provider>
     );
 
+    stubVisibleCompactCard(card('$b'));
     act(() => {
       card('$b').focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));

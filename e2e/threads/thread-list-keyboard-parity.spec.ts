@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
@@ -92,19 +92,30 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
     await expect.soft(card, 'step back to the original card').toBeFocused({ timeout: 3_000 });
 
+    const isResolveWrite = (request: Request) =>
+      request.method() === 'PUT' &&
+      decodeURIComponent(request.url()).includes(
+        `/rooms/${roomId}/state/com.mindroom.thread.tags/${JSON.stringify([id, 'resolved'])}`
+      );
+    let writes = 0;
+    page.on('request', (request) => {
+      if (isResolveWrite(request)) writes += 1;
+    });
+    await list.evaluate((view) => (view.scrollTop = view.scrollHeight));
+    await expect(card).not.toBeInViewport();
+    await expect(card).toBeFocused();
+    const offscreen = await position();
+    await page.keyboard.press('ControlOrMeta+Shift+Enter');
+    await expect(card).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect(card).toBeFocused();
+    expect(await position()).toEqual(offscreen);
+    await card.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+
     const badge = card.locator('[data-compact-card-resolved-badge]');
     const toggle = async () => {
       const saved = page.waitForResponse(
-        (response) => {
-          const url = decodeURIComponent(response.url());
-          return (
-            response.request().method() === 'PUT' &&
-            response.ok() &&
-            url.includes(
-              `/rooms/${roomId}/state/com.mindroom.thread.tags/${JSON.stringify([id, 'resolved'])}`
-            )
-          );
-        },
+        (response) => response.ok() && isResolveWrite(response.request()),
         { timeout: 8_000 }
       );
       await page.keyboard.press('ControlOrMeta+Shift+Enter');
@@ -120,6 +131,7 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     await card.focus();
     await toggle();
     await expect(badge).toHaveCount(0);
+    expect(writes).toBe(2); // Only the two chords from a visible card wrote.
 
     await card.click();
     await banner(page).getByRole('button', { name: 'Back', exact: true }).click();
