@@ -67,6 +67,27 @@ it('offers cross-room search and a single Time filter without agents', () => {
   expect(input.value).toBe(draft);
 });
 
+it('collapses unsupported-only search without losing the unsupported token', () => {
+  const query = 'is:bogus';
+  const state = applyThreadSearchQuery(createDefaultThreadFilterState(), query, false, {
+    crossRoom: true,
+  });
+  const toggle = () => screen.getByRole('button', { name: 'Search threads' });
+  const input = () => screen.getByRole('textbox', { name: 'Search threads' });
+  render(<RoomThreadOverview {...overviewProps} state={state} onSearchQueryChange={noop} />);
+
+  fireEvent.click(toggle());
+  expect(input()).toHaveProperty('value', query);
+  fireEvent.keyDown(input(), { key: 'Escape' });
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(toggle());
+
+  fireEvent.click(toggle());
+  expect(input()).toHaveProperty('value', query);
+  fireEvent.click(toggle());
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+});
+
 it('saves draft searches, reapplies views, and restores focus on chip removal', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const defaults = createDefaultThreadFilterState();

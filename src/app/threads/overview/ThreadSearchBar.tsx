@@ -32,6 +32,7 @@ export function ThreadSearchBar({
   hasMindroomAgents,
   searchQuery,
   filtering,
+  hasUnsupportedQuery = false,
   temporarilyRevealed = false,
   onSearchQueryChange,
   onSubmit,
@@ -47,6 +48,7 @@ export function ThreadSearchBar({
   searchQuery: string;
   /** The query filters by something no other control shows. */
   filtering: boolean;
+  hasUnsupportedQuery?: boolean;
   temporarilyRevealed?: boolean;
   onSearchQueryChange: (query: string) => void;
 }) {
@@ -148,7 +150,10 @@ export function ThreadSearchBar({
               if (expanded) onToggleCollapse?.();
             }, triggerRef)}
             type="button"
-            className={classNames(css.InfoButton, filtering && css.SearchButtonFiltering)}
+            className={classNames(
+              css.InfoButton,
+              (filtering || hasUnsupportedQuery) && css.SearchButtonFiltering
+            )}
             aria-label={t('mindroomUi.threads.roomThreadOverview.searchThreads')}
             aria-expanded={visible}
             data-search-toggle="true"

@@ -17,19 +17,33 @@ afterEach(() => {
 
 describe('the thread filter bar search', () => {
   it.each([
-    ['launch', true],
-    ['is:scheduled', true],
-    ['-is:idle', true],
-    ['tag:todo', false],
-    ['-is:resolved -is:snoozed', false],
-  ] as const)('shows Search for %j only if it has search-only filters', (query, filtering) => {
+    ['launch', 'launch', true],
+    ['is:scheduled', 'is:scheduled', true],
+    ['-is:idle', '-is:idle', true],
+    ['is:unread OR is:resolved', 'is:resolved OR is:unread', true],
+    ['launch is:bogus', 'launch is:bogus', true],
+    ['is:bogus', null, true],
+    ['is:unread', null, false],
+    ['is:unread OR is:unread', null, false],
+    ['tag:todo', null, false],
+    ['', null, false],
+    ['-is:resolved -is:snoozed', null, false],
+  ] as const)('sets Search visibility and highlight for %j', (query, visibleValue, highlighted) => {
+    const state = applyThreadSearchQuery(
+      { ...createDefaultThreadFilterState(), scope: { include: ['room:!sample:example.org'] } },
+      query,
+      true,
+      { crossRoom: true }
+    );
     act(() => {
       renderer = create(
         <RoomThreadOverview
           hasMindroomAgents
+          crossRoomDsl
+          view="space"
           threadCount={1}
           totalThreadCount={4}
-          state={applyThreadSearchQuery(createDefaultThreadFilterState(), query, true)}
+          state={state}
           availableTags={[]}
           onSortDirectionChange={noop}
           onToggleThreadSortFreeze={noop}
@@ -48,11 +62,11 @@ describe('the thread filter bar search', () => {
       return node;
     };
     const toggle = one('data-search-toggle');
-    expect(toggle.props['aria-expanded']).toBe(filtering);
-    if (filtering) expect(toggle.props.className).toContain(SearchButtonFiltering);
+    expect(toggle.props['aria-expanded']).toBe(visibleValue !== null);
+    if (highlighted) expect(toggle.props.className).toContain(SearchButtonFiltering);
     else expect(toggle.props.className).not.toContain(SearchButtonFiltering);
     expect(find('data-search-input').map((node) => node.props.value)).toEqual(
-      filtering ? [query] : []
+      visibleValue === null ? [] : [visibleValue]
     );
   });
 });

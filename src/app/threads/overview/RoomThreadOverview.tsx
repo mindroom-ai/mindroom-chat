@@ -40,6 +40,7 @@ import {
   createDefaultRoomThreadFilterState,
   serializeThreadFilterState,
   toggleAgentsOnlyFilter,
+  THREAD_FILTER_KEYS,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { serializeThreadFilterQuery } from '../../event-store/threads/threadFilterDsl';
 
@@ -496,10 +497,13 @@ export function RoomThreadOverview({
           hasMindroomAgents={hasMindroomAgents}
           searchQuery={searchQuery}
           filtering={
-            hasSearchOnlyThreadFilters(state) ||
+            hasSearchOnlyThreadFilters({ ...state, unsupportedQuery: '' }) ||
             state.scheduled !== defaults.scheduled ||
-            state.idle !== defaults.idle
+            state.idle !== defaults.idle ||
+            (state.statusMode === 'or' &&
+              THREAD_FILTER_KEYS.filter((key) => state[key] === 'include').length > 1)
           }
+          hasUnsupportedQuery={Boolean(state.unsupportedQuery)}
           onSearchQueryChange={handleSearch}
         />
       </div>
