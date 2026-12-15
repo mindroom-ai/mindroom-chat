@@ -586,9 +586,7 @@ test.describe.serial('Space Threads overview', () => {
     }
   });
 
-  test('keeps three phone-width shortcuts readable with two very long room names', async ({
-    browser,
-  }) => {
+  test('keeps the picker and three avatar shortcuts in one row at 320px', async ({ browser }) => {
     const { user } = workspace;
     const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
     const names = [
@@ -612,7 +610,8 @@ test.describe.serial('Space Threads overview', () => {
     try {
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       const composer = page.locator('[data-space-composer]');
-      await composer.locator('[data-space-composer-picker] button').tap();
+      const picker = composer.locator('[data-space-composer-picker] button');
+      await picker.tap();
       for (const name of [names[1], names[2]]) {
         const row = page.getByRole('menuitemradio', { name, exact: true });
         expect(
@@ -630,29 +629,34 @@ test.describe.serial('Space Threads overview', () => {
       }
       await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
       const shortcuts = composer.getByRole('group', { name: 'Recent' });
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+      await expect(shortcuts.getByRole('button')).toHaveCount(3);
+      const pickerBox = (await picker.boundingBox())!;
+      const dock = (await composer.boundingBox())!;
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
-        await expect(button).toBeVisible();
+        const box = (await button.boundingBox())!;
         expect(
-          await button.evaluate((el, short) => {
-            const row = el.parentElement!.getBoundingClientRect();
-            const buttonRect = el.getBoundingClientRect();
-            const tile = el.firstElementChild!.getBoundingClientRect();
-            const label = el.lastElementChild!;
-            return (
-              buttonRect.top === row.top &&
-              buttonRect.height >= 44 &&
-              buttonRect.left >= row.left &&
-              buttonRect.right <= row.right &&
-              tile.left >= buttonRect.left &&
-              tile.right <= buttonRect.right &&
-              label.clientWidth >= 20 &&
-              (!short || label.clientWidth >= label.scrollWidth)
-            );
-          }, name === 'Lab'),
-          `the shortcut for ${name} fits in one row with a 44px tap target`
-        ).toBe(true);
+          Math.abs(box.y + box.height / 2 - (pickerBox.y + pickerBox.height / 2)),
+          'the picker and shortcuts share one row'
+        ).toBeLessThan(1);
+        expect(box.x).toBeGreaterThanOrEqual(pickerBox.x + pickerBox.width);
+        expect(box.x + box.width).toBeLessThanOrEqual(dock.x + dock.width);
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+        await expect(button).toHaveAttribute('title', name);
+        await expect(button.getByText(name, { exact: true })).toBeHidden();
       }
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
+      expect(
+        await picker.getByText(names[0], { exact: true }).evaluate((el) => el.clientWidth)
+      ).toBeGreaterThanOrEqual(24);
+      await shortcuts.getByRole('button', { name: `Post to ${names[1]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[1]}`);
+      await shortcuts.getByRole('button', { name: `Post to ${names[0]}`, exact: true }).tap();
+      await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
+
+      await page.setViewportSize({ width: 390, height: 700 });
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeVisible();
     } finally {
       await context.close();
     }

@@ -18,9 +18,11 @@ const dimensions = { card: 16, control: 20, menu: 24 };
 export function ThreadRoomAvatar({
   item: { room, kind, name },
   size = 'menu',
+  className,
 }: {
   item: SpaceRoomItem;
   size?: keyof typeof dimensions;
+  className?: string;
 }) {
   const mx = useMatrixClient();
   const authenticated = useMediaAuthentication();
@@ -63,6 +65,7 @@ export function ThreadRoomAvatar({
   return (
     <Avatar
       ref={avatarRef}
+      className={className}
       size="200"
       radii={size === 'menu' ? '400' : '300'}
       style={{ inlineSize: length, blockSize: length, flexShrink: 0 }}
