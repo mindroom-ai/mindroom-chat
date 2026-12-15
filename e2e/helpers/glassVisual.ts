@@ -227,6 +227,8 @@ export async function expectFloatingNavHeader(
       })
       .toBe(true);
   }
+  // After a programmatic scroll, the geometry can settle before the scroll event restores blur.
+  if (!opaqueAtRest) await expect(header).toHaveCSS('backdrop-filter', /blur\(/);
   const material = await geometry();
   material.edges.forEach((edge) => expect(Math.abs(edge)).toBeLessThan(0.5));
   expect(material.border).toEqual(['0px', '0px', '0px', '0px']);
@@ -235,7 +237,7 @@ export async function expectFloatingNavHeader(
   if (opaqueAtRest) {
     expect(material.scrolled).toBe(false);
     expect(material.filter).toBe('none');
-  } else expect(material.filter).toContain('blur(');
+  }
   expect(material.filter).not.toContain('url(');
   // Content scrolling beneath a title takes the dense tint (94%, 90% in dark themes) under it. A
   // title inside a panel has the panel's color, and no tint of its own until its list scrolls.
