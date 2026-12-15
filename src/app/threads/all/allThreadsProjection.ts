@@ -35,6 +35,9 @@ const sameInputs = <T extends object>(before: T, after: T) => {
   return true;
 };
 
+const sameItems = (a?: readonly unknown[], b?: readonly unknown[]) =>
+  a === b || (a?.length === b?.length && !!a?.every((v, i) => Object.is(v, b?.[i])));
+
 const roomInputs = (
   snapshot: RoomSnapshot,
   userId: string,
@@ -120,8 +123,7 @@ const sameLocalSignals = (before?: LocalThreadSignalEvents, after?: LocalThreadS
     before.root?.event === after.root?.event &&
     before.reply === after.reply &&
     before.threadBundle?.sdkReply === after.threadBundle?.sdkReply &&
-    before.waiting?.length === after.waiting?.length &&
-    before.waiting?.every((event, i) => event === after.waiting?.[i]) !== false &&
+    sameItems(before.waiting, after.waiting) &&
     arePlainValuesEqual(before, after));
 
 type RoomProjections = {
@@ -174,11 +176,7 @@ export const createCheckpointProjections = () => {
           const detached = observed.local && detachedRevisions(room, observed.local);
           const reusable = !hasPendingThreadTags(roomId, id);
           const cached = fact && reusable && rows.get(fact);
-          const sameDetached =
-            cached &&
-            (cached.detached === detached ||
-              (cached.detached?.length === detached?.length &&
-                detached?.every((value, i) => Object.is(value, cached.detached?.[i]))));
+          const sameDetached = cached && sameItems(cached.detached, detached);
           if (
             cached &&
             sameInputs(cached.row, observed) &&
