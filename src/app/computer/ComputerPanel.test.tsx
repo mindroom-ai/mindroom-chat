@@ -365,13 +365,16 @@ describe('ComputerPanel', () => {
       );
     });
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
-    await click(
-      container.querySelector<HTMLButtonElement>('[aria-label="Fill the room with Computer"]')!
-    );
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('.Header button')];
+    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual([
+      'Fill the room with Computer',
+      'Fold Computer to the edge',
+      'Close computer',
+    ]);
+    const [fill, fold] = actions;
+    await click(fill!);
     expect(setLayout).toHaveBeenLastCalledWith('filled');
-    await click(
-      container.querySelector<HTMLButtonElement>('[aria-label="Fold Computer to the edge"]')!
-    );
+    await click(fold!);
     expect(setLayout).toHaveBeenLastCalledWith('folded');
   });
 

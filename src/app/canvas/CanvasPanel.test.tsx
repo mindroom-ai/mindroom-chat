@@ -1385,9 +1385,16 @@ describe('CanvasPanel', () => {
         </PanelFrameProvider>
       );
     });
-    act(() => button('[aria-label="Fill the room with Canvas"]').click());
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('.Header button')];
+    expect(actions.map((action) => action.getAttribute('aria-label'))).toEqual([
+      'Fill the room with Canvas',
+      'Fold Canvas to the edge',
+      'Close canvas',
+    ]);
+    const [fill, fold] = actions;
+    act(() => fill!.click());
     expect(setLayout).toHaveBeenLastCalledWith('filled');
-    act(() => button('[aria-label="Fold Canvas to the edge"]').click());
+    act(() => fold!.click());
     expect(setLayout).toHaveBeenLastCalledWith('folded');
   });
 
