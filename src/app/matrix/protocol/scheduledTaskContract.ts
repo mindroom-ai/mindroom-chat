@@ -141,7 +141,7 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
       typeof parsedWorkflow.message !== 'string' ||
       typeof parsedWorkflow.description !== 'string' ||
       typeof parsedWorkflow.created_by !== 'string' ||
-      !parsedWorkflow.created_by)
+      !parsedWorkflow.created_by.trim())
   ) {
     return null;
   }
