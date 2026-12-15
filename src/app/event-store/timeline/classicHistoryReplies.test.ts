@@ -13,7 +13,9 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getEditedEvent } from '../../matrix/room';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../cache/db';
-import { recordThreadLinkHistory } from '../thread-links/threadLinkHistory';
+import { loadThreadLinkPointers } from '../cache/eventRepository';
+import { createSyncEngine } from '../engine/syncEngine';
+import { primeThreadLinks, recordThreadLinkHistory } from '../thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import {
   getHistoryReplies,
@@ -133,6 +135,60 @@ describe('paginateRoomHistory', () => {
       });
     }
   );
+
+  it('keeps a Classic server backlink on a destination visit with an incomplete edit check', async () => {
+    const target = raw('$target', 2);
+    const reply = raw('$reply', 3, inThread);
+    const currentEdit = raw('$edit', 24, {
+      ...editOf(reply.event_id),
+      'm.new_content': { msgtype: 'm.text', body: `See https://matrix.to/#/${ROOM_ID}/$target` },
+    });
+    const { mx, room, edge } = setup([currentEdit, reply]);
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    const engine = createSyncEngine({ mx });
+    const { sessionId } = engine;
+    onTestFinished(() => deleteCacheStoreDb(sessionId));
+    onTestFinished(recordThreadLinkHistory(mx, engine));
+    for (const original of [raw('$root', 1), target]) {
+      const event = new MatrixEvent(original);
+      edge.getTimelineSet().addLiveEvent(event, { addToState: false });
+      mx.emit(ClientEvent.Event, event);
+    }
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+    expect(room.getThread('$root')).toBeNull();
+    expect(getHistoryReplies([edge]).map((event) => event.getId())).toEqual([reply.event_id]);
+
+    const index = threadLinkIndex(mx);
+    const links = () => index.connections({ roomId: ROOM_ID, threadId: target.event_id });
+    await vi.waitFor(async () => {
+      const hints = await loadThreadLinkPointers(sessionId, ROOM_ID);
+      expect(hints.events).toContain(reply.event_id);
+    });
+    const expected = [
+      { other: { threadId: '$root' }, evidence: [{ kind: 'reference', there: reply.event_id }] },
+    ];
+    expect(links()).toMatchObject(expected);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(reply);
+    const relations = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation(async (_room, _id, rel) =>
+        rel === 'm.replace' ? { chunk: [], next_batch: 'more' } : { chunk: [] }
+      );
+    const controller = new AbortController();
+    onTestFinished(() => controller.abort());
+    primeThreadLinks(mx, room, target.event_id, controller.signal, sessionId);
+    await vi.waitFor(() => {
+      expect(relations).toHaveBeenCalledWith(
+        ROOM_ID,
+        reply.event_id,
+        'm.replace',
+        expect.anything(),
+        expect.anything()
+      );
+      expect(links()).toMatchObject(expected);
+    });
+  });
 
   it('keeps the thread replies of a room page, which the SDK drops, with their edits', async () => {
     const { mx, room, edge, request } = setup([

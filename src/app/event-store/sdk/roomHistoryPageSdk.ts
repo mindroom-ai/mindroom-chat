@@ -117,7 +117,7 @@ export const paginateRoomHistory = (
           );
           if (!edge.canApplyPagination(dir, appliedToken)) return false;
         }
-        const kept = keepHistoryReplies(room, edge, threadedEvents);
+        const kept = keepHistoryReplies(room, edge, threadedEvents, 'server');
         holdPageThreadEvents(room, edge, threadedEvents, kept);
       }
       return complete && !atEnd;

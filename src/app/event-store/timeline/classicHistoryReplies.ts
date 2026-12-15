@@ -34,7 +34,8 @@ export const getHistoryReplies = (timelines: EventTimeline[]): MatrixEvent[] =>
 export const keepHistoryReplies = (
   room: Room,
   timeline: EventTimeline,
-  threadedEvents: MatrixEvent[]
+  threadedEvents: MatrixEvent[],
+  source: 'server' | 'cache' = 'cache'
 ): MatrixEvent[] => {
   const known = new Set(
     getHistoryReplies(getLinkedTimelines(timeline)).map((event) => event.getId())
@@ -55,9 +56,10 @@ export const keepHistoryReplies = (
   // Like supplemental thread pages, these replies and edits are outside the SDK timeline.
   if (room.client && threadedEvents.length > 0) {
     const links = threadLinkIndex(room.client);
-    replies.forEach((reply) => links.record(reply, false));
+    const authoritative = source === 'server';
+    replies.forEach((reply) => links.record(reply, authoritative));
     threadedEvents.forEach((event) => {
-      if (event.isRelation(RelationType.Replace)) links.record(event, false);
+      if (event.isRelation(RelationType.Replace)) links.record(event, authoritative);
     });
   }
   return replies;
