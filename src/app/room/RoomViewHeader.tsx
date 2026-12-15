@@ -13,7 +13,6 @@ import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
-import type { Room } from 'matrix-js-sdk';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
@@ -198,28 +197,6 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
 };
 
 /**
- * The room's view and its Compact and Threads switch: Compact shows threads as cards, Threads the
- * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
- * it the switch goes to Compact.
- */
-const useViewSwitch = (
-  room: Room,
-  hasMindroomAgents: boolean | undefined,
-  viewOverride: RoomViewHeaderProps['viewOverride']
-) => {
-  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { viewMode, setViewMode } = viewOverride ?? stored;
-  if (!stored.availableViewModes.includes('compact')) {
-    return { viewMode, viewSwitch: undefined };
-  }
-  const compact = viewMode === 'compact';
-  return {
-    viewMode,
-    viewSwitch: { compact, toggle: () => setViewMode(compact ? 'threaded' : 'compact') },
-  };
-};
-
-/**
  * The room header: avatar, name and topic (only the name on phones), then its actions (the Compact and
  * Threads switch, the filter bar button, scheduled tasks, canvases, the computer, the sub-agents,
  * calls, pinned messages, members, and the plugins' actions) and the room menu. Desktop puts
@@ -264,17 +241,16 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
+  const storedView = useRoomViewMode(room.roomId, hasMindroomAgents);
+  const { viewMode, setViewMode } = viewOverride ?? storedView;
+  const compact = viewMode === 'compact';
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
   const filterBarHidden = savedHidden && !dismissReveal;
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  const hasFilterBar =
-    !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
-  const defaults = createDefaultRoomThreadFilterState(
-    viewMode === 'compact' ? 'compact' : 'threads'
-  );
+  const hasFilterBar = !threadId && (compact || (viewMode === 'threaded' && !!hasMindroomAgents));
+  const defaults = createDefaultRoomThreadFilterState(compact ? 'compact' : 'threads');
   const hiddenFiltersActive =
     hasFilterBar &&
     filterBarHidden &&
@@ -487,15 +463,16 @@ export function RoomViewHeader({
       ? t('roomTriggers.openActiveLabel', { total: activeTriggerCount })
       : t('roomTriggers.openOffLabel', { total: triggerCount });
   const listed: (RoomHeaderEntry | false | undefined)[] = [
-    viewSwitch &&
-      !threadId && {
+    // Classic is a stored choice or reached through Jump to Time.
+    !threadId &&
+      storedView.availableViewModes.includes('compact') && {
         id: 'viewSwitch',
         label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
         icon: CompactViewIcon,
         placement: 'auto',
-        pressed: viewSwitch.compact,
-        active: viewSwitch.compact,
-        run: viewSwitch.toggle,
+        pressed: compact,
+        active: compact,
+        run: () => setViewMode(compact ? 'threaded' : 'compact'),
         marker: 'data-room-view-switch',
       },
     hasFilterBar && {

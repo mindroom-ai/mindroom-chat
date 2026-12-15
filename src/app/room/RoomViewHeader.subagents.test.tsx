@@ -514,14 +514,15 @@ describe("the Sub-agents panel's toggle in the room header", () => {
 
   it('promotes the three highest-priority eligible buttons in existing row order', () => {
     screen.size = 'Mobile';
-    run('running');
+    run('running', null);
     run('running', '$elsewhere:example.org');
-    schedules.events = [schedule('orchard', THREAD), schedule('seeds', THREAD, true)];
+    schedules.events = [schedule('orchard', null), schedule('seeds', THREAD, true)];
     pins.ids = ['$pinned:example.org'];
     const { createNodeMock } = phoneLayout(430, 1);
     renderHeader(
       {
         hasMindroomAgents: true,
+        openThreadId: undefined,
         calls: <IconButton aria-label="Call" />,
         computerAvailable: true,
         computerShown: true,
@@ -531,7 +532,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
       createNodeMock
     );
     expect(rowLabels()).toEqual([
-      'Scheduled tasks (1)',
+      'Scheduled tasks (2)',
       'Show sub-agents, 1 active',
       'Call',
       'Show Members',
@@ -557,12 +558,12 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     screen.size = 'Mobile';
     schedules.events = [schedule('orchard', null), schedule('seeds', THREAD, true)];
     const { createNodeMock } = phoneLayout(390, 0);
-    renderHeader({ hasMindroomAgents: true }, createNodeMock);
+    renderHeader({ hasMindroomAgents: true, threadId: THREAD }, createNodeMock);
     expect(rowLabels()).toEqual(['Show Members', 'More Options']);
     openMenu();
-    expect(renderer?.root.findAllByType(MenuEntry).map((entry) => entry.props.label)).toContain(
-      'Scheduled tasks (2)'
-    );
+    const labels = renderer?.root.findAllByType(MenuEntry).map((entry) => entry.props.label);
+    expect(labels).toContain('Scheduled tasks (2)');
+    expect(labels).not.toContain('Compact view');
   });
 
   it('keeps the focused Pins menu entry when resizing adds a row shortcut', async () => {

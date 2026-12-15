@@ -15,7 +15,7 @@ const { view, screen, navigate, pins, roomMembers } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
     humanDirect: false,
-    setViewMode: () => undefined,
+    setViewMode: vi.fn<(mode: RoomViewMode) => void>(),
   },
   screen: { size: 'Desktop' },
   navigate: vi.fn(),
@@ -66,7 +66,7 @@ vi.mock('../matrix/hooks/useRoom', () => ({
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,
   }),
-  useIsDirectRoom: () => false,
+  useIsDirectRoom: () => view.humanDirect,
 }));
 vi.mock('../matrix/hooks/useSpace', () => ({ useSpaceOptionally: () => undefined }));
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({ useMediaAuthentication: () => false }));
@@ -123,24 +123,28 @@ afterEach(() => {
 });
 
 const renderHeader = ({
-  mode = 'compact',
+  humanDirect = false,
+  mode = humanDirect ? 'threaded' : 'compact',
   hidden,
-  hasMindroomAgents = true,
+  hasMindroomAgents = !humanDirect,
   threadFilterState = createDefaultRoomThreadFilterState(
     mode === 'compact' ? 'compact' : 'threads'
   ),
   toolCallsShown = true,
   ...props
 }: RoomViewHeaderProps & {
+  humanDirect?: boolean;
   mode?: RoomViewMode;
   hidden?: boolean;
   toolCallsShown?: boolean;
 } = {}) => {
   act(() => renderer?.unmount());
   view.mode = mode;
-  roomMembers.list = hasMindroomAgents
-    ? [{ userId: '@mindroom_agent:example.org', membership: 'join' }]
-    : [];
+  view.humanDirect = humanDirect;
+  view.setViewMode = vi.fn();
+  const memberId = humanDirect ? '@bob:example.org' : '@mindroom_agent:example.org';
+  roomMembers.list =
+    humanDirect || hasMindroomAgents ? [{ userId: memberId, membership: 'join' }] : [];
   const store = createStore();
   store.set(settingsAtom, {
     ...getSettings(),
@@ -321,16 +325,18 @@ describe("the room menu's tool calls switch", () => {
 });
 
 describe('the room header view switch', () => {
-  const switchTo = (mode: RoomViewMode, hasMindroomAgents: boolean) => {
-    const setViewMode = vi.fn();
-    view.setViewMode = setViewMode;
-    renderHeader({ mode, hasMindroomAgents });
+  const clickSwitch = () => {
     const [viewSwitch] = byData('data-room-view-switch');
     if (!viewSwitch) throw new Error('no view switch');
     act(() => {
       viewSwitch.props.onClick();
     });
-    return { pressed: viewSwitch.props['aria-pressed'], next: setViewMode.mock.calls[0]?.[0] };
+    return viewSwitch.props['aria-pressed'];
+  };
+
+  const switchTo = (mode: RoomViewMode, hasMindroomAgents: boolean) => {
+    renderHeader({ mode, hasMindroomAgents });
+    return { pressed: clickSwitch(), next: view.setViewMode.mock.calls[0]?.[0] };
   };
 
   it('tints the switch while the room shows Compact', () => {
@@ -355,16 +361,26 @@ describe('the room header view switch', () => {
     expect(switchTo('classic', true)).toEqual({ pressed: false, next: 'compact' });
   });
 
-  it('uses the override for switching but still offers no switch in human DMs', () => {
-    const viewOverride = { viewMode: 'threaded' as const, setViewMode: vi.fn() };
-    view.humanDirect = true;
-    renderHeader({ mode: 'threaded', hasMindroomAgents: false, viewOverride });
+  it('does not offer the switch in a human DM', () => {
+    renderHeader({ humanDirect: true });
+    openMenu();
     expect(byData('data-room-view-switch')).toHaveLength(0);
-    view.humanDirect = false;
-    renderHeader({ viewOverride });
-    void act(() => byData('data-room-view-switch')[0]?.props.onClick());
-    expect(viewOverride.setViewMode).toHaveBeenCalledWith('compact');
   });
+
+  it.each([
+    ['compact', 'threaded', true, 'threaded'],
+    ['threaded', 'compact', false, 'compact'],
+    ['classic', 'compact', false, 'compact'],
+  ] as const)(
+    'switches from the %s override using only its setter',
+    (viewMode, mode, pressed, next) => {
+      const setViewMode = vi.fn();
+      renderHeader({ mode, viewOverride: { viewMode, setViewMode } });
+      expect(clickSwitch()).toBe(pressed);
+      expect(setViewMode).toHaveBeenCalledExactlyOnceWith(next);
+      expect(view.setViewMode).not.toHaveBeenCalled();
+    }
+  );
 });
 
 const buttons = (match: (node: ReactTestInstance) => boolean): ReactTestInstance[] =>
@@ -393,8 +409,6 @@ describe("a phone's room header", () => {
 
   it('offers the view switch and the filter bar in the room menu, not beside the name', () => {
     screen.size = 'Mobile';
-    const setViewMode = vi.fn();
-    view.setViewMode = setViewMode;
     const store = renderHeader();
     expect(byData('data-room-view-switch')).toHaveLength(0);
     expect(filterButtons()).toHaveLength(0);
@@ -419,7 +433,7 @@ describe("a phone's room header", () => {
     act(() => {
       entry('data-room-view-switch')?.props.onClick();
     });
-    expect(setViewMode).toHaveBeenCalledWith('threaded');
+    expect(view.setViewMode).toHaveBeenCalledWith('threaded');
   });
 
   it('marks hidden active filters with a dot on the room menu button', () => {
