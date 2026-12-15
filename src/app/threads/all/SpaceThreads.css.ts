@@ -202,6 +202,9 @@ const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
 const shortcutTouchSize = '44px';
 // Three touch targets plus 8rem for the picker and its label, 3rem for Recent, and 2rem of gaps.
 const tightDestinations = `${destinationFrame} (max-width: calc(3 * ${shortcutTouchSize} + 13rem))`;
+// Below three touch targets plus 9rem for the picker, captions and gaps, drop the captions
+// rather than squeezing the selected name, including when Page Zoom makes rems larger.
+const tightestDestinations = `${destinationFrame} (max-width: calc(3 * ${shortcutTouchSize} + 9rem))`;
 export const ComposerDestinationFrame = style({
   containerName: destinationFrame,
   containerType: 'inline-size',
@@ -225,7 +228,7 @@ export const ComposerDestination = style({
   minInlineSize: 0,
   '@container': { [narrowDestinations]: { gap: config.space.S100 } },
 });
-export const DestinationLabel = style({
+const DestinationCaption = style({
   flexShrink: 0,
   whiteSpace: 'nowrap',
   '@container': {
@@ -236,12 +239,17 @@ export const DestinationLabel = style({
     },
   },
 });
+export const DestinationLabel = style([
+  DestinationCaption,
+  { '@container': { [tightestDestinations]: { display: 'none' } } },
+]);
 export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
+const compactPickerSpace = `min(4px, ${config.space.S100})`;
 export const DestinationTrigger = style({
   selectors: { '&&': { maxInlineSize: 'min(100%, 17rem)', gap: config.space.S200 } },
   '@container': {
     [narrowDestinations]: {
-      selectors: { '&&': { gap: config.space.S100, paddingInline: config.space.S100 } },
+      selectors: { '&&': { gap: compactPickerSpace, paddingInline: compactPickerSpace } },
     },
   },
 });
@@ -292,14 +300,17 @@ export const RecentDestination = style({
   },
 });
 export const RecentDestinationLabel = style([
-  DestinationLabel,
+  DestinationCaption,
   { '@container': { [tightDestinations]: { display: 'none' } } },
 ]);
 export const RecentDestinationClock = style({
   display: 'none',
   color: color.SurfaceVariant.OnContainer,
   opacity: config.opacity.P400,
-  '@container': { [tightDestinations]: { display: 'inline-flex' } },
+  '@container': {
+    [tightDestinations]: { display: 'inline-flex' },
+    [tightestDestinations]: { display: 'none' },
+  },
 });
 export const RecentDestinationAvatar = style({
   '@container': { [narrowDestinations]: { minInlineSize: toRem(24), minBlockSize: toRem(24) } },
