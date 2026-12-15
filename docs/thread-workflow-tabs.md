@@ -5,7 +5,7 @@ Time, Filters, and search each have their own control. Filters contains People, 
 and in Spaces, Rooms. Its badge counts only its own active facets. Active filter chips can be
 removed independently. Clear returns to the view's defaults.
 
-Room Overview, Thread Board, All Threads, and Sidebar Sections share one classifier,
+Compact, Thread Board, All threads, and the Live threads sidebar share one classifier,
 `event-store/threads/threadWorkflow.ts`. Thread Board labels Needs you as Open. The first
 match wins:
 
@@ -20,11 +20,11 @@ Unread replies and pending foreground approvals or questions keep otherwise idle
 threads in Needs you (Open on the Board), unless the thread is snoozed.
 Later sorts by the active snooze's end, otherwise by the next scheduled run. Threads with only
 triggers have no known return time, so they follow timed entries. A trigger is not a schedule:
-it does not match the Scheduled filter. The explicit Waiting filter in All Threads still finds
+it does not match the Scheduled filter. The explicit Waiting filter in All threads still finds
 waiting threads across the selected rooms, independently of workflow grouping.
 A foreground approval after resolve still appears in Waiting and Activity, but the thread stays in Done.
 
-All four views use active thread-targeted triggers from the same client trigger cache. All Threads
+All four views use active thread-targeted triggers from the same client trigger cache. All threads
 also shows them on standalone threads with no replies. A trigger is attributed only to a room
 served by the responding MindRoom server. The room header and thread banner share this cache.
 Older servers fall back to per-room triggers for room views and contribute no cross-room triggers.
@@ -32,33 +32,42 @@ Live trigger wakes (including encrypted wakes after decryption) and finished run
 invalidation; streaming edits and run heartbeats do not. Trigger expiry updates workflow and
 indicators without a new event.
 
-In grouped views (Compact room Sections and sidebar Group mode), read, unpinned, non-waiting
-(no pending approval, question, background-job approval, mention, unread, pending send, or failed
-send) Needs you threads inactive for 5 days fold into Quiet. The threshold counts expired snooze
-wake time via `threadQuietActivityTs`.
-
 Only published live jobs whose `thread_id` matches the root count; room-wide jobs do not.
 Completion removes a job from the published list. `finished` is only an internal jobs-bar display
 status, not an incoming job status. Long-lived managed services (`service: true`) stay visible
 and stoppable in the jobs bar without keeping the thread in Working. A service awaiting approval
-still counts as an approval wait. In the sidebar Group layout, sections appear in order: Idle
-(Needs you), Working, Later, Quiet, and Resolved (Done). Unknown Later return times sort by latest
-activity. Idle and Quiet sort newest-first by `threadQuietActivityTs`. Working and Idle share the
-50-row cap (Working first, Idle taking the remainder), while Later, Quiet, and Resolved each have
-their own 20-row cap with uncapped header
-totals. Quiet and Resolved start collapsed by default (`ClientInitStorageAtom`). Pins still lead
-their section, and tie ordering is unchanged. Pending sends alone do not constitute Working.
+still counts as an approval wait. Pending sends alone do not constitute Working.
+
+## Live threads sidebar
+
+Live threads shows only Needs you and Working. Home spans eligible joined rooms; a Space limits
+its list to rooms in that Space. It excludes DMs, emoji rooms, archived or replaced rooms, ignored
+threads, and threads started by ignored users. **For me** is on by default: it keeps threads you
+take part in or that directly mention you, threads an agent posted for you, and eligible threads
+you pinned to the sidebar.
+
+Both layouts select the same 50 rows at most: eligible pins first, then unpinned Working, then
+unpinned Needs you. The flat list shows pins first and sorts the rest by latest activity. **Group**
+shows Needs you before Working, with pins first in each section. Unpinned Needs you rows sort by
+recent activity, and unpinned Working rows by thread start, newest first. Group counts are taken
+before the cap.
 
 ## Layouts
 
-List is the default. In agent rooms and Spaces, Group organizes cards into Needs you, Working,
-Later, Quiet, and Done. On a wide pane, Columns presents them side by side. Group and Columns
-have their own ordering, so the sort and its lock are only available in List. Compact List hides
-Done and Snoozed by default. Compact Group and Columns include both and group them by workflow.
+List is the default. Group and Columns need a MindRoom agent in the Compact room or in at least
+one room in the All threads view's scope, including when you open it in a Space. Group organizes
+cards into Needs you, Working, Later, Quiet, and Done. Columns presents them side by side on wide
+panes. Group and Columns have their own ordering, so the sort and its lock are only available in
+List. Compact List hides Done and Snoozed by default. Compact Group and Columns include both.
 An explicit status inclusion from search or a migrated filter still narrows the list.
 
+In Group and Columns, read, unpinned Needs you threads move to Quiet after 5 days of inactivity
+unless they have a pending approval or question, a mention, or a pending or failed send. An expired
+snooze counts as activity. Live threads omits Quiet in both layouts. List does not split out Quiet,
+and Thread Board lists these threads in Open when it shows them.
+
 Working goes by when each thread started, Needs you and Quiet by recent activity, Later by the
-same return time as the sidebar (`threadReturnTs`), and Done by when it was resolved. Pins lead
+return time (`threadReturnTs`), with unknown times last, and Done by when it was resolved. Pins lead
 each section. Layout, section order and folds are stored per account (`compactRoomSections:<userId>`).
 Quiet and Done are initially folded. All sections can be folded and opened, even if only one is
 visible. A change to the filter scope starts from the live order. Moving the mouse over the list
@@ -84,18 +93,18 @@ Time is active, the list refreshes at the next cutoff even if no new events arri
 
 ## Updates and cost
 
-Room Overview overlays live jobs, active runs and triggers onto memoized base records. Live-only
+Compact overlays live jobs, active runs and triggers onto memoized base records. Live-only
 updates do not rebuild base records or reread timeline history, and unchanged overlays keep their
 identity. Thread Board reads live jobs, active runs and schedules from the same cross-room index
-as All Threads and Sidebar. Background-job and membership state events refresh only cross-room
-entries whose job flags changed; repeated lazy membership state does not rebuild records.
+as All threads and the Live threads sidebar. Background-job and membership state events refresh
+only cross-room entries whose job flags changed. Repeated lazy membership state does not rebuild records.
 
 Scheduled tasks use the same trusted sender rule as the room schedule controls. The cross-room
 index reads schedules once per room per flush, not per root. State changes refresh only roots
 whose scheduled status changed, including a task's former root if it moved. One-time schedules
 stop contributing at their execution time even without a state event, including when a recurring
-task or more one-time tasks remain on the same thread. Room Overview and standalone All Threads
-entries also refresh at schedule deadlines.
+task or more one-time tasks remain on the same thread. Compact and standalone entries in All threads
+also refresh at schedule deadlines.
 
 All four views share the room signal cache to check foreground requests on threads that would
 otherwise go to Later. Background-job approval is included independently. In grouped layouts,

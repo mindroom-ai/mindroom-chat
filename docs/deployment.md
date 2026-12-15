@@ -39,7 +39,7 @@ Every release publishes `ghcr.io/mindroom-ai/mindroom-chat` for `linux/amd64` an
 | `YYYY.M.N`, for example `2026.11.0` | release `v2026.11.0`                                                                     |
 | `vYYYY.M.N`                         | the same image, under the release's Git tag                                              |
 | `sha-<commit>`                      | the same image, under the first 7 characters of the release's commit                     |
-| `latest`                            | the newest release, once its image is published                                          |
+| `latest`                            | moving tag for the newest release once its image is published                            |
 | `dev`, `commit-<sha>`, branch names | the earlier MindRoom Chat app, from its own repository; this repository never moves them |
 
 A release's own tags never move to another image. The image reports its release everywhere: `version.json` holds `{"version":"v2026.11.0","release":"v2026.11.0"}`, Settings > About shows `v2026.11.0`, and the labels `org.opencontainers.image.version` and `org.opencontainers.image.revision` name the release and its commit.
@@ -48,12 +48,13 @@ A release's own tags never move to another image. The image reports its release 
 
 ### Updating a deployment
 
-Pin a release and move the pin to update; a running page notices the new `version.json` within five minutes and offers to reload. A setup that runs `latest` instead gets the newest release when it pulls the image again: the MindRoom stack, `mindroom local-stack`, and MindRoom Helm chart versions from before mindroom-ai/mindroom#3735 (2026-11-07), whose default was `latest` with `pullPolicy: Always`, so each new pod takes the newest release.
+Pin a release and move the pin to update. While visible, the web app checks `version.json` every five minutes and offers to reload when the update is ready.
 
 - **Newest release:** `gh release view --repo mindroom-ai/mindroom-chat --json tagName --jq .tagName`, or the [releases page](https://github.com/mindroom-ai/mindroom-chat/releases).
-- **MindRoom Helm chart** (`charts/mindroom-client`, MindRoom's `cluster/k8s/client`): set `image.tag` to the release, for example `--set image.tag=2026.11.0`, or `image.digest` to its digest. The chart pins a release of its own (`v2026.11.0`, the same image as `2026.11.0`) and refuses an empty tag.
+- **Local stack:** `mindroom local-stack-setup` defaults to `latest`; `--chat-image` selects another image. Pulling alone does not replace the container. After pulling, rerun `mindroom local-stack-setup --skip-synapse --no-persist-env` with the pulled image in `--chat-image` and your original homeserver, Chat port and container name. If you passed `--server-name`, pass it again to preserve the lobby alias. This replaces the Chat container and regenerates its config without restarting Synapse or rewriting backend connection settings. Back up any edits to the generated config first.
+- **MindRoom Helm chart** (`mindroom-client`, in MindRoom's `cluster/k8s/client`): the chart defaults to a pinned release and always requires `image.tag`. A nonempty `image.digest` takes precedence; clear it to switch to a tag. If you use `latest`, set `image.pullPolicy: Always` to check the tag on container start. Roll the pods to pick up a new image under the same tag.
 - **Automated updates** (Renovate, Flux image automation, Argo CD Image Updater): track tags matching `^\d{4}\.\d{1,2}\.\d+$` and order them as versions, not as text (`2026.11.10` is newer than `2026.11.9`).
-- **Docker:** `docker run -d -p 8080:80 -v "$PWD/config.json:/app/config.json:ro" ghcr.io/mindroom-ai/mindroom-chat:2026.11.0`, then pull and start the next tag.
+- **Docker:** `docker run -d -p 8080:80 -v "$PWD/config.json:/app/config.json:ro" ghcr.io/mindroom-ai/mindroom-chat:2026.11.0`. To update, pull the target image and replace the Chat container using the same ports and mounts.
 
 ### What the image holds
 
