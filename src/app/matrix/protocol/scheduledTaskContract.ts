@@ -1,5 +1,6 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { isRecord } from '../../lib/isRecord';
+import { sha256Sync } from '../../lib/sha256';
 
 export const MINDROOM_SCHEDULED_TASK_EVENT = 'com.mindroom.scheduled.task';
 export const MINDROOM_SCHEDULED_SLOT_EVENT = 'com.mindroom.scheduled.slot';
@@ -11,8 +12,10 @@ export const SCHEDULED_TASK_EVENT_TYPES: readonly string[] = [
 // Underscores can occur within either token, so match by width, not by delimiter.
 const SLOT_TASK_ID = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
 
-/** Whether a task with this status is still to run: the only tasks the client shows or keeps. */
+/** Whether a task with this status is still to run. */
 export const isPendingScheduledTaskStatus = (status: unknown): boolean => status === 'pending';
+export const isSettledScheduleSlotStatus = (status: unknown): boolean =>
+  status === 'completed' || status === 'cancelled' || status === 'failed';
 
 type ScheduleType = 'once' | 'cron';
 
@@ -179,7 +182,7 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
     if (typeof owner !== 'string' || !owner.trim()) return null;
     if (isPendingScheduledTaskStatus(status)) {
       if (typeof revision !== 'string' || !revision.trim()) return null;
-    } else if (status !== 'completed' && status !== 'cancelled' && status !== 'failed') {
+    } else if (!isSettledScheduleSlotStatus(status)) {
       return null;
     }
     taskId = logicalId;
@@ -219,4 +222,49 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
     executeAt: parsedTopLevelExecuteAt ?? parsedWorkflow?.executeAt ?? null,
     ...(cronDescription ? { cronDescription } : {}),
   };
+};
+
+const migratedSlotId = (roomId: string, legacyId: string): string => {
+  // Match scheduling/slots.py: Python json.dumps uses comma-space and escapes non-ASCII.
+  const key =
+    `[${['mindroom.schedule.upgrade.v1', roomId, legacyId].map((value) => JSON.stringify(value)).join(', ')}]`.replace(
+      /[\u007f-\uffff]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
+  const digest = sha256Sync(new TextEncoder().encode(key));
+  const tokens = btoa(String.fromCharCode(...digest.subarray(0, 24)))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_');
+  return `s1_${tokens.slice(0, 16)}_${tokens.slice(16)}`;
+};
+
+/** Project already-trusted current state before filtering by status or thread. */
+export const projectScheduledTasks = (events: readonly MatrixEvent[]): ParsedScheduledTask[] => {
+  const claims = new Map<string, string[]>();
+  const parsed = events.flatMap((event) => {
+    const task = parseScheduledTaskStateEvent(event);
+    if (!task) return [];
+    if (event.getType() === MINDROOM_SCHEDULED_SLOT_EVENT && !event.isRedacted()) {
+      const legacyId: unknown = event.getContent().legacy_id;
+      if (typeof legacyId === 'string' && legacyId) {
+        const key = JSON.stringify([event.getRoomId(), legacyId]);
+        const ids = claims.get(key);
+        if (ids) ids.push(task.taskId);
+        else claims.set(key, [task.taskId]);
+      }
+    }
+    return [{ event, task }];
+  });
+  return parsed.flatMap(({ event, task }) => {
+    const roomId = event.getRoomId();
+    if (
+      roomId &&
+      event.getType() === MINDROOM_SCHEDULED_TASK_EVENT &&
+      isPendingScheduledTaskStatus(task.status)
+    ) {
+      const ids = claims.get(JSON.stringify([roomId, task.taskId]));
+      if (ids?.includes(migratedSlotId(roomId, task.taskId))) return [];
+    }
+    return [task];
+  });
 };
