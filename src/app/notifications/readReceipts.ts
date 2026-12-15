@@ -509,10 +509,27 @@ const fetchLatestRoomEvent = async (
 ): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
   try {
-    const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
-    const raw = response.chunk?.[0];
-    const event = raw ? (mx.getEventMapper?.()(raw) ?? new MatrixEvent(raw)) : undefined;
-    return { ok: true, event: isConfirmed(event) ? event : undefined };
+    let from: string | null = null;
+    // Keep the normal head probe cheap; a hidden head can require looking further back.
+    for (let page = 0; page < 4; page += 1) {
+      // eslint-disable-next-line no-await-in-loop -- Each request uses the previous page's cursor.
+      const response = await mx.createMessagesRequest(
+        roomId,
+        from,
+        from === null ? 1 : 32,
+        Direction.Backward
+      );
+      const map = mx.getEventMapper?.();
+      for (const raw of response.chunk ?? []) {
+        const event = map?.(raw) ?? new MatrixEvent(raw);
+        if (isConfirmed(event)) return { ok: true, event };
+      }
+      if (!response.end) return { ok: true, event: undefined };
+      if (response.end === from) break;
+      from = response.end;
+    }
+    // The bounded probe didn't reach a usable head. Don't optimistically clear the badge.
+    return { ok: false };
   } catch {
     return { ok: false };
   }

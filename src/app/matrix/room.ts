@@ -12,6 +12,7 @@ import {
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
+import { readsNothingForSender } from 'matrix-js-sdk/lib/models/read-receipt';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { removeHiddenChars } from 'matrix-js-sdk/lib/utils';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
@@ -34,6 +35,7 @@ import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
+  SUPPRESS_PUSH_KEY,
 } from './protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
 import { isRecord } from '../lib/isRecord';
@@ -815,10 +817,14 @@ export const getSuppressedMainUnreadCounts = (
     relationType(event) !== RelationType.Thread &&
     !reactionOrEditEvent(event);
 
+  const readsForSender = (event: MatrixEvent) =>
+    !readsNothingForSender(event) && !isSilentScheduledEvent(event, room);
+
   // Also reports an own message that ends the live-timeline walk.
   const classify = (event: MatrixEvent): boolean => {
     if (!affectsMainUnread(event)) return false;
-    if (event.getSender() === selfId) return !isSilentScheduledEvent(event, room);
+    if (event.getSender() === selfId) return readsForSender(event);
+    if (event.getWireContent()[SUPPRESS_PUSH_KEY] === true) return false;
     // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
     // and keeps sync-gap fallback counts conservative.
     if (
@@ -870,11 +876,7 @@ export const getSuppressedMainUnreadCounts = (
     // Thread-list order follows reply activity, not the roots' timestamps.
     let offWindowReadTs = readTs;
     for (const { rootEvent: root } of threads) {
-      if (
-        root?.getSender() === selfId &&
-        affectsMainUnread(root) &&
-        !isSilentScheduledEvent(root, room)
-      ) {
+      if (root?.getSender() === selfId && affectsMainUnread(root) && readsForSender(root)) {
         offWindowReadTs = Math.max(offWindowReadTs, root.getTs());
       }
     }
