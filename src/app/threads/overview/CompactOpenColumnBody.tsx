@@ -270,7 +270,7 @@ export function CompactOpenColumnBody({
       request.complete(card);
     }
     setRequest(undefined);
-  });
+  }, [cardIsShown, findCard, ids, items, request, virtual.scrollOffset]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);

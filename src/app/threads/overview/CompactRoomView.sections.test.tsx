@@ -32,7 +32,7 @@ import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubColumnLayout, stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
 import { focusCompactCard } from './compactCardKeys';
-import { ColumnExtent } from './CompactThreadColumns.css';
+import { CardTile, ColumnExtent } from './CompactThreadColumns.css';
 
 const ROOM_ID = '!room:example.org';
 const ME = '@me:example.org';
@@ -1450,6 +1450,17 @@ describe('the Compact room in sections', () => {
       clientHeight: 700,
       gap: 4,
       rowHeight: () => 86,
+    });
+    // Columns position tiles absolutely; the vertical-list geometry above models in-flow rows.
+    const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    const verticalBounds = bounds.getMockImplementation()!;
+    bounds.mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-compact-column-body')) return new DOMRect(0, 0, 320, 700);
+      const tile = this.closest<HTMLElement>(`.${CardTile}`);
+      const body = tile?.closest<HTMLElement>('[data-compact-column-body]');
+      return tile && body
+        ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
+        : verticalBounds.call(this);
     });
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
