@@ -1,7 +1,7 @@
 import { ComponentProps, ReactNode, useContext, useId, useLayoutEffect, useRef } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
+import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
 import { Modal } from './glass/GlassPrimitives';
 import { glassDenseOverBackdrop } from './styles/Glass.css';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -10,6 +10,7 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { setOverlayOpener } from '../lib/overlayFocus';
 import { DialogOpenerContext } from './ModalLayer';
 import * as css from './Modal500.css';
+import { useNestedMenuHost } from './useNestedMenuHost';
 
 interface Modal500Props {
   /** Runs on Escape (outside a text field) and on a click outside the dialog. */
@@ -85,6 +86,7 @@ export function Modal500({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
   const modalRef = useModalRef(opener);
+  const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
   const pauseOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => pauseOpener?.(), [pauseOpener]);
   useLayoutEffect(() => {
@@ -113,8 +115,8 @@ export function Modal500({
     initialFocus: focusDialog ? focusTarget : false,
     ...(focusDialog ? { fallbackFocus: focusTarget } : {}),
     returnFocusOnDeactivate: !opener,
-    clickOutsideDeactivates: canDismiss,
-    escapeDeactivates: (event) => stopPropagation(event) && canDismiss(),
+    clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && canDismiss(),
+    escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && canDismiss(),
     onDeactivate: () => {
       if (!opener && !close.current.closeDisabled) close.current.requestClose();
     },
@@ -135,12 +137,16 @@ export function Modal500({
             flexHeight={fitContent}
             className={classNames(
               glassDenseOverBackdrop,
+              css.WithNestedPicker,
               narrow && css.NarrowModal,
               fullScreen && css.PhoneModal,
               className
             )}
           >
-            {children}
+            <PopOutContainerProvider value={menus ?? undefined}>
+              {children}
+              <div ref={mountMenus} />
+            </PopOutContainerProvider>
           </Modal>
         </FocusTrap>
       </OverlayCenter>

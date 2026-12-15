@@ -981,8 +981,69 @@ const keyboardViewport = async (page: Page, height: number, top: number, eventNa
   await expect(root).toHaveCSS('--app-viewport-offset-top', `${top}px`);
 };
 
+test('edits and clears a date and time with the keyboard in RTL @webkit', async ({ page }) => {
+  await page.goto(`${path}?theme=midnight&dir=rtl`);
+  const trigger = page.getByRole('button', { name: 'Follow up at' });
+  const picker = page.getByRole('dialog', { name: 'Follow up at' });
+  const time = picker.getByRole('textbox', { name: 'Time' });
+  await trigger.press('Enter');
+  await expect(picker).toBeFocused();
+  await expect(picker).toHaveCSS('direction', 'rtl');
+  await expect(time).toHaveCSS('direction', 'ltr');
+  await expect(time).toHaveAttribute('inputmode', 'numeric');
+  await time.fill('17');
+  const selected = picker.getByRole('button', { name: 'June 12, 2030' });
+  await selected.press('ArrowLeft');
+  const nextDay = picker.getByRole('button', { name: 'June 13, 2030' });
+  await expect(nextDay).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(time).toHaveValue('17');
+  await time.press('Enter');
+  await expect(picker.getByRole('alert')).toContainText('HH:mm');
+  await time.fill('1740');
+  await time.press('Enter');
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toContainText(/Jun 13, 2030.*5:40/);
+  await trigger.press('Enter');
+  await expect(time).toHaveValue('17:40');
+  await time.fill('10');
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  await expect(trigger).toBeFocused();
+  await trigger.press('Enter');
+  await expect(time).toHaveValue('17:40');
+  await picker.getByRole('button', { name: 'Clear' }).click();
+  await expect(trigger).toContainText('Choose a date and time');
+});
+
 test.describe('phone with a keyboard-panned visual viewport', () => {
   test.use({ viewport: { width: 390, height: 793 }, hasTouch: true });
+
+  test('keeps typed time usable on a narrow keyboard viewport @webkit', async ({
+    context,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await standInVisualViewport(context);
+    await page.goto(`${path}?dir=rtl&theme=midnight`);
+    const trigger = page.getByRole('button', { name: 'Follow up at' });
+    await trigger.tap();
+    const picker = page.getByRole('dialog', { name: 'Follow up at' });
+    const time = picker.getByRole('textbox', { name: 'Time' });
+    await time.focus();
+    await keyboardViewport(page, 270, 200);
+    await expect(async () => {
+      const [field, panel] = await Promise.all([bounds(time), bounds(picker)]);
+      expect(field.top).toBeGreaterThanOrEqual(Math.max(200, panel.top));
+      expect(field.bottom).toBeLessThanOrEqual(Math.min(470, panel.bottom));
+      expect(panel.left).toBeGreaterThanOrEqual(0);
+      expect(panel.right).toBeLessThanOrEqual(320);
+    }).toPass({ timeout: 5000 });
+    await expect(time).toBeFocused();
+    await time.fill('0630');
+    await time.press('Enter');
+    await expect(picker).toBeHidden();
+    await expect(trigger).toContainText('6:30');
+  });
 
   for (const form of ['short', 'long']) {
     test(`keeps the ${form} form header, focused notes and pinned footer above the keyboard @webkit`, async ({
