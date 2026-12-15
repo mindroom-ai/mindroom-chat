@@ -142,6 +142,22 @@ it('indexes imported bullets as list text only in chronological rooms', () => {
   ]);
 });
 
+it('matches only rendered dashes for imported bullets, even after a scheme change', () => {
+  const event = message('$links', {
+    body: '- Vault\n- Map\nCheck-in',
+    ...formatted(
+      '<p>- <a href="obsidian://open?vault=Notes">Vault</a></p>' +
+        '<p>- <a href="https://example.org/map">Map</a></p><p>Check-in</p>'
+    ),
+  });
+  const entry = { event, chronologicalRoom: true };
+  const allowed = { ...entry, sanitizeOptions: { additionalAllowedUriSchemes: ['obsidian'] } };
+  expect(extractSearchableFields(entry)).toEqual([{ field: 'body', text: '- Vault Map Check-in' }]);
+  expect(extractSearchableFields(allowed)).toEqual([{ field: 'body', text: 'Vault Map Check-in' }]);
+  expect(buildTimelineFindIndex([allowed], '-')).toHaveLength(1);
+  expect(buildTimelineFindIndex([entry], '-')).toHaveLength(2);
+});
+
 it('indexes the inline question once and omits text from the appended controls-only card', () => {
   const html = `<p>Choose one.</p><p>Which color?</p><ol><li>🔴 Red</li></ol><p>${INTERACTIVE_INSTRUCTION_TEXT}</p>`;
   const question = {

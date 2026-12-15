@@ -29,7 +29,7 @@ import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFal
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
 import { getFormattedMessageBody, getMediaCaption } from '../../messages/content/bodyUrls';
 import { inlineWhiteSpace } from '../../rich-text/parseHtml';
-import { sanitizeCustomHtml } from '../../rich-text/sanitize';
+import { sanitizeCustomHtml, type SanitizeCustomHtmlOptions } from '../../rich-text/sanitize';
 import { createFindText, findPreservesWhitespace, isFindBlock } from './timelineFindText';
 
 export type TimelineFindField = 'sender' | 'body' | 'caption' | 'transcript';
@@ -45,6 +45,7 @@ export type TimelineFindEntry = {
   senderName?: string;
   voiceTranscript?: string;
   chronologicalRoom?: boolean;
+  sanitizeOptions?: Pick<SanitizeCustomHtmlOptions, 'additionalAllowedUriSchemes'>;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -106,7 +107,8 @@ const projectHtmlText = (
   return projection.text();
 };
 
-const parseFindHtml = (html: string) => parseRenderedHtml(sanitizeCustomHtml(html), {});
+const parseFindHtml = (html: string, options?: TimelineFindEntry['sanitizeOptions']) =>
+  parseRenderedHtml(sanitizeCustomHtml(html, options), {});
 
 export const visibleHtmlText = (html: string): string =>
   cachedVisibleBodyText(`p:${html}`, () => projectHtmlText(parseFindHtml(html)));
@@ -116,7 +118,8 @@ const visibleBodyText = (
   content: Record<string, unknown>,
   event: MatrixEvent,
   agentReply: boolean,
-  chronological: boolean
+  chronological: boolean,
+  sanitizeOptions: TimelineFindEntry['sanitizeOptions']
 ): string => {
   const html = getFormattedMessageBody(display);
   const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
@@ -127,8 +130,9 @@ const visibleBodyText = (
     ? readInteractiveQuestion(content, event.getOriginalContent())
     : undefined;
   const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
+  const schemes = chronological ? sanitizeOptions?.additionalAllowedUriSchemes : undefined;
   const project = () => {
-    const canonicalDom = parseFindHtml(html);
+    const canonicalDom = parseFindHtml(html, { additionalAllowedUriSchemes: schemes });
     const plan = agentReply
       ? prepareAgentReplyDom({ canonicalDom, runErrorEnabled: true, runError, question })
       : undefined;
@@ -141,7 +145,7 @@ const visibleBodyText = (
     );
   };
   return cachedVisibleBodyText(
-    `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question])}\0${html}`,
+    `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question, schemes])}\0${html}`,
     project
   );
 };
@@ -150,7 +154,8 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom } = entry;
+  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom, sanitizeOptions } =
+    entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -195,7 +200,8 @@ export function extractSearchableFields(
       content,
       event,
       fromAgent && (!!sidecar || isText),
-      !!chronologicalRoom && (!!sidecar || isText)
+      !!chronologicalRoom && (!!sidecar || isText),
+      sanitizeOptions
     );
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));

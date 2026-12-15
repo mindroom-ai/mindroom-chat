@@ -81,6 +81,7 @@ import {
   useRoomRowWindow,
 } from './useMembershipFolds';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
+import { useBodySanitizeOptions } from '../messages/content/useBodySanitizeOptions';
 import { isTimelineRowHidden, pasteFileOwnsRow, roomTimelineRowSizing } from './roomTimelineRows';
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
@@ -962,6 +963,7 @@ export function RoomRowsTimeline({
     ]
   );
 
+  const sanitizeOptions = useBodySanitizeOptions();
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     if (!findSearching) return [];
@@ -974,6 +976,7 @@ export function RoomRowsTimeline({
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
       chronologicalRoom,
+      sanitizeOptions,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
@@ -988,6 +991,7 @@ export function RoomRowsTimeline({
     roomProjection.entries,
     roomRows,
     rowDataRevision,
+    sanitizeOptions,
     settings.messageLayout,
     voiceTranscripts.byVoiceId,
     windowState.readUptoAbsoluteIndex,
