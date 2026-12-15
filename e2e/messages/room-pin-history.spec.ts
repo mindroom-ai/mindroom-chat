@@ -182,8 +182,9 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(card.filter({ hasText: 'A message was pinned' })).not.toContainText('wooden box');
     await expect(row(original)).toHaveCount(0);
     await expect(atOriginal).toContainText('This message has been deleted');
-    await expect(atOriginal.locator('xpath:following::*[@data-message-id][1]')).not.toHaveAttribute(
-      'data-message-id', original
+    await expect(atOriginal.locator('xpath:following::*[@data-message-id][1]')).toHaveAttribute(
+      'data-message-id',
+      earlier
     );
 
     await page.evaluate(() => {
