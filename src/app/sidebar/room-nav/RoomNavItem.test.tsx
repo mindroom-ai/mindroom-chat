@@ -191,17 +191,21 @@ vi.mock('../../avatars/RoomAvatar', async () => {
   };
 });
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getHomeserverUrl: () => 'https://media.example.org',
-    getUserId: () => '@me:example.org',
-    getAccountData: (type: string) =>
-      type === 'm.direct' && testState.mDirectContent
-        ? { getContent: () => testState.mDirectContent }
-        : undefined,
-    mxcUrlToHttp: testState.matrixMxcUrlToHttp,
-  }),
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../matrix/hooks/useMatrixClient')>();
+  return {
+    ...actual,
+    useMatrixClient: () => ({
+      getHomeserverUrl: () => 'https://media.example.org',
+      getUserId: () => '@me:example.org',
+      getAccountData: (type: string) =>
+        type === 'm.direct' && testState.mDirectContent
+          ? { getContent: () => testState.mDirectContent }
+          : undefined,
+      mxcUrlToHttp: testState.matrixMxcUrlToHttp,
+    }),
+  };
+});
 
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => true,
