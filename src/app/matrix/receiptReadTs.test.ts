@@ -208,6 +208,50 @@ it('keeps replayed receipt targets separate from the speculative observation bud
   }
 });
 
+it.each(['wire observation', 'receipt arrival', 'exact lookup'] as const)(
+  'keeps ownership after a target loses its relation (%s)',
+  (source) => {
+    mx.store.storeRoom(room);
+    const stop = keepUnthreadedReceiptEvents(mx);
+    try {
+      const userId = room.myUserId;
+      const reply = new MatrixEvent({
+        ...message('$reply', 300, '$root').event,
+        type: 'm.room.encrypted',
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+      });
+      const find = vi.spyOn(room, 'findEventById').mockReturnValue(undefined);
+      const read = () => exactThreadReceiptState(room, userId, '$root');
+      if (source === 'wire observation') mx.emit(ClientEvent.Event, reply);
+      if (source === 'receipt arrival') find.mockReturnValue(reply);
+      mx.emit(
+        RoomEvent.Receipt,
+        new MatrixEvent({
+          type: 'm.receipt',
+          content: { $reply: { 'm.read': { [userId]: { thread_id: '$root', ts: 900 } } } },
+        }),
+        room
+      );
+      if (source === 'exact lookup') {
+        find.mockReturnValue(reply);
+        expect(read().readUpToTs).toBe(300);
+      }
+      reply.makeRedacted(
+        new MatrixEvent({ type: 'm.room.redaction', redacts: '$reply', content: {} }),
+        room
+      );
+      find.mockReturnValue(reply);
+      expect(read()).toEqual({
+        readUpToTs: 300,
+        readEventIds: new Set(['$reply']),
+        missingTargets: new Set(),
+      });
+    } finally {
+      stop();
+    }
+  }
+);
+
 describe('receiptEventsVersion', () => {
   it('counts a change when a timeline takes an event a receipt was read for', async () => {
     expect(receiptReadTs(room, room, '$late', 5000)).toBe(5000);

@@ -26,9 +26,11 @@ export const readSavedReceiptEventTs = (receipt: unknown): number | undefined =>
 
 type ReceiptEntry = { eventId: string; data: Record<string, unknown> };
 type SavedReceipt = ReceiptEntry & { type: string; userId: string };
+type SavedTimestamps = Map<string, { ts: number; refs: number }>;
+type SavedReceipts = { receipts: Map<string, SavedReceipt>; timestamps: SavedTimestamps };
 
 const RECEIPT_TYPES = new Set<string>([ReceiptType.Read, ReceiptType.ReadPrivate]);
-const savedReceipts = new WeakMap<ReceiptAccumulator, Map<string, SavedReceipt>>();
+const savedReceipts = new WeakMap<ReceiptAccumulator, SavedReceipts>();
 let trustingSavedEventTs = false;
 
 export type ReceiptTarget = { ts: number; threadId?: string | undefined };
@@ -75,7 +77,24 @@ const accumulatorOf = (mx: MatrixClient | undefined) =>
   (mx?.store as { backend?: { syncAccumulator?: SyncAccumulator } } | undefined)?.backend
     ?.syncAccumulator;
 
-const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean => {
+const threadOf = (data: Record<string, unknown>): string | undefined =>
+  typeof data.thread_id === 'string' ? data.thread_id : undefined;
+
+const timestampKey = (eventId: string, threadId: string | undefined) =>
+  JSON.stringify([threadId ?? '', eventId]);
+
+const indexTimestamp = (timestamps: SavedTimestamps, entry: ReceiptEntry, ts: number) => {
+  const key = timestampKey(entry.eventId, threadOf(entry.data));
+  const known = timestamps.get(key);
+  if (known) known.refs += 1;
+  else timestamps.set(key, { ts, refs: 1 });
+};
+
+const stamp = (
+  entry: ReceiptEntry,
+  { ts, threadId }: ReceiptTarget,
+  timestamps: SavedTimestamps | undefined
+): boolean => {
   const scope = entry.data.thread_id;
   if (
     (scope && scope !== 'main' && scope !== threadId) ||
@@ -83,6 +102,7 @@ const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean =>
   )
     return false;
   entry.data = { ...entry.data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
+  if (timestamps) indexTimestamp(timestamps, entry, ts);
   return true;
 };
 
@@ -107,12 +127,13 @@ export const stampAccumulatedReceiptTarget = (room: Room, id: string, target: Re
   const sync = accumulatorOf(client);
   if (!sync) return;
   observingClients.set(sync, client);
-  const receipts = savedRoom(sync, roomId)?._receipts;
-  if (!(receipts instanceof ReceiptAccumulator)) return;
+  const accumulator = savedRoom(sync, roomId)?._receipts;
+  if (!(accumulator instanceof ReceiptAccumulator)) return;
+  const { receipts, timestamps } = receiptsOf(accumulator);
   const ownUserId = client.getUserId();
   let ownStamped = false;
-  for (const entry of receiptsOf(receipts).values()) {
-    if (entry.eventId !== id || !stamp(entry, target)) continue;
+  for (const entry of receipts.values()) {
+    if (entry.eventId !== id || !stamp(entry, target, timestamps)) continue;
     rememberSavedReceiptTarget(room, id, target);
     ownStamped ||= entry.userId === ownUserId;
   }
@@ -126,6 +147,9 @@ const relationOf = (event: Record<string, unknown>) => {
     : undefined;
 };
 
+export const isRedacted = (event: Record<string, unknown>): boolean =>
+  isRecord(event.unsigned) && isRecord(event.unsigned.redacted_because);
+
 /** Follow wire relations to prove thread ownership, even for encrypted events. */
 export const receiptTargetThreadId = (
   event: Record<string, unknown>,
@@ -134,7 +158,8 @@ export const receiptTargetThreadId = (
   let seen: Set<unknown> | undefined;
   while (event.state_key === undefined) {
     const relation = relationOf(event);
-    if (typeof relation?.type !== 'string' || !relation.type) break;
+    if (typeof relation?.type !== 'string' || !relation.type)
+      return isRedacted(event) ? undefined : 'main';
     if (relation.id === event.event_id || seen?.has(relation.id)) return undefined;
     if (relation.type === 'm.thread') return relation.id;
     const parent = findParent(relation.id);
@@ -197,34 +222,28 @@ export const trustSavedReceiptEvents = (events: readonly IMinimalEvent[]): void 
 };
 export const isSavedReceiptEvent = (event: object): boolean => replayedReceipts.has(event);
 
-const receiptsOf = (accumulator: ReceiptAccumulator): Map<string, SavedReceipt> => {
-  let receipts = savedReceipts.get(accumulator);
-  if (!receipts) {
-    receipts = new Map();
-    savedReceipts.set(accumulator, receipts);
+const receiptsOf = (accumulator: ReceiptAccumulator): SavedReceipts => {
+  let saved = savedReceipts.get(accumulator);
+  if (!saved) {
+    saved = { receipts: new Map(), timestamps: new Map() };
+    savedReceipts.set(accumulator, saved);
   }
-  return receipts;
+  return saved;
 };
-
-const threadOf = (receipt: SavedReceipt): string | undefined =>
-  typeof receipt.data.thread_id === 'string' ? receipt.data.thread_id : undefined;
 
 const sanitizeReceiptData = (
   data: Record<string, unknown>,
-  receipts: Map<string, SavedReceipt>,
-  eventId: string
+  timestamps: SavedTimestamps,
+  eventId: string,
+  threadId: string | undefined
 ): Record<string, unknown> => {
   const clean =
     !trustingSavedEventTs && SAVED_RECEIPT_EVENT_TS_KEY in data
       ? Object.fromEntries(Object.entries(data).filter(([k]) => k !== SAVED_RECEIPT_EVENT_TS_KEY))
       : data;
   if (readSavedReceiptEventTs(clean) !== undefined) return clean;
-  for (const entry of receipts.values()) {
-    if (entry.eventId !== eventId || entry.data.thread_id !== data.thread_id) continue;
-    const ts = readSavedReceiptEventTs(entry.data);
-    if (ts !== undefined) return { ...clean, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
-  }
-  return clean;
+  const known = timestamps.get(timestampKey(eventId, threadId));
+  return known ? { ...clean, [SAVED_RECEIPT_EVENT_TS_KEY]: known.ts } : clean;
 };
 
 /** Stamps exact evidence before sync timeline events are pruned. */
@@ -243,7 +262,7 @@ export const preserveReceiptEventTimestamps = (
     allThreaded?: () => Iterable<[string, ReceiptEntry]>;
   };
   const entries = saved
-    ? [...saved.values()].map((entry) => [entry.userId, entry] as const)
+    ? [...saved.receipts.values()].map((entry) => [entry.userId, entry] as const)
     : [...(native.allUnthreaded?.() ?? []), ...(native.allThreaded?.() ?? [])];
   if (entries.every(([, entry]) => readSavedReceiptEventTs(entry.data) !== undefined)) return false;
   const events = receiptTargetEvents(roomId, timeline, previous);
@@ -256,14 +275,18 @@ export const preserveReceiptEventTimestamps = (
       event &&
       typeof ts === 'number' &&
       Number.isFinite(ts) &&
-      stamp(entry, { ts, threadId: receiptTargetThreadId(event, (id) => events.get(id)) })
+      stamp(
+        entry,
+        { ts, threadId: receiptTargetThreadId(event, (id) => events.get(id)) },
+        saved?.timestamps
+      )
     ) {
       stamped ||= own;
       continue;
     }
     if (!liveRoom) continue;
     const target = getReceiptTarget(liveRoom, entry.eventId);
-    if (target && stamp(entry, target)) {
+    if (target && stamp(entry, target, saved?.timestamps)) {
       stamped ||= own;
       rememberSavedReceiptTarget(liveRoom, entry.eventId, target);
     }
@@ -272,7 +295,7 @@ export const preserveReceiptEventTimestamps = (
 };
 
 function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[] | undefined) {
-  const receipts = receiptsOf(this);
+  const { receipts, timestamps } = receiptsOf(this);
   events?.forEach((event) => {
     if (event.type !== 'm.receipt' || !isRecord(event.content)) return;
     Object.entries(event.content).forEach(([eventId, byType]) => {
@@ -281,14 +304,24 @@ function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[
         if (!RECEIPT_TYPES.has(type) || !isRecord(byUser)) return;
         Object.entries(byUser).forEach(([userId, data]) => {
           if (!isRecord(data)) return;
+          const threadId = threadOf(data);
           const receipt = {
             eventId,
             type,
             userId,
-            data: sanitizeReceiptData(data, receipts, eventId),
+            data: sanitizeReceiptData(data, timestamps, eventId, threadId),
           };
           // The server sends a user's receipts of one type and thread in order: the last wins.
-          receipts.set(JSON.stringify([threadOf(receipt) ?? '', type, userId]), receipt);
+          const key = JSON.stringify([threadId ?? '', type, userId]);
+          const previous = receipts.get(key);
+          if (previous && readSavedReceiptEventTs(previous.data) !== undefined) {
+            const previousKey = timestampKey(previous.eventId, threadOf(previous.data));
+            const known = timestamps.get(previousKey);
+            if (known && --known.refs === 0) timestamps.delete(previousKey);
+          }
+          receipts.set(key, receipt);
+          const ts = readSavedReceiptEventTs(receipt.data);
+          if (ts !== undefined) indexTimestamp(timestamps, receipt, ts);
         });
       });
     });
@@ -299,13 +332,13 @@ function buildAccumulatedReceiptEvent(
   this: ReceiptAccumulator,
   roomId: string
 ): IMinimalEvent | null {
-  const receipts = [...receiptsOf(this).values()];
+  const receipts = [...receiptsOf(this).receipts.values()];
   if (receipts.length === 0) return null;
   const content: Record<string, Record<string, Record<string, unknown>>> = {};
   // Unthreaded receipts last, so they keep the place a thread receipt on their event wanted.
   const ordered = [
-    ...receipts.filter((receipt) => threadOf(receipt) !== undefined),
-    ...receipts.filter((receipt) => threadOf(receipt) === undefined),
+    ...receipts.filter((receipt) => threadOf(receipt.data) !== undefined),
+    ...receipts.filter((receipt) => threadOf(receipt.data) === undefined),
   ];
   ordered.forEach(({ eventId, type, userId, data }) => {
     const byType = (content[eventId] ??= {});

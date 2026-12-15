@@ -13,7 +13,10 @@ import type { SyncEngine } from '../engine/types';
 import { useResolveThreadReceiptTargets } from './useResolveThreadReceiptTargets';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
-import { resolveThreadReceiptTargets } from './resolveThreadReceiptTargets';
+import {
+  resolveThreadReceiptTargets,
+  retryPendingThreadReceiptTargets,
+} from './resolveThreadReceiptTargets';
 
 vi.mock('../cache/eventRepository', () => ({
   loadCachedRoomEvent: vi.fn(),
@@ -110,6 +113,73 @@ it.each(['success', 'failure', 'ignored sender', 'engine stop', 'sync delivery']
           : outcome === 'sync delivery'
             ? 280
             : -1
+      );
+    } finally {
+      scheduler.abortAll();
+      vi.useRealTimers();
+    }
+  }
+);
+
+it('replaces a queued timer with one reconnect attempt at the original priority', async () => {
+  vi.useFakeTimers();
+  const { room, fetchEvent, scheduler, engine } = setup();
+  try {
+    const id = '$retry';
+    fetchEvent.mockRejectedValue(new Error('offline'));
+    resolveThreadReceiptTargets(engine, room, '$root', new Set([id]), { priority: 3 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchEvent).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(1);
+    retryPendingThreadReceiptTargets(engine);
+    expect(scheduler.pendingJobs()[0]?.priority).toBe(3);
+    retryPendingThreadReceiptTargets(engine);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchEvent).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    scheduler.abortAll();
+    retryPendingThreadReceiptTargets(engine);
+    expect(scheduler.pendingJobs()).toHaveLength(0);
+  } finally {
+    scheduler.abortAll();
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])(
+  'does not retry a relation-stripped tombstone (parent: %s)',
+  async (parent) => {
+    vi.useFakeTimers();
+    const { room, fetchEvent, resolve, scheduler, engine } = setup();
+    try {
+      const redactedId = parent ? '$parent' : '$named';
+      const tombstone = {
+        ...raw(redactedId, 300),
+        content: {},
+        unsigned: {
+          redacted_because: {
+            ...raw('$redaction', 500),
+            type: 'm.room.redaction',
+            room_id: room.roomId,
+            redacts: redactedId,
+            content: {},
+            unsigned: {},
+          },
+        },
+      };
+      if (parent) fetchEvent.mockResolvedValueOnce(raw('$named', 400, '$parent', 'm.replace'));
+      fetchEvent.mockResolvedValueOnce(tombstone);
+      resolve('$named');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(scheduler.pendingJobs()).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(receiptReadTs(room, room, '$named', -1)).toBe(-1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      retryPendingThreadReceiptTargets(engine);
+      resolve('$named');
+      expect(scheduler.pendingJobs()).toHaveLength(0);
+      expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(
+        parent ? ['$named', '$parent'] : ['$named']
       );
     } finally {
       scheduler.abortAll();

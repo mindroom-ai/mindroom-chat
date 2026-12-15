@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ClientEvent, RoomEvent, SyncState } from 'matrix-js-sdk';
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientEvent, createClient, Room, RoomEvent, SyncState } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
+import { getReceiptTarget } from '../../../matrix/client/savedSyncReceipts';
+import { reportMissingReceiptTargets } from '../../../matrix/receiptReadTs';
 import { createSyncEngine, stopSyncEngineForClient } from '../syncEngine';
 import type { EngineWriteThrough } from '../engineWriteThrough';
 import type { EngineGapTracker } from '../engineGapTracker';
@@ -229,6 +231,72 @@ describe('SyncEngine (ISSUE-207 P3.1)', () => {
     expect(writeThrough.handleLiveEvent).toHaveBeenCalledTimes(1);
     engine.stop();
   });
+
+  it.each(['cache', 'offline', 'reconnect'] as const)(
+    'retries failed receipt targets on the first network sync after %s, not on every poll',
+    async (source) => {
+      const userId = '@reader:example.test';
+      const mx = createClient({ baseUrl: 'https://example.test', userId });
+      const room = new Room('!receipt-retry:example.test', mx, userId);
+      const engine = createSyncEngine({ mx });
+      const target = '$pending';
+      const failing = '$still-failing';
+      const threadId = '$root';
+      let online = false;
+      const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_roomId, id) => {
+        if (!online || id === failing) throw new Error('network failure');
+        return {
+          type: 'm.room.encrypted',
+          event_id: id,
+          origin_server_ts: 300,
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } },
+        };
+      });
+      const callsFor = (id: string) => fetch.mock.calls.filter(([, eventId]) => eventId === id);
+      vi.useFakeTimers();
+      engine.start();
+      try {
+        if (source === 'cache')
+          mx.emit(ClientEvent.Sync, SyncState.Prepared, null, { fromCache: true });
+        if (source === 'reconnect') mx.emit(ClientEvent.Sync, SyncState.Syncing, null);
+        reportMissingReceiptTargets(room, threadId, new Set([target, failing]));
+        await vi.advanceTimersByTimeAsync(29_999);
+        expect(callsFor(target)).toHaveLength(1);
+        expect(callsFor(failing)).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(callsFor(target)).toHaveLength(2);
+        expect(callsFor(failing)).toHaveLength(2);
+        expect(getReceiptTarget(room, target)).toBeUndefined();
+
+        let previous = SyncState.Prepared;
+        if (source !== 'cache') {
+          mx.emit(
+            ClientEvent.Sync,
+            SyncState.Error,
+            source === 'reconnect' ? SyncState.Syncing : null
+          );
+          mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Error);
+          previous = SyncState.Reconnecting;
+        }
+        online = true;
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, previous);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(callsFor(target)).toHaveLength(3);
+        expect(callsFor(failing)).toHaveLength(3);
+        expect(getReceiptTarget(room, target)).toEqual({ ts: 300, threadId });
+
+        for (let i = 0; i < 3; i++) {
+          await vi.advanceTimersByTimeAsync(30_000);
+          mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+        }
+        await vi.advanceTimersByTimeAsync(1);
+        expect(callsFor(failing)).toHaveLength(3);
+      } finally {
+        engine.stop();
+        vi.useRealTimers();
+      }
+    }
+  );
 
   it('ignores non-live events even after liveMode: backfill, removed, non-liveEvent, missing room', () => {
     const mx = createMockClient(SyncState.Syncing);

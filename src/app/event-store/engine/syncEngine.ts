@@ -18,7 +18,10 @@ import type {
 } from 'matrix-js-sdk';
 import { recountEncryptedRooms } from '../../matrix/client/encryptedRoomCounts';
 import { onMissingReceiptTargets } from '../../matrix/receiptReadTs';
-import { resolveThreadReceiptTargets } from '../threads/resolveThreadReceiptTargets';
+import {
+  resolveThreadReceiptTargets,
+  retryPendingThreadReceiptTargets,
+} from '../threads/resolveThreadReceiptTargets';
 import { findPlacedEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { discardAllThreadsRoom, scrubAllThreadsPlaintext } from '../cache/db/cacheStoreAllThreads';
@@ -196,6 +199,8 @@ export const createSyncEngine = ({
 
   let started = false;
   let liveMode = false;
+  let syncedFromNetwork = false;
+  let wasOffline = false;
   let unsubscribePrefetchConfig: (() => void) | undefined;
   let forgetEncryptedRoomCheck: (() => void) | undefined;
   const bindableWindow = getBindableWindow();
@@ -218,9 +223,16 @@ export const createSyncEngine = ({
     }
   };
 
-  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current) => {
-    const enteredLiveMode = !liveMode && isLiveSyncState(current);
+  const handleSync: ClientEventHandlerMap[ClientEvent.Sync] = (current, _prevState, data) => {
+    const live = isLiveSyncState(current);
+    const enteredLiveMode = !liveMode && live;
     if (enteredLiveMode) liveMode = true;
+    if (current === SyncState.Error || current === SyncState.Reconnecting) wasOffline = true;
+    if (live && !data?.fromCache && (!syncedFromNetwork || wasOffline)) {
+      syncedFromNetwork = true;
+      wasOffline = false;
+      retryPendingThreadReceiptTargets({ scheduler: effectiveScheduler, sessionId });
+    }
     const prepared = current === SyncState.Prepared;
     if (enteredLiveMode || prepared) offline.recheck();
     if (prepared) {
@@ -492,6 +504,8 @@ export const createSyncEngine = ({
       // A subsequent start (for example after an account switch) must wait
       // for a fresh Prepared/Syncing signal.
       liveMode = false;
+      syncedFromNetwork = false;
+      wasOffline = false;
     }
   };
 

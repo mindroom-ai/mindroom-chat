@@ -57,6 +57,13 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
       if (savedTs !== undefined && (!known || (threadId && threadId !== MAIN_ROOM_TIMELINE)))
         rememberSavedReceiptTarget(room, eventId, { ts: savedTs, threadId: threadId || undefined });
       else if (known) rememberSavedReceiptTarget(room, eventId, known);
+      else {
+        const held = room.findEventById?.(eventId);
+        const owner =
+          held && receiptTargetThreadId(held.event, (id) => room.findEventById(id)?.event);
+        if (owner && held && Number.isFinite(held.getTs()))
+          rememberSavedReceiptTarget(room, eventId, { ts: held.getTs(), threadId: owner });
+      }
       const ts = typeof receipt.ts === 'number' ? receipt.ts : 0;
       const key = seenReceiptKey(userId, type, threadId);
       if ((seen.get(key)?.ts ?? -Infinity) <= ts) seen.set(key, { eventId, ts });
@@ -73,6 +80,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
   const onReceipt = (event: MatrixEvent, room: Room) =>
     rememberReceipts(event, room, mx.getUserId());
   const observe = (event: MatrixEvent) => {
+    // The SDK's getRelation reads wire content even before an encrypted event is decrypted.
     if (event.status || (!event.getRelation() && !event.getUnsigned()['m.relations'])) return;
     const room = mx.getRoom(event.getRoomId());
     if (!room) return;
@@ -385,6 +393,14 @@ export const exactThreadReceiptState = (
     if (proven && proven !== threadId && (id !== loadedReadId || proven !== MAIN_ROOM_TIMELINE))
       continue;
     if (id === threadId && id !== loadedReadId) continue;
+    if (
+      room &&
+      owner === threadId &&
+      held &&
+      Number.isFinite(held.getTs()) &&
+      saved?.threadId !== threadId
+    )
+      rememberSavedReceiptTarget(room, id, { ts: held.getTs(), threadId: owner });
     const ts =
       (owner === threadId ? held?.getTs() : undefined) ??
       (saved?.threadId === threadId ? saved?.ts : undefined) ??

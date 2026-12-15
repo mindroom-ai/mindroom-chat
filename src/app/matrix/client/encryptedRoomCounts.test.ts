@@ -18,7 +18,7 @@ import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
 import { keepBundledEditsInTheirRoom } from './bundledEditRoom';
-import { trustSavedReceiptEvents } from './savedSyncReceipts';
+import { keepEveryReceiptInSavedSync, trustSavedReceiptEvents } from './savedSyncReceipts';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { createSyncEngine } from '../../event-store/engine/syncEngine';
@@ -1300,5 +1300,55 @@ describe('unread counts of an encrypted room', () => {
     await f.decrypt(f.find('$done'), finishedContent(REPLY));
     await f.decrypt(f.find('$title'), titleNotice);
     expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
+  });
+
+  it('keeps earlier encrypted replies read when the receipt target is redacted, even after reload', async () => {
+    keepEveryReceiptInSavedSync();
+    const accumulator = new SyncAccumulator();
+    const f = await fixture(true);
+    vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
+      accumulator.accumulate(data);
+      return Promise.resolve();
+    });
+    const root = encrypted(ROOT, ME, 100);
+    const first = encrypted(REPLY, AGENT, 200, inThread);
+    const last = encrypted('$last-reply', AGENT, 300, inThread);
+    const receipt = {
+      type: 'm.receipt',
+      content: { [last.event_id]: { 'm.read': { [ME]: { ts: 500, thread_id: ROOT } } } },
+    };
+    await f.deliver([root, first, last]);
+    expect([f.threadCount(), f.totalCount()]).toEqual([2, 2]);
+    await f.deliver([], [receipt]);
+    expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
+
+    await f.deliver([
+      {
+        type: EventType.RoomRedaction,
+        event_id: '$redaction',
+        room_id: ROOM,
+        sender: AGENT,
+        origin_server_ts: 600,
+        redacts: last.event_id,
+        content: {},
+        unsigned: {},
+      },
+    ]);
+    const target = f.find(last.event_id);
+    expect(target.isRedacted()).toBe(true);
+    expect(target.getRelation()).toBeNull();
+    expect(f.room().getLiveTimeline().getEvents()).toContain(target);
+    expect(exactThreadReceiptState(f.room(), ME, ROOT).readUpToTs).toBe(300);
+    expect([f.threadCount(), f.totalCount()]).toEqual([0, 0]);
+
+    // The next limited sync saves only the tombstone and a repeat of the original receipt.
+    const tombstone = { ...last, content: {}, unsigned: target.getUnsigned() };
+    await f.deliver([root, first, tombstone], [receipt], { limited: true });
+    const saved = structuredClone(accumulator.getJSON(true));
+    clients.splice(0).forEach((mx) => mx.stopClient());
+    const reloaded = await fixture(true, saved);
+    expect(reloaded.find(last.event_id).getRelation()).toBeNull();
+    expect(exactThreadReceiptState(reloaded.room(), ME, ROOT).readUpToTs).toBe(300);
+    expect([reloaded.threadCount(), reloaded.totalCount()]).toEqual([0, 0]);
   });
 });

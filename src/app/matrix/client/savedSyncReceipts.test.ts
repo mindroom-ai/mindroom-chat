@@ -9,6 +9,7 @@ import {
   getReceiptTarget,
   readSavedReceiptEventTs,
   receiptTargetEvents,
+  receiptTargetThreadId,
   rememberObservedReceiptTarget,
   rememberSavedReceiptTarget,
   SAVED_RECEIPT_EVENT_TS_KEY,
@@ -276,6 +277,22 @@ describe('keepEveryReceiptInSavedSync', () => {
     expect(readSavedReceiptEventTs(receiptFrom(live, '$old'))).toBe(130);
   });
 
+  it('reuses an indexed timestamp only while a receipt still names the target in that scope', () => {
+    const live = new SyncAccumulator();
+    const read = (id: string, type: ReceiptType) =>
+      receiptEvent(id, type, { ts: 500, thread_id: 'main' });
+    live.accumulate(syncBatch('s1', [rawMsg('$old', 120)], [read('$old', ReceiptType.Read)]));
+    live.accumulate(
+      syncBatch('s2', [], [read('$old', ReceiptType.ReadPrivate), read('$new', ReceiptType.Read)], {
+        limited: true,
+      })
+    );
+    expect(readSavedReceiptEventTs(receiptFrom(live, '$old', ReceiptType.ReadPrivate))).toBe(120);
+    live.accumulate(syncBatch('s3', [], [read('$new', ReceiptType.ReadPrivate)]));
+    live.accumulate(syncBatch('s4', [], [read('$old', ReceiptType.Read)]));
+    expect(readSavedReceiptEventTs(receiptFrom(live, '$old'))).toBeUndefined();
+  });
+
   it('strips untrusted saved_event_ts from live network receipts without mutating caller data', () => {
     const live = new SyncAccumulator({ maxTimelineEntries: 40 });
     const forgedUnknown = {
@@ -399,6 +416,28 @@ describe('keepEveryReceiptInSavedSync', () => {
       )
     );
     expect(readSavedReceiptEventTs(receiptFrom(live, '$unknown'))).toBeUndefined();
+  });
+});
+
+describe('receiptTargetThreadId for redacted events', () => {
+  const tombstone = { event_id: '$reply', content: {}, unsigned: { redacted_because: {} } };
+
+  it('does not infer ownership for a relation-stripped reply or an edit of it', () => {
+    expect(receiptTargetThreadId(tombstone, () => undefined)).toBeUndefined();
+    const edit = { content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } } };
+    expect(receiptTargetThreadId(edit, () => tombstone)).toBeUndefined();
+  });
+
+  it('uses a retained thread relation', () => {
+    const reply = {
+      ...tombstone,
+      content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+    };
+    expect(receiptTargetThreadId(reply, () => undefined)).toBe('$root');
+  });
+
+  it('keeps a redacted state event in main', () => {
+    expect(receiptTargetThreadId({ ...tombstone, state_key: '' }, () => undefined)).toBe('main');
   });
 });
 
