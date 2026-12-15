@@ -1804,6 +1804,15 @@
       "messageReactionActions": {
         "reactionFailed": "आपकी प्रतिक्रिया बदली नहीं जा सकी। फिर से कोशिश करें।"
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} ने एक संदेश पिन किया",
+        "pinned": "एक संदेश पिन किया गया",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "{{author}} का संदेश",
+        "loading": "संदेश लोड हो रहा है…",
+        "unavailable": "संदेश उपलब्ध नहीं है",
+        "pinListUpdated": "पिन किए गए संदेश अपडेट किए गए"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "{{name}} के संदेश पर जाएँ"
       },

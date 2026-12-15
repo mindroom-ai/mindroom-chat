@@ -110,7 +110,9 @@ import type { useTimelineMessageFeature } from './message-rendering/useTimelineM
 import type { TimelineMessageData } from './message-rendering/types';
 import type { ThreadRecord } from '../event-store/threads/types';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
-import { VirtualGeometry } from './RoomTimeline.css';
+import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
+import { ChronologicalRows, VirtualGeometry } from './RoomTimeline.css';
+import classNames from 'classnames';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
 const FIND_CLEARANCE = '--timeline-find-clearance';
@@ -151,7 +153,7 @@ export const useTimelineEnvironment = () => {
     messageLayout: useSettingValue(settingsAtom, 'messageLayout'),
     messageSpacing: useSettingValue(settingsAtom, 'messageSpacing'),
     showHiddenEvents: !!useSettingValue(settingsAtom, 'showHiddenEvents'),
-    hideThreadFilterBar: !!useSettingValue(settingsAtom, 'hideThreadFilterBar'),
+    hideThreadFilterBar: useSettingValue(settingsAtom, 'hideThreadFilterBar'),
     prefetchDepth: sanitizePrefetchDepth(useSettingValue(prefetchSettingsAtom, 'prefetchDepth')),
   };
   const { showHiddenEvents, hideMembershipEvents, hideNickAvatarEvents } = settings;
@@ -554,6 +556,7 @@ export type TimelineViewportProps = {
   scroll: TimelineScrollSetup;
   list: TimelineListLedger;
   hideRows?: boolean;
+  chronologicalRoom?: boolean;
   virtualInnerTestId?: string;
   threadConversationCost?: ComponentProps<typeof ThreadConversationCostProvider>['value'];
   imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
@@ -586,6 +589,7 @@ export type TimelineViewportProps = {
     | 'measureElement'
     | 'messageData'
   > & {
+    renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
     messageData: Pick<
       TimelineMessageData,
       'approvalTimeline' | 'voiceTranscripts' | 'handleOpenReply'
@@ -696,12 +700,13 @@ export function TimelineViewport(p: TimelineViewportProps) {
   });
   const tiles = renderTimelineTiles({
     ...p.tiles,
+    showFirstDate: p.chronologicalRoom,
     messageData: mergedMessageData,
     captureRowEvents,
     virtualItems,
     ignoredUsersSet: env.ignoredUsersSet,
     showHiddenEvents: env.settings.showHiddenEvents,
-    renderEvent: feature.renderEvent,
+    renderEvent: p.tiles.renderEvent ?? feature.renderEvent,
     isLiveExpansionCandidate: feature.isLiveExpansionCandidate,
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
@@ -771,7 +776,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
               {feature.wrapExpansion(
                 <div
                   ref={list.ledger.virtualInnerRef}
-                  className={VirtualGeometry}
+                  className={classNames(VirtualGeometry, p.chronologicalRoom && ChronologicalRows)}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
                   data-thread-count={p.tiles.threadEvents?.length}
@@ -790,7 +795,11 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   >
                     <FindRevealContext value={reveal}>
                       <RunErrorReceiptsContext value={runErrorReceipts}>
-                        <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                        <MediaEditScope value={mediaEditScope}>
+                          <ChronologicalRoom value={!!p.chronologicalRoom}>
+                            {tiles}
+                          </ChronologicalRoom>
+                        </MediaEditScope>
                       </RunErrorReceiptsContext>
                     </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>

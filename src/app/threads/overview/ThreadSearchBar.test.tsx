@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef, useState, type ReactNode } from 'react';
+import { Activity, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -13,6 +13,8 @@ function Toolbar({
   openPreferred,
   hidden = true,
   loading = false,
+  enabled = true,
+  scopeKey = 'room',
   query = 'tag:todo draft',
   onOpenAndFocus,
   children,
@@ -21,16 +23,20 @@ function Toolbar({
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
+  enabled?: boolean;
+  scopeKey?: string;
   query?: string;
   onOpenAndFocus?: () => void;
   children?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [revealedScope, setRevealedScope] = useState<string>();
   const find = useThreadListFind({
     containerRef,
-    enabled: true,
+    enabled,
     hidden,
-    scopeKey: 'room',
+    scopeKey,
+    reveal: { revealedScope, setRevealedScope },
     flushSearch,
   });
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
@@ -114,6 +120,42 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   } finally {
     window.removeEventListener('keydown', roomListener);
   }
+});
+
+it('hides the filter bar after an explicit show replaces a temporary Find reveal', () => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const { rerender } = render(<Toolbar {...props} />);
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const input = screen.getByRole('textbox');
+  rerender(<Toolbar {...props} hidden={false} />);
+  expect(screen.getByRole('textbox')).toBe(input);
+  rerender(<Toolbar {...props} hidden />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
+});
+
+it.each(['disabled', 'other scope', 'parked'])('drops the temporary reveal when %s', (change) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const frame = (away = false) => (
+    <Activity mode={away && change === 'parked' ? 'hidden' : 'visible'}>
+      <Toolbar
+        {...props}
+        enabled={!away || change !== 'disabled'}
+        scopeKey={away && change === 'other scope' ? 'other' : 'room'}
+      />
+    </Activity>
+  );
+  const { container, rerender } = render(frame());
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(screen.getByRole('textbox')).toBe(document.activeElement);
+  rerender(frame(true));
+  rerender(frame());
+  expect(container.querySelector('[data-search-bar]')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
 });
 
 it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {

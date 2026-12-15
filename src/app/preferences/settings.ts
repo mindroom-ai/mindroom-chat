@@ -78,7 +78,6 @@ const BOOLEAN_SETTING_KEYS = [
   'urlPreview', // Show link previews in unencrypted rooms.
   'encUrlPreview', // Show link previews in encrypted rooms too; the homeserver then sees the links.
   'threadBannerCollapsed',
-  'hideThreadFilterBar', // The room header's filter button hid the thread filter bar.
   'showToolCalls', // Agent replies list the tools they ran, not only a cog; a room or thread can differ.
   'showUsageDetails', // Show calls, tokens, cost and current activity; show models in the jobs bar.
   // Keyboard
@@ -103,6 +102,8 @@ type MessageDisplay = { messageLayout: MessageLayout; messageSpacing: MessageSpa
 export type Settings = Record<BooleanSettingKey, boolean> &
   ThemePicks &
   MessageDisplay & {
+    /** Unset uses the room view's default; explicit choices apply across room views. */
+    hideThreadFilterBar?: boolean;
     /** Page zoom in percent, between `PAGE_ZOOM_MIN` and `PAGE_ZOOM_MAX`. */
     pageZoom: number;
     /** dayjs format for dates in the timeline. */
@@ -197,6 +198,8 @@ const sanitizeSettings = (value: unknown): Settings => {
       ? record.mediaCompression
       : DEFAULT_SETTINGS.mediaCompression,
     iosMicrophonePriority: sanitizeIosMicrophonePriority(record.iosMicrophonePriority),
+    hideThreadFilterBar:
+      record.hideThreadFilterBar === undefined ? undefined : Boolean(record.hideThreadFilterBar),
     hour24Clock: typeof record.hour24Clock === 'boolean' ? record.hour24Clock : undefined,
   };
   // A stored value of another type counts by its truthiness, so `null` or `0` turns a setting off.

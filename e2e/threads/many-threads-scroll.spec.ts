@@ -4,6 +4,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
+import { seedSettings } from '../helpers/designChoices';
 import {
   createDefaultThreadFilterState,
   createPrivateRoom,
@@ -579,6 +580,7 @@ const login = async (
   fixture: Fixture,
   viewMode: 'compact' | 'threaded' | 'classic'
 ) => {
+  if (viewMode !== 'classic') await seedSettings(page, { hideThreadFilterBar: false });
   await loginWithPassword(page, { homeserver, username: fixture.username, password: PASSWORD });
   await seedRoomOverviewState({
     page,

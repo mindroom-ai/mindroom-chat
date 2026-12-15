@@ -1774,6 +1774,15 @@
       "messageReactionActions": {
         "reactionFailed": "无法更改你的反应，请重试。"
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} 置顶了一条消息",
+        "pinned": "一条消息已置顶",
+        "previewBy": "{{author}}：{{preview}}",
+        "messageBy": "来自 {{author}} 的消息",
+        "loading": "正在加载消息…",
+        "unavailable": "消息不可用",
+        "pinListUpdated": "置顶消息已更新"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "跳转到 {{name}} 的消息"
       },
