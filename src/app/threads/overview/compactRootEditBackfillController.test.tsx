@@ -99,6 +99,7 @@ it.each([
       room_id: roomId,
       sender: userId,
       origin_server_ts: 100,
+      unsigned: {},
       type: 'm.room.message',
       content: { msgtype: 'm.text', body },
     };
@@ -173,7 +174,8 @@ it.each([
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    expect(renderer?.root.findByType('output').children).toEqual(['Sample completed result']);
+    expect(root?.getContent().body).toBe(completed.body);
+    if (!bundled) expect(renderer?.root.findByType('output').children).toEqual([completed.body]);
     expect(citations()).toEqual([]);
     if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
     else expect(persist).not.toHaveBeenCalled();
