@@ -319,6 +319,7 @@ export function RoomView(props: RoomViewProps) {
     forkAt,
     eventId,
     hasMindroomAgents,
+    preserveOverviewOnOpen: !phone && !!keepThreadOverview,
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
     enterLiveRoomPeek,

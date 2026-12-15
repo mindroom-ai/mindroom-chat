@@ -47,6 +47,12 @@ const replyContent = (root: string, body: string) => ({
   },
 });
 
+const threadLink = (label: string, roomId: string, eventId: string) => {
+  const href = `https://matrix.to/#/${roomId}/${eventId}`;
+  return { body: `[${label}](${href})`, format: 'org.matrix.custom.html',
+    formatted_body: `<a href="${href}">${label}</a>` };
+};
+
 const replyTo = async (target: Locator) => {
   await target.hover();
   await target.getByRole('button', { name: 'Reply', exact: true }).click();
@@ -89,7 +95,8 @@ for (const scope of ['global', 'space'] as const) {
       await addRoomToSpace(homeserver, accessToken, spaceId, roomB);
       path = `/${encodeURIComponent(spaceId)}/threads/`;
     }
-    const makeThread = async (roomId: string, title: string, length: number) => {
+    const makeThread = async (roomId: string, title: string, length: number,
+      link?: ReturnType<typeof threadLink>) => {
       const root = await sendRoomMessage(homeserver, accessToken, roomId, {
         msgtype: 'm.text',
         body: title,
@@ -101,19 +108,28 @@ for (const scope of ['global', 'space'] as const) {
             homeserver,
             accessToken,
             roomId,
-            replyContent(
-              root,
-              `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`
-            )
+            {
+              ...replyContent(root,
+                `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`),
+              ...(i === length && link),
+            }
           )
         );
       }
       return { root, ids };
     };
-    const a = await makeThread(roomA, 'Fold a paper lantern', scope === 'global' ? 20 : 1);
     const b = await makeThread(roomB, 'Mix blue ink', 2);
+    const a = await makeThread(roomA, 'Fold a paper lantern', scope === 'global' ? 20 : 1,
+      threadLink('Jump to the ink thread', roomB, b.ids[0]!));
+    const linkedLanternReply = a.ids[3];
+    if (linkedLanternReply) {
+      await sendRoomMessage(homeserver, accessToken, roomB, {
+        ...replyContent(b.root, ''),
+        ...threadLink('Read a lantern reply', roomA, linkedLanternReply),
+      });
+    }
     const ordinary = await makeThread(roomB, 'Wash the ink brushes', 1);
-    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.setViewportSize({ width: 1920, height: 1080 });
     await loginWithPassword(page, { homeserver, ...credentials });
     await expectLoggedInShellStable(page);
     // An unrelated per-room pick must not displace the overview's pick when its card opens.
@@ -130,6 +146,45 @@ for (const scope of ['global', 'space'] as const) {
       await card(page, id).click({ button: 'right' });
       await page.getByRole('menuitem', { name: 'Open in second column' }).click();
     };
+    const back = () => banner(main(page)).getByRole('button', { name: 'Back', exact: true }).click();
+    const addressed = (rootId: string) => expect(page).toHaveURL(url => url.searchParams.get('threadId') === rootId);
+
+    // Start on a fresh wide room entry so a default Members drawer cannot hide the selection.
+    await openBeside(a.root);
+    await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+    await card(page, b.root).click();
+    await expect(row(main(page), b.ids[1]!)).toBeVisible();
+    await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+    await back();
+    await expect(page).toHaveURL(listUrl);
+    await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+
+    // A link in the kept pane starts at the overview, even though its source is a conversation.
+    await side(page).getByText('Jump to the ink thread', { exact: true }).click();
+    await addressed(b.root);
+    await expect(row(main(page), b.ids[0]!)).toBeInViewport();
+    await expect(row(side(page), a.ids.at(-1)!)).toBeVisible();
+    if (linkedLanternReply) {
+      await side(page).hover();
+      await page.mouse.wheel(0, -1050);
+      await expect(side(page).getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
+      await main(page).getByText('Read a lantern reply', { exact: true }).click();
+      await addressed(a.root);
+      await expect(row(main(page), linkedLanternReply)).toBeInViewport();
+      await expect(side(page)).toHaveCount(0);
+      const latest = main(page).getByRole('button', { name: 'Jump to Latest', exact: true });
+      await latest.click();
+      await addressed(a.root);
+      await expect(row(main(page), a.ids.at(-1)!)).toBeInViewport();
+      await expect(latest).toBeHidden();
+    }
+    await back();
+    await expect(page).toHaveURL(listUrl);
+    if (!linkedLanternReply) {
+      await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+    }
+    await expect(side(page)).toHaveCount(0);
+
     await openBeside(b.root);
     await expect(row(side(page), b.ids[1]!)).toBeVisible();
     await expect(page).toHaveURL(listUrl);
@@ -306,9 +361,14 @@ for (const scope of ['global', 'space'] as const) {
     if (scope === 'space') {
       await page.setViewportSize({ width: 790, height: 840 });
       await expect(side(page)).toHaveCount(0);
-      await expect(
-        page.getByRole('button', { name: 'Open side thread: Mix blue ink' })
-      ).toBeVisible();
+      const recovery = page.getByTestId('second-thread-recovery');
+      await expect(recovery.getByRole('button', { name: 'Open side thread: Mix blue ink' })).toBeVisible();
+      const strip = (await recovery.boundingBox())!;
+      const list = (await card(page, a.root).boundingBox())!;
+      expect(strip.width).toBeLessThanOrEqual(44);
+      expect(list.x + list.width).toBeLessThanOrEqual(strip.x);
+      await recovery.getByRole('button', { name: 'Close thread' }).focus();
+      await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();
       await page.setViewportSize({ width: 1680, height: 900 });
       await expect(side(page)).toBeVisible();
     }
@@ -318,5 +378,19 @@ for (const scope of ['global', 'space'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(keep).toHaveCount(0);
     await expect(page.getByTestId('second-thread-recovery')).toHaveCount(0);
+    if (scope === 'global') {
+      // The ordinary palette jump must push on phones, not replace the overview-opened A.
+      await page.goto(listUrl);
+      await card(page, a.root).click();
+      await addressed(a.root);
+      const mac = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
+      await page.keyboard.press(mac ? 'Meta+k' : 'Control+k');
+      const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
+      await palette.getByRole('combobox').fill('Mix blue ink');
+      await palette.getByRole('option').filter({ hasText: 'Mix blue ink' }).first().click();
+      await addressed(b.root);
+      await page.goBack();
+      await addressed(a.root);
+    }
   });
 }

@@ -111,6 +111,7 @@ import {
   useThreadReadingPlace,
   useTimelineRowJumps,
   type ThreadReadingPlace,
+  useInitialThreadReadingPlace,
 } from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
@@ -166,9 +167,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkAt,
     canCompose: canComposeDraft = true,
   } = props;
-  // The saved place is an open target, not a route change or a highlight.
-  const remembered = useMemo(() => threadReadingMemory?.place, [threadReadingMemory]);
-  const restore = explicitEventId ? undefined : remembered;
+  const viewKey = `${room.roomId}|${threadId}`;
+  const [restore, discardReadingPlace] = useInitialThreadReadingPlace(viewKey, explicitEventId, threadReadingMemory);
   const eventId = explicitEventId ?? restore?.eventId;
   const restoreOffset = restore?.offset;
   const [restored, setRestored] = useState<ThreadReadingPlace>();
@@ -179,7 +179,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const env = useTimelineEnvironment();
   const { mx, alive, engine, sessionId, phone, navigateRoomThread, ignoredUsersSet, settings } =
     env;
-  const viewKey = `${room.roomId}|${threadId}`;
   const findScopeKey = `${viewKey}|${forkAt ?? ''}`;
   const threadIdRef = useLatestRef<string | undefined>(threadId);
   const [, forceLayoutRender] = useReducer((v: number) => v + 1, 0);
@@ -1619,7 +1618,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           />
         )
       }
-      onJumpToLatest={handleJumpToLatestTap}
+      onJumpToLatest={() => {
+        discardReadingPlace();
+        handleJumpToLatestTap();
+      }}
       tiles={{
         threadId,
         threadEvents,

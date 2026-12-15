@@ -156,13 +156,13 @@ import {
   subagentsWidthStorageKey,
   workflowRunWidthStorageKey,
 } from '../preferences/accountStorageKeys';
-import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
+import { SecondThreadContext } from '../navigation/secondThread';
 import { SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
 import { saveThreadReadingPlace } from './threadHandoff';
-import { useSecondThread, useSecondThreadOrigin } from './useSecondThread';
+import { useSecondThread, useSecondThreadControl, useSecondThreadOrigin } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
 import {
@@ -484,6 +484,9 @@ function RoomContent() {
   const pluginActions = usePluginHeaderActions(registeredPlugins, pluginClientConfig);
   const closeCall = () => setCallOpen(false);
   const closeMembers = () => setMembersOpen(false);
+  // An inherited selection was opened explicitly. The default Members drawer should not cover it,
+  // but an explicit Members request still closes the thread through useRoomPanels.
+  const membersShown = membersOpen && !(overviewOrigin && kept);
   // A plugin's panel belongs to the room it opened in. Over the page the members go away with the
   // navigation that shows a room, so they keep no remembered panel from opening again there.
   const membersOverPage = useMembersOverlay() || mobile;
@@ -501,7 +504,7 @@ function RoomContent() {
       subagents.open ||
       workflowPanel.open ||
       attachmentsOpen,
-    { beside: membersOpen && !membersOverPage, close: closeMembers }
+    { beside: membersShown && !membersOverPage, close: closeMembers }
   );
 
   // The call side panel, while the call view does not float: a floating window is no side panel,
@@ -764,7 +767,7 @@ function RoomContent() {
     })),
     {
       id: 'members',
-      open: membersOpen,
+      open: membersShown,
       close: closeMembers,
       show: () => setMembersOpen(true),
       yieldsTo: ['call', 'transcript'],
@@ -819,16 +822,7 @@ function RoomContent() {
     },
   ];
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
-  const secondThread: SecondThreadControl | undefined =
-    mobile || panePaused
-      ? undefined
-      : {
-          offers: (target, rootId) => second.offers({ roomId: target, rootId }),
-          open: (target, rootId) => {
-            const thread = { roomId: target, rootId };
-            if (second.offers(thread)) request('thread', () => second.open(thread));
-          },
-        };
+  const secondThread = useSecondThreadControl(second, roomId, request);
   const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
   const navigateKept = () => {
     if (!kept || !second.allows(kept)) return;
@@ -843,7 +837,7 @@ function RoomContent() {
     liveMain && kept
       ? () => {
           if (!second.canMove(liveMain)) return;
-          second.open(liveMain, { moving: true });
+          second.move(liveMain);
           navigateKept();
         }
       : undefined;
@@ -851,7 +845,7 @@ function RoomContent() {
     liveMain && !kept
       ? (exit: () => void) => {
           if (!second.canMove(liveMain)) return;
-          request('thread', () => second.open(liveMain, { moving: true }));
+          request('thread', () => second.move(liveMain));
           exit();
         }
       : undefined;

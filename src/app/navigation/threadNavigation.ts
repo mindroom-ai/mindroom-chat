@@ -93,6 +93,14 @@ export const isRoomInThreadOverview = (
   );
 };
 
+export const currentThreadOverviewPath = (
+  { mx, roomToParents, directRooms, location }: OverviewRoute,
+  roomId: string
+): string | undefined => {
+  const path = joinPathComponent(location);
+  return isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, path) ? path : undefined;
+};
+
 export const resolveInheritableOverviewOrigin = (
   { mx, roomToParents, directRooms, location }: OverviewRoute,
   targetRoomId: string,

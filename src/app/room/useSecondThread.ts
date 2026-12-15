@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect } from 'react';
+import { useCallback, useLayoutEffect, useMemo } from 'react';
 import { atom, useAtomValue, useStore, type PrimitiveAtom } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useLocation } from 'react-router-dom';
@@ -20,7 +20,7 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { sameThread, type ThreadDragData } from '../navigation/secondThread';
+import { sameThread, type SecondThreadControl, type ThreadDragData } from '../navigation/secondThread';
 import {
   getResolvingOverviewOrigin,
   isRoomInThreadOverview,
@@ -125,7 +125,9 @@ export const useSecondThread = ({
   const store = useStore();
   const picksAtom = picksFor(mx);
   const picks = useAtomValue(picksAtom);
-  const picked = picks.has(index) ? picks.get(index) : savedPick(key, id, roomId);
+  const stored = useMemo(() => savedPick(key, id, roomId), [key, id, roomId]);
+  const picked = picks.has(index) ? picks.get(index) : stored;
+  const selected = picked?.thread;
   const joined = useJoinedRoom(mx, enabled ? picked?.thread.roomId : undefined);
   const parents = useAtomValue(roomToParentsAtom);
   const direct = useAtomValue(mDirectAtom);
@@ -169,8 +171,9 @@ export const useSecondThread = ({
     ((source && source.getMyMembership() && !isJoinedRoom(source)) ||
       (joined && (!eligible(joined) || rootStatus === 'invalid')));
   const thread = enabled && picked && joined && !invalid && !isMain ? picked.thread : undefined;
-  useRetainKeptThread(mx, retainDrafts && !invalid ? picked?.thread : undefined);
-  useRetainKeptThread(mx, retainDrafts && inTransit ? picked?.previous : undefined);
+  // In transit the new pick is still the mounted main view. Lease the outgoing side until the
+  // address changes, then lease the new side. The promoted view claims its draft in that commit.
+  useRetainKeptThread(mx, retainDrafts && !invalid ? (inTransit && isMain ? picked?.previous : selected) : undefined);
 
   useLayoutEffect(() => {
     if (!enabled || !picked) return;
@@ -186,46 +189,68 @@ export const useSecondThread = ({
     }
   }, [enabled, invalid, isMain, persist, rootId, sourceRoomId, verified]);
 
-  const allowedRoom = (target: ThreadDragData) => {
+  const allowedRoom = useCallback((target: ThreadDragData) => {
     const room = enabled ? mx.getRoom(target.roomId) : undefined;
     return room && isJoinedRoom(room) && eligible(room) ? room : undefined;
-  };
+  }, [eligible, enabled, mx]);
   // A cold saved pick can be promoted by the narrow recovery control, like opening a link.
-  const allows = (target: ThreadDragData) => {
+  const allows = useCallback((target: ThreadDragData) => {
     const room = allowedRoom(target);
     return !!room && secondThreadRootStatus(room, target.rootId) !== 'invalid';
-  };
-  const offers = (target: ThreadDragData) =>
-    !sameThread(main, target) && !sameThread(picked?.thread, target) && allows(target);
+  }, [allowedRoom]);
+  const mainRoomId = main?.roomId;
+  const mainRootId = main?.rootId;
+  const matchesMain = useCallback(({roomId: targetRoomId, rootId: targetRootId}: ThreadDragData) =>
+    targetRoomId === mainRoomId && targetRootId === mainRootId, [mainRoomId, mainRootId]);
+  const offers = useCallback((target: ThreadDragData) =>
+    !matchesMain(target) && !sameThread(selected, target) && allows(target), [allows, matchesMain, selected]);
   const canMove = (target: ThreadDragData) => {
     const room = allowedRoom(target);
     return (
       !!room && sameThread(main, target) && secondThreadRootStatus(room, target.rootId) === 'ready'
     );
   };
-  const open = (target: ThreadDragData, { moving = false } = {}) => {
-    if (!(moving ? canMove(target) : offers(target))) return;
-    if (moving) {
-      persist(target);
-      saveThreadReadingPlace(mx, target);
-      if (picked) saveThreadReadingPlace(mx, picked.thread);
-    }
-    update({
-      thread: target,
-      focus: !moving,
-      movingFrom: moving ? locationKey : undefined,
-      previous: moving ? picked?.thread : undefined,
-    });
+  const open = useCallback((target: ThreadDragData) => {
+    if (offers(target)) update({ thread: target, focus: true });
+  }, [offers, update]);
+  const move = (target: ThreadDragData) => {
+    if (!canMove(target)) return;
+    persist(target);
+    saveThreadReadingPlace(mx, target);
+    if (selected) saveThreadReadingPlace(mx, selected);
+    update({ thread: target, movingFrom: locationKey, previous: selected });
   };
   return {
+    controlEnabled: enabled,
     thread,
     room: thread ? joined : undefined,
     verified,
     focus: !!thread && !!picked?.focus,
     open,
+    move,
     close,
     offers,
     allows,
     canMove,
   };
 };
+
+/** The card capability is shared by both hosts. A room's cards (including plugins) stay local. */
+export const useSecondThreadControl = (
+  { controlEnabled, offers, open }:  ReturnType<typeof useSecondThread>,
+  roomId?: string,
+  request?: (id: string, show: () => void) => void
+): SecondThreadControl | undefined => useMemo(() => {
+  if (!controlEnabled) return undefined;
+  const canOpen = (target: string, rootId: string) =>
+    (roomId === undefined || target === roomId) && offers({ roomId: target, rootId });
+  return {
+    offers: canOpen,
+    open: (target, rootId) => {
+      if (!canOpen(target, rootId)) return;
+      const show = () => open({ roomId: target, rootId });
+      if (request) request('thread', show);
+      else show();
+    },
+  };
+}, [controlEnabled, offers, open, request, roomId]);

@@ -43,6 +43,7 @@ const { mx, room, state } = vi.hoisted(() => {
     state: {
       ...route,
       members,
+      defaultMembers: false,
       config: {},
       thread: undefined as string | undefined,
       view: undefined as RoomViewProps | undefined,
@@ -227,7 +228,7 @@ vi.mock('../timeline/RoomMessageAnnouncer', () => ({
 vi.mock('../members/MembersDrawer', () => ({ MembersDrawer: () => <aside /> }));
 vi.mock('../members/useMembersDrawer', async () => {
   const { useState } = await vi.importActual<typeof import('react')>('react');
-  return { useMembersDrawer: () => useState(false) };
+  return { useMembersDrawer: () => useState(state.defaultMembers) };
 });
 vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
@@ -353,6 +354,7 @@ beforeEach(() => {
   localStorage.clear();
   activeClient = makeClient();
   state.origin = undefined;
+  state.defaultMembers = false;
   state.second = undefined;
   state.focusComposer.mockClear();
 });
@@ -379,7 +381,8 @@ describe('the second thread beside the open one', () => {
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
   });
 
-  it('inherits a validated overview pick instead of the routed room pick', async () => {
+  it('shows the inherited pick over default Members without widening room-card actions', async () => {
+    state.defaultMembers = true;
     localStorage.setItem(storageKey, JSON.stringify({ '!r': '$c' }));
     localStorage.setItem(
       overviewSecondThreadStorageKey('@alice:example.org'),
@@ -397,7 +400,14 @@ describe('the second thread beside the open one', () => {
     expect(panel()?.querySelector('[data-thread-view]')?.getAttribute('data-thread-view')).toBe(
       '$b'
     );
-    expect(state.second?.offers('!other', '$c')).toBe(true);
+    expect(state.view?.shownPanel).toBe('thread');
+    expect(state.second?.offers('!other', '$c')).toBe(false);
+    const control = state.second;
+    await rerenderRoom?.();
+    expect(state.second).toBe(control);
+    await act(async () => state.view?.onPanelToggle?.('members'));
+    expect(panel()).toBeNull();
+    expect(state.view?.shownPanel).toBe('members');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
   });
 

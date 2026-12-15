@@ -8,6 +8,9 @@ export type SecondThreadControl = {
 
 export const SecondThreadContext = createContext<SecondThreadControl | undefined>(undefined);
 
+/** In-thread links can open the main address from a side conversation on an overview. */
+export const KeptOverviewLinksContext = createContext(false);
+
 /**
  * The drag data type of a thread card dragged toward the second column: JSON `{ roomId, rootId }` (plus `keep` for a live header).
  * The room page reads it as the drag starts (`useThreadDrag`).

@@ -1,10 +1,11 @@
-import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
+import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import { IconTooltip } from '../ui/IconTooltip';
 import { SplitIcon } from '../ui/panels/panelIcons';
+import { Tab, TabLabel } from '../ui/panels/PanelFrame.css';
 import * as css from './SecondThreadRecovery.css';
 
 /** The kept thread when the row cannot support two live timelines. */
@@ -22,19 +23,12 @@ export function SecondThreadRecovery({
   const { t } = useTranslation();
   const name = useThreadTitle(room, threadId, undefined, undefined);
   return (
-    <Box className={css.Recovery} data-testid="second-thread-recovery" alignItems="Center">
-      <Button
-        size="300"
-        variant="Secondary"
-        fill="None"
-        onClick={onOpen}
-        aria-label={t('thread.restoreSide', { name })}
-      >
+    <Box className={css.Recovery} data-testid="second-thread-recovery" alignItems="Center" direction="Column">
+      <button type="button" className={`${Tab} ${css.Open}`} onClick={onOpen}
+        aria-label={t('thread.restoreSide', { name })}>
         <Icon src={SplitIcon} size="100" />
-        <Text truncate size="T200">
-          <bdi>{name}</bdi>
-        </Text>
-      </Button>
+        <Text className={TabLabel} size="T200"><bdi>{name}</bdi></Text>
+      </button>
       <IconTooltip label={t('thread.close')}>
         {(ref) => (
           <IconButton

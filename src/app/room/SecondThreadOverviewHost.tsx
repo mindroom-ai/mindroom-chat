@@ -5,7 +5,7 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
-import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
+import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
 import { threadOverviewIdentity } from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { secondThreadWidthStorageKey } from '../preferences/accountStorageKeys';
@@ -22,7 +22,7 @@ import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
 import { saveThreadReadingPlace } from './threadHandoff';
 import { useOverviewEscapeReadReceipts } from './useRoomEscapeReadReceipts';
-import { useSecondThread } from './useSecondThread';
+import { useSecondThread, useSecondThreadControl } from './useSecondThread';
 
 function OverviewContent({ scope, children }: { scope: AllThreadsScope; children: ReactNode }) {
   const mx = useMatrixClient();
@@ -47,12 +47,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   useOverviewEscapeReadReceipts(enabled && fits && !!thread, hideActivity);
 
-  const control: SecondThreadControl | undefined = enabled
-    ? {
-        offers: (roomId, rootId) => second.offers({ roomId, rootId }),
-        open: (roomId, rootId) => second.open({ roomId, rootId }),
-      }
-    : undefined;
+  const control = useSecondThreadControl(second);
   useShortcut('openThreadBeside', () => {
     if (!control || hasOpenOverlay()) return false;
     const card = listRef.current?.ownerDocument.activeElement;
@@ -111,7 +106,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
       <Box ref={listRef} grow="Yes" style={{ minWidth: 0, minHeight: 0 }} tabIndex={-1}>
         {children}
       </Box>
-      {panel}
+      <KeptOverviewLinksContext value={enabled}>{panel}</KeptOverviewLinksContext>
       {thread && room && !fits && (
         <SecondThreadRecovery
           room={room}

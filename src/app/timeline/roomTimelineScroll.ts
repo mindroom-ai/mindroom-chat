@@ -27,6 +27,7 @@ import { stopIOSFlick } from '../lib/iosFlickStop';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import { useViewScopedState } from './roomTimelineViewScope';
 
 /**
  * The room timeline's scroll area: the element it publishes to the controllers, the request that
@@ -140,6 +141,17 @@ const readRoomRowsPlace = (
 
 export type ThreadReadingPlace = { eventId: string; offset: number };
 export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+
+/** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
+export const useInitialThreadReadingPlace = (
+  viewKey: string,
+  eventId: string | undefined,
+  memory: ThreadReadingMemory | undefined
+) => {
+  const [place, setPlace] = useViewScopedState(viewKey, () => eventId ? undefined : memory?.place);
+  if (eventId && place) setPlace(undefined);
+  return [eventId ? undefined : place, () => { if (place) setPlace(undefined); }] as const;
+};
 
 /** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */
 export const useThreadReadingPlace = (

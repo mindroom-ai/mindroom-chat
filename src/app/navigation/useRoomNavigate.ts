@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
 import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { RelationType, type MatrixClient } from 'matrix-js-sdk';
@@ -24,17 +24,20 @@ import {
   withSearchParam,
 } from '../routes/pathUtils';
 import {
+  currentThreadOverviewPath,
   navigateToRoomThread,
   resolveInheritableOverviewOrigin,
   useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
-import { withPendingThreadOriginState } from '../routes/roomNavigateState';
+import { getRouterHistoryIndex, withPendingThreadOriginState } from '../routes/roomNavigateState';
 import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { useRoomRouteParams } from './useRoomRouteParams';
 import { isJoinedRoom } from './routeVisibility';
 import { currentHistoryLocation } from '../routes/historyStack';
+import { isNativeIOS } from '../native/nativeSso';
+import { KeptOverviewLinksContext } from './secondThread';
 
 /**
  * Whether a room the client holds is known not to be joined: invited, left, or removed from. A
@@ -140,6 +143,11 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
   const navigate = useNavigate();
   const locationRef = useLatestRef(useLocation());
   const desktopThreadHistory = useDesktopThreadHistory();
+  const keptOverviewLinks = useContext(KeptOverviewLinksContext);
+  const overviewRoute = useCallback(
+    () => ({ mx: client, roomToParents, directRooms: directChats, location: locationRef.current }),
+    [client, directChats, locationRef, roomToParents]
+  );
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
   const { roomIdOrAlias: roomSegment } = useRoomRouteParams();
@@ -222,29 +230,21 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
    */
   const navigateRoomThread = useCallback(
     (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
-      const preserveOverviewOrigin = opts?.preserveOverviewOrigin ?? !opts?.replace;
+      const route = opts?.preserveOverviewOrigin || opts?.preserveRoomOrigin ? overviewRoute() : undefined;
+      const startsAtOverview = keptOverviewLinks && opts?.preserveOverviewOrigin && !opts.replace &&
+        route && currentThreadOverviewPath(route, roomId);
       navigateToRoomThread({
         navigateRoomThreadDirect,
         roomId,
         threadId,
         eventId,
-        opts: preserveOverviewOrigin ? { ...opts, preserveOverviewOrigin } : opts,
+        opts: startsAtOverview ? { ...opts, returnToOrigin: true } : opts,
         location: currentHistoryLocation(),
         desktopThreadHistory,
-        overviewRoute:
-          preserveOverviewOrigin || opts?.preserveRoomOrigin
-            ? { mx: client, roomToParents, directRooms: directChats, location: locationRef.current }
-            : undefined,
+        overviewRoute: route,
       });
     },
-    [
-      client,
-      desktopThreadHistory,
-      directChats,
-      locationRef,
-      navigateRoomThreadDirect,
-      roomToParents,
-    ]
+    [desktopThreadHistory, keptOverviewLinks, navigateRoomThreadDirect, overviewRoute]
   );
 
   /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
@@ -253,15 +253,19 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       const { preserveOverviewOrigin, ...routerOpts } = opts ?? {};
       const location = locationRef.current;
       const activeSessionId = preserveOverviewOrigin ? getActiveSession()?.sessionId : undefined;
-      const origin =
+      const inherited =
         eventId && preserveOverviewOrigin
-          ? resolveInheritableOverviewOrigin(
-              { mx: client, roomToParents, directRooms: directChats, location },
-              roomId,
-              activeSessionId
-            )
+          ? resolveInheritableOverviewOrigin(overviewRoute(), roomId, activeSessionId)
           : undefined;
       const path = roomPath(roomId, eventId);
+      const overviewPath = !inherited && eventId && preserveOverviewOrigin && keptOverviewLinks &&
+        !routerOpts.replace ? currentThreadOverviewPath(overviewRoute(), roomId) : undefined;
+      const origin = inherited ?? (overviewPath ? {
+        exitPath: overviewPath,
+        useHistoryBack: !isNativeIOS(),
+        sessionId: activeSessionId,
+        overviewHistoryIndex: getRouterHistoryIndex(window.history.state),
+      } : undefined);
       if (!eventId || !origin) {
         void navigate(path, opts ? routerOpts : undefined);
         return;
@@ -283,9 +287,9 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
           }),
         });
       };
-      const sameRoom = origin.roomId === roomId;
+      const sameRoom = inherited?.roomId === roomId;
       const replace =
-        routerOpts.replace || !desktopThreadHistory || (sameRoom && eventId === origin.threadId);
+        routerOpts.replace || (!!inherited && !desktopThreadHistory) || (sameRoom && eventId === inherited.threadId);
       const room = sameRoom ? client.getRoom(roomId) : null;
       if (replace || !room) {
         openEventRoute(replace);
@@ -295,7 +299,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       const target = getRoomEventThreadOpenTarget({ room, eventId });
       const loaded = room.findEventById(eventId);
       if (target || (loaded && loaded.getRelation()?.rel_type !== RelationType.Replace)) {
-        openEventRoute(target?.threadId === origin.threadId);
+        openEventRoute(target?.threadId === inherited?.threadId);
         return;
       }
 
@@ -311,12 +315,12 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
     [
       client,
       desktopThreadHistory,
-      directChats,
+      keptOverviewLinks,
       locationRef,
       navigate,
       navigateRoomThread,
+      overviewRoute,
       roomPath,
-      roomToParents,
     ]
   );
 

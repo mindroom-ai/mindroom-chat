@@ -103,6 +103,7 @@ type UseRoomViewThreadStateOptions = {
   forkAt?: string;
   hasMindroomAgents?: boolean;
   room: Room;
+  preserveOverviewOnOpen?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
   viewOverride?: RoomViewMode;
@@ -163,6 +164,7 @@ export const useRoomViewThreadState = ({
   eventId,
   forkAt,
   hasMindroomAgents = true,
+  preserveOverviewOnOpen,
   room,
   threadBodySwipeWithin,
   threadId,
@@ -460,8 +462,12 @@ export const useRoomViewThreadState = ({
   );
 
   const handleOpenThread = useCallback(
-    (openedThreadId: string) => navigateRoomThread(roomId, openedThreadId),
-    [navigateRoomThread, roomId]
+    (openedThreadId: string) => {
+      if (preserveOverviewOnOpen) {
+        navigateRoomThread(roomId, openedThreadId, undefined, { preserveOverviewOrigin: true });
+      } else navigateRoomThread(roomId, openedThreadId);
+    },
+    [navigateRoomThread, preserveOverviewOnOpen, roomId]
   );
 
   const handleSwipeForwardToThread = useCallback(() => {
