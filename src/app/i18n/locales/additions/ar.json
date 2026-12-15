@@ -2500,6 +2500,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "مستأنفة",
+      "jobAge": "عمر المهمة",
+      "turnElapsed": "هذه الجولة",
+      "previousModel": "نموذج ظهر سابقًا: ⁨{{model}}⁩",
+      "requestedModel": "النموذج المطلوب أصلاً: ⁨{{model}}⁩",
       "serviceRunning": "الخدمة قيد التشغيل",
       "serviceRunningFor": "الخدمة قيد التشغيل: ⁨{{tool}}⁩",
       "serviceCount_zero": "الخدمات: ⁨{{count}}⁩",

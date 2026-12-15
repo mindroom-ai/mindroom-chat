@@ -2210,6 +2210,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "再開",
+      "jobAge": "ジョブ経過",
+      "turnElapsed": "このターン",
+      "previousModel": "以前確認したモデル：{{model}}",
+      "requestedModel": "最初にリクエストしたモデル：{{model}}",
       "serviceRunning": "サービス実行中",
       "serviceRunningFor": "サービス実行中: {{tool}}",
       "serviceCount_other": "サービス {{count}} 件",

@@ -133,11 +133,13 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   expect(await footerHeight()).toBe(collapsedHeight);
   await page.mouse.move(0, 0);
   await expect(bar.getByRole('listitem')).toHaveCount(0);
+  const researchHeadline = 'research #job_3';
+  const researchCancel = bar.getByRole('button', { name: `Stop task: ${researchHeadline}` });
   // From the keyboard, the jobs come right after the title, before Stop all: sub-agents first.
   await title.focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
-  await expect(bar.getByRole('button', { name: 'Stop task: research (subagent)' })).toBeFocused();
+  await expect(researchCancel).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(title).toBeFocused();
   await expect(bar.getByRole('listitem')).toHaveCount(0);
@@ -163,7 +165,7 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await expect(bar.getByRole('listitem').filter({ hasText: 'Run a command' })).toContainText(
     'Waiting for approval'
   );
-  await expect(bar).toContainText('research (subagent)');
+  await expect(bar).toContainText(researchHeadline);
   await expect(bar).not.toContainText('Search the web');
   await page.screenshot({ path: testInfo.outputPath('desktop-light.png') });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -195,7 +197,6 @@ test('the jobs bar lists agents’ background jobs, cancels them, and marks the 
   await publish(coder, [{ ...coderJobs[0], status: 'cancel_requested' }, coderJobs[1]!]);
   await expect(bar.getByRole('button', { name: 'Stop task: Use run tests' })).toHaveCount(0);
   // A job cancelled from another client shows Stopping… here too, without its Stop.
-  const researchCancel = bar.getByRole('button', { name: 'Stop task: research (subagent)' });
   await expect(researchCancel).toBeVisible();
   await publish(researcher, [
     job('job_3', fixture.rootId, 'research', { kind: 'subagent', status: 'cancel_requested' }),

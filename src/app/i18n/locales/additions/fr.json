@@ -2326,6 +2326,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Reprise",
+      "jobAge": "Âge de la tâche",
+      "turnElapsed": "Ce tour",
+      "previousModel": "Modèle vu plus tôt : {{model}}",
+      "requestedModel": "Modèle demandé à l’origine : {{model}}",
       "serviceRunning": "Service en cours d’exécution",
       "serviceRunningFor": "Service en cours d’exécution : {{tool}}",
       "serviceCount_one": "{{count}} service",

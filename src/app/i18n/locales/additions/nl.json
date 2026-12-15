@@ -2268,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Hervat",
+      "jobAge": "Taakleeftijd",
+      "turnElapsed": "Deze beurt",
+      "previousModel": "Eerder gezien model: {{model}}",
+      "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",
       "serviceRunning": "Dienst actief",
       "serviceRunningFor": "Dienst actief: {{tool}}",
       "serviceCount_one": "{{count}} dienst",

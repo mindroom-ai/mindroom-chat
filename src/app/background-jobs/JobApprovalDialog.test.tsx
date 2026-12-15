@@ -111,6 +111,7 @@ const editApproval = (origin: MatrixEvent, eventId: string, status: 'approved' |
 const makeJob = (overrides: Partial<BackgroundJobsBarItem> = {}): BackgroundJobsBarItem => ({
   jobId: 'job-alpha',
   name: 'run_sample_check',
+  headline: 'run_sample_check',
   waitingOn: 'approval',
   stopping: false,
   finished: false,

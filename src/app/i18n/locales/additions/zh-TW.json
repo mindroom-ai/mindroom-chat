@@ -2210,6 +2210,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已繼續",
+      "jobAge": "工作歷時",
+      "turnElapsed": "本輪",
+      "previousModel": "先前出現過的模型：{{model}}",
+      "requestedModel": "最初請求的模型：{{model}}",
       "serviceRunning": "服務執行中",
       "serviceRunningFor": "服務執行中：{{tool}}",
       "serviceCount_other": "{{count}} 個服務",

@@ -2268,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Fortgesetzt",
+      "jobAge": "Jobalter",
+      "turnElapsed": "Dieser Lauf",
+      "previousModel": "Früher gesehenes Modell: {{model}}",
+      "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",
       "serviceRunningFor": "Dienst läuft: {{tool}}",
       "serviceCount_one": "{{count}} Dienst",
