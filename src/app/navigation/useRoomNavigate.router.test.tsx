@@ -132,7 +132,8 @@ describe("a thread's recorded return address", () => {
   it.each(['/threads/?search=sample', '/!space%3Aexample.org/threads/?needsYouOutside=1'])(
     'keeps %s as Back for a pinned reply but not for an explicit thread open',
     (overview) => {
-      window.history.replaceState(null, '', overview);
+      // This fixture starts a new history, not a POP to an earlier test's default entry.
+      window.history.replaceState({ key: overview, idx: 0 }, '', overview);
       render(
         <MatrixClientProvider value={client}>
           <BrowserRouter>
