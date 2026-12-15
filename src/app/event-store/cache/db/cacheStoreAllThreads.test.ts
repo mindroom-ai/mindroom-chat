@@ -634,6 +634,26 @@ it.each([false, true])('bounds skewed global refills (full stale rooms: %s)', as
   expect(reads.length - rooms.length).toBeLessThanOrEqual((stale ? quiet.length : 0) + 4);
 });
 
+it('keeps global refill reads bounded when deep rooms interleave evenly', async () => {
+  const rooms = Array.from({ length: 8 }, (_, i) => `!deep${i}:example.org`);
+  const pageSize = 3;
+  const limit = pageSize * rooms.length;
+  const rows = Array.from({ length: 3 * pageSize }, (_, i) => ({
+    ...pointerFact(`$root${i}`, false),
+    activity: 100 - i,
+  }));
+  await Promise.all(rooms.map((roomId) => save(roomId, ...rows)));
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+  expect([...page.facts]).toEqual(rooms.map((roomId) => [roomId, rows.slice(0, pageSize)]));
+  const fetched = getAll.mock.results.reduce(
+    (sum, read) => sum + (read.type === 'return' ? read.value.result.length : 0),
+    0
+  );
+  // One first page per room and at most one page ahead, except the last room to finish.
+  expect(fetched).toBeLessThanOrEqual(2 * limit - pageSize);
+});
+
 it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {
   const before = fact();
   const winner = { ...before, activity: 80, rootEdit: { eventId: '$winner', ts: 80 } };

@@ -404,9 +404,11 @@ export const loadAllThreadsCheckpoint = async (
     const fill = async (lease: Lease, start: IDBValidKey, size = initialSize) => {
       const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
       const rows = await requestResult<Row[]>(index.getAll(range, size));
-      if (!rows.length) return;
+      if (!rows.length) return false;
       const valid = await validate(lease, rows);
-      insert({ lease, rows, valid, i: 0, more: rows.length === size });
+      const more = rows.length === size;
+      insert({ lease, rows, valid, i: 0, more });
+      return more;
     };
     type Stream = {
       lease: Lease;
@@ -431,9 +433,8 @@ export const loadAllThreadsCheckpoint = async (
     await Promise.all(
       Array.from(leases.values(), (lease) => fill(lease, startKey(lease.roomId, query.after)))
     );
-    // For the global merge, only full first pages can need refills.
-    const contenders = query.global ? streams.filter(({ more }) => more).length : streams.length;
-    const refillSize = Math.ceil(limit / Math.max(1, contenders));
+    // For the global merge, only full pages can need refills.
+    let contenders = query.global ? streams.filter(({ more }) => more).length : streams.length;
     // Anchors may also be recent. Allow a second window for duplicates and stale rows,
     // but never scan an arbitrarily large room full of tombstones on reopen.
     let budget = limit * 2;
@@ -452,12 +453,11 @@ export const loadAllThreadsCheckpoint = async (
       next = { roomId, id, activity: -negativeActivity };
       if (stream.i < stream.rows.length) insert(stream);
       else if (stream.more && needed && budget) {
-        // Grow winning streams, but keep batching stale rows even near the limit.
-        const size = query.global
-          ? Math.min(budget, Math.max(refillSize, Math.min(needed, stream.i * 2)))
-          : refillSize;
+        const refillSize = Math.ceil(limit / contenders);
+        const size = query.global ? Math.min(refillSize, budget) : refillSize;
         // eslint-disable-next-line no-await-in-loop
-        await fill(stream.lease, startKey(roomId, next), size);
+        const more = await fill(stream.lease, startKey(roomId, next), size);
+        if (query.global && !more) contenders--;
       } else if (!streams.length && !stream.more) next = undefined;
     }
   };
