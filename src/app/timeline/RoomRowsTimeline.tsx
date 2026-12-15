@@ -617,7 +617,8 @@ export function RoomRowsTimeline({
     void membershipFolds.view;
     void rowDataRevision;
     return roomTimelineRowSizing({
-      inlinePastesByCaption: pasteAttachments.byCaption,
+      attachmentSendsByAnchor: attachmentSends.byAnchor,
+      pasteAttachments,
       compactLayout: env.compactLayout,
       showThreadRepliesInRoom,
       hasRoomIntro: hasRoomLeadingTile,
@@ -655,7 +656,8 @@ export function RoomRowsTimeline({
     membershipFolds.view,
     membershipFoldsRef,
     mx,
-    pasteAttachments.byCaption,
+    attachmentSends.byAnchor,
+    pasteAttachments,
     groupedTailIds,
     readingLayout,
     rowDataRevision,
