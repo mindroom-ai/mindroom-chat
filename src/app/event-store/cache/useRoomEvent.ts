@@ -85,8 +85,8 @@ export const useFetchRoomEvent = (room: Room): FetchRoomEvent => {
   );
 };
 
-const isNotFound = (error: unknown): boolean =>
-  (error as { errcode?: string } | null)?.errcode === 'M_NOT_FOUND';
+const errorCode = (error: unknown) => (error as { errcode?: string } | null)?.errcode;
+export const SENDER_IGNORED = 'M_SENDER_IGNORED';
 
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
@@ -94,17 +94,32 @@ type UseRoomEventOptions = {
   /** Read a server-backed preview, never a potentially cache-restored SDK event. */
   current?: boolean;
 };
+type RoomEventResult = MatrixEvent | null | undefined;
+type CurrentRoomEventResult = RoomEventResult | typeof SENDER_IGNORED;
 
 /**
  * An event by id: the local copy when there is one, otherwise loaded once and kept.
- * `undefined` while loading, `null` when it could not be loaded.
+ * `undefined` while loading, `null` when it could not be loaded. A current read also
+ * distinguishes a server refusal for an ignored sender from other unavailable events.
  */
-export const useRoomEvent = (
+export function useRoomEvent(
+  room: Room,
+  eventId: string,
+  getLocally?: () => MatrixEvent | undefined,
+  options?: UseRoomEventOptions & { current?: false }
+): RoomEventResult;
+export function useRoomEvent(
   room: Room,
   eventId: string,
   getLocally?: () => MatrixEvent | undefined,
   options?: UseRoomEventOptions
-): MatrixEvent | null | undefined => {
+): CurrentRoomEventResult;
+export function useRoomEvent(
+  room: Room,
+  eventId: string,
+  getLocally?: () => MatrixEvent | undefined,
+  options?: UseRoomEventOptions
+): CurrentRoomEventResult {
   const threadId = options?.threadId;
   const current = options?.current === true;
   const localEvent = current ? undefined : (getLocally?.() ?? room.findEventById(eventId));
@@ -118,9 +133,9 @@ export const useRoomEvent = (
   );
   const query = useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async (context) => {
       if (!current) return fetchEvent(eventId, threadId);
-      const raw = await mx.fetchRoomEvent(room.roomId, eventId);
+      const raw = await mx.fetchRoomEvent(room.roomId, eventId, { abortSignal: context.signal });
       if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)) {
         throw new Error('Unexpected event in room preview');
       }
@@ -138,7 +153,10 @@ export const useRoomEvent = (
       ? { staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false }
       : { staleTime: Infinity }),
     gcTime: 60 * 60 * 1000,
-    retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
+    retry: (failureCount, error) => {
+      const code = errorCode(error);
+      return failureCount < 3 && code !== 'M_NOT_FOUND' && code !== SENDER_IGNORED;
+    },
   });
 
   useEffect(() => {
@@ -219,9 +237,10 @@ export const useRoomEvent = (
   }, [mx, room, shownEvent, shownEdit]);
 
   if (localEvent) return localEvent;
+  if (current && errorCode(query.error) === SENDER_IGNORED) return SENDER_IGNORED;
   if (query.isError || (current && query.isPaused)) return null;
   // A current preview refetches on mount, so the optimistic fetching state hides cached data.
   // Live edits and redactions reset the query, so no old result survives their refetch either.
   if (current && query.isFetching) return undefined;
   return query.data;
-};
+}

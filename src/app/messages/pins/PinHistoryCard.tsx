@@ -2,13 +2,13 @@ import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { getReplyPreviewText } from '../../event-store/threads/threadMessagePreview';
-import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
+import { SENDER_IGNORED, useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { getMemberDisplayName } from '../../matrix/room';
 import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
 import { Time } from '../Time';
 import { useOpenPin } from './useOpenPin';
-import { getPinPreview } from './pinContent';
+import { getEligiblePinSender, getPinPreview } from './pinContent';
 import * as css from './PinHistoryCard.css';
 
 export function PinHistoryTime({ at }: { at: number }) {
@@ -40,13 +40,16 @@ export function PinHistoryCard({
   ignored: ReadonlySet<string>;
 }) {
   const { t } = useTranslation();
-  const event = useRoomEvent(room, target, undefined, { current: true });
+  const result = useRoomEvent(room, target, undefined, { current: true });
+  const event = result === SENDER_IGNORED ? null : result;
   const open = useOpenPin(room.roomId);
   const preview = getPinPreview(room, event, ignored);
-  // A failed fetch can use the local sender and thread for the jump, never the preview body.
-  const jumpEvent = event === null ? room.findEventById(target) : event;
-  const canOpenUnavailable = event === null && !ignored.has(jumpEvent?.getSender() ?? '');
-  const canOpen = canOpenUnavailable || preview.kind === 'message' || preview.kind === 'deleted';
+  // An unavailable read can use a validated local copy for navigation only, unless the
+  // server refused the read because the sender is ignored.
+  const known = result === null ? room.findEventById(target) : undefined;
+  const canOpenKnown =
+    !!known && known.getId() === target && !!getEligiblePinSender(room, known, ignored);
+  const canOpen = canOpenKnown || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
     ? t('mindroomUi.messages.pinHistory.pinnedBy', { name: actorName })
@@ -78,7 +81,7 @@ export function PinHistoryCard({
       aria-disabled={!canOpen}
       tabIndex={canOpen ? undefined : -1}
       onClick={() => {
-        if (canOpen) open(target, jumpEvent?.threadRootId);
+        if (canOpen) open(target, (event ?? known)?.threadRootId);
       }}
     >
       {at !== undefined && (

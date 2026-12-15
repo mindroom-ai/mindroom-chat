@@ -45,7 +45,7 @@ const message = (id: string, offset: number, reply = false, room = roomId) =>
       ...(reply ? { 'm.relates_to': { rel_type: 'm.thread', event_id: '$earlier' } } : {}),
     },
   });
-const pinState = (pinned: string[], unsigned = {}) =>
+const pinState = (pinned: unknown, unsigned = {}) =>
   new MatrixEvent({
     event_id: '$pins',
     room_id: roomId,
@@ -80,6 +80,18 @@ describe('native pin history', () => {
     expect(addedPinIds(pinState(['$first'], { prev_content: { pinned: 'unavailable' } }))).toEqual(
       []
     );
+    expect(addedPinIds(pinState('$first'))).toEqual([]);
+  });
+
+  it('keeps valid additions when either pin list has malformed entries', () => {
+    expect(addedPinIds(pinState([false, '$first', '$', '$first']))).toEqual(['$first']);
+    expect(
+      addedPinIds(
+        pinState(['$first', '$second', 4, '$second'], {
+          prev_content: { pinned: [null, '$first', 'no sigil'] },
+        })
+      )
+    ).toEqual(['$second']);
   });
 });
 

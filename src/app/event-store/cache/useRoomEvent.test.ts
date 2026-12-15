@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useRoomEvent } from './useRoomEvent';
+import { SENDER_IGNORED, useRoomEvent } from './useRoomEvent';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { usePinnedThreadEvents } from '../../threads/usePinnedThreadEvents';
 
@@ -80,7 +80,7 @@ const EventProbe = ({
   const event = useRoomEvent(room, eventId, getLocally, options);
 
   useEffect(() => {
-    onEvent(event);
+    onEvent(event === SENDER_IGNORED ? null : event);
   }, [event, onEvent]);
 
   return null;
@@ -126,7 +126,9 @@ describe('useRoomEvent', () => {
           await flushAsyncWork();
         });
         expect(loadCachedRoomEventMock).not.toHaveBeenCalled();
-        expect(fetchRoomEventMock).toHaveBeenCalledWith(room.roomId, '$notice');
+        expect(fetchRoomEventMock).toHaveBeenCalledWith(room.roomId, '$notice', {
+          abortSignal: expect.any(AbortSignal),
+        });
         expect(onEvent.mock.calls.map(([event]) => event?.getOriginalContent())).toEqual([
           undefined,
           {},
@@ -219,7 +221,9 @@ describe('useRoomEvent', () => {
         await flushAsyncWork();
       });
       expect(resetQueries).toHaveBeenCalledTimes(2);
-      expect(fetchRoomEventMock).toHaveBeenLastCalledWith(second.roomId, '$reply');
+      expect(fetchRoomEventMock).toHaveBeenLastCalledWith(second.roomId, '$reply', {
+        abortSignal: expect.any(AbortSignal),
+      });
     } finally {
       act(() => renderer?.unmount());
       stop();

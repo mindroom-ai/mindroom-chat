@@ -15,7 +15,8 @@ export const isPinnedState = (event: MatrixEvent): boolean =>
 export const addedPinIds = (event: MatrixEvent): string[] => {
   if (!isPinnedState(event) || event.isRedacted()) return [];
   const pinned: unknown = event.getContent().pinned;
-  if (!Array.isArray(pinned) || !pinned.every(isEventId)) return [];
+  if (!Array.isArray(pinned)) return [];
+  const ids = [...new Set(pinned.filter(isEventId))];
   const {
     prev_content: prev,
     replaces_state: replaces,
@@ -23,13 +24,12 @@ export const addedPinIds = (event: MatrixEvent): string[] => {
   } = event.getUnsigned();
   // With no predecessor fields this is the first write. A known predecessor with omitted or
   // invalid content (for example a redacted state) cannot tell us what this write added.
-  if (prev === undefined)
-    return replaces === undefined && prevSender === undefined ? [...new Set(pinned)] : [];
+  if (prev === undefined) return replaces === undefined && prevSender === undefined ? ids : [];
   if (!isRecord(prev)) return [];
   const before = prev.pinned;
-  if (!Array.isArray(before) || !before.every(isEventId)) return [];
-  const had = new Set(before);
-  return [...new Set(pinned)].filter((id) => !had.has(id));
+  if (!Array.isArray(before)) return [];
+  const had = new Set(before.filter(isEventId));
+  return ids.filter((id) => !had.has(id));
 };
 
 const PIN_TYPES = new Set([

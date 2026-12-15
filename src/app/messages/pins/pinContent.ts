@@ -52,6 +52,18 @@ export const readPinRevision = (room: Room, event: MatrixEvent) => {
   return { shown, redacted, content, edit };
 };
 
+/** The sender of an eligible history target, without reading its body or edits. */
+export const getEligiblePinSender = (
+  room: Room,
+  event: MatrixEvent,
+  ignored: ReadonlySet<string>
+): string | undefined => {
+  const sender = event.getSender();
+  if (!sender || ignored.has(sender) || event.getRoomId() !== room.roomId || !isPinMessage(event))
+    return undefined;
+  return sender;
+};
+
 /** A history preview never renders HTML, links or the bodies of other state events. */
 export const getPinPreview = (
   room: Room,
@@ -59,9 +71,8 @@ export const getPinPreview = (
   ignored: ReadonlySet<string>
 ) => {
   if (!event) return { kind: event === null ? 'unavailable' : 'loading' } as const;
-  const sender = event.getSender();
-  if (!sender || ignored.has(sender) || event.getRoomId() !== room.roomId || !isPinMessage(event))
-    return { kind: 'unavailable' } as const;
+  const sender = getEligiblePinSender(room, event, ignored);
+  if (!sender) return { kind: 'unavailable' } as const;
   const id = event.getId() ?? '';
   if (event.isRedacted() || isKnownRedactedEventId(room, id)) return { kind: 'deleted' } as const;
   // The detached event carries the server's validated replacement. A retained sync edit can

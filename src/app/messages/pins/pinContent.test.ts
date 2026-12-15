@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
-import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
+import { SENDER_IGNORED, useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { getPinContent, getPinPreview, readPinRevision } from './pinContent';
 
@@ -173,7 +173,7 @@ describe('history preview', () => {
       const bodies: unknown[] = [];
       const Probe = () => {
         const event = useRoomEvent(room, '$reply', undefined, { current: true });
-        const preview = getPinPreview(room, event, ignored);
+        const preview = getPinPreview(room, event === SENDER_IGNORED ? null : event, ignored);
         if (preview.kind === 'message') bodies.push(preview.content.body);
         return null;
       };
@@ -188,7 +188,9 @@ describe('history preview', () => {
           await act(() => Promise.resolve());
           expect(bodies.at(-1)).toBe(survivingBody ?? original.getOriginalContent().body);
         });
-        expect(fetch).toHaveBeenCalledWith(ROOM_ID, '$reply');
+        expect(fetch).toHaveBeenCalledWith(ROOM_ID, '$reply', {
+          abortSignal: expect.any(AbortSignal),
+        });
         expect(bodies).not.toContain('Withdrawn text');
       } finally {
         act(() => renderer?.unmount());

@@ -21,7 +21,7 @@ const ROOM = '!garden:example.org';
 const TARGET = '$pin';
 const STALE = 'Bring the old seed tray.';
 const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
-const client = new QueryClient();
+const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
 const openPin = vi.fn();
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
@@ -40,6 +40,17 @@ const raw = (body = STALE) => ({
   type: 'm.room.message',
   content: { msgtype: 'm.text', body },
 });
+
+const knownReply = () => {
+  const event = raw();
+  return new MatrixEvent({
+    ...event,
+    content: {
+      ...event.content,
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+    },
+  });
+};
 
 const mount = (room: Room, ignored = new Set<string>()) =>
   render(
@@ -148,18 +159,51 @@ it('cannot open a failed preview when only a detached copy names an ignored send
   expect(openPin).not.toHaveBeenCalled();
 });
 
+it.each(['an unknown event', 'known room state'])(
+  'does not offer a jump to %s after a failed read',
+  async (target) => {
+    const room = new Room(ROOM, mx, USER);
+    if (target === 'known room state') {
+      const state = new MatrixEvent({ ...raw(), type: 'm.room.name', state_key: '' });
+      room.getUnfilteredTimelineSet().addLiveEvent(state, { addToState: false });
+      expect(room.findEventById(TARGET)).toBe(state);
+    }
+    vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue({ errcode: 'M_NOT_FOUND' });
+    mount(room);
+
+    const button = await screen.findByRole('button', { name: /Message unavailable/ });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.tabIndex).toBe(-1);
+    expect(screen.queryByText(STALE, { exact: false })).toBeNull();
+    fireEvent.click(button);
+    expect(openPin).not.toHaveBeenCalled();
+  }
+);
+
+it.each([false, true])(
+  'honors server ignore without retrying (local reply: %s)',
+  async (local) => {
+    const room = new Room(ROOM, mx, USER);
+    if (local) room.addKnownEvent(knownReply());
+    const fetch = vi
+      .spyOn(mx, 'fetchRoomEvent')
+      .mockRejectedValueOnce({ errcode: 'M_SENDER_IGNORED' })
+      .mockResolvedValue(raw());
+    mount(room);
+
+    const button = await screen.findByRole('button', { name: /Message unavailable/ });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.tabIndex).toBe(-1);
+    expect(screen.queryByText(STALE, { exact: false })).toBeNull();
+    pressEnter(button);
+    expect(openPin).not.toHaveBeenCalled();
+  }
+);
+
 it('opens a known reply in its thread when fetching the pin preview fails', async () => {
   const room = new Room(ROOM, mx, USER);
-  const event = raw();
-  room.addKnownEvent(
-    new MatrixEvent({
-      ...event,
-      content: {
-        ...event.content,
-        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-      },
-    })
-  );
+  room.addKnownEvent(knownReply());
   vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue({ errcode: 'M_NOT_FOUND' });
   mount(room);
 
@@ -247,6 +291,8 @@ it('drops an in-flight response bundling an edit redacted before the response ar
     .mockResolvedValue(raw());
   mount(room);
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  const signal = fetch.mock.calls[0]?.[2]?.abortSignal;
+  expect(signal?.aborted).toBe(false);
   await act(async () => {
     mx.emit(
       ClientEvent.Event,
@@ -257,6 +303,7 @@ it('drops an in-flight response bundling an edit redacted before the response ar
         redacts: '$edit',
       })
     );
+    expect(signal?.aborted).toBe(true);
     finish(stale);
   });
   await screen.findByText(/Bring the old seed tray/);
