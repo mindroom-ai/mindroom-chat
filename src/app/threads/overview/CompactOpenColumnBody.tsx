@@ -31,14 +31,12 @@ import * as css from './CompactThreadColumns.css';
 export type CompactColumnPosition = { top: number; measurements?: VirtualItem[]; rem?: number };
 type ColumnCardRequest = {
   key: string;
-  intent: 'focus' | 'reveal';
   complete: (card: HTMLElement) => void;
 };
 export type PlaceColumnCard = (
   key: string,
-  intent: ColumnCardRequest['intent'],
   complete: ColumnCardRequest['complete']
-) => boolean;
+) => (() => void) | undefined;
 export type CompactColumnPlacers = Map<CompactThreadSectionId, PlaceColumnCard>;
 
 export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | 'singleRoom'> & {
@@ -59,14 +57,18 @@ const OVERSCAN = 5;
 const rootRem = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 
 /** Transfers native sequential focus to a card that is not mounted yet. */
-function ColumnTabBoundary({ enter }: { enter: () => void }) {
+function ColumnTabBoundary({ enter, end }: { enter: () => void; end?: boolean }) {
+  // Native focus scrolls the sentinel too, so place the end sentinel at the actual end.
+  const style = end ? { insetBlockEnd: 0 } : undefined;
   // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A focus sentinel, not an additional control.
-  return <span className={css.TabBoundary} tabIndex={0} onFocus={enter} />;
+  return <span className={css.TabBoundary} style={style} tabIndex={0} onFocus={enter} />;
 }
-const tileIndex = (body: HTMLElement | null, node: EventTarget | null) => {
-  const tile = node instanceof Element && node.closest<HTMLElement>(`.${css.CardTile}`);
-  return tile && body?.contains(tile) ? Number(tile.dataset.index) : -1;
+const cardTile = (body: HTMLElement | null, node: EventTarget | null) => {
+  const tile = node instanceof Element ? node.closest<HTMLElement>(`.${css.CardTile}`) : null;
+  return body?.contains(tile) ? tile : null;
 };
+const tileIndex = (body: HTMLElement | null, node: EventTarget | null) =>
+  Number(cardTile(body, node)?.dataset.index ?? -1);
 
 function ColumnCardWindow({
   singleRoom,
@@ -99,9 +101,8 @@ export function CompactOpenColumnBody({
   renderCard,
 }: CompactOpenColumnBodyProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ key: string; pointerId?: number }>(undefined);
-  const [request, setRequest] = useState<ColumnCardRequest>();
+  const request = useRef<ColumnCardRequest>(undefined);
   const [rem, setRem] = useState(rootRem);
   const hasCleanup = id === 'quiet' && !!quietStaleAction?.count;
   const first = Number(hasCleanup);
@@ -111,7 +112,7 @@ export function CompactOpenColumnBody({
     [first, rootIds]
   );
   const cardId = useCallback((index: number) => rootIds[index - first], [first, rootIds]);
-  const getItemKey = useCallback((index: number) => rootIds[index - first] ?? -1, [first, rootIds]);
+  const getItemKey = useCallback((index: number) => cardId(index) ?? -1, [cardId]);
   // Mounted tiles still have the previous order's data-index while extracting the next window.
   const mountedCardId = useRef(cardId);
   useLayoutEffect(() => {
@@ -227,38 +228,37 @@ export function CompactOpenColumnBody({
 
   const findCard = useCallback(
     (index: number) =>
-      contentRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
+      bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
     []
   );
-  const cardIsReady = useCallback((card: HTMLElement, intent: ColumnCardRequest['intent']) => {
-    const body = bodyRef.current;
-    if (!body?.clientHeight || card.closest('[inert]')) return false;
-    // Keyboard navigation reveals the specific control, which may sit outside the viewport
-    // even when the virtual tile itself is in view (for example a card with a live call).
-    if (intent === 'focus') return true;
-    const viewport = body.getBoundingClientRect();
-    const { top, bottom, height } = card.getBoundingClientRect();
-    return height > viewport.height
-      ? bottom > viewport.top && top < viewport.bottom
-      : top >= viewport.top - 1 && bottom <= viewport.bottom + 1;
-  }, []);
+  const completeRequest = useCallback(() => {
+    const pending = request.current;
+    if (!pending) return;
+    const index = ids.get(pending.key);
+    const card = index === undefined ? undefined : findCard(index);
+    if (index !== undefined && (!card || !bodyRef.current?.clientHeight || card.closest('[inert]')))
+      return;
+    request.current = undefined;
+    // Once mounted, the actual control owns placement, not the virtual tile.
+    virtual.cancelScroll();
+    if (card) pending.complete(card);
+  }, [findCard, ids, virtual]);
   const requestCard = useCallback<PlaceColumnCard>(
-    (key, intent, complete) => {
+    (key, complete) => {
       const index = ids.get(key);
-      if (index === undefined) return false;
-      const card = findCard(index);
-      if (card && cardIsReady(card, intent)) {
-        setRequest(undefined);
-        if (intent === 'focus') virtual.cancelScroll();
-        complete(card);
-      } else {
-        setRequest({ key, intent, complete });
-        // Move the whole window so neighbouring cards are measured, not just the target tile.
-        virtual.scrollToIndex(index, { align: card ? 'auto' : 'center' });
-      }
-      return true;
+      if (index === undefined) return undefined;
+      const pending = { key, complete };
+      request.current = pending;
+      completeRequest();
+      // Move the whole window so neighbouring cards are measured, not just the target tile.
+      if (request.current === pending) virtual.scrollToIndex(index, { align: 'center' });
+      return () => {
+        if (request.current !== pending) return;
+        request.current = undefined;
+        virtual.cancelScroll();
+      };
     },
-    [cardIsReady, findCard, ids, virtual]
+    [completeRequest, ids, virtual]
   );
   useLayoutEffect(() => {
     placers?.set(id, requestCard);
@@ -274,25 +274,12 @@ export function CompactOpenColumnBody({
     [indexes, cardId]
   );
   useLayoutEffect(() => onWindowLayout?.(), [items, onWindowLayout, rootIds]);
-  useLayoutEffect(() => {
-    if (!request) return;
-    const index = ids.get(request.key);
-    if (index !== undefined) {
-      const card = findCard(index);
-      if (!card || !cardIsReady(card, request.intent)) return;
-      // The index jump mounted the destination. Let focus reveal its control, not the tile.
-      if (request.intent === 'focus') virtual.cancelScroll();
-      request.complete(card);
-    }
-    setRequest(undefined);
-  }, [cardIsReady, findCard, ids, items, request, virtual, virtual.scrollOffset]);
+  useLayoutEffect(completeRequest);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
     if (key)
-      requestCard(key, 'focus', (card) =>
-        focusCompactCardAt(card, reverse ? 'last' : undefined, true)
-      );
+      requestCard(key, (card) => focusCompactCardAt(card, reverse ? 'last' : undefined, true));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') {
@@ -301,12 +288,11 @@ export function CompactOpenColumnBody({
     }
     // Safari also traverses controls with Option+Tab and Option+Shift+Tab.
     if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
-    const index = tileIndex(bodyRef.current, event.target);
-    const next = index + (event.shiftKey ? -1 : 1);
-    if (index < 0 || next < first || next > last || findCard(next)) return;
     const { target } = event;
-    const tile = target instanceof Element && target.closest(`.${css.CardTile}`);
+    const tile = cardTile(event.currentTarget, target);
     if (!tile) return;
+    const next = Number(tile.dataset.index) + (event.shiftKey ? -1 : 1);
+    if (next < first || next > last || findCard(next)) return;
     const controls = tabbablesOf(tile);
     if (target !== (event.shiftKey ? controls[0] : controls.at(-1))) return;
     event.preventDefault();
@@ -369,7 +355,7 @@ export function CompactOpenColumnBody({
           {emptyNeedsYouLabel}
         </Text>
       )}
-      <div className={css.ColumnExtent} ref={contentRef} style={{ height: virtual.getTotalSize() }}>
+      <div className={css.ColumnExtent} style={{ height: virtual.getTotalSize() }}>
         {singleRoom ? (
           <ColumnCardWindow
             singleRoom={singleRoom}
@@ -383,7 +369,7 @@ export function CompactOpenColumnBody({
           tiles((key) => renderCard(key, bodyRef))
         )}
         {last >= first && !items.some((item) => item.index === last) && (
-          <ColumnTabBoundary enter={() => focusIndex(last, true)} />
+          <ColumnTabBoundary end enter={() => focusIndex(last, true)} />
         )}
       </div>
     </div>

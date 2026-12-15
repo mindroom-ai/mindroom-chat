@@ -85,9 +85,8 @@ export function CompactRoomColumnsBody({
   const { placeCard } = board;
   useLayoutEffect(() => {
     if (requestKey !== mountRequestKeyRef.current) mountRequestKeyRef.current = undefined;
-    if (!focusRequest || !openFocusEventId) return;
-    placeCard(openFocusEventId, 'reveal', (card) => {
-      // The card is shown vertically; reveal its column if the board scrolls sideways.
+    if (!focusRequest || !openFocusEventId) return undefined;
+    return placeCard(openFocusEventId, (card) => {
       card.scrollIntoView?.({ block: 'nearest' });
       if (isMountRequest) mountRequestHandledRef.current = true;
       meetCompactFocusRequest(memory, focusRequest);

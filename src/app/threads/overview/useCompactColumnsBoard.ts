@@ -109,9 +109,12 @@ export const useCompactColumnsBoard = ({
   }, [folded, sections]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const placeCard = useCallback<PlaceColumnCard>(
-    (id, intent, complete) => {
-      for (const place of placers.values()) if (place(id, intent, complete)) return true;
-      return false;
+    (id, complete) => {
+      for (const place of placers.values()) {
+        const cancel = place(id, complete);
+        if (cancel) return cancel;
+      }
+      return undefined;
     },
     [placers]
   );
@@ -122,8 +125,7 @@ export const useCompactColumnsBoard = ({
       ids: allOpenIds,
       idOf,
       focus: (id, target) =>
-        id !== undefined &&
-        placeCard(id, 'focus', (card) => focusCompactCardAt(card, target, true)),
+        id !== undefined && !!placeCard(id, (card) => focusCompactCardAt(card, target, true)),
     };
     compactCardNavigation.set(view, nav);
     return () => {

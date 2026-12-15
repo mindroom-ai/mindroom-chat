@@ -232,18 +232,23 @@ export const ColumnBody = style({
   overflowY: 'auto',
   overflowX: 'hidden',
   overflowAnchor: 'none',
-  paddingInline: config.space.S200,
   isolation: 'isolate',
 });
 
 export const EmptyColumnMessage = style({
   overflowWrap: 'anywhere',
-  paddingBlock: config.space.S200,
+  padding: config.space.S200,
 });
 
 export const ColumnExtent = style({ position: 'relative', overflow: 'clip' });
 
-export const CardTile = style({ display: 'flex', flexDirection: 'column', gap: config.space.S100 });
+export const CardTile = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  // Fit the card's outer focus ring inside the clipped extent, without widening the card.
+  paddingInline: config.space.S200,
+});
 
 // A Tab into a scrolled column enters its logical first or last card, not its overscan.
 export const TabBoundary = style({ position: 'absolute', inlineSize: 1, blockSize: 1, opacity: 0 });

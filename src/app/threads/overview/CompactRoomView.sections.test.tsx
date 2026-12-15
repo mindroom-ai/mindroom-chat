@@ -1575,6 +1575,17 @@ describe('the Compact room in sections', () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(false);
 
+    // Leaving a pushed entry before its destination mounts must not finish that reveal.
+    const abandonedReq = { ...pushedReq, eventId: '$col-4', entryKey: 'abandoned-link' };
+    expect(document.querySelector('button[data-thread-root-id="$col-4"]')).toBeNull();
+    scrollIntoView.mockClear();
+    pushedRender.rerender(renderFresh(abandonedReq));
+    pushedRender.rerender(renderFresh());
+    fireEvent.scroll(workingColumn());
+    expect(document.querySelector('button[data-thread-root-id="$col-4"]')).not.toBeNull();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(isCompactFocusRequestOpen(freshMemory, abandonedReq)).toBe(true);
+
     // Fresh-tab direct ?focusEvent=1 link (entryKey: "default", non-pushed) targeting an unmounted card scrolls once.
     cleanup();
     scrollIntoView.mockClear();
