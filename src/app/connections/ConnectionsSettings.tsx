@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import type { ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
@@ -83,17 +84,33 @@ export function ConnectionsSettings({ className }: { className?: string }) {
   );
 }
 
+const legacyPortalPaths: Partial<Record<ConnectionsView, string>> = {
+  models: '/connections/#model-accounts',
+  keys: '/connections/egress',
+  contacts: '/connections/contacts',
+};
+
 /** Manual fallback for the current trusted origin only, not a connection through another server. */
-export function ConnectionsBrowserFallback({ origin }: { origin: string }) {
+export function ConnectionsBrowserFallback(props: {
+  origin: string;
+  view: ConnectionsView;
+  agentName?: string;
+}) {
+  const { origin, view, agentName } = props;
   const { t } = useTranslation();
   const openPortal = useOpenConnectionsPortal(false);
   const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
-  const url = new URL('/connections/', origin).href;
+  const agentFragment =
+    view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)
+      ? `#egress-agent-${agentName}`
+      : '';
+  const portalPath = `${legacyPortalPaths[view] ?? '/connections/'}${agentFragment}`;
+  const url = new URL(portalPath, origin).href;
   const open = () => {
     setFailure(undefined);
     if (isCapacitorApp()) {
       void openConnectionsSystemBrowser(url).catch(() => setFailure('browserFailed'));
-    } else if (!isBundledApp() && openPortal(origin) === 'blocked') {
+    } else if (!isBundledApp() && openPortal(origin, { portalPath }) === 'blocked') {
       setFailure('blocked');
     }
   };

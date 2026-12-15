@@ -6,14 +6,16 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { isRecord } from '../lib/isRecord';
 import { MindroomServerError } from '../lib/mindroomRequestError';
+import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { previousHistoryOrigin } from '../routes/historyStack';
+import { historyPageOf, previousHistoryOrigin, type HistoryPage } from '../routes/historyStack';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { SettingsPages } from '../navigation/settingsPages';
 import {
   getConnectionsPath,
   getConnectionsView,
   getHomePath,
+  isConnectionsHandoff,
   isConnectionsPath,
 } from '../routes/pathUtils';
 import { useTheme } from '../theme/useTheme';
@@ -66,7 +68,27 @@ function SignedInConnections() {
   };
   const navigate: ConnectionsWorkspaceProps['navigate'] = (nextView, nextAgent) => {
     if (nextView === view && nextAgent === agentName) return;
-    void routerNavigate(getConnectionsPath(nextView, { server: origin, agent: nextAgent }));
+    const path = getConnectionsPath(nextView, { server: origin, agent: nextAgent });
+    if (nextView === 'overview' && view !== 'overview') {
+      const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
+        const servers = new URLSearchParams(previousSearch).getAll('server');
+        const server = servers.length === 0 ? defaultOrigin : servers.length === 1 ? servers[0] : null;
+        return (
+          server === origin &&
+          isConnectionsPath(pathname) &&
+          !isConnectionsHandoff(pathname, previousSearch, isBundledApp())
+        );
+      };
+      // Skip details in this workspace only. A different server or page ends this visit.
+      const previous = previousHistoryOrigin(
+        (page) => !sameWorkspace(page) || getConnectionsView(page.search) === 'overview'
+      );
+      if (previous && sameWorkspace(historyPageOf(previous.path)))
+        void routerNavigate(-previous.steps);
+      else void routerNavigate(path, { replace: true });
+      return;
+    }
+    void routerNavigate(path);
   };
   const serverPicker =
     origins.length > 1 || (!origin && origins.length !== 0) ? (
@@ -203,6 +225,10 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
     </HostStatus>
   );
   if (!state) return loading;
+  const { view, agentName } = props;
+  const browserFallback = (
+    <ConnectionsBrowserFallback origin={transport.origin} view={view} agentName={agentName} />
+  );
   if ('failure' in state) {
     const { failure } = state;
     return (
@@ -219,7 +245,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
           >
             {t('mindroomUi.usage.retry')}
           </KitButton>
-          {failure !== 'denied' && <ConnectionsBrowserFallback origin={transport.origin} />}
+          {failure !== 'denied' && browserFallback}
         </Box>
       </HostStatus>
     );
@@ -237,7 +263,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
         backendOrigin={transport.origin}
         request={transport.request}
         identity={state.identity}
-        {...{ browserAction: <ConnectionsBrowserFallback origin={transport.origin} /> }}
+        browserAction={browserFallback}
         onExternalLink={(event, url) => {
           setBrowserFailed(false);
           openWorkspaceExternalLink(event, url, () => setBrowserFailed(true));

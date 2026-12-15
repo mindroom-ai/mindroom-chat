@@ -72,6 +72,14 @@ vi.mock('@mindroom/connections-ui', () => ({
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
+      <button type="button" onClick={() => navigate('keys')}>
+        Keys
+      </button>
+      {view !== 'overview' && (
+        <button type="button" onClick={() => navigate('overview')}>
+          Back to Connections
+        </button>
+      )}
       <button type="button" onClick={onBack}>
         Return to chat
       </button>
@@ -112,22 +120,32 @@ function App() {
   useHistoryStackRecorder('fixture-session');
   const navigate = useNavigate();
   return (
-    <Routes>
-      <Route path="/connections/" element={<ConnectionsPage />} />
-      <Route path="/manage-connections/" element={<ConnectionsPage />} />
-      <Route
-        path="/room/example"
-        element={
-          <button
-            type="button"
-            onClick={() => void navigate('/manage-connections/?view=agents&agent=demo')}
-          >
-            Open Connections
-          </button>
-        }
-      />
-      <Route path="/home/" element={<p>Chat home</p>} />
-    </Routes>
+    <>
+      <button type="button" onClick={() => void navigate(-1)}>
+        Device back
+      </button>
+      <Routes>
+        <Route path="/connections/" element={<ConnectionsPage />} />
+        <Route path="/manage-connections/" element={<ConnectionsPage />} />
+        <Route
+          path="/room/example"
+          element={
+            <>
+              <button
+                type="button"
+                onClick={() => void navigate('/manage-connections/?view=agents&agent=demo')}
+              >
+                Open Connections
+              </button>
+              <button type="button" onClick={() => void navigate('/manage-connections/')}>
+                Open overview
+              </button>
+            </>
+          }
+        />
+        <Route path="/home/" element={<p>Chat home</p>} />
+      </Routes>
+    </>
   );
 }
 let visitKey = 0;
@@ -160,9 +178,44 @@ it('opens a scoped agent view from a conversation, changes section, and returns 
   expect(screen.getByText(`Example Owner ${first} models`)).toBeTruthy();
   expect(readMe).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
-  expect(popup).toHaveBeenCalledExactlyOnceWith(first);
+  expect(popup).toHaveBeenCalledExactlyOnceWith(first, {
+    portalPath: '/connections/#model-accounts',
+  });
   fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
+});
+
+it.each(['Open overview', 'Open Connections'])(
+  'returns to the overview without reopening a detail on device Back after %s',
+  async (entry) => {
+    origins = [first];
+    transports = {};
+    fixture(first, async () => me);
+    visit('/room/example');
+    fireEvent.click(screen.getByRole('button', { name: entry }));
+    if (entry === 'Open overview') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Models' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Keys' }));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to Connections' }));
+    expect(screen.getByText(`Example Owner ${first} overview`)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Device back' }));
+    expect(screen.getByRole('button', { name: entry })).toBeTruthy();
+  }
+);
+
+it('keeps the selected server when its detail has an overview for another server behind it', async () => {
+  origins = [first, second];
+  transports = {};
+  fixture(first, async () => me);
+  fixture(second, async () => me, 2);
+  visit(`/manage-connections/?view=overview&server=${encodeURIComponent(first)}`);
+  fireEvent.click(await screen.findByRole('button', { name: 'Models' }));
+  fireEvent.change(picker(), { target: { value: second } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Back to Connections' }));
+  expect(screen.getByText(`Example Owner ${second} overview`)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Device back' }));
+  expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
 });
 
 it('requires a trusted choice for an unmatched hint, and does not substitute a removed server', async () => {
@@ -214,10 +267,42 @@ it.each([
   expect(await screen.findByText(`mindroomUi.connectionsHost.${message}`)).toBeTruthy();
   expect(popup).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
-  expect(popup).toHaveBeenCalledExactlyOnceWith(first);
+  expect(popup).toHaveBeenCalledExactlyOnceWith(first, { portalPath: '/connections/' });
   fireEvent.click(screen.getByRole('button', { name: 'mindroomUi.usage.retry' }));
   expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
 });
+
+it.each([
+  ['models', '/connections/#model-accounts', false],
+  ['keys&agent=demo_1', '/connections/egress#egress-agent-demo_1', false],
+  ['keys&agent=demo%3Fnext%3Dbad', '/connections/egress', false],
+  ['contacts', '/connections/contacts', false],
+  ['keys&agent=demo_1', '/connections/egress#egress-agent-demo_1', true],
+] as const)(
+  'opens legacy %s as %s on request (bundled: %s)',
+  async (view, portalPath, bundled) => {
+    native = bundled;
+    origins = [first, second];
+    transports = {};
+    fixture(second, async () => {
+      throw new MindroomServerError('Not found', 404);
+    });
+    visit(`/manage-connections/?view=${view}&server=${encodeURIComponent(second)}&next=ignored`);
+    expect(await screen.findByText('mindroomUi.connectionsHost.unsupported')).toBeTruthy();
+    expect(popup).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
+    if (bundled) {
+      await waitFor(() =>
+        expect(browser).toHaveBeenCalledExactlyOnceWith({ url: second + portalPath })
+      );
+      expect(popup).not.toHaveBeenCalled();
+    } else {
+      expect(popup).toHaveBeenCalledExactlyOnceWith(second, { portalPath });
+      expect(browser).not.toHaveBeenCalled();
+    }
+  }
+);
 
 it('returns a native deep link to home and opens only validated external HTTPS in the system browser', async () => {
   native = true;
