@@ -8,7 +8,6 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { RefObject } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
   ALL_THREADS_LOCATION_ROOM,
@@ -67,59 +66,77 @@ const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 
-type CheckpointVisit = ReturnType<typeof openCheckpointVisit>;
-type RoomsById = ReadonlyMap<string, Room>;
-
-function useCheckpointInvalidation(sessionId: string | undefined, roomById: RoomsById) {
+export function useAllThreadsCheckpoint({
+  mx,
+  roomById,
+  live,
+  liveSource,
+  paused,
+  global,
+  space,
+  showLiveWhileRestoring = false,
+  scrollMemory,
+  scopeKey,
+  roomsVersion: { metadata, roomReads },
+  pinnedByRoom,
+  memberVersion = 0,
+  searchRoomIds,
+}: {
+  mx: MatrixClient;
+  roomById: ReadonlyMap<string, Room>;
+  live: readonly CrossRoomThreadIndexEntry[];
+  liveSource?: {
+    index: CrossRoomThreadIndexSnapshot;
+    standalone: ReadonlyMap<string, StandaloneRoomEntries>;
+  };
+  paused: boolean;
+  global?: boolean;
+  space?: Room;
+  showLiveWhileRestoring?: boolean;
+  scrollMemory: ScrollAnchorMemory;
+  scopeKey: string;
+  roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
+  pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
+  memberVersion?: number;
+  searchRoomIds?: ReadonlySet<string>;
+}) {
+  const providedEngine = useOptionalSyncEngine();
+  const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
+  const sessionId = engine?.sessionId;
+  const latest = useLatestRef({ paused, roomById, searchRoomIds });
+  const opened = useMemo(() => {
+    void scopeKey; // Changing scope starts a new mounted visit.
+    const { roomById, searchRoomIds } = latest.current;
+    return { visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds) };
+  }, [engine, global, latest, mx, scopeKey, space]);
+  const { visit } = opened;
+  useLayoutEffect(() => {
+    if (sessionId && global) retainGlobalVisit(mx, visit);
+  }, [global, mx, sessionId, visit]);
+  const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
+  // The first read belongs to this opening, not to the retained catalogue.
+  const [firstRead, finishFirstRead] = useState<typeof opened>();
+  const ready =
+    !!visit.placement ||
+    !visit.locationLease ||
+    !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
+    [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
+  const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>
       sessionId ? subscribeAllThreadsInvalidation(sessionId, notify) : () => {},
     [sessionId]
   );
-  return useSyncExternalStore(
+  const invalidation = useSyncExternalStore(
     subscribe,
     () => sessionId && getAllThreadsRevision(sessionId, roomById.keys())
   );
-}
 
-type CheckpointLifecycleOptions = {
-  mx: MatrixClient;
-  global?: boolean;
-  paused: boolean;
-  sessionId: string | undefined;
-  refreshWindow: () => void;
-};
-
-// The stable paging action must not share the read effect's capture of the opened visit in JSC.
-function makeLoadMore(more: RefObject<(() => Promise<void>) | undefined>) {
-  return async () => more.current?.();
-}
-
-function useReadCheckpointWindow({
-  mx,
-  opened,
-  paused,
-  roomById,
-  scopeKey,
-  scrollMemory,
-  sessionId,
-  refreshWindow,
-  global,
-  space,
-}: CheckpointLifecycleOptions & {
-  opened: { visit: CheckpointVisit };
-  roomById: RoomsById;
-  scopeKey: string;
-  scrollMemory: ScrollAnchorMemory;
-  space?: Room;
-}) {
-  // The first read belongs to this opening, not to the retained catalogue.
-  const [firstRead, finishFirstRead] = useState<typeof opened>();
   // Re-read even on warm reentry: other views may have learned more in our absence.
   const more = useRef<() => Promise<void>>(undefined);
+  const loadMore = useCallback(async () => more.current?.(), []);
   const onSearch = useRef<() => void>(undefined);
   useEffect(() => {
-    const { visit } = opened;
     const { engine, locationLease } = visit;
     if (!sessionId || paused || !roomById.size || !engine || !locationLease) return undefined;
     let work = new AbortController();
@@ -246,186 +263,16 @@ function useReadCheckpointWindow({
       onSearch.current = undefined;
       more.current = undefined;
     };
-  }, [
-    global,
-    mx,
-    opened,
-    paused,
-    refreshWindow,
-    roomById,
-    scopeKey,
-    scrollMemory,
-    sessionId,
-    space,
-  ]);
+  }, [mx, opened, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, space]);
 
-  return {
-    loadMore: useMemo(() => makeLoadMore(more), [more]),
-    onSearch,
-    firstReadPending:
-      !!(space && opened.visit.locationLease && roomById.size) && !paused && firstRead !== opened,
-  };
-}
-
-function useCheckpointPersistence({
-  engine,
-  global,
-  latest,
-  mx,
-  paused,
-  refreshWindow,
-  sessionId,
-  visit,
-}: CheckpointLifecycleOptions & {
-  engine: CheckpointVisit['engine'];
-  latest: RefObject<{ paused: boolean; roomById: RoomsById }>;
-  visit: CheckpointVisit;
-}) {
   const invalidateRoom = useCallback(
     (room: Room) => {
       const held = visit.rooms.get(room.roomId);
       if (held?.room === room) visit.projections.invalidateRoom(held);
       refreshWindow();
     },
-    [refreshWindow, visit]
+    [visit]
   );
-  useEffect(() => {
-    if (!sessionId) return undefined;
-    const stopSeen = onSeenThreadRootsChange((id) => {
-      if (visit.rooms.has(id)) refreshWindow();
-    });
-    const stopEdits = onSyncedEdit(
-      (client, edit, targetId) => {
-        const roomId = edit.getRoomId();
-        if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
-        const held = visit.rooms.get(roomId);
-        if (!held) return;
-        const stale = held.retainEdit(targetId);
-        if (!stale) return;
-        visit.projections.invalidateFact(held, stale);
-        refreshWindow();
-      },
-      global
-        ? undefined
-        : (room, targetId) =>
-            mx === room.client ? editTargetRoot(room, targetId, visit) : undefined
-    );
-    if (visit.engine?.isStarted()) {
-      visit.rooms.forEach((held) => held.retainEdits());
-      if (visit.dirty.size) refreshWindow();
-    }
-    return () => {
-      stopSeen();
-      stopEdits();
-    };
-  }, [global, mx, refreshWindow, sessionId, visit]);
-
-  const flush = useCallback(() => {
-    clearTimeout(visit.timer);
-    visit.timer = undefined;
-    visit.dirty.forEach((id) => {
-      const held = visit.rooms.get(id);
-      void held
-        ?.save(() => joined(mx, held.room))
-        .then((changed) => {
-          if (changed) refreshWindow();
-        });
-    });
-    visit.dirty.clear();
-  }, [mx, refreshWindow, visit]);
-  useLayoutEffect(() => {
-    if (!sessionId || paused) return;
-    window.addEventListener('pagehide', flush);
-    return () => {
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
-  }, [flush, paused, sessionId]);
-
-  const onViewport = useCallback(
-    (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
-      const { paused, roomById } = latest.current;
-      const { anchors, columns } = snapshot;
-      if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
-      void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing, global)
-        .then((changed) => {
-          if (changed) refreshWindow();
-        })
-        .catch(() => {});
-    },
-    [engine, latest, mx, visit, global, refreshWindow]
-  );
-
-  return { onViewport, invalidateRoom, flush };
-}
-
-export function useAllThreadsCheckpoint({
-  mx,
-  roomById,
-  live,
-  liveSource,
-  paused,
-  global,
-  space,
-  showLiveWhileRestoring = false,
-  scrollMemory,
-  scopeKey,
-  roomsVersion: { metadata, roomReads },
-  pinnedByRoom,
-  memberVersion = 0,
-  searchRoomIds,
-}: {
-  mx: MatrixClient;
-  roomById: ReadonlyMap<string, Room>;
-  live: readonly CrossRoomThreadIndexEntry[];
-  liveSource?: {
-    index: CrossRoomThreadIndexSnapshot;
-    standalone: ReadonlyMap<string, StandaloneRoomEntries>;
-  };
-  paused: boolean;
-  global?: boolean;
-  space?: Room;
-  showLiveWhileRestoring?: boolean;
-  scrollMemory: ScrollAnchorMemory;
-  scopeKey: string;
-  roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
-  pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
-  memberVersion?: number;
-  searchRoomIds?: ReadonlySet<string>;
-}) {
-  const providedEngine = useOptionalSyncEngine();
-  const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
-  const sessionId = engine?.sessionId;
-  const latest = useLatestRef({ paused, roomById, searchRoomIds });
-  const opened = useMemo(() => {
-    void scopeKey; // Changing scope starts a new mounted visit.
-    const { roomById, searchRoomIds } = latest.current;
-    return { visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds) };
-  }, [engine, global, latest, mx, scopeKey, space]);
-  const { visit } = opened;
-  useLayoutEffect(() => {
-    if (sessionId && global) retainGlobalVisit(mx, visit);
-  }, [global, mx, sessionId, visit]);
-  const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  const ready =
-    !!visit.placement ||
-    !visit.locationLease ||
-    !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-    [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
-  const userId = engine ? mx.getSafeUserId() : '';
-  const invalidation = useCheckpointInvalidation(sessionId, roomById);
-  const { loadMore, onSearch, firstReadPending } = useReadCheckpointWindow({
-    mx,
-    opened,
-    paused,
-    roomById,
-    scopeKey,
-    scrollMemory,
-    sessionId,
-    refreshWindow,
-    global,
-    space,
-  });
   const published = useRef<{
     visit: typeof visit;
     fullInputs: readonly unknown[];
@@ -598,16 +445,58 @@ export function useAllThreadsCheckpoint({
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 
-  const { onViewport, invalidateRoom, flush } = useCheckpointPersistence({
-    engine,
-    global,
-    latest,
-    mx,
-    paused,
-    refreshWindow,
-    sessionId,
-    visit,
-  });
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    const stopSeen = onSeenThreadRootsChange((id) => {
+      if (visit.rooms.has(id)) refreshWindow();
+    });
+    const stopEdits = onSyncedEdit(
+      (client, edit, targetId) => {
+        const roomId = edit.getRoomId();
+        if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
+        const held = visit.rooms.get(roomId);
+        if (!held) return;
+        const stale = held.retainEdit(targetId);
+        if (!stale) return;
+        visit.projections.invalidateFact(held, stale);
+        refreshWindow();
+      },
+      global
+        ? undefined
+        : (room, targetId) =>
+            mx === room.client ? editTargetRoot(room, targetId, visit) : undefined
+    );
+    if (visit.engine?.isStarted()) {
+      visit.rooms.forEach((held) => held.retainEdits());
+      if (visit.dirty.size) refreshWindow();
+    }
+    return () => {
+      stopSeen();
+      stopEdits();
+    };
+  }, [global, mx, sessionId, visit]);
+
+  const flush = useCallback(() => {
+    clearTimeout(visit.timer);
+    visit.timer = undefined;
+    visit.dirty.forEach((id) => {
+      const held = visit.rooms.get(id);
+      void held
+        ?.save(() => joined(mx, held.room))
+        .then((changed) => {
+          if (changed) refreshWindow();
+        });
+    });
+    visit.dirty.clear();
+  }, [mx, visit]);
+  useLayoutEffect(() => {
+    if (!sessionId || paused) return;
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [flush, paused, sessionId]);
 
   useLayoutEffect(() => {
     published.current = merged;
@@ -651,7 +540,21 @@ export function useAllThreadsCheckpoint({
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();
-  }, [onSearch, scopeKey, scrollMemory, searchRoomIds, visit]);
+  }, [scopeKey, scrollMemory, searchRoomIds, visit]);
+
+  const onViewport = useCallback(
+    (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
+      const { paused, roomById } = latest.current;
+      const { anchors, columns } = snapshot;
+      if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
+      void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing, global)
+        .then((changed) => {
+          if (changed) refreshWindow();
+        })
+        .catch(() => {});
+    },
+    [engine, latest, mx, visit, global]
+  );
 
   return {
     entries: merged.entries,
@@ -661,7 +564,8 @@ export function useAllThreadsCheckpoint({
     priority: visit.placement?.priority ?? NO_PRIORITY,
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,
-    firstReadPending,
+    firstReadPending:
+      !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
     roots: merged.roots,
     signalVersions: merged.signalVersions,
     onListed: sessionId ? invalidateRoom : undefined,

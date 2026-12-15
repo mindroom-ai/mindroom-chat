@@ -4,10 +4,6 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PeoplePanel, resolveSelectedPersonLabels } from './ThreadPeopleFilter';
 import * as peopleFilter from '../../event-store/threads/threadPeopleFilter';
-import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { filterAndSortMultiRoomThreads } from '../all/allThreadsModel';
-import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
-import { makeFakeRoom } from '../all/test-utils/fakeRoom';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
 vi.mock('react-i18next', async () => {
@@ -109,46 +105,6 @@ describe('the People panel', () => {
     ]);
     const helper = one('data-person-option');
     expect(helper.findAllByProps({ children: 'Agent' }).length).toBeGreaterThan(0);
-  });
-
-  it('counts colliding roots in different rooms but excludes hidden ignored threads', () => {
-    const otherRoom = makeFakeRoom('!other:example.org', 'Other');
-    const entries = [
-      makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$shared' }),
-      makeSpaceThreadEntry({ roomId: otherRoom.roomId, threadRootId: '$shared', isResolved: true }),
-      makeSpaceThreadEntry({
-        roomId: otherRoom.roomId,
-        threadRootId: '$hidden',
-        rootSenderId: '@bob:example.org',
-        participantIds: ['@alice:example.org'],
-      }),
-    ];
-    const allowedRoomIds = new Set([room.roomId, otherRoom.roomId]);
-    const result = filterAndSortMultiRoomThreads({
-      entries,
-      allowedRoomIds,
-      roomsById: new Map([...allowedRoomIds].map((id) => [id, { name: id }])),
-      filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude', ignored: 'exclude' },
-      hasMindroomAgents: true,
-      snoozeNow: 0,
-      isThreadIgnored: ({ threadRootId }) => threadRootId === '$hidden',
-    });
-    expect(result.orderedKeys).toHaveLength(1);
-    expect(result.ignoredCount).toBe(1);
-    act(() => {
-      renderer = create(
-        <PeoplePanel
-          rooms={[room, otherRoom]}
-          entries={result.entryByKey}
-          selected={undefined}
-          onToggle={vi.fn()}
-        />
-      );
-    });
-    expect(listedPeople()).toEqual(['@alice:example.org']);
-    expect(
-      one('data-person-option').findByProps({ 'aria-hidden': 'true', children: 2 })
-    ).toBeDefined();
   });
 
   it('narrows the list by name or Matrix ID', () => {

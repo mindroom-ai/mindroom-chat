@@ -18,27 +18,18 @@ import {
 } from '../../event-store/threads/threadPeopleFilter';
 import type { ThreadRecord } from '../../event-store/threads/types';
 
-type ThreadEntries = ReadonlyMap<string, { threadRecord: ThreadRecord }>;
-
-function* entryRecords(entries: ThreadEntries) {
-  for (const entry of entries.values()) yield entry.threadRecord;
-}
-
-// Both sources cover the scope before result filtering, not just the displayed cards.
 export type ThreadPeopleFilterProps = (
   { room: Room; rooms?: never } | { rooms: readonly Room[]; room?: never }
-) &
-  (
-    | { records: ReadonlyMap<string, ThreadRecord>; entries?: never }
-    | { entries: ThreadEntries; records?: never }
-  ) & {
-    countPending?: boolean;
-    selected: readonly string[] | undefined;
-    /** Called when the list opens: its counts need every thread's writers. */
-    onShown?: () => void;
-    membersVersion?: number;
-    onToggle: (userId: string) => void;
-  };
+) & {
+  /** The room's thread records before filtering: whoever took part in any of them is listed. */
+  records: ReadonlyMap<string, ThreadRecord>;
+  countPending?: boolean;
+  selected: readonly string[] | undefined;
+  /** Called when the list opens: its counts need every thread's writers. */
+  onShown?: () => void;
+  membersVersion?: number;
+  onToggle: (userId: string) => void;
+};
 
 type PersonOption = {
   userId: string;
@@ -72,7 +63,6 @@ export function PeoplePanel({
   room,
   rooms,
   records,
-  entries,
   countPending,
   selected,
   onShown,
@@ -90,10 +80,7 @@ export function PeoplePanel({
   const lookupRooms = useMemo<readonly Room[]>(() => rooms ?? (room ? [room] : []), [room, rooms]);
 
   // One pass over the room's threads while the panel is open, again only when they change.
-  const activity = useMemo(
-    () => buildThreadPeopleActivity(entries ? entryRecords(entries) : records.values()),
-    [entries, records]
-  );
+  const activity = useMemo(() => buildThreadPeopleActivity(records.values()), [records]);
   const toOption = (userId: string, threadCount: number): PersonOption => {
     let avatarMxc: string | undefined;
     for (const candidate of lookupRooms) {

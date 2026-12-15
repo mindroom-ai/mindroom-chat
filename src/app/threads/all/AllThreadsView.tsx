@@ -2,7 +2,6 @@ import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
 import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
 import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
@@ -11,7 +10,9 @@ import {
   getPendingThreadOriginFromHistoryState,
   getRoomThreadExitTargetFromHistoryState,
 } from '../../routes/roomNavigateState';
+import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
+import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
 import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
@@ -25,59 +26,11 @@ import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
 import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
-import { getScopeRuleLabel, SCOPE_GROUP_LABELS, type RoomScopeGroups } from './roomScopeGroups';
+import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
-
-type Controller = ReturnType<typeof useAllThreadsController>;
-
-const makeScopeLabel = (options: RoomScopeGroups['options'], t: TFunction) => (id: ScopeRuleId) =>
-  getScopeRuleLabel(id, options, (group) => t(SCOPE_GROUP_LABELS[group]));
-
-const makeSortFreezeToggle =
-  (
-    setFreeze: Controller['setThreadSortFreezeState'],
-    controlSignature: string,
-    orderedRootIds: string[]
-  ) =>
-  () =>
-    setFreeze((current) => (current ? null : { controlSignature, orderedRootIds }));
-
-// Keep the DOM observer out of the view's lexical environment, which has live thread results.
-function useAllThreadsFooter(showComposer: boolean) {
-  return useCallback(
-    (anchor: HTMLSpanElement | null) => {
-      const area = anchor?.parentElement;
-      if (!area) return undefined;
-      // The footer's DOM is already in place before the following list restores its scroll.
-      const dock = showComposer
-        ? area.querySelector<HTMLElement>(':scope > [data-space-composer]')
-        : null;
-      const property = '--room-footer-height';
-      if (!dock) {
-        area.style.removeProperty(property);
-        return undefined;
-      }
-      const measure = () => {
-        const height = dock.offsetHeight;
-        if (!height) return;
-        const value = `${height}px`;
-        if (area.style.getPropertyValue(property) !== value) {
-          area.style.setProperty(property, value);
-        }
-      };
-      measure();
-      const observer =
-        typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
-      observer?.observe(dock, { box: 'border-box' });
-      // Leave the inset in place until the departing list has saved its scroll.
-      return () => observer?.disconnect();
-    },
-    [showComposer]
-  );
-}
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
@@ -128,8 +81,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     sortControlSignature,
     setThreadSortFreezeState,
     updateFilter,
-    toolbarActions: actions,
+    updateCompactSections,
     resetFilters,
+    applyView,
     getCurrentViewState,
     search,
     flushSearch,
@@ -141,7 +95,36 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
   const showComposer = !outsideView && (rooms.length > 0 || scopeActive || hasDraft);
-  const watchFooter = useAllThreadsFooter(showComposer);
+  const watchFooter = useCallback(
+    (anchor: HTMLSpanElement | null) => {
+      const area = anchor?.parentElement;
+      if (!area) return undefined;
+      // The footer's DOM is already in place before the following list restores its scroll.
+      const dock = showComposer
+        ? area.querySelector<HTMLElement>(':scope > [data-space-composer]')
+        : null;
+      const property = '--room-footer-height';
+      if (!dock) {
+        area.style.removeProperty(property);
+        return undefined;
+      }
+      const measure = () => {
+        const height = dock.offsetHeight;
+        if (!height) return;
+        const value = `${height}px`;
+        if (area.style.getPropertyValue(property) !== value) {
+          area.style.setProperty(property, value);
+        }
+      };
+      measure();
+      const observer =
+        typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+      observer?.observe(dock, { box: 'border-box' });
+      // Leave the inset in place until the departing list has saved its scroll.
+      return () => observer?.disconnect();
+    },
+    [showComposer]
+  );
   useCompactHistoryAtEnd({
     enabled: scope.kind === 'space' && !paused && !outsideView,
     roomId: scopeKey,
@@ -169,7 +152,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     : sectionsEnabled
       ? 'group'
       : 'list';
-  const labelOf = makeScopeLabel(scopeGroups.options, t);
+  const labelOf = (id: ScopeRuleId) =>
+    getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
@@ -181,7 +165,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               labelOf={labelOf}
               rules={scopeRules}
               roomCounts={countPending ? undefined : result.roomCounts}
-              onToggle={actions.onToggleScope}
+              onToggle={(id, mode) =>
+                updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) }))
+              }
             />
           ),
         }
@@ -207,17 +193,23 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               view="space"
               roomsFacet={roomsFacet}
               savedViewsControls={{
-                onApplyView: actions.onApplyView,
+                // Natural timeline order is room-only.
+                onApplyView: (state) =>
+                  applyView(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state),
                 getCurrentViewState,
               }}
               peopleFacet={{
                 rooms: memberLookupRooms,
                 onShown: hydratePeopleRooms,
                 membersVersion: loadedMembersVersion,
-                entries: result.entryByKey,
+                records: result.scopedRecords,
                 countPending,
                 selected: effectiveFilterState.people,
-                onToggle: actions.onTogglePerson,
+                onToggle: (userId) =>
+                  updateFilter((prev) => ({
+                    ...prev,
+                    people: toggleThreadPerson(prev.people, userId),
+                  })),
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
@@ -230,17 +222,29 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
               isThreadSortFrozen={Boolean(effectiveSortFreezeState)}
-              onSortDirectionChange={actions.onSortDirectionChange}
-              onToggleThreadSortFreeze={makeSortFreezeToggle(
-                setThreadSortFreezeState,
-                sortControlSignature,
-                result.orderedKeys
-              )}
-              onToggleForMe={actions.onToggleForMe}
+              onSortDirectionChange={() => {
+                setThreadSortFreezeState(null);
+                updateFilter((prev) => ({
+                  ...prev,
+                  sortBy: 'lastReply',
+                  sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
+                }));
+              }}
+              onToggleThreadSortFreeze={() =>
+                setThreadSortFreezeState((cur) =>
+                  cur
+                    ? null
+                    : {
+                        controlSignature: sortControlSignature,
+                        orderedRootIds: result.orderedKeys,
+                      }
+                )
+              }
+              onToggleForMe={() => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe }))}
               showAgentsOnlyToggle={hasMindroomAgents}
               onReset={resetFilters}
-              onAddTag={actions.onAddTag}
-              onRemoveTag={actions.onRemoveTag}
+              onAddTag={(tag) => updateFilter((prev) => addTagFilter(prev, tag))}
+              onRemoveTag={(tag) => updateFilter((prev) => removeTagFilter(prev, tag))}
               onUpdateFilters={updateFilter}
               onSearchQueryChange={search}
               searchRef={find.searchRef}
@@ -250,7 +254,12 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               searchResetKey={searchResetKey}
               layout={layout}
               showColumns={columnsOffered}
-              onSelectLayout={hasMindroomAgents ? actions.onSelectLayout : undefined}
+              onSelectLayout={
+                hasMindroomAgents
+                  ? (nextLayout) =>
+                      updateCompactSections({ type: 'SET_LAYOUT', layout: nextLayout })
+                  : undefined
+              }
             />
             {/* Keep the reset below the controls, within the measured inset. */}
             {allIgnored && (
@@ -259,7 +268,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                 <button
                   type="button"
                   className={overviewCss.ResetLink}
-                  onClick={actions.onShowIgnored}
+                  onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
                 >
                   <Text size="T200">{t('threadFilters.showIgnored')}</Text>
                 </button>
@@ -289,8 +298,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           countPending={countPending}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
-          onToggleSectionFold={actions.onToggleSectionFold}
-          onReorderSections={actions.onReorderSections}
+          onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
+          onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
           pinnedKeys={pinnedKeys}
           showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}

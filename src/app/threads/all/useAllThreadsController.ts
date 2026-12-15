@@ -1,29 +1,29 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
-  addTagFilter,
   applyFrozenThreadOrder,
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
   effectiveIgnoredFilter,
   hasActiveThreadFilters,
   needsEncryptedThreadEvidence,
-  removeTagFilter,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import {
-  hasThreadScopeRules,
-  type ScopeRuleId,
-  type ScopeRuleMode,
-} from '../../event-store/threads/threadFilterScope';
-import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
+import { hasThreadScopeRules } from '../../event-store/threads/threadFilterScope';
 import { isThreadIgnoredIn } from '../../event-store/threads/threadIgnoreLookup';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isRestingLater } from '../../event-store/threads/threadWorkflow';
@@ -41,17 +41,15 @@ import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { useOrderedSidebarSpaces } from '../../navigation/sidebarSpaces';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { effectiveIgnoredThreadsAtom } from '../../preferences/roamingIgnoredThreads';
-import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
+import {
+  crossRoomThreadIndexAtom,
+  getCrossRoomThreadIndexKey,
+} from '../../threads/cross-room/crossRoomThreadIndex';
 import {
   getThreadSignalChangeReader,
   getThreadSignalsReader,
 } from '../../threads/cross-room/threadSignalsReader';
-import {
-  getCompactRoomSectionsAtom,
-  type CompactRoomSectionsAction,
-  type CompactThreadLayout,
-} from '../../threads/overview/compactRoomSections';
-import type { CompactThreadSectionId } from '../overview/compactThreadSections';
+import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
 import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
@@ -61,8 +59,7 @@ import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
-import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
-import { buildRoomScopeGroups, resolveScopeRoomIds, toggleScopeRule } from './roomScopeGroups';
+import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
@@ -72,12 +69,10 @@ import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import { useLiveThreadWorkflowFromSnapshot } from '../page/useLiveThreadWorkflow';
-import { usePausableCrossRoomThreadIndex } from './usePausableCrossRoomThreadIndex';
+import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
-const NO_OUTSIDE_THREADS: ReturnType<typeof useLiveThreadWorkflowFromSnapshot>['outsideNeedsYou'] =
-  [];
+const NO_OUTSIDE_THREADS: ReturnType<typeof useLiveThreadWorkflow>['outsideNeedsYou'] = [];
 // Remember visits for the life of the SDK Space, without retaining thread lists.
 const visitedSpaces = new WeakSet<Room>();
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
@@ -86,180 +81,6 @@ const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
   if (!memory) spaceThreadsScrollMemories.set(mx, (memory = new Map()));
   return memory;
 };
-
-function useCheckpointSignals({
-  mx,
-  paused,
-  outsideView,
-  space,
-  restored,
-  signalRoomIds,
-  signalVersions,
-  roomLatestActivityTs,
-  invalidateCheckpoint,
-}: {
-  mx: MatrixClient;
-  paused: boolean;
-  outsideView: boolean;
-  space: Room | undefined;
-  restored: boolean;
-  signalRoomIds: readonly string[];
-  signalVersions: ReturnType<typeof useAllThreadsCheckpoint>['signalVersions'];
-  roomLatestActivityTs: ReadonlyMap<string, number>;
-  invalidateCheckpoint: (() => void) | undefined;
-}) {
-  const { version: signalNotification } = useRoomSignalsVersion(mx, signalRoomIds, {
-    enabled: !paused && !outsideView,
-  });
-
-  // An entry/receipt update can have covered this signal already. Filter against the
-  // evidence reconciled by the checkpoint, not the later notification about it.
-  // Keep subscriptions stable, but only include rooms with cards in the signature.
-  const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
-  const filterSignalsVersion = signalVersions
-    ? signalRoomIds
-        .map((id) =>
-          roomLatestActivityTs.has(id) ? (signalVersions.get(id) ?? signalVersion?.(id)) : undefined
-        )
-        .join(',')
-    : signalNotification;
-  const lastSignalNotification = useRef(signalNotification);
-  useEffect(() => {
-    if (paused || lastSignalNotification.current === signalNotification) return;
-    lastSignalNotification.current = signalNotification;
-    if (
-      signalRoomIds.some(
-        (id) => signalVersions?.has(id) && signalVersions.get(id) !== signalVersion?.(id)
-      )
-    ) {
-      invalidateCheckpoint?.();
-    }
-  }, [
-    invalidateCheckpoint,
-    paused,
-    signalNotification,
-    signalRoomIds,
-    signalVersion,
-    signalVersions,
-  ]);
-
-  const [waitingDeadline, wakeWaiting] = useForceUpdate();
-  const refreshWaitingSignals = useCallback(() => {
-    wakeWaiting();
-    invalidateCheckpoint?.();
-  }, [invalidateCheckpoint, wakeWaiting]);
-
-  // A live-only view is not a completed restore, even if a card was opened from it.
-  useLayoutEffect(() => {
-    if (space && !paused && restored) visitedSpaces.add(space);
-  }, [restored, paused, space]);
-  return { filterSignalsVersion, waitingDeadline, refreshWaitingSignals };
-}
-
-// Keep escaping callbacks in narrow module-scope helpers. In JSC, a shared
-// JSLexicalEnvironment can retain sibling captures such as the controller's AllThreadsResult.
-function useAllThreadsActions({
-  mx,
-  outsideView,
-  hasMindroomAgents,
-  defaultFilterState,
-  effectiveFilterState,
-  setFilterState,
-  setThreadSortFreezeState,
-  updateCompactSections,
-}: {
-  mx: MatrixClient;
-  outsideView: boolean;
-  hasMindroomAgents: boolean;
-  defaultFilterState: ThreadFilterState;
-  effectiveFilterState: ThreadFilterState;
-  setFilterState: Dispatch<SetStateAction<ThreadFilterState | null>>;
-  setThreadSortFreezeState: Dispatch<SetStateAction<ThreadSortFreezeState | null>>;
-  updateCompactSections: (action: CompactRoomSectionsAction) => void;
-}) {
-  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
-  const commitFilter = useCallback(
-    (mutate: (prev: ThreadFilterState) => ThreadFilterState) => {
-      if (!outsideView) setFilterState((prev) => mutate(prev ?? defaultFilterState));
-    },
-    [defaultFilterState, outsideView, setFilterState]
-  );
-  const {
-    update: updateFilter,
-    search,
-    flush: flushSearch,
-    clear: clearPendingSearch,
-    read: readPendingSearch,
-  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, {
-    crossRoom: true,
-    delayMs: 250,
-  });
-  useEffect(() => {
-    clearPendingSearch();
-  }, [clearPendingSearch, outsideView]);
-  const [searchResetKey, setSearchResetKey] = useState(0);
-  const applyView = (state: ThreadFilterState) => {
-    if (outsideView) return;
-    clearPendingSearch();
-    setThreadSortFreezeState(null);
-    // Natural timeline order is room-only.
-    setFilterState(state.sortBy === 'natural' ? { ...state, sortBy: 'lastReply' } : state);
-    setSearchResetKey((key) => key + 1);
-  };
-  const resetFilters = () => applyView(createDefaultThreadFilterState());
-  const getCurrentViewState = () => readPendingSearch(effectiveFilterState);
-  const handleOpenThread = useCallback(
-    (roomId: string, threadRootId: string) =>
-      navigateRoomThread(roomId, threadRootId, undefined, { returnToOrigin: true }),
-    [navigateRoomThread]
-  );
-  const handleThreadCreated = useCallback(
-    (roomId: string, eventId: string) => {
-      if (getRoomThreadMode(mx.getRoom(roomId)) === 'room') {
-        if (isConfirmedMatrixEventId(eventId)) navigateRoom(roomId, eventId);
-        else navigateRoom(roomId);
-        return;
-      }
-      navigateRoomThread(roomId, eventId, undefined, { returnToOrigin: true });
-    },
-    [mx, navigateRoom, navigateRoomThread]
-  );
-  return {
-    updateFilter,
-    resetFilters,
-    toolbarActions: {
-      onToggleScope: (id: ScopeRuleId, mode: ScopeRuleMode) =>
-        updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) })),
-      onApplyView: applyView,
-      onTogglePerson: (userId: string) =>
-        updateFilter((prev) => ({ ...prev, people: toggleThreadPerson(prev.people, userId) })),
-      onSortDirectionChange: () => {
-        setThreadSortFreezeState(null);
-        updateFilter((prev) => ({
-          ...prev,
-          sortBy: 'lastReply',
-          sortDirection: prev.sortDirection === 'desc' ? 'asc' : 'desc',
-        }));
-      },
-      onToggleForMe: () => updateFilter((prev) => ({ ...prev, forMe: !prev.forMe })),
-      onAddTag: (tag: string) => updateFilter((prev) => addTagFilter(prev, tag)),
-      onRemoveTag: (tag: string) => updateFilter((prev) => removeTagFilter(prev, tag)),
-      onSelectLayout: (layout: CompactThreadLayout) =>
-        updateCompactSections({ type: 'SET_LAYOUT', layout }),
-      onShowIgnored: () => updateFilter((prev) => ({ ...prev, ignored: 'any' })),
-      onToggleSectionFold: (id: CompactThreadSectionId) =>
-        updateCompactSections({ type: 'TOGGLE_FOLD', id }),
-      onReorderSections: (order: CompactThreadSectionId[]) =>
-        updateCompactSections({ type: 'REORDER_SECTIONS', order }),
-    },
-    getCurrentViewState,
-    search,
-    flushSearch,
-    searchResetKey,
-    handleOpenThread,
-    handleThreadCreated,
-  };
-}
 
 export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?: string) {
   const outsideView = needsYouOutside !== undefined;
@@ -273,9 +94,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
-  const passive = useIsAllThreadsPassive();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
+  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
 
   const {
     conversationRooms,
@@ -293,10 +114,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
-  // Back peeks show live cards without resuming the parked pane's background work.
-  const indexSnapshot = usePausableCrossRoomThreadIndex(paused && !passive, mx);
-  const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflowFromSnapshot(indexSnapshot, {
-    spaceId: needsYouOutside,
+  const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflow(needsYouOutside, {
     enabled: outsideView,
     watch: !paused,
   });
@@ -307,6 +125,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     null
   );
 
+  const indexSnapshot = useAtomValue(crossRoomThreadIndexAtom);
   const ignoredThreads = useAtomValue(effectiveIgnoredThreadsAtom);
   const { orderedSpaceIds } = useOrderedSidebarSpaces();
   const [storedFilterState, setFilterState] = useAtom(
@@ -477,17 +296,48 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     snoozeNow,
     waitingFilter,
   ]);
-  const { filterSignalsVersion, waitingDeadline, refreshWaitingSignals } = useCheckpointSignals({
-    mx,
-    paused,
-    outsideView,
-    space,
-    restored: checkpoint.restored,
-    signalRoomIds,
-    signalVersions: checkpoint.signalVersions,
-    roomLatestActivityTs,
-    invalidateCheckpoint: checkpoint.refresh,
+  const { version: signalNotification } = useRoomSignalsVersion(mx, signalRoomIds, {
+    enabled: !paused && !outsideView,
   });
+
+  const invalidateCheckpoint = checkpoint.refresh;
+  // An entry/receipt update can have covered this signal already. Filter against the
+  // evidence reconciled by the checkpoint, not the later notification about it.
+  // Keep subscriptions stable, but only include rooms with cards in the signature.
+  const { signalVersions } = checkpoint;
+  const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
+  const filterSignalsVersion = signalVersions
+    ? signalRoomIds
+        .map((id) =>
+          roomLatestActivityTs.has(id) ? (signalVersions.get(id) ?? signalVersion?.(id)) : undefined
+        )
+        .join(',')
+    : signalNotification;
+  const lastSignalNotification = useRef(signalNotification);
+  useEffect(() => {
+    if (paused || lastSignalNotification.current === signalNotification) return;
+    lastSignalNotification.current = signalNotification;
+    if (
+      signalRoomIds.some(
+        (id) => signalVersions?.has(id) && signalVersions.get(id) !== signalVersion?.(id)
+      )
+    ) {
+      invalidateCheckpoint?.();
+    }
+  }, [
+    invalidateCheckpoint,
+    paused,
+    signalNotification,
+    signalRoomIds,
+    signalVersion,
+    signalVersions,
+  ]);
+
+  const [waitingDeadline, wakeWaiting] = useReducer((n: number) => n + 1, 0);
+  const refreshWaitingSignals = useCallback(() => {
+    wakeWaiting();
+    invalidateCheckpoint?.();
+  }, [invalidateCheckpoint]);
 
   const [highlightVersion, refreshHighlights] = useForceUpdate();
   const highlightSignal = sectionsEnabled && !paused ? highlightVersion : undefined;
@@ -583,6 +433,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         : result.orderedKeys,
     [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
+  // A live-only view is not a completed restore, even if a card was opened from it.
+  const { restored } = checkpoint;
+  useLayoutEffect(() => {
+    if (space && !paused && restored) visitedSpaces.add(space);
+  }, [restored, paused, space]);
 
   const { entryByKey } = result;
   const agentFilter = result.effectiveFilterState.agent;
@@ -596,16 +451,51 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     return ids;
   }, [agentFilter, displayKeys, entryByKey]);
 
-  const actions = useAllThreadsActions({
-    mx,
-    outsideView,
-    hasMindroomAgents,
-    defaultFilterState,
-    effectiveFilterState: result.effectiveFilterState,
-    setFilterState,
-    setThreadSortFreezeState,
-    updateCompactSections,
+  const commitFilter = useCallback(
+    (mutate: (prev: ThreadFilterState) => ThreadFilterState) => {
+      if (!outsideView) setFilterState((prev) => mutate(prev ?? defaultFilterState));
+    },
+    [defaultFilterState, outsideView, setFilterState]
+  );
+  const {
+    update: updateFilter,
+    search,
+    flush: flushSearch,
+    clear: clearPendingSearch,
+    read: readPendingSearch,
+  } = useDebouncedThreadSearch(commitFilter, hasMindroomAgents, {
+    crossRoom: true,
+    delayMs: 250,
   });
+  useEffect(() => {
+    clearPendingSearch();
+  }, [clearPendingSearch, outsideView]);
+  const [searchResetKey, setSearchResetKey] = useState(0);
+  const applyView = (state: ThreadFilterState) => {
+    if (outsideView) return;
+    clearPendingSearch();
+    setThreadSortFreezeState(null);
+    setFilterState(state);
+    setSearchResetKey((key) => key + 1);
+  };
+  const resetFilters = () => applyView(createDefaultThreadFilterState());
+  const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
+  const handleOpenThread = useCallback(
+    (roomId: string, threadRootId: string) =>
+      navigateRoomThread(roomId, threadRootId, undefined, { returnToOrigin: true }),
+    [navigateRoomThread]
+  );
+  const handleThreadCreated = useCallback(
+    (roomId: string, eventId: string) => {
+      if (getRoomThreadMode(mx.getRoom(roomId)) === 'room') {
+        if (isConfirmedMatrixEventId(eventId)) navigateRoom(roomId, eventId);
+        else navigateRoom(roomId);
+        return;
+      }
+      navigateRoomThread(roomId, eventId, undefined, { returnToOrigin: true });
+    },
+    [mx, navigateRoom, navigateRoomThread]
+  );
 
   const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
@@ -668,7 +558,16 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,
-    ...actions,
+    updateFilter,
+    updateCompactSections,
+    resetFilters,
+    applyView,
+    getCurrentViewState,
+    search,
+    flushSearch,
+    searchResetKey,
+    handleOpenThread,
+    handleThreadCreated,
     scrollMemory,
     checkpoint,
   };
