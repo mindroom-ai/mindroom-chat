@@ -6,13 +6,17 @@ import { getValidThreadRootEvent } from './threadUtils';
 
 export const getResolvableThreadRootEvent = (
   room: Room,
-  threadRootId?: string
+  threadRootId?: string,
+  // Compact already reads the candidate for its card. A thread's root and the room's
+  // standalone event can differ, so retain the room lookup as the fallback for the former.
+  known?: { event: MatrixEvent | undefined; fromThread: boolean }
 ): MatrixEvent | undefined => {
-  const sdkThreadRoot = getValidThreadRootEvent(room, threadRootId);
-  if (sdkThreadRoot) return sdkThreadRoot;
   if (!threadRootId) return undefined;
 
-  const candidateRoot = room.findEventById(threadRootId);
+  const sdkRoot = getValidThreadRootEvent(room, threadRootId, known);
+  if (sdkRoot) return sdkRoot;
+
+  const candidateRoot = known && !known.fromThread ? known.event : room.findEventById(threadRootId);
   if (!candidateRoot || candidateRoot.getId() !== threadRootId) {
     return undefined;
   }

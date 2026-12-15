@@ -55,6 +55,7 @@ const makeViewModel = (
     roomId: '!room:server',
     threadRootId,
   },
+  rootLoaded: true,
   titleText: 'Thread title',
   displayTitleText: 'Thread title',
   previewText: 'Latest reply',
@@ -211,6 +212,7 @@ const makeRoom = (loadedRootIds: readonly string[] = []) => {
   );
   return {
     roomId: '!room:server',
+    client: {},
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
     getThread: (id: string) =>
       roots.has(id) ? { rootEvent: roots.get(id), findEventById: () => undefined } : null,
@@ -401,7 +403,7 @@ describe('CompactRoomView', () => {
     useCompactThreadCardViewModelsMock.mockReturnValue([
       makeViewModel('$open'),
       makeViewModel('$snoozed', { snoozedUntilTs: futureTs }),
-      makeViewModel('$unloaded'),
+      makeViewModel('$unloaded', { rootLoaded: false }),
       makeViewModel('$done', { isResolved: true }),
     ]);
     let renderer!: ReturnType<typeof create>;

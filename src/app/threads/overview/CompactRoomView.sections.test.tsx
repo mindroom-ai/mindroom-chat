@@ -57,6 +57,7 @@ vi.mock('../../matrix/client/homeserverReachability', () => ({
 
 const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
   id: { roomId: ROOM_ID, threadRootId },
+  rootLoaded: true,
   titleText: threadRootId,
   displayTitleText: threadRootId,
   previewText: 'No replies yet',

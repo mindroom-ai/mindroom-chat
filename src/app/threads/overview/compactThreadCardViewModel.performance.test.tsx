@@ -142,18 +142,20 @@ it('only compacts a positively identified hook root until its first reply or enr
     harness.update([unanswered, neighbor]);
   };
   expect(ordinary[0]?.isPlainHookAlert).toBeUndefined();
+  expect(ordinary[0]?.rootLoaded).toBe(false);
   updateRoot({});
-  expect(harness.models[0]).toBe(ordinary[0]);
+  const loaded = harness.models[0];
+  expect(loaded).toEqual({ ...ordinary[0], rootLoaded: true });
   updateRoot({ [SOURCE_KIND_KEY]: 'scheduled', [HOOK_SOURCE_KEY]: 'monitor' });
-  expect(harness.models[0]).toBe(ordinary[0]);
+  expect(harness.models[0]).toBe(loaded);
   updateRoot({ [SOURCE_KIND_KEY]: 'hook', [HOOK_SOURCE_KEY]: true });
-  expect(harness.models[0]).toBe(ordinary[0]);
+  expect(harness.models[0]).toBe(loaded);
   updateRoot({
     [SOURCE_KIND_KEY]: 'hook',
     [HOOK_SOURCE_KEY]: 'comment',
     [ORIGINAL_SENDER_KEY]: { name: 'Taylor' },
   });
-  expect(harness.models[0]).toBe(ordinary[0]);
+  expect(harness.models[0]).toBe(loaded);
   updateRoot({ [SOURCE_KIND_KEY]: 'hook', [HOOK_SOURCE_KEY]: 'monitor' });
   const plain = harness.models;
   expect(plain[0]?.isPlainHookAlert).toBe(true);

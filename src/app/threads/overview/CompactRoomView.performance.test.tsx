@@ -124,6 +124,7 @@ const makeViewModel = (
   overrides: Partial<CompactThreadCardViewModel> = {}
 ): CompactThreadCardViewModel => ({
   id: { roomId: '!room:server', threadRootId },
+  rootLoaded: true,
   titleText: `Thread ${threadRootId}`,
   displayTitleText: `Thread ${threadRootId}`,
   previewText: 'Latest reply',

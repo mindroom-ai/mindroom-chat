@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import type { Room } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -85,6 +84,9 @@ const makeRoom = (roomId = '!room:example.org', tagEvents: MatrixEvent[] = []): 
   };
   return {
     roomId,
+    client: createClient({ baseUrl: 'https://example.org' }),
+    getThread: () => undefined,
+    findEventById: () => undefined,
     getMember: () => null,
     getLiveTimeline: () => ({ getState: () => roomState }),
   } as unknown as Room;
@@ -319,8 +321,7 @@ describe('CompactRoomEmptyState', () => {
     fireEvent.click(rowButton);
     expect(props.onThreadClick).toHaveBeenCalledWith('$r2', 'Weekly triage');
 
-    fireEvent.click(reopenButton);
-    expect(props.onSetResolved).toHaveBeenCalledWith('$r2', false);
+    expect(reopenButton.hasAttribute('disabled')).toBe(true);
   });
 
   it('offers to show ignored threads when all active threads are ignored', () => {
@@ -589,6 +590,11 @@ describe('CompactRoomEmptyState', () => {
 
   it('restores keyboard focus to the persistent list container when Reopen unmounts the empty state', () => {
     const onSetResolved = vi.fn();
+    const userId = '@alice:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
 
     function Host() {
       const listRef = useRef<HTMLDivElement>(null);
@@ -597,7 +603,7 @@ describe('CompactRoomEmptyState', () => {
         <div ref={listRef} tabIndex={-1} data-testid="persistent-list">
           {empty ? (
             <CompactRoomEmptyState
-              room={makeRoom()}
+              room={room}
               threadRecordMap={
                 new Map([
                   [
@@ -633,7 +639,24 @@ describe('CompactRoomEmptyState', () => {
     }
 
     render(<Host />);
-    const reopen = screen.getByRole('button', { name: 'Reopen thread: Weekly triage' });
+    const reopen = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Reopen thread: Weekly triage',
+    });
+    expect.soft(reopen.disabled).toBe(true);
+    act(() =>
+      room.getUnfilteredTimelineSet().addLiveEvent(
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          event_id: '$r1',
+          room_id: room.roomId,
+          sender: userId,
+          origin_server_ts: NOW,
+          content: { msgtype: 'm.text', body: 'Weekly triage' },
+        }),
+        { addToState: false }
+      )
+    );
+    expect(reopen.disabled).toBe(false);
     reopen.focus();
     expect(document.activeElement).toBe(reopen);
 
