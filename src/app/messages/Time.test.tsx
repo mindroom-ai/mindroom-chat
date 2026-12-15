@@ -50,16 +50,6 @@ describe('Time', () => {
     expect(folded(container)).toEqual([]);
   });
 
-  it('shows the clock on older room rows without losing the full timestamp', () => {
-    const ts = new Date(2026, 2, 2, 10, 4, 12).getTime();
-    const { container } = render(<Time ts={ts} clockOnly hour24Clock />);
-    const time = timeOf(container);
-    expect(time.textContent).toBe('10:04');
-    expect(time.title).toBe('2 Mar 2026 10:04:12');
-    expect(time.getAttribute('aria-label')).toBe(time.title);
-    expect(time.getAttribute('datetime')).toBe(new Date(ts).toISOString());
-  });
-
   it.each([
     [4, 'Yesterday'],
     [2, 'Monday, 2 March 2026'],

@@ -64,9 +64,6 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   );
   await expect(row(mention).locator('[data-room-mention]')).toHaveText('@here');
   await expect(page.getByRole('separator', { name: 'Today' })).toBeVisible();
-  const stamp = row(mention).locator('time').first();
-  await expect(stamp).toHaveText(/^\d{1,2}:\d{2}(?:\s*[AP]M)?$/i);
-  await expect(stamp).toHaveAttribute('title', /\d{1,2}:\d{2}:\d{2}/);
   await page.screenshot({
     path: testInfo.outputPath('workshop-threads.png'),
     animations: 'disabled',

@@ -2,7 +2,6 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import {
   Fragment,
   useCallback,
-  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -48,7 +47,6 @@ import { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { useMemberEventParser } from './useMemberEventParser';
 import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
-import { ChronologicalRoom } from './layout/chronologicalRoom';
 import type { ReplyTiming } from './replyTiming';
 import { LONG_PRESS_MS, LONG_PRESS_SLOP, useLongPress } from '../lib/hooks/useLongPress';
 import { today } from '../lib/time';
@@ -1001,7 +999,6 @@ export function Message({
 }: MessageProps) {
   const client = useMatrixClient();
   const { t } = useTranslation();
-  const clockOnly = useContext(ChronologicalRoom);
   const grouped = Boolean(groupedEventIds?.length);
   const reading = usePhoneReadingLayout(messageLayout) && !embedded;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
@@ -1444,7 +1441,6 @@ export function Message({
             ts={mEvent.getTs()}
             className={identityWidth === undefined ? undefined : css.ReadingTimeHidden}
             compact={compactLayout}
-            clockOnly={clockOnly && !highlight}
             stacked={reading}
             timing={replyTiming}
             hour24Clock={hour24Clock}
