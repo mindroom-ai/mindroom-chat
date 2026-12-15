@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { IconPlug } from '@tabler/icons-react';
+import { useOpenConnections } from '../../routes/useOpenConnections';
+import { useRoomAgentServers } from '../../computer/useAgentServers';
+import { useConnectionsServerOrigins } from '../../connections/useConnectionsTransport';
+import { KitButton } from '../../ui/kit/Button';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Avatar, Badge, Box, Button, Icon, IconButton, Icons, Spinner, Text, color } from 'folds';
@@ -42,6 +47,26 @@ import * as css from './UserRoomProfile.css';
 import * as toolsCss from './AgentTools.css';
 
 const CHIPS = 'sharedUi.userChips';
+
+function AgentConnectionsAction({ room, userId, onDone }: CardProps) {
+  const { t } = useTranslation();
+  const openConnections = useOpenConnections();
+  const origins = useConnectionsServerOrigins();
+  const published = useRoomAgentServers(room).find(({ agentUserId }) => agentUserId === userId);
+  const server = origins.find((origin) => origin === published?.apiUrl);
+  return (
+    <KitButton
+      size="sm"
+      before={<IconPlug size={16} aria-hidden="true" />}
+      onClick={() => {
+        onDone();
+        openConnections('agents', { server });
+      }}
+    >
+      {t('mindroomUi.connectionsNav.agentServices')}
+    </KitButton>
+  );
+}
 
 /**
  * Blocking (`m.ignored_user_list`): the server stops delivering the person's messages and
@@ -351,6 +376,7 @@ export function ProfileCard({
             onStarted={onDone}
           />
         )}
+        {agent && <AgentConnectionsAction room={room} userId={userId} onDone={onDone} />}
         {isMe && (
           <Button
             size="300"

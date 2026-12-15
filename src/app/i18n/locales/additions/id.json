@@ -1699,6 +1699,22 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
+      "untrustedServer": "Tautan ini mengarah ke server yang tidak tersedia untuk akun ini. Pilih server tepercaya untuk melanjutkan.",
+      "loading": "Memuat Koneksi…",
+      "unsupported": "Server MindRoom ini tidak mendukung Koneksi di dalam Chat. Buka portal di peramban.",
+      "denied": "Server ini tidak mengizinkan akun ini menggunakan Koneksi.",
+      "unavailable": "Tidak dapat memuat Koneksi dari server ini.",
+      "browserFailed": "Tidak dapat membuka peramban. Coba lagi."
+    },
+    "connectionsNav": {
+      "description": "Kelola akun, kunci, kontak, dan aplikasi yang digunakan agen Anda.",
+      "sidebarLabel": "Tampilkan Koneksi di bilah sisi",
+      "sidebarDescription": "Saat disembunyikan, Koneksi tetap ada di menu ⋮ pada Beranda. Pengaturan disinkronkan di seluruh perangkat Anda.",
+      "manageAccounts": "Kelola akun",
+      "agentServices": "Kelola koneksi agen"
+    },
     "titlebar": {
       "back": "Kembali",
       "forward": "Maju",

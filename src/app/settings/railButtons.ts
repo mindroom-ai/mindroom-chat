@@ -18,6 +18,7 @@ export type RailButton =
   | 'threads'
   | 'canvases'
   | 'usage'
+  | 'connections'
   | 'explore'
   | 'createSpace'
   | 'search'
@@ -32,6 +33,7 @@ export const RAIL_BUTTON_ORDER: readonly RailButton[] = [
   'threads',
   'canvases',
   'usage',
+  'connections',
   'explore',
   'createSpace',
   'search',
@@ -45,6 +47,7 @@ export const RAIL_BUTTON_SETTING: Record<RailButton, BooleanAccountSetting> = {
   threads: 'showThreadsInSidebar',
   canvases: 'showCanvasesInSidebar',
   usage: 'showUsageInSidebar',
+  connections: 'showConnectionsInSidebar',
   explore: 'showExploreInSidebar',
   createSpace: 'showCreateSpaceInSidebar',
   search: 'showSearchInSidebar',
@@ -90,6 +93,7 @@ export function useOfferedRailButtons(): RailButtons {
     threads: sidebar?.showThreads ?? true,
     canvases: canvasesEnabled(config),
     usage: true,
+    connections: true,
     explore: communities,
     createSpace: communities,
     search: true,
@@ -111,6 +115,7 @@ export function useRailButtons(): RailButtons {
     threads: shown('threads'),
     canvases: shown('canvases'),
     usage: shown('usage'),
+    connections: shown('connections'),
     explore: shown('explore'),
     createSpace: shown('createSpace'),
     search: shown('search'),

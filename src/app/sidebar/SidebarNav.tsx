@@ -5,6 +5,7 @@ import { SidebarContent } from '../ui/sidebar/SidebarContent';
 import { LocalMindroomTab } from './rail/LocalMindroomTab';
 import { CanvasesTab } from './rail/CanvasesTab';
 import { UsageTab } from './rail/UsageTab';
+import { ConnectionsTab } from './rail/ConnectionsTab';
 import { PluginRailTabs } from './rail/PluginRailTabs';
 import { DirectTab } from './rail/DirectTab';
 import { ExploreTab } from './rail/ExploreTab';
@@ -59,6 +60,7 @@ function SidebarNavRail({ footer, onPageNavSelect }: SidebarNavProps) {
                 {shown.canvases && <CanvasesTab />}
                 {shown.usage && <UsageTab />}
                 <PluginRailTabs />
+                {shown.connections && <ConnectionsTab />}
               </SidebarStack>
             }
           >

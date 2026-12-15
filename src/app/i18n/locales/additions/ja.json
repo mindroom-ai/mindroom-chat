@@ -1699,6 +1699,22 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "chooseServer": "接続を管理する MindRoom サーバーを選択してください。",
+      "untrustedServer": "このリンクが指定するサーバーは、このアカウントでは利用できません。続行するには信頼済みのサーバーを選択してください。",
+      "loading": "接続を読み込み中…",
+      "unsupported": "この MindRoom サーバーは Chat 内の接続管理に対応していません。代わりにブラウザーでポータルを開いてください。",
+      "denied": "このサーバーは、このアカウントでの接続管理を許可していません。",
+      "unavailable": "このサーバーから接続を読み込めませんでした。",
+      "browserFailed": "ブラウザーを開けませんでした。もう一度お試しください。"
+    },
+    "connectionsNav": {
+      "description": "エージェントが使用するアカウント、キー、連絡先、アプリを管理します。",
+      "sidebarLabel": "サイドバーに接続を表示",
+      "sidebarDescription": "非表示にしても、ホームの ⋮ メニューから接続を開けます。この設定はデバイス間で同期されます。",
+      "manageAccounts": "アカウントを管理",
+      "agentServices": "エージェントの接続を管理"
+    },
     "titlebar": {
       "back": "戻る",
       "forward": "進む",

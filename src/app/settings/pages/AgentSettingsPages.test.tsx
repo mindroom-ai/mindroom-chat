@@ -3,6 +3,7 @@ import React from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider } from '../../config/useClientConfig';
@@ -60,6 +61,7 @@ vi.mock('../../ui/SettingTile', () => ({
 vi.mock('../../ui/settings/SettingSwitchTile', () => ({
   SettingSwitchTile: ({ focusId }: { focusId?: string }) => <div data-focus-id={focusId} />,
 }));
+vi.mock('../../ui/kit/Button.css', () => ({ Button: () => '' }));
 vi.mock('../../composer/ComposerSendButton', () => ({
   MID_TURN_CHOICES: [
     { mode: 'steer', label: 'composer.midTurn.steer' },
@@ -96,9 +98,6 @@ vi.mock('../../ui/settings/SettingsSection', () => ({
 vi.mock('../../ui/settings/AdvancedFold', () => ({ AdvancedFold: () => null }));
 vi.mock('../../ui/settings/styles.css', () => ({ SequenceCardStyle: '' }));
 vi.mock('../../computer/ComputerSettings', () => ({ ComputerSettings: () => null }));
-vi.mock('../../connections/ConnectionsSettings', () => ({
-  ConnectedAccountsTile: () => <div data-focus-id="connectedAccounts" />,
-}));
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return { useTranslation: () => ({ t: translateFromEn }) };
@@ -110,6 +109,12 @@ const FOUND_CHOOSE_HINT =
 
 let renderer: ReactTestRenderer;
 let store: ReturnType<typeof createStore>;
+let location: ReturnType<typeof useLocation>;
+const requestClose = vi.fn();
+function LocationObserver() {
+  location = useLocation();
+  return null;
+}
 
 const render = (deploymentUrl?: string, userId = ALICE) =>
   act(() => {
@@ -117,7 +122,10 @@ const render = (deploymentUrl?: string, userId = ALICE) =>
       <Provider store={store}>
         <MatrixClientProvider value={{ getUserId: () => userId } as MatrixClient}>
           <ClientConfigProvider value={{ mindroom: { computers: { apiUrl: deploymentUrl } } }}>
-            <MindroomSettingsPage requestClose={() => undefined} />
+            <MemoryRouter initialEntries={['/direct/room/test/?tab=one']}>
+              <LocationObserver />
+              <MindroomSettingsPage requestClose={requestClose} />
+            </MemoryRouter>
           </ClientConfigProvider>
         </MatrixClientProvider>
       </Provider>
@@ -149,7 +157,7 @@ afterEach(() => {
 });
 
 describe('Agents & servers settings page', () => {
-  it('renders Replying, Messages, and Connections & computers sections, hiding Connected accounts in bundled apps', () => {
+  it('renders Replying, Messages, and Connections & computers sections, offering Connected accounts in bundled apps', () => {
     render();
     expect(renderer.root.findByType('main').props['data-page-title']).toBe('Agents & servers');
     expect(renderer.root.findAllByType('h3').map((node) => node.children.join(''))).toEqual([
@@ -171,7 +179,14 @@ describe('Agents & servers settings page', () => {
     act(() => renderer.unmount());
     state.bundled = true;
     render();
-    expect(renderer.root.findAllByProps({ 'data-focus-id': 'connectedAccounts' })).toHaveLength(0);
+    const tile = renderer.root.findByProps({ 'data-focus-id': 'connectedAccounts' });
+    act(() => {
+      tile.findByType('button').props.onClick();
+    });
+    expect(requestClose).toHaveBeenCalled();
+    expect(location.pathname).toBe('/connections/');
+    expect(location.search).toBe('?view=overview');
+    expect(location.state).toBeNull();
     expect(renderer.root.findAllByProps({ 'data-focus-id': 'computerServerInUse' })).toHaveLength(
       1
     );

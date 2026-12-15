@@ -1755,6 +1755,22 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",
+      "untrustedServer": "Ce lien désigne un serveur qui n’est pas disponible pour ce compte. Choisissez un serveur de confiance pour continuer.",
+      "loading": "Chargement de Connexions…",
+      "unsupported": "Ce serveur MindRoom ne prend pas en charge Connexions dans Chat. Ouvrez plutôt le portail dans le navigateur.",
+      "denied": "Ce serveur n’a pas autorisé ce compte à utiliser Connexions.",
+      "unavailable": "Impossible de charger Connexions depuis ce serveur.",
+      "browserFailed": "Impossible d’ouvrir le navigateur. Réessayez."
+    },
+    "connectionsNav": {
+      "description": "Gérez les comptes, clés, contacts et applications utilisés par vos agents.",
+      "sidebarLabel": "Afficher Connexions dans la barre latérale",
+      "sidebarDescription": "Même masqué, Connexions reste accessible dans le menu ⋮ de l’accueil. Ce réglage est synchronisé sur vos appareils.",
+      "manageAccounts": "Gérer les comptes",
+      "agentServices": "Gérer les connexions de l’agent"
+    },
     "titlebar": {
       "back": "Retour",
       "forward": "Avancer",

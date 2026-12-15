@@ -1699,6 +1699,22 @@
     }
   },
   "mindroomUi": {
+    "connectionsHost": {
+      "chooseServer": "选择一个 MindRoom 服务器以管理其连接。",
+      "untrustedServer": "此链接指定的服务器对此账号不可用。请选择受信任的服务器以继续。",
+      "loading": "正在加载连接…",
+      "unsupported": "此 MindRoom 服务器不支持在 Chat 中管理连接。请改用浏览器打开门户。",
+      "denied": "此服务器不允许此账号使用连接管理。",
+      "unavailable": "无法从此服务器加载连接。",
+      "browserFailed": "无法打开浏览器。请重试。"
+    },
+    "connectionsNav": {
+      "description": "管理代理使用的账号、密钥、联系人和应用。",
+      "sidebarLabel": "在侧栏显示连接",
+      "sidebarDescription": "隐藏后，仍可在主页的 ⋮ 菜单中打开连接。此设置会在各设备之间同步。",
+      "manageAccounts": "管理账号",
+      "agentServices": "管理代理连接"
+    },
     "titlebar": {
       "back": "后退",
       "forward": "前进",

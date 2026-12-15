@@ -135,6 +135,11 @@ export function AgentInterfaceSettings({ className }: AgentInterfaceSettingsProp
           t('featureUi.settings.sidebar.usageDescription'),
         ],
         [
+          'connections',
+          t('mindroomUi.connectionsNav.sidebarLabel'),
+          t('mindroomUi.connectionsNav.sidebarDescription'),
+        ],
+        [
           'localMindroom',
           t('featureUi.settings.sidebar.localMindroom'),
           t('featureUi.settings.sidebar.localMindroomDescription'),

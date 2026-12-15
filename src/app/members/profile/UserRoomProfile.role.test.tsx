@@ -4,7 +4,11 @@ import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
 import { UserRoomProfile } from './UserRoomProfile';
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
+vi.mock('../../connections/useConnectionsTransport', () => ({
+  useConnectionsServerOrigins: () => ['https://server.example'],
+}));
 const viewer = vi.hoisted(() => ({ id: '@me:x' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getSafeUserId: () => viewer.id, getUser: () => null }),
@@ -109,6 +113,23 @@ describe('UserRoomProfile role', () => {
     );
     expect(roleText.props['data-own-direction']).toBe('block');
   });
+
+  it.each([
+    ['https://server.example', '?view=agents&server=https%3A%2F%2Fserver.example'],
+    ['https://other.example', '?view=agents'],
+  ])(
+    'opens agent connections without trusting an unknown server claim (%s)',
+    async (claim, query) => {
+      cardText(await roomWith({ [HELPER]: { api_origin: claim } }), HELPER);
+      const action = renderer!.root.find(
+        (node) => node.type === 'button' && node.children.includes('Manage agent connections')
+      );
+      act(() => {
+        action.props.onClick();
+      });
+      expect(navigate).toHaveBeenLastCalledWith(`/connections/${query}`);
+    }
+  );
 
   it('points More at the section it opens', async () => {
     cardText(await roomWith({ [HELPER]: { role: ROLE } }), HELPER);

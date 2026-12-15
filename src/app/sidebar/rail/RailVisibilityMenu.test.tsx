@@ -31,6 +31,7 @@ const ALL_OFFERED: RailButtons = {
   threads: true,
   canvases: true,
   usage: true,
+  connections: true,
   explore: true,
   createSpace: true,
   search: true,
@@ -233,6 +234,7 @@ describe('RailVisibilityMenu', () => {
       'Usage',
       'Reviews',
       'Builds',
+      'Connections',
       'Explore Community',
       'Create Space',
       'Search',
@@ -267,7 +269,15 @@ describe('RailVisibilityMenu', () => {
       within(screen.getByRole('menu'))
         .getAllByRole('menuitemcheckbox')
         .map((row) => row.textContent)
-    ).toEqual(['Direct Messages', 'Threads', 'Usage', 'Reviews', 'Builds', 'Help & guides']);
+    ).toEqual([
+      'Direct Messages',
+      'Threads',
+      'Usage',
+      'Reviews',
+      'Builds',
+      'Connections',
+      'Help & guides',
+    ]);
   });
 
   it.each([

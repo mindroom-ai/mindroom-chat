@@ -2,66 +2,96 @@ import { useEffect, useRef } from 'react';
 import { isBundledApp } from '../lib/nativeShell';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
 import { linkTextMisleads } from '../rich-text/linkDestination';
-import { connectionsPortalPathname } from './openConnections';
+import { decodeRouteParam, type ConnectionsView } from '../routes/pathUtils';
+import { useOpenConnections } from '../routes/useOpenConnections';
+import { useConnectionsServerOrigins } from './useConnectionsTransport';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const AGENT_LINK_PATH = /^\/api\/oauth\/[^/]+\/(authorize|reset)$/;
 const LINK_TOKEN = { authorize: 'connect_token', reset: 'reset_token' } as const;
 const PERSONAL_SCOPES = new Set(['user', 'user_agent']);
 
-/**
- * Match query-free Connections portal links and personal connect/reset links on a known backend.
- * Shared links need no sign-in; other OAuth links use the dashboard login.
- */
+const linkUrl = (href: string): URL | undefined => {
+  try {
+    const url = new URL(href);
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password)
+      return url;
+  } catch {
+    // The href is not an absolute URL.
+  }
+  return undefined;
+};
+
+/** Match only personal connect/reset actions; shared links and other OAuth routes stay external. */
 export function agentLinkTarget(
   href: string,
   backendUrls: string[]
-): { backendUrl: string; next?: string; portalPath?: string } | undefined {
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
+): { backendUrl: string; next: string } | undefined {
+  const url = linkUrl(href);
+  if (!url) return undefined;
+  const action = AGENT_LINK_PATH.exec(url.pathname)?.[1] as keyof typeof LINK_TOKEN | undefined;
+  if (
+    !action ||
+    !url.searchParams.get(LINK_TOKEN[action]) ||
+    !PERSONAL_SCOPES.has(url.searchParams.get('execution_scope') ?? '')
+  ) {
     return undefined;
   }
-  const portalPathname = connectionsPortalPathname(url);
-  const action = AGENT_LINK_PATH.exec(url.pathname)?.[1] as keyof typeof LINK_TOKEN | undefined;
-  const isPersonalOAuthLink =
-    action !== undefined &&
-    Boolean(url.searchParams.get(LINK_TOKEN[action])) &&
-    PERSONAL_SCOPES.has(url.searchParams.get('execution_scope') ?? '');
-  if (!portalPathname && !isPersonalOAuthLink) return undefined;
-  const backendUrl = backendUrls.find((backend) => new URL(backend).origin === url.origin);
-  if (!backendUrl) return undefined;
-  return portalPathname
-    ? { backendUrl, portalPath: `${portalPathname}${url.hash}` }
-    : { backendUrl, next: `${url.pathname}${url.search}` };
+  const backendUrl = backendUrls.find((backend) => linkUrl(backend)?.origin === url.origin);
+  return backendUrl ? { backendUrl, next: `${url.pathname}${url.search}` } : undefined;
 }
 
-/**
- * Open Connections portal links and personal connect/reset links signed in as the Chat user.
- * Leave modified clicks, non-primary clicks, and unmatched links to the browser.
- */
+/** Translate the known standalone pages and anchors, not arbitrary paths under /connections. */
+function nativeLinkTarget(
+  href: string,
+  origins: string[]
+): { view: ConnectionsView; server: string; agent?: string } | undefined {
+  const url = linkUrl(href);
+  if (!url || url.search || !origins.includes(url.origin)) return undefined;
+  const server = url.origin;
+  const pathname = url.pathname.replace(/\/$/, '');
+  const { hash } = url;
+  if (pathname === '/connections') {
+    if (!hash) return { view: 'agents', server };
+    if (hash === '#model-accounts') return { view: 'models', server };
+  }
+  if (pathname === '/connections/contacts' && !hash) return { view: 'contacts', server };
+  if (pathname === '/connections/egress') {
+    if (!hash) return { view: 'keys', server };
+    const prefix = '#egress-agent-';
+    const agent = hash.startsWith(prefix) ? decodeRouteParam(hash.slice(prefix.length)) : '';
+    if (/^[a-zA-Z0-9_]+$/.test(agent)) return { view: 'keys', server, agent };
+  }
+  return undefined;
+}
+
+/** Known, trusted portal links go to Chat; explicit personal OAuth retains the browser flow. */
 export function AgentConnectLinkFeature() {
   const { urls, discovered } = useComputerApiUrls();
+  const origins = useConnectionsServerOrigins();
+  const openConnections = useOpenConnections();
   const openPortal = useOpenConnectionsPortal(discovered);
-  const latest = useRef({ urls, openPortal });
-  latest.current = { urls, openPortal };
+  const latest = useRef({ urls, origins, openConnections, openPortal });
+  latest.current = { urls, origins, openConnections, openPortal };
 
   useEffect(() => {
-    // The native shells have no pop-up window to hand a token to.
-    if (isBundledApp()) return undefined;
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-      if (!(anchor instanceof HTMLAnchorElement)) return;
-      const target = agentLinkTarget(anchor.href, latest.current.urls);
-      if (!target) return;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute('download')) return;
+      const current = latest.current;
+      const native = nativeLinkTarget(anchor.href, current.origins);
+      const oauth =
+        !native && !isBundledApp() ? agentLinkTarget(anchor.href, current.urls) : undefined;
+      if (!native && !oauth) return;
       // Leave misleading links to CheckedMessageLink's confirmation dialog.
       if (linkTextMisleads(anchor.textContent ?? '', anchor.href)) return;
-      const { backendUrl, ...options } = target;
-      // A blocked window leaves the click to the browser, which opens the link itself.
-      if (latest.current.openPortal(backendUrl, options) === 'opened') {
+      if (native) {
+        event.preventDefault();
+        current.openConnections(native.view, { server: native.server, agent: native.agent });
+      } else if (oauth && current.openPortal(oauth.backendUrl, { next: oauth.next }) === 'opened') {
+        // A blocked popup leaves the click to the browser.
         event.preventDefault();
       }
     };

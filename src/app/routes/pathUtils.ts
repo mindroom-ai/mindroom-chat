@@ -218,8 +218,10 @@ export const getUsagePath = (): string => USAGE_PATH;
 const connectionsViews = ['overview', 'agents', 'models', 'keys', 'contacts', 'apps'] as const;
 export type ConnectionsView = (typeof connectionsViews)[number];
 
-export const getConnectionsPath = (view: ConnectionsView = 'overview'): string =>
-  `${CONNECTIONS_PATH}?view=${view}`;
+export const getConnectionsPath = (
+  view: ConnectionsView = 'overview',
+  { server, agent }: { server?: string; agent?: string } = {}
+): string => withSearchParam(CONNECTIONS_PATH, { view, server, agent });
 
 export const getConnectionsView = (search: string): ConnectionsView => {
   const view = new URLSearchParams(search).get('view');

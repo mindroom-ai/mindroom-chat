@@ -5,6 +5,7 @@ import {
   getActivityPath,
   getActivityRoomPath,
   getAuditPath,
+  getConnectionsPath,
   getSpaceThreadsPath,
   getThreadsRoomPath,
   getUsagePath,
@@ -31,6 +32,12 @@ describe('Activity and Threads paths', () => {
     expect(getThreadsRoomPath('#a:x')).toBe('/threads/%23a%3Ax');
     expect(getSpaceThreadsPath('!space:example.org')).toBe('/!space%3Aexample.org/threads');
   });
+});
+
+it('encodes server and agent hints as separate parameters on an explicit Connections route', () => {
+  expect(
+    getConnectionsPath('keys', { server: 'https://server.example:8443', agent: 'one&two' })
+  ).toBe('/connections/?view=keys&server=https%3A%2F%2Fserver.example%3A8443&agent=one%26two');
 });
 
 it('addresses the standalone Agent actions page', () => {

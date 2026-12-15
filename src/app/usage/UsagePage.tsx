@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { useOpenConnections } from '../routes/useOpenConnections';
 import { KitButton } from '../ui/kit/Button';
 import { Select } from '../ui/kit/Select';
 import { Page, PageContent, PageHeader } from '../ui/page/Page';
@@ -134,6 +135,7 @@ export function UsagePage() {
   const language = useAppLanguageCode();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const usage = useProviderUsage();
+  const openConnections = useOpenConnections();
   const { ensureLoaded, snapshot } = usage;
 
   useEffect(() => {
@@ -224,6 +226,9 @@ export function UsagePage() {
                 {t('mindroomUi.usage.updatedAgo', { time: relativeUpdated })}
               </span>
             )}
+            <KitButton size="sm" onClick={() => openConnections('models')}>
+              {t('mindroomUi.connectionsNav.manageAccounts')}
+            </KitButton>
             {!phone && refresh}
           </div>
         </div>

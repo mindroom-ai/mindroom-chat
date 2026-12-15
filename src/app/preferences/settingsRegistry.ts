@@ -189,6 +189,7 @@ export const SIDEBAR_SWITCH_SETTINGS = {
   threads: 'sidebarThreads',
   canvases: 'sidebarCanvases',
   usage: 'sidebarUsage',
+  connections: 'sidebarConnections',
   explore: 'sidebarExplore',
   createSpace: 'sidebarCreateSpace',
   search: 'sidebarSearch',
@@ -706,6 +707,12 @@ export const SETTINGS = [
     `${SIDEBAR}.usageDescription`
   ),
   sidebarSwitch(
+    'connections',
+    'featureUi.settings.menu.groups.mindroom',
+    'mindroomUi.connectionsNav.sidebarLabel',
+    'mindroomUi.connectionsNav.sidebarDescription'
+  ),
+  sidebarSwitch(
     'localMindroom',
     'featureUi.settings.menu.groups.mindroom',
     `${SIDEBAR}.localMindroom`,
@@ -779,10 +786,9 @@ export const SETTINGS = [
     page: 'mindroom',
     group: 'featureUi.settings.sections.connectionsComputers',
     labelKey: 'settings.general.connections.title',
-    descriptionKey: 'settings.general.connections.description',
+    descriptionKey: 'mindroomUi.connectionsNav.description',
     keywordsKey: `${KEYWORDS}.connections`,
     scope: 'account',
-    hidden: (context) => context.native,
   },
   {
     id: 'computerServerInUse',

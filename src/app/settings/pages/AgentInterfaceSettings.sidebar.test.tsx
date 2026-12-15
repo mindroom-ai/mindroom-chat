@@ -148,6 +148,7 @@ describe('Settings > Sidebar', () => {
       [
         'Show Canvases in the sidebar',
         'Show Usage in the sidebar',
+        'Show Connections in the sidebar',
         'Show Local MindRoom in the sidebar',
       ],
     ]);
@@ -164,6 +165,7 @@ describe('Settings > Sidebar', () => {
       'Show Search in the sidebar',
       'Show Help & guides in the sidebar',
       'Show Usage in the sidebar',
+      'Show Connections in the sidebar',
     ]);
   });
 
@@ -174,6 +176,7 @@ describe('Settings > Sidebar', () => {
     expect(description('Show Threads in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Canvases in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Usage in the sidebar')).toContain('⋮ menu in Home');
+    expect(description('Show Connections in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Explore Community in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Create Space in the sidebar')).toContain('⋮ menu in Home');
     expect(description('Show Create Space in the sidebar')).toContain('command palette (Ctrl + K)');

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentConnectLinkFeature, agentLinkTarget } from './AgentConnectLinks';
 
@@ -7,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
   openPortal: vi.fn(() => 'opened'),
   urls: ['https://app.example.org'],
+  trusted: ['https://app.example.org'],
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -22,6 +24,10 @@ vi.mock('../computer/useComputerApiUrl', () => ({
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({
   useOpenConnectionsPortal: () => mocks.openPortal,
+}));
+
+vi.mock('./useConnectionsTransport', () => ({
+  useConnectionsServerOrigins: () => mocks.trusted,
 }));
 
 const CONNECT_PATH =
@@ -54,9 +60,19 @@ describe('AgentConnectLinkFeature', () => {
   let renderer: ReactTestRenderer | undefined;
   let anchor: HTMLAnchorElement;
 
+  let location: ReturnType<typeof useLocation>;
+  function Subject() {
+    location = useLocation();
+    return <AgentConnectLinkFeature />;
+  }
+  const tree = () => (
+    <MemoryRouter initialEntries={['/home/room/%21test%3Aexample.org/?tab=thread#focused']}>
+      <Subject />
+    </MemoryRouter>
+  );
   const render = () =>
     act(() => {
-      renderer = create(<AgentConnectLinkFeature />);
+      renderer = create(tree());
     });
   const click = (init: MouseEventInit = {}, target: Element = anchor) => {
     const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
@@ -68,6 +84,7 @@ describe('AgentConnectLinkFeature', () => {
     mocks.isNativePlatform.mockReset().mockReturnValue(false);
     mocks.openPortal.mockReset().mockReturnValue('opened');
     mocks.urls = ['https://app.example.org'];
+    mocks.trusted = ['https://app.example.org'];
     anchor = document.createElement('a');
     anchor.href = `https://app.example.org${CONNECT_PATH}`;
     anchor.target = '_blank';
@@ -90,16 +107,24 @@ describe('AgentConnectLinkFeature', () => {
   });
 
   it.each([
-    ['/connections/', '/connections/'],
-    ['/connections/#model-accounts', '/connections/#model-accounts'],
-    ['/connections', '/connections/'],
-    ['/connections/egress', '/connections/egress'],
-    ['/connections/contacts', '/connections/contacts'],
-  ])('opens %s through the signed-in portal', (path, portalPath) => {
+    ['/connections/', '?view=agents'],
+    ['/connections/#model-accounts', '?view=models'],
+    ['/connections', '?view=agents'],
+    ['/connections/egress', '?view=keys'],
+    ['/connections/egress/#egress-agent-%73hared_dev', '?view=keys&agent=shared_dev'],
+    ['/connections/contacts', '?view=contacts'],
+  ])('opens %s in Chat at %s on bundled and web platforms', (path, search) => {
+    mocks.isNativePlatform.mockReturnValue(path.endsWith('contacts'));
     render();
     anchor.href = `https://app.example.org${path}`;
-    expect(click().defaultPrevented).toBe(true);
-    expect(mocks.openPortal).toHaveBeenCalledWith('https://app.example.org', { portalPath });
+    act(() => expect(click().defaultPrevented).toBe(true));
+    expect(mocks.openPortal).not.toHaveBeenCalled();
+    expect(location.pathname).toBe('/connections/');
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      ...Object.fromEntries(new URLSearchParams(search)),
+      server: 'https://app.example.org',
+    });
+    expect(location.state).toBeNull();
   });
 
   it.each([CONNECT_PATH, '/connections/#model-accounts'])(
@@ -113,10 +138,9 @@ describe('AgentConnectLinkFeature', () => {
     }
   );
 
-  it.each([CONNECT_PATH, '/connections/'])('leaves %s to the browser when blocked', (path) => {
+  it('leaves personal OAuth to the browser when the signed-in popup is blocked', () => {
     mocks.openPortal.mockReturnValue('blocked');
     render();
-    anchor.href = `https://app.example.org${path}`;
     expect(click().defaultPrevented).toBe(false);
     expect(mocks.openPortal).toHaveBeenCalledTimes(1);
   });
@@ -140,6 +164,13 @@ describe('AgentConnectLinkFeature', () => {
     `https://other.example.org${CONNECT_PATH}`,
     'https://other.example.org/connections/',
     'https://app.example.org/connections/?next=/api/oauth/slack/authorize',
+    'https://app.example.org/connections/?intent=signin',
+    'https://app.example.org/connections/mcp/authorize',
+    'https://app.example.org/connections/unknown',
+    'https://app.example.org/connections/#unknown',
+    'https://app.example.org/connections/egress#egress-agent-some%2Fone',
+    'https://app.example.org/connections/egress#egress-agent-%E0%A4%A',
+    'https://name:pass@app.example.org/connections/',
     '/connections',
     'https://app.example.org/api/oauth/slack/authorize?connect_token=t&execution_scope=shared',
     'https://app.example.org/api/oauth/slack/reset?reset_token=t&execution_scope=shared',
@@ -156,11 +187,19 @@ describe('AgentConnectLinkFeature', () => {
     render();
     expect(click().defaultPrevented).toBe(false);
     mocks.urls = ['https://app.example.org'];
-    act(() => renderer!.update(<AgentConnectLinkFeature />));
+    act(() => renderer!.update(tree()));
     expect(click().defaultPrevented).toBe(true);
   });
 
-  it('stays out of the native apps and stops listening when unmounted', () => {
+  it('does not intercept portal links from servers discovered but not trusted', () => {
+    mocks.trusted = [];
+    render();
+    anchor.href = 'https://app.example.org/connections/#model-accounts';
+    expect(click().defaultPrevented).toBe(false);
+    expect(mocks.openPortal).not.toHaveBeenCalled();
+  });
+
+  it('leaves personal OAuth links to the native shell and stops listening when unmounted', () => {
     mocks.isNativePlatform.mockReturnValue(true);
     render();
     expect(click().defaultPrevented).toBe(false);

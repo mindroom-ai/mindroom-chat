@@ -10,6 +10,7 @@ const ALL: RailButtons = {
   threads: true,
   canvases: true,
   usage: true,
+  connections: true,
   explore: true,
   createSpace: true,
   search: true,
@@ -98,6 +99,19 @@ describe('HiddenRailPages', () => {
     state.offered = ALL;
     state.shown = ALL;
     expect(entries()).toHaveLength(0);
+  });
+
+  it('opens hidden Connections after closing the Home menu', () => {
+    state.offered = ALL;
+    state.shown = { ...ALL, connections: false };
+    const onClose = vi.fn();
+    const [entry] = entries(onClose);
+    expect(entryLabel(entry!)).toBe('Connections');
+    act(() => {
+      entry!.props.onClick();
+    });
+    expect(state.navigate).toHaveBeenCalledExactlyOnceWith('/connections/?view=overview');
+    expect(onClose).toHaveBeenCalledBefore(state.navigate);
   });
 
   it('opens a hidden plugin tab after closing the menu, and drops the entry after opt-in', () => {

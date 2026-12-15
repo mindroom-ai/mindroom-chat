@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import contractFixture from './__fixtures__/providerUsageContract.json';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { ProviderUsageSnapshot } from './providerUsageProtocol';
 import { accountChartColor, formatWholePercent, singleAccountForModels } from './QuotaBar';
 import {
@@ -110,7 +111,9 @@ const renderPage = (usage: UseProviderUsageResult, screenSize = ScreenSize.Deskt
   act(() => {
     root.render(
       <ScreenSizeProvider value={screenSize}>
-        <UsagePage />
+        <MemoryRouter initialEntries={['/usage/']}>
+          <UsagePage />
+        </MemoryRouter>
       </ScreenSizeProvider>
     );
   });
@@ -135,6 +138,32 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     container.remove();
     vi.useRealTimers();
     vi.clearAllMocks();
+  });
+
+  it('can open Model accounts from Usage even when no quotas are ready', () => {
+    mocks.usage = makeUsageState({ available: false, snapshot: undefined });
+    let location: ReturnType<typeof useLocation> | undefined;
+    function LocationObserver() {
+      location = useLocation();
+      return null;
+    }
+    act(() =>
+      root.render(
+        <MemoryRouter initialEntries={['/usage/']}>
+          <LocationObserver />
+          <UsagePage />
+        </MemoryRouter>
+      )
+    );
+    const manage = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Manage accounts'
+    );
+    expect(manage).toBeDefined();
+    act(() => manage!.click());
+    expect(location).toMatchObject({
+      pathname: '/connections/',
+      search: '?view=models',
+    });
   });
 
   it('renders unified KPIs, token & cache mix, subscription quotas with pace badges & model chips, and omits empty PAYG quota cards', () => {
