@@ -49,7 +49,7 @@
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@fontsource-variable/inter": "5.3.0",
-    "@mindroom/connections-ui": "file:vendor/connections/mindroom-connections-ui-0.0.0-g2d3d7b603e92410c43ee3ffb47e796e670eb6245.tgz",
+    "@mindroom/connections-ui": "file:vendor/connections/mindroom-connections-ui-0.0.0-gfc5de9102abde587045be6d95b904e58b5df22d8.tgz",
     "@novnc/novnc": "1.7.0",
     "@ricky0123/vad-web": "0.0.31",
     "@tabler/icons-react": "3.55.0",
