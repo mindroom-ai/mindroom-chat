@@ -169,7 +169,7 @@ final class MindRoomDiagnosticsRecorder {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var webKitExit: (date: Date, marker: String, pid: Int?, reason: MindRoomWebKitTerminationReason?)?
+        var webKitExit: (date: Date, marker: String, pageID: UInt64?, pid: Int?, reason: MindRoomWebKitTerminationReason?)?
         var loggedWebKitPIDs: Set<Int> = []
         var extensionExits: [(pid: Int, distance: TimeInterval)] = []
         let ordered = entries.sorted { $0.date < $1.date }
@@ -184,21 +184,25 @@ final class MindRoomDiagnosticsRecorder {
             for line in message.split(whereSeparator: \.isNewline) {
                 guard let marker = terminationMarkers.first(where: { line.contains($0) }) else { continue }
                 let reason = logTerminationReason(line)
+                let text = String(line)
+                let pageID = logDigits(after: "[pageProxyID=", in: text).flatMap { UInt64($0) }
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
-                    logDigits(after: $0, in: String(line)).flatMap { Int($0) }
+                    logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                // Pair only a nearby page reset and dispatch with compatible evidence.
-                // Older WebKit logs the PID on the reset but may omit it on dispatch.
+                // Cleanup between reset and dispatch can take time. Use the shared page
+                // identity, but keep the time limit for matches across the callback or without it.
                 if let previous = webKitExit,
                    marker == pageTerminationDispatchMarker, previous.marker == pageTerminationMarker,
-                   date.timeIntervalSince(previous.date) <= 0.01,
+                   pageID == nil || previous.pageID == nil || pageID == previous.pageID,
+                   (pageID != nil && pageID == previous.pageID && (date <= terminatedAt || previous.date > terminatedAt))
+                       || date.timeIntervalSince(previous.date) <= 0.01,
                    pid == nil || previous.pid == nil || pid == previous.pid,
                    reason == nil || previous.reason == nil || reason == previous.reason {
-                    webKitExit = (date, marker, pid ?? previous.pid, reason ?? previous.reason)
+                    webKitExit = (date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
                 } else if date <= terminatedAt || webKitExit == nil {
                     // Prefer the last marker before the delegate callback. A later
                     // marker is only a fallback, not a replacement for an identified exit.
-                    webKitExit = (date, marker, pid, reason)
+                    webKitExit = (date, marker, pageID, pid, reason)
                 } else {
                     continue
                 }
