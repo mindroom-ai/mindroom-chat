@@ -11,6 +11,13 @@ import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isClientClosed } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  getLongTextSourceIdentity,
+  hasLongTextMetadata,
+  subscribeLongTextHydration,
+} from '../../matrix/protocol/longText';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getAppliedEdit, getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import {
@@ -42,21 +49,27 @@ import {
 const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
 type References = ReturnType<typeof readCitationReferences>;
-type Revision = { id: string; ts: number; sender: string | undefined; refs: References };
+type CitationContent = { refs: References; sidecar?: string };
+type Revision = CitationContent & { id: string; ts: number; sender: string | undefined };
 type Citation = {
   id: string;
-  original?: { source: 'observation' | 'complete'; refs: References };
+  original?: CitationContent & { source: 'observation' | 'complete' };
   edits?: Map<string, Revision>;
 };
 type ObservedEdit = ReplacementRevision & { sender?: string; type: string };
 type Replay = { signal: AbortSignal; refs?: References; visible?: References };
 const editContent = (edit: MatrixEvent) => edit.getOriginalContent()['m.new_content'];
-const references = (content: unknown) => (isRecord(content) ? readCitationReferences(content) : []);
+const citationContent = (content: unknown): CitationContent => {
+  if (!isRecord(content)) return { refs: [] };
+  if (!hasLongTextMetadata(content)) return { refs: readCitationReferences(content) };
+  const source = getLongTextSource(content);
+  return { refs: [], sidecar: source && getLongTextSourceIdentity(source) };
+};
 const revisionOf = (edit: MatrixEvent, id: string): Revision => ({
   id,
   ts: edit.getTs(),
   sender: edit.getSender(),
-  refs: references(editContent(edit)),
+  ...citationContent(editContent(edit)),
 });
 
 // Copy placement and display ownership do not confer citation authority.
@@ -277,11 +290,20 @@ function createThreadLinkIndex(mx: MatrixClient) {
         : undefined,
     });
   };
-  const update = (roomId: string, id: string, original = event(roomId, id)) => {
+  const update = (roomId: string, id: string, original = event(roomId, id), warmOnly = false) => {
+    const citation = original && effectiveCitation(roomId, original);
+    if (warmOnly && !citation?.sidecar) return;
     const room = mx.getRoom(roomId) ?? undefined;
     if (original && messageThread(original, room) === id) queueCatalogue();
-    const next =
-      original && readLinkEvidence(original, effectiveCitation(roomId, original)?.refs ?? [], room);
+    if (citation?.sidecar) {
+      const full = getCachedLongTextContent(citation.sidecar, mx);
+      if (full) {
+        // Hydrating an already verified body must not bypass a pending replay check.
+        readCitationReferences(full).forEach((ref) => citation.refs.push(ref));
+        delete citation.sidecar;
+      }
+    }
+    const next = original && readLinkEvidence(original, citation?.refs ?? [], room);
     const records = evidence.get(roomId);
     if (next) {
       const target = records ?? new Map<string, EvidenceRecord>();
@@ -292,6 +314,17 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if (removed && !records?.size) evidence.delete(roomId);
     if (next || removed || dependencies.has(keyOf(roomId, id))) refresh();
   };
+  // One wakeup per client-scoped index. The owner only routes it; update reads the winning
+  // verified revision's own sidecar identity, not whichever revision triggered the wakeup.
+  subscribeLongTextHydration(
+    mx,
+    ({ owner }, cacheHit) => {
+      if (!owner || owner.redacted) return;
+      const original = event(owner.roomId, owner.eventId);
+      if (original) update(owner.roomId, owner.eventId, original, cacheHit);
+    },
+    true // Another message (or an ownerless reader) may have warmed the shared sidecar.
+  );
   const keepDetached = (key: string, copy: MatrixEvent) => {
     detached.delete(key);
     detached.set(key, copy);
@@ -429,7 +462,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
         if (!citation.original && !unchecked)
           citation.original = {
             source: 'observation',
-            refs: references(incoming.getOriginalContent()),
+            ...citationContent(incoming.getOriginalContent()),
           };
       }
       update(roomId, id, original);
@@ -480,7 +513,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
       if (held.redacted.has(id)) return undefined;
       // A restored body with no references can still have a missed edit or redaction.
       const source = evidence.get(roomId)?.get(id);
-      const refs = source?.refs;
+      const original = event(roomId, id);
+      const refs = source?.refs ?? (original && effectiveCitation(roomId, original)?.refs);
 
       // Keep already-resolved references while checking, but do not publish new links just
       // because another read in this replay supplied their missing anchors. New revisions
@@ -519,7 +553,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
           for (const old of oldEdits) forgetEdit(held, id, old, citation);
           citation.original = {
             source: 'complete',
-            refs: references(checked.getOriginalContent()),
+            ...citationContent(checked.getOriginalContent()),
           };
           for (const copy of [checked, ...exact])
             held.citations.set(wireBody(copy.event), citation);
@@ -571,8 +605,12 @@ function createThreadLinkIndex(mx: MatrixClient) {
       }
     },
     displayRevision,
-    currentContent: (roomId: string, original: MatrixEvent) =>
-      displayRevision(roomId, original)?.content ?? {},
+    currentContent(roomId: string, original: MatrixEvent) {
+      const content = displayRevision(roomId, original)?.content ?? {};
+      if (!hasLongTextMetadata(content)) return content;
+      const source = getLongTextSource(content);
+      return (source && getCachedLongTextContent(source, mx)) ?? {};
+    },
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
       return () => catalogue.delete(listener);

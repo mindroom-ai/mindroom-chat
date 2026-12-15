@@ -23,28 +23,33 @@ let longTextInflight = new WeakMap<
   object,
   Map<string, Promise<Record<string, unknown> | undefined>>
 >();
-const longTextHydrationListeners = new WeakMap<object, Set<() => void>>();
+type HydrationListener = (source: LongTextSource, cacheHit: boolean) => void;
+const longTextHydrationListeners = new WeakMap<object, Set<HydrationListener>>();
 
-const notifyLongTextHydration = (cacheOwner: object) => {
+const notifyLongTextHydration = (cacheOwner: object, source: LongTextSource, cacheHit: boolean) => {
   const listeners = longTextHydrationListeners.get(cacheOwner);
   if (!listeners) return;
   [...listeners].forEach((listener) => {
-    if (listeners.has(listener)) listener();
+    if (listeners.has(listener)) listener(source, cacheHit);
   });
 };
 
 export const subscribeLongTextHydration = (
   cacheOwner: object,
-  listener: () => void
+  listener: HydrationListener,
+  includeCacheHits = false
 ): (() => void) => {
   let listeners = longTextHydrationListeners.get(cacheOwner);
   if (!listeners) {
     listeners = new Set();
     longTextHydrationListeners.set(cacheOwner, listeners);
   }
-  listeners.add(listener);
+  const notify: HydrationListener = (source, cacheHit) => {
+    if (!cacheHit || includeCacheHits) listener(source, cacheHit);
+  };
+  listeners.add(notify);
   return () => {
-    listeners.delete(listener);
+    listeners.delete(notify);
     if (listeners.size === 0 && longTextHydrationListeners.get(cacheOwner) === listeners) {
       longTextHydrationListeners.delete(cacheOwner);
     }
@@ -385,10 +390,12 @@ export const withLongTextSidecarMetadata = (
 });
 
 export const getCachedLongTextContent = (
-  source: LongTextSource,
+  source: LongTextSource | string,
   cacheOwner: object
 ): Record<string, unknown> | undefined =>
-  getLongTextCache(cacheOwner).get(getLongTextSourceIdentity(source));
+  getLongTextCache(cacheOwner).get(
+    typeof source === 'string' ? source : getLongTextSourceIdentity(source)
+  );
 
 export const hydrateLongTextSource = async (
   source: LongTextSource,
@@ -398,7 +405,10 @@ export const hydrateLongTextSource = async (
 ): Promise<Record<string, unknown>> => {
   if (!isCurrent()) return source.previewContent;
   const cached = getCachedLongTextContent(source, cacheOwner);
-  if (cached) return cached;
+  if (cached) {
+    if (source.owner) notifyLongTextHydration(cacheOwner, source, true);
+    return cached;
+  }
 
   const identity = getLongTextSourceIdentity(source);
   const inflight = getLongTextInflight(cacheOwner);
@@ -430,6 +440,6 @@ export const hydrateLongTextSource = async (
   const cache = getLongTextCache(cacheOwner);
   const alreadyCached = cache.get(identity) === content;
   cache.set(identity, content);
-  if (!alreadyCached) notifyLongTextHydration(cacheOwner);
+  if (!alreadyCached || source.owner) notifyLongTextHydration(cacheOwner, source, alreadyCached);
   return content;
 };

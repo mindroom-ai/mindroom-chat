@@ -3,7 +3,14 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createStore, Provider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { useState } from 'react';
-import { createClient, MatrixError, MatrixEvent, M_POLL_START, Room, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixError,
+  MatrixEvent,
+  M_POLL_START,
+  Room,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { buildPollEditContent, buildPollStartContent } from '../../event-store/polls/pollProtocol';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
@@ -19,12 +26,19 @@ import {
   MINDROOM_THREAD_LINK,
   MINDROOM_THREAD_ORIGIN,
 } from '../../matrix/protocol/threadLinks';
+import { getEventAttachmentOwnerForEdit } from '../../matrix/protocol/eventAttachments';
+import {
+  getLongTextSource,
+  hydrateLongTextSource,
+  withLongTextSidecarMetadata,
+} from '../../matrix/protocol/longText';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { LinkedThreadsChip } from './LinkedThreadsChip';
 import '../../ui/__tests__/kitSetup';
 import { deferred } from '../open/test-utils/deferred';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 import { ThreadOriginChips, threadOriginsByEvent } from './ThreadOriginChips';
+import { useThreadLinks } from './useThreadLinks';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 
@@ -220,65 +234,97 @@ it('labels opposite manual halves once for their shared destination', async () =
   expect(await screen.findAllByRole('button', { name: 'Manually linked' })).toHaveLength(1);
 });
 
-it('names a detached linked root using its replayed spoiler edit in the panel and origin chip', async () => {
-  const fixture = setup();
-  const { mx, room } = fixture;
-  const index = threadLinkIndex(mx);
-  const original = {
-    room_id: room.roomId,
-    sender: mx.getSafeUserId(),
-    event_id: '$target',
-    origin_server_ts: 1,
-    type: 'm.room.message',
-    unsigned: {},
-    content: {
-      msgtype: 'm.text',
-      body: 'Obsolete plaintext',
-      [MINDROOM_THREAD_ORIGIN]: { v: 1, thread_id: '$source', event_id: '$source' },
-    },
-  } satisfies IEvent;
-  const amend = {
-    ...original,
-    event_id: '$edit',
-    origin_server_ts: 2,
-    content: {
-      msgtype: 'm.text',
-      body: '* Obsolete plaintext',
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$target' },
-      'm.new_content': {
+it.each(['inline', 'sidecar'])(
+  'names a detached linked root using its replayed spoiler edit in passive previews (%s)',
+  async (kind) => {
+    const fixture = setup();
+    const { mx, room } = fixture;
+    const index = threadLinkIndex(mx);
+    const original = {
+      room_id: room.roomId,
+      sender: mx.getSafeUserId(),
+      event_id: '$target',
+      origin_server_ts: 1,
+      type: 'm.room.message',
+      unsigned: {},
+      content: {
         msgtype: 'm.text',
         body: 'Obsolete plaintext',
-        format: 'org.matrix.custom.html',
-        formatted_body: '<span data-mx-spoiler>Obsolete plaintext</span>',
+        [MINDROOM_THREAD_ORIGIN]: { v: 1, thread_id: '$source', event_id: '$source' },
       },
-    },
-  } satisfies IEvent;
-  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original);
-  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, relation) => ({
-    chunk: id === '$target' && relation === 'm.replace' ? [amend] : [],
-  }));
-  const controller = new AbortController();
-  onTestFinished(() => controller.abort());
-  const finish = index.checkReplay(room.roomId, '$target', controller.signal)!;
-  await createThreadLinkHistoryReader(mx, room, controller.signal).checkMessage('$target', finish);
-  index.flush();
-  expect(room.findEventById('$target')).toBeUndefined();
-  expect(index.event(room.roomId, '$target')?.getContent().body).toBe('Obsolete plaintext');
+    } satisfies IEvent;
+    const full = {
+      msgtype: 'm.text',
+      body: 'Obsolete plaintext',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<span data-mx-spoiler>Obsolete plaintext</span>',
+    };
+    const replacement =
+      kind === 'inline'
+        ? full
+        : {
+            ...withLongTextSidecarMetadata({ body: 'Obsolete plaintext' }, 50_000),
+            msgtype: 'm.file',
+            url: 'mxc://example.org/spoiler-edit',
+          };
+    const amend = {
+      ...original,
+      event_id: '$edit',
+      origin_server_ts: 2,
+      content: {
+        msgtype: 'm.text',
+        body: '* Obsolete plaintext',
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$target' },
+        'm.new_content': replacement,
+      },
+    } satisfies IEvent;
+    const fetch = vi.spyOn(mx.http, 'fetch');
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, relation) => ({
+      chunk: id === '$target' && relation === 'm.replace' ? [amend] : [],
+    }));
+    const controller = new AbortController();
+    onTestFinished(() => controller.abort());
+    const finish = index.checkReplay(room.roomId, '$target', controller.signal)!;
+    await createThreadLinkHistoryReader(mx, room, controller.signal).checkMessage(
+      '$target',
+      finish
+    );
+    index.flush();
+    expect(room.findEventById('$target')).toBeUndefined();
+    expect(index.event(room.roomId, '$target')?.getContent().body).toBe('Obsolete plaintext');
 
-  const endpoint = { roomId: room.roomId, threadId: '$source' };
-  const jumps = threadOriginsByEvent(index.connections(endpoint)).get('$source')!.below;
-  mount(
-    fixture,
-    <>
-      <LinkedThreadsChip room={room} threadId="$source" />
-      <ThreadOriginChips jumps={jumps} />
-    </>
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
-  expect(await screen.findByRole('button', { name: 'Spoiler' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Started → Spoiler' })).toBeTruthy();
-  expect(screen.queryByText(/Obsolete plaintext/)).toBeNull();
-});
+    function OriginChips() {
+      const links = useThreadLinks(room, '$source');
+      return <ThreadOriginChips jumps={threadOriginsByEvent(links).get('$source')!.below} />;
+    }
+    mount(
+      fixture,
+      <>
+        <LinkedThreadsChip room={room} threadId="$source" />
+        <OriginChips />
+      </>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+    if (kind === 'sidecar') {
+      expect(screen.queryAllByText(/Obsolete plaintext/)).toHaveLength(0);
+      expect(screen.queryByRole('button', { name: 'Spoiler' })).toBeNull();
+      const root = index.event(room.roomId, '$target')!;
+      const source = {
+        ...getLongTextSource(replacement)!,
+        owner: getEventAttachmentOwnerForEdit(
+          root,
+          index.displayRevision(room.roomId, root)?.shown
+        ),
+      };
+      await act(() => hydrateLongTextSource(source, async () => JSON.stringify(full), mx));
+    }
+    expect(await screen.findByRole('button', { name: 'Spoiler' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Started → Spoiler' })).toBeTruthy();
+    expect(screen.queryAllByText(/Obsolete plaintext/)).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  }
+);
 
 it.each([M_POLL_START.name, M_POLL_START.altName])(
   'uses the replayed poll edit in a linked preview without treating it as a citation (%s)',
@@ -323,7 +369,10 @@ it.each([M_POLL_START.name, M_POLL_START.altName])(
     const controller = new AbortController();
     onTestFinished(() => controller.abort());
     const finish = index.checkReplay(room.roomId, '$target', controller.signal)!;
-    await createThreadLinkHistoryReader(mx, room, controller.signal).checkMessage('$target', finish);
+    await createThreadLinkHistoryReader(mx, room, controller.signal).checkMessage(
+      '$target',
+      finish
+    );
     index.flush();
     expect(index.connections({ roomId: room.roomId, threadId: '$source' })).toHaveLength(0);
     for (const id of ['$source', '$target']) {

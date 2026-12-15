@@ -433,7 +433,7 @@ export const hydrateCachedLongText = async (
     (!owner ||
       hasCachedReference(await getCachedAttachmentMetadata(sessionId, source.mxcUri), owner))
   )
-    return isCurrent() ? cached : source.previewContent;
+    return hydrateLongTextSource(source, load, mx, isCurrent);
   try {
     // Every owner participates in raw transport/persistence before parsed hydration can coalesce.
     const text = await load(source);

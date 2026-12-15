@@ -5,6 +5,13 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from '../../matrix/client/closeClient';
 import { markUncheckedLinkEvent } from '../../matrix/editEvent';
+import { getEventAttachmentOwnerForEdit } from '../../matrix/protocol/eventAttachments';
+import {
+  buildLongTextPreview,
+  getLongTextSource,
+  hydrateLongTextSource,
+  withLongTextSidecarMetadata,
+} from '../../matrix/protocol/longText';
 import { resolveThreadPreview } from '../threads/threadMessagePreview';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import {
@@ -229,6 +236,116 @@ describe('connected conversations', () => {
       expect(preview()).toEqual({ text: fallback, localization: { kind } });
     }
   );
+
+  it('indexes only links in the complete visible sidecar, without requesting it', async () => {
+    const { mx, event, index, read, text, redact } = setup();
+    text('$hidden');
+    const hidden = `https://matrix.to/#/${local}/$hidden`;
+    const visible = `https://matrix.to/#/${remote}/$notes`;
+    const full = {
+      msgtype: 'm.text',
+      body: `${hidden} ${'x'.repeat(2000)} ${visible}`,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<span data-mx-spoiler><a href="${hidden}">hidden</a></span><a href="${visible}">visible</a>`,
+    };
+    const preview = withLongTextSidecarMetadata(buildLongTextPreview(full), 50_000);
+    const original = event({
+      event_id: planning.threadId,
+      type: 'm.room.message',
+      content: { ...preview, msgtype: 'm.file', url: 'mxc://example.org/original' },
+    });
+    const fetch = vi.spyOn(mx.http, 'fetch');
+    index.record(original);
+    expect(read()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+
+    const source = {
+      ...getLongTextSource(original.getOriginalContent())!,
+      owner: getEventAttachmentOwnerForEdit(original),
+    };
+    await hydrateLongTextSource(source, async () => 'invalid JSON', mx);
+    expect(read()).toEqual([]);
+    const finish = index.checkReplay(local, planning.threadId, new AbortController().signal)!;
+    await hydrateLongTextSource(source, async () => JSON.stringify(full), mx);
+    expect(read()).toEqual([]); // A cache fill does not bypass the outstanding history check.
+    finish([original]);
+    expect(read()).toMatchObject([{ other: notes, evidence: [{ kind: 'reference' }] }]);
+    redact(planning.threadId);
+    expect(read()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('uses an already warm sidecar when the normal reader reaches its exact owner', async () => {
+    const { mx, event, index, read } = setup();
+    const original = event({
+      event_id: planning.threadId,
+      type: 'm.room.message',
+      content: {
+        ...withLongTextSidecarMetadata({ body: 'Truncated' }, 50_000),
+        msgtype: 'm.file',
+        url: 'mxc://example.org/already-warm',
+      },
+    });
+    index.record(original);
+    const source = getLongTextSource(original.getOriginalContent())!;
+    await hydrateLongTextSource(
+      source,
+      async () => JSON.stringify({ body: `https://matrix.to/#/${remote}/$notes` }),
+      mx
+    );
+    const load = vi.fn<() => Promise<string>>();
+    await hydrateLongTextSource(
+      { ...source, owner: getEventAttachmentOwnerForEdit(original) },
+      load,
+      mx
+    );
+    expect(load).not.toHaveBeenCalled();
+    expect(read()).toMatchObject([{ other: notes, evidence: [{ kind: 'reference' }] }]);
+  });
+
+  it('uses a hydrated edit only when that exact replacement is verified and effective', async () => {
+    const { mx, event, index, read, redact } = setup();
+    const original = index.event(local, planning.threadId)!;
+    const visible = `https://matrix.to/#/${remote}/$notes`;
+    const content = {
+      ...withLongTextSidecarMetadata({ body: 'Truncated replacement' }, 50_000),
+      msgtype: 'm.file',
+      url: 'mxc://example.org/edit',
+    };
+    const raw = {
+      event_id: '$longEdit',
+      origin_server_ts: 2,
+      type: 'm.room.message',
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: planning.threadId },
+        'm.new_content': content,
+      },
+    };
+    const unchecked = event(structuredClone(raw));
+    markUncheckedLinkEvent(unchecked.event);
+    original.makeReplaced(unchecked);
+    index.record(unchecked);
+    const source = {
+      ...getLongTextSource(content)!,
+      owner: getEventAttachmentOwnerForEdit(original, unchecked),
+    };
+    await hydrateLongTextSource(source, async () => JSON.stringify({ body: visible }), mx);
+    expect(read()).toEqual([]);
+
+    const newer = event({
+      ...raw,
+      event_id: '$newer',
+      origin_server_ts: 3,
+      content: { ...raw.content, 'm.new_content': { msgtype: 'm.text', body: 'Removed' } },
+    });
+    index.record(newer);
+    index.record(event(raw));
+    expect(read()).toEqual([]);
+    redact('$newer');
+    expect(read()).toMatchObject([{ other: notes, evidence: [{ kind: 'reference' }] }]);
+    redact('$longEdit');
+    expect(read()).toEqual([]);
+  });
 
   it.each([false, true])(
     'keeps a detached citation edit through eviction (SDK applied: %s)',
