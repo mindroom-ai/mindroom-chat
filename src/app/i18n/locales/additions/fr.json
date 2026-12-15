@@ -239,7 +239,8 @@
       "close": "Fermer",
       "previous": "Image précédente",
       "next": "Image suivante",
-      "wheelZoomHint": "{{key}} + molette pour zoomer"
+      "controls": "Commandes de l’image",
+      "fit": "Ajuster l’image"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} a été invité.",

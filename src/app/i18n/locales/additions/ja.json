@@ -229,7 +229,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",

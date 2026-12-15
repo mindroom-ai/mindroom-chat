@@ -1,11 +1,12 @@
 import React, { ComponentProps, useEffect, useRef } from 'react';
 import { useSetAtom } from 'jotai';
 import { FocusTrap } from 'focus-trap-react';
-import { Overlay, OverlayBackdrop, OverlayCenter } from 'folds';
-import { Modal } from '../../ui/glass/GlassPrimitives';
+import { Overlay, OverlayBackdrop } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
 import { ImageViewer } from '../viewers/ImageViewer';
-import { useViewerFrame, viewerTrapOptions } from './viewerFrame';
+import { viewerTrapOptions } from './viewerFrame';
+import { stopPropagation } from '../../lib/keyboard';
+import { Backdrop } from '../viewers/ImageViewer.css';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
 import { imageViewerOpenAtom } from '../../navigation/imageViewerState';
 import {
@@ -95,14 +96,13 @@ const shouldDeactivateOnOutsideInteraction = (event: MouseEvent | TouchEvent): b
 
 /**
  * The image viewer in a modal over the page, for message attachments, inline pictures and link
- * previews. Escape, a click outside, Back, the viewer's back button or, on phones, a swipe from
+ * previews. Escape, a click outside, Back, the viewer's Close button or, on phones, a swipe from
  * the left edge close it; however many pictures it pages through, it holds one history entry. The
  * dialog's name shows the direction controls of `alt`; the viewer gets it as it is.
  */
 export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverlayProps) {
   const { src, alt, requestClose } = viewer;
-  const { centerClassName, modalClassName, modalStyle, modalAppearance } = useViewerFrame();
-  // The whole modal, its safe-area padding too: on phones it is the viewer's screen.
+  // The entire screen, safe-area gutters included.
   const screenRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -116,35 +116,34 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
       {...(phone ? PINCH_SURFACE : {})}
       open
       data-image-viewer-overlay=""
-      backdrop={<OverlayBackdrop data-image-viewer-backdrop="" />}
+      backdrop={<OverlayBackdrop data-image-viewer-backdrop="" className={Backdrop} />}
     >
-      <OverlayCenter className={centerClassName}>
-        <FocusTrap
-          focusTrapOptions={{
-            ...viewerTrapOptions(requestClose),
-            clickOutsideDeactivates: shouldDeactivateOnOutsideInteraction,
-          }}
-        >
-          <Modal
-            {...PINCH_SURFACE}
-            ref={screenRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={revealDirectionControls(alt)}
-            size="500"
-            appearance={modalAppearance}
-            className={modalClassName}
-            style={modalStyle}
-            onContextMenu={keepContextMenu}
-          >
-            <ImageViewer
-              {...viewer}
-              edgeSwipeArea={phone ? screenRef : undefined}
-              pinchSurfaceRef={phone ? overlayRef : undefined}
-            />
-          </Modal>
-        </FocusTrap>
-      </OverlayCenter>
+      <FocusTrap
+        focusTrapOptions={{
+          ...viewerTrapOptions(requestClose),
+          initialFocus: () =>
+            screenRef.current?.querySelector<HTMLButtonElement>('[data-corner="close"]') ?? false,
+          clickOutsideDeactivates: shouldDeactivateOnOutsideInteraction,
+          fallbackFocus: () => screenRef.current!,
+          escapeDeactivates: (event) =>
+            !(
+              event.target instanceof Element && event.target.closest('[data-image-viewer-menu]')
+            ) && stopPropagation(event),
+        }}
+      >
+        <ImageViewer
+          {...viewer}
+          {...PINCH_SURFACE}
+          ref={screenRef}
+          role="dialog"
+          aria-modal="true"
+          tabIndex={-1}
+          aria-label={revealDirectionControls(alt)}
+          onContextMenu={keepContextMenu}
+          edgeSwipeArea={phone ? screenRef : undefined}
+          pinchSurfaceRef={phone ? overlayRef : undefined}
+        />
+      </FocusTrap>
     </Overlay>
   );
 }

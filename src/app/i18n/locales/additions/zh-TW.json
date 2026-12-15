@@ -229,7 +229,8 @@
       "close": "關閉",
       "previous": "上一張圖片",
       "next": "下一張圖片",
-      "wheelZoomHint": "{{key}} + 捲動以縮放"
+      "controls": "圖片控制項",
+      "fit": "符合畫面大小"
     },
     "inviteUserPrompt": {
       "invited": "已邀請 {{user}}。",

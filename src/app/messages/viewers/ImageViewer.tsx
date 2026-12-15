@@ -1,42 +1,40 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type PointerEvent,
-  type RefObject,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, as } from 'folds';
-import { Header, IconButton } from '../../ui/glass/GlassPrimitives';
 import { useZoom } from '../../lib/hooks/useZoom';
 import { usePan } from '../../lib/hooks/usePan';
 import { downloadMedia } from '../../matrix/matrix';
 import { saveFile } from '../../native/nativeFileSave';
 import { DOWNLOAD_MIME_TYPE } from '../content/attachmentDownload';
 import { documentIsRightToLeft, revealDirectionControls } from '../../ui/directional';
-import { isMacOS } from '../../lib/user-agent';
-import { KeySymbol } from '../../lib/key-symbol';
+import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import {
   animateSwipeElements,
   SWIPE_PRIORITY,
   type InteractiveSwipeBegin,
 } from '../../navigation/interactiveSwipe';
-import { EDGE_START_MAX_X, useEdgeSwipe } from '../../navigation/useEdgeSwipe';
+import { useEdgeSwipe } from '../../navigation/useEdgeSwipe';
+import {
+  ImageViewerControls,
+  STEPS,
+  stepIcon,
+  stepLabel,
+  type DownloadState,
+  type StepDelta,
+} from './ImageViewerControls';
+import { useImageViewerPress } from './useImageViewerPress';
 import { getImageDownloadName } from './imageDownloadName';
 import * as css from './ImageViewer.css';
 
 const ZOOM_STEP = 0.2;
 // The zoom percentage switches between fitting the image and this closer look.
 const CLOSE_LOOK_ZOOM = 2;
-// How far one finger must move sideways, more than up or down, to page to the next picture.
-const SWIPE_MIN_PX = 72;
+const MAX_DOTS = 10;
 
-type DownloadState = 'idle' | 'saving' | 'failed';
+type UncappedDownload = { key: string; load: () => Promise<Blob> };
 
 /**
  * Downloads `src` once and saves it using `fileName`. A failed save keeps the downloaded blob, so
@@ -47,9 +45,10 @@ const useSaveMedia = (
   src: string | undefined,
   fileName: string,
   inferDownloadExtension: boolean,
-  downloadBlob?: Blob
+  downloadBlob?: Blob,
+  uncappedDownload?: UncappedDownload
 ) => {
-  const mediaKey: string | Blob | undefined = downloadBlob ?? src;
+  const mediaKey: string | Blob | undefined = downloadBlob ?? src ?? uncappedDownload?.key;
   const [saved, setSaved] = useState<{ key: string | Blob; state: DownloadState }>();
   const blobRef = useRef<{ key: string | Blob; blob: Blob }>(undefined);
   const state = mediaKey !== undefined && saved?.key === mediaKey ? saved.state : 'idle';
@@ -62,7 +61,10 @@ const useSaveMedia = (
     setSaved({ key: mediaKey, state: 'saving' });
     try {
       if (blobRef.current?.key !== mediaKey) {
-        blobRef.current = { key: mediaKey, blob: downloadBlob ?? (await downloadMedia(src ?? '')) };
+        blobRef.current = {
+          key: mediaKey,
+          blob: downloadBlob ?? (await (uncappedDownload?.load() ?? downloadMedia(src ?? ''))),
+        };
       }
       const { blob } = blobRef.current;
       const name = inferDownloadExtension ? getImageDownloadName(fileName, blob.type) : fileName;
@@ -76,8 +78,6 @@ const useSaveMedia = (
   return [state, save] as const;
 };
 
-type StepDelta = -1 | 1;
-
 type ImageViewerProps = {
   alt: string;
   /** The picture; until it is there the image area shows a spinner. */
@@ -87,7 +87,9 @@ type ImageViewerProps = {
   /** Suggest a missing image suffix when alt text is used instead of an attachment filename. */
   inferDownloadExtension?: boolean;
   allowDownload?: boolean;
-  headerActions?: ReactNode;
+  attachmentOwner?: EventAttachmentOwner;
+  /** Retryable explicit download when the original exceeds the preview budget. */
+  uncappedDownload?: UncappedDownload;
   maxZoom?: number;
   requestClose: () => void;
   /** Set when the picture failed to load: the image area offers Retry in its place. */
@@ -124,46 +126,6 @@ const keyIsElsewhere = (target: EventTarget | null, viewer: Element | null): boo
 const arrowStep = (rightward: boolean): StepDelta =>
   rightward !== documentIsRightToLeft() ? 1 : -1;
 
-/**
- * A one-finger sideways swipe across the image area, `onSwipe(leftward)`. A second finger (a
- * pinch) cancels it until every finger is up. While `edgeCloses`, a touch from the left edge is
- * the edge close's, not a step back.
- */
-const useSwipe = (enabled: boolean, edgeCloses: boolean, onSwipe: (leftward: boolean) => void) => {
-  const pointersRef = useRef(new Set<number>());
-  const startRef = useRef<{ pointerId: number; x: number; y: number }>(undefined);
-
-  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const pointers = pointersRef.current;
-    pointers.add(event.pointerId);
-    const fromEdge =
-      edgeCloses &&
-      event.pointerType !== 'mouse' &&
-      (documentIsRightToLeft()
-        ? event.clientX >= window.innerWidth - EDGE_START_MAX_X
-        : event.clientX <= EDGE_START_MAX_X);
-    startRef.current =
-      pointers.size === 1 && !fromEdge
-        ? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
-        : undefined;
-  };
-  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
-    if (!pointersRef.current.delete(event.pointerId)) return;
-    const start = startRef.current;
-    startRef.current = undefined;
-    if (!enabled || start?.pointerId !== event.pointerId) return;
-    const dx = event.clientX - start.x;
-    if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(event.clientY - start.y)) {
-      onSwipe(dx < 0);
-    }
-  };
-  const onPointerCancel = (event: PointerEvent<HTMLElement>) => {
-    if (pointersRef.current.delete(event.pointerId)) startRef.current = undefined;
-  };
-  return { onPointerDown, onPointerUp, onPointerCancel };
-};
-
 const findImageViewerBackdrop = (modal: HTMLElement): HTMLElement | null => {
   const overlayRoot = modal.closest('[data-image-viewer-overlay]');
   if (overlayRoot) {
@@ -171,15 +133,6 @@ const findImageViewerBackdrop = (modal: HTMLElement): HTMLElement | null => {
   }
   return modal.ownerDocument.querySelector<HTMLElement>('[data-image-viewer-backdrop]');
 };
-
-const DOWNLOAD_LABEL_KEY = {
-  idle: 'sharedUi.imageViewer.download',
-  saving: 'sharedUi.imageViewer.saving',
-  failed: 'sharedUi.imageViewer.retryDownload',
-} as const satisfies Record<DownloadState, string>;
-
-/** Highlights a zoom control while the image is zoomed in its direction. */
-const zoomTone = (active: boolean): 'Success' | 'Surface' => (active ? 'Success' : 'Surface');
 
 /**
  * Shows an image full size with zoom, pan, and a download that can be retried. Given a
@@ -196,7 +149,8 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       downloadBlob,
       inferDownloadExtension = false,
       allowDownload = true,
-      headerActions,
+      attachmentOwner,
+      uncappedDownload,
       maxZoom,
       onRetry,
       onImageError,
@@ -210,11 +164,18 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     ref
   ) => {
     const { t } = useTranslation();
-    const [downloadState, download] = useSaveMedia(src, alt, inferDownloadExtension, downloadBlob);
+    const [downloadState, download] = useSaveMedia(
+      src,
+      alt,
+      inferDownloadExtension,
+      downloadBlob,
+      uncappedDownload
+    );
+    const [quiet, setQuiet] = useState(false);
     // The shown name reveals direction controls; they are not changed for the download.
     const shownAlt = revealDirectionControls(alt);
     const imageRef = useRef<HTMLImageElement>(null);
-    const hintId = useId();
+    const gestureAreaRef = useRef<HTMLDivElement>(null);
     // A wheel or pinch zoom keeps the picture under the cursor or fingers still. Only events
     // call it, so `panning` is set by then.
     const { zoom, zoomIn, zoomOut, setZoom, zoomTargetRef, isZooming, aimed } = useZoom(
@@ -234,7 +195,6 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.
     const panning = usePan(zoom !== 1, isZooming);
     const { pan, cursor, isPanning } = panning;
-    const saving = downloadState === 'saving';
 
     // Another picture starts at fit; usePan recenters with it.
     useEffect(() => setZoom(1), [src, setZoom]);
@@ -242,9 +202,25 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const paging = !!position && position.count > 1;
     const canStep = (delta: StepDelta) =>
       !!position && position.index + delta >= 0 && position.index + delta < position.count;
-    const stepRef = useRef(onStep);
-    stepRef.current = onStep;
+    const stepRef = useLatestRef(onStep);
     const stageRef = useRef<HTMLDivElement>(null);
+
+    const atFit = zoom === 1 && !isZooming;
+    const press = useImageViewerPress({
+      imageRef,
+      src,
+      atFit,
+      phone: !!edgeSwipeArea,
+      close: requestClose,
+      toggleChrome: () => {
+        // Keep focus in the dialog if hiding the chrome removes the focused button.
+        imageRef.current?.parentElement?.focus({ preventScroll: true });
+        setQuiet((hidden) => !hidden);
+      },
+      toggleZoom: (offset) => setZoom(zoom === 1 ? CLOSE_LOOK_ZOOM : 1, offset),
+      onSwipe: paging ? (leftward) => stepRef.current?.(arrowStep(leftward)) : undefined,
+    });
+    const { cancelTap } = press;
 
     // On the window, before anything under the viewer sees them: focus may still sit on the
     // timeline's picture, and the arrows must not scroll it.
@@ -253,23 +229,20 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-        if (keyIsElsewhere(event.target, stageRef.current)) return;
+        if (keyIsElsewhere(event.target, stageRef.current ?? gestureAreaRef.current)) return;
+        cancelTap();
         event.preventDefault();
         event.stopPropagation();
         stepRef.current?.(arrowStep(event.key === 'ArrowRight'));
       };
       window.addEventListener('keydown', handleKeyDown, true);
       return () => window.removeEventListener('keydown', handleKeyDown, true);
-    }, [paging]);
+    }, [paging, cancelTap, stepRef]);
 
-    const requestCloseRef = useRef(requestClose);
-    requestCloseRef.current = requestClose;
-
-    const atFit = zoom === 1 && !isZooming;
+    const requestCloseRef = useLatestRef(requestClose);
     // Zoomed in, a drag from the edge pans.
     const edgeCloses = !!edgeSwipeArea && atFit;
-    const edgeClosesRef = useRef(edgeCloses);
-    edgeClosesRef.current = edgeCloses;
+    const edgeClosesRef = useLatestRef(edgeCloses);
 
     const beginEdgeClose = useCallback<InteractiveSwipeBegin>(
       ({ dirSign }) => {
@@ -337,7 +310,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           },
         };
       },
-      [edgeSwipeArea]
+      [edgeSwipeArea, edgeClosesRef, requestCloseRef]
     );
     useEdgeSwipe({
       direction: 'back',
@@ -347,211 +320,162 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       within: edgeSwipeArea,
       begin: beginEdgeClose,
     });
-    const swipe = useSwipe(paging && atFit, edgeCloses, (leftward) =>
-      stepRef.current?.(arrowStep(leftward))
+    const imageTransform = `translate(${pan.translateX}px, ${pan.translateY}px) scale(${zoom})`;
+    const showDots = paging && position.count <= MAX_DOTS;
+    const floatingPosition = zoom !== 1 || !src || !!onRetry;
+    const indicator = paging && (!quiet || onRetry) && (
+      <div
+        className={css.GalleryPosition}
+        data-dotted={showDots || undefined}
+        data-floating={floatingPosition || undefined}
+        role="status"
+      >
+        <span
+          className={css.PositionText}
+          dir="ltr"
+        >{`${position.index + 1} / ${position.count}`}</span>
+        {showDots && (
+          <span className={css.Dots} aria-hidden="true" data-gallery-dots="">
+            {Array.from({ length: position.count }, (_, index) => (
+              <span
+                key={index}
+                className={css.Dot}
+                data-current={index === position.index || undefined}
+              />
+            ))}
+          </span>
+        )}
+      </div>
     );
 
-    let downloadIcon = <Icon size="50" src={Icons.Download} />;
-    if (saving) downloadIcon = <Spinner size="50" variant="Primary" fill="Solid" />;
-    else if (downloadState === 'failed') downloadIcon = <Icon size="50" src={Icons.Warning} />;
-
-    const imageTransform = `translate(${pan.translateX}px, ${pan.translateY}px) scale(${zoom})`;
-
-    // `data-image-viewer` marks the open viewer for the e2e media spec; the Modal that holds the
-    // viewer marks it as a pinch surface (content/ImageOverlay.tsx).
     return (
-      <Box
+      <div
         data-image-viewer="true"
-        direction="Column"
+        data-quiet={quiet && !onRetry ? '' : undefined}
         className={classNames(css.ImageViewer, className)}
         {...props}
         ref={ref}
+        onPointerDownCapture={(event) => {
+          if (!gestureAreaRef.current?.contains(event.target as Node)) press.cancel();
+        }}
+        onTouchStartCapture={(event) => {
+          if (event.touches.length > 1) press.cancel();
+        }}
       >
-        <Header
-          size="400"
-          appearance="inherit"
-          className={classNames(
-            css.ImageViewerHeader,
-            headerActions ? css.AttachmentHeader : undefined
-          )}
+        <ImageViewerControls
+          filename={shownAlt}
+          attachmentOwner={attachmentOwner}
+          zoom={zoom}
+          zoomIn={zoomIn}
+          zoomOut={zoomOut}
+          fit={() => setZoom(1)}
+          canZoom={!!src && !onRetry}
+          requestClose={requestClose}
+          download={
+            allowDownload
+              ? {
+                  state: downloadState,
+                  enabled: !!(src || downloadBlob || uncappedDownload),
+                  save: download,
+                }
+              : undefined
+          }
+          gallery={paging ? { canStep, step: (delta) => onStep?.(delta) } : undefined}
+        />
+        <div
+          ref={gestureAreaRef}
+          className={css.GestureArea}
+          onPointerDown={(event) => {
+            panning.onPointerDown(event);
+            press.onPointerDown(event);
+          }}
+          onPointerMove={(event) => {
+            if (press.onPointerMove(event)) panning.onPointerMove(event);
+          }}
+          onPointerUp={(event) => {
+            panning.onPointerUp(event);
+            press.onPointerUp(event);
+          }}
+          onPointerCancel={(event) => {
+            panning.onPointerCancel(event);
+            press.onPointerCancel(event);
+          }}
+          onLostPointerCapture={(event) => {
+            panning.onLostPointerCapture(event);
+            press.onPointerCancel(event);
+          }}
+          onClick={press.onClick}
         >
-          <IconButton
-            aria-label={t('sharedUi.imageViewer.close')}
-            onClick={requestClose}
-            radii="300"
-            size="300"
+          <div
+            ref={zoomTargetRef}
+            className={css.ImageViewerStage}
+            data-gallery={paging || undefined}
+            data-zoomed={zoom !== 1 || undefined}
+            style={{ cursor }}
           >
-            <Icon src={Icons.ArrowLeft} size="50" data-directional />
-          </IconButton>
-          <Box grow="Yes" alignItems="Center" gap="200" style={{ minWidth: 0 }}>
-            <Text truncate size="T300">
-              {shownAlt}
-            </Text>
-            {paging && (
-              <Text size="T300" priority="300" aria-live="polite" style={{ flexShrink: 0 }}>
-                {`${position.index + 1} / ${position.count}`}
-              </Text>
+            {src && !onRetry ? (
+              <div ref={stageRef} className={css.Picture}>
+                <button
+                  type="button"
+                  className={css.Picture}
+                  aria-label={t('sharedUi.imageViewer.controls')}
+                  aria-pressed={!quiet}
+                >
+                  <img
+                    ref={imageRef}
+                    className={css.ImageViewerImg}
+                    data-gesture={isZooming || isPanning || aimed}
+                    style={{ transform: imageTransform }}
+                    src={src}
+                    alt={shownAlt}
+                    draggable={false}
+                    onError={onImageError}
+                  />
+                </button>
+                {!floatingPosition && indicator}
+              </div>
+            ) : (
+              !onRetry && <Spinner variant="Secondary" size="400" />
             )}
-          </Box>
-          <Box
-            alignItems="Center"
-            shrink="No"
-            gap="200"
-            className={headerActions ? css.AttachmentActions : undefined}
-          >
-            <IconButton
-              aria-label={t('sharedUi.imageViewer.zoomOut')}
-              aria-describedby={hintId}
-              onClick={zoomOut}
-              variant={zoomTone(zoom < 1)}
-              radii="Pill"
-              size="300"
-            >
-              <Icon src={Icons.Minus} size="50" />
-            </IconButton>
+          </div>
+          {floatingPosition && indicator}
+        </div>
+        {onRetry && (
+          // Outside the gesture area, whose pointer capture would take Retry's click.
+          <Box className={css.Error} direction="Column" alignItems="Center" gap="300">
+            <Text size="T300">{t('sharedUi.imageContent.failedToLoadImage')}</Text>
             <Button
               type="button"
-              onClick={() => setZoom(zoom === 1 ? CLOSE_LOOK_ZOOM : 1)}
-              variant={zoom === 1 ? 'Secondary' : 'Success'}
+              variant="Critical"
               fill="Soft"
-              radii="Pill"
+              radii="300"
               size="300"
+              onClick={onRetry}
+              before={<Icon size="50" src={Icons.Warning} />}
             >
-              <Text as="span" size="B300">{`${Math.round(zoom * 100)}%`}</Text>
+              <Text as="span" size="B300">
+                {t('sharedUi.imageContent.retry')}
+              </Text>
             </Button>
-            <IconButton
-              aria-label={t('sharedUi.imageViewer.zoomIn')}
-              aria-describedby={hintId}
-              onClick={zoomIn}
-              variant={zoomTone(zoom > 1)}
-              radii="Pill"
-              size="300"
-            >
-              <Icon src={Icons.Plus} size="50" />
-            </IconButton>
-            {headerActions}
-            {allowDownload && (
-              <Button
-                type="button"
-                aria-label={headerActions ? t(DOWNLOAD_LABEL_KEY[downloadState]) : undefined}
-                before={downloadIcon}
-                disabled={saving || (!src && !downloadBlob)}
-                onClick={() => void download()}
-                variant={downloadState === 'failed' ? 'Critical' : 'Primary'}
-                fill="Solid"
-                radii="300"
-                size="300"
-              >
-                <Text
-                  as="span"
-                  size="B300"
-                  className={headerActions ? css.DownloadText : undefined}
-                >
-                  {t(DOWNLOAD_LABEL_KEY[downloadState])}
-                </Text>
-              </Button>
-            )}
           </Box>
-        </Header>
-        <Box ref={stageRef} className={css.ImageViewerStage}>
-          {onRetry ? (
-            // Outside the gesture area, whose pointer capture would take Retry's click.
-            <Box className={css.ImageViewerContent} direction="Column" gap="300">
-              <Text size="T300">{t('sharedUi.imageContent.failedToLoadImage')}</Text>
-              <Button
-                type="button"
-                variant="Critical"
-                fill="Soft"
-                radii="300"
-                size="300"
-                onClick={onRetry}
-                before={<Icon size="50" src={Icons.Warning} />}
-              >
-                <Text as="span" size="B300">
-                  {t('sharedUi.imageContent.retry')}
-                </Text>
-              </Button>
-            </Box>
-          ) : (
-            <Box
-              ref={zoomTargetRef}
-              className={css.ImageViewerContent}
-              style={{ cursor }}
-              onPointerDown={(event: PointerEvent<HTMLElement>) => {
-                panning.onPointerDown(event);
-                swipe.onPointerDown(event);
+        )}
+        {paging &&
+          STEPS.map((delta) => (
+            <button
+              key={delta}
+              type="button"
+              className={classNames(css.ChromeButton, css.ImageViewerStep)}
+              data-edge={delta < 0 ? 'start' : 'end'}
+              aria-label={t(stepLabel(delta))}
+              aria-disabled={!canStep(delta)}
+              onClick={() => {
+                if (canStep(delta)) onStep?.(delta);
               }}
-              onPointerMove={panning.onPointerMove}
-              onPointerUp={(event: PointerEvent<HTMLElement>) => {
-                panning.onPointerUp(event);
-                swipe.onPointerUp(event);
-              }}
-              onPointerCancel={(event: PointerEvent<HTMLElement>) => {
-                panning.onPointerCancel(event);
-                swipe.onPointerCancel(event);
-              }}
-              onLostPointerCapture={panning.onLostPointerCapture}
             >
-              {src ? (
-                <img
-                  ref={imageRef}
-                  className={css.ImageViewerImg}
-                  data-gesture={isZooming || isPanning || aimed}
-                  style={{ transform: imageTransform }}
-                  src={src}
-                  alt={shownAlt}
-                  draggable={false}
-                  onError={onImageError}
-                />
-              ) : (
-                <Spinner variant="Secondary" size="400" />
-              )}
-            </Box>
-          )}
-          {src && !onRetry && (
-            // Only with a mouse or trackpad (the CSS), and it fades after a few seconds. The zoom
-            // buttons keep it as their description.
-            <Text
-              id={hintId}
-              as="p"
-              size="T200"
-              aria-hidden
-              className={css.ImageViewerZoomHint}
-              data-zoomed={zoom !== 1}
-            >
-              {t('sharedUi.imageViewer.wheelZoomHint', {
-                key: isMacOS() ? KeySymbol.Command : 'Ctrl',
-              })}
-            </Text>
-          )}
-          {paging &&
-            ([-1, 1] as const).map((delta) => (
-              // Siblings of the gesture area, for the same reason as Retry. At an end the arrow
-              // stays, focusable, so focus does not fall out of the viewer.
-              <IconButton
-                key={delta}
-                className={css.ImageViewerStep}
-                data-edge={delta < 0 ? 'start' : 'end'}
-                aria-label={t(
-                  delta < 0 ? 'sharedUi.imageViewer.previous' : 'sharedUi.imageViewer.next'
-                )}
-                aria-disabled={!canStep(delta)}
-                onClick={() => {
-                  if (canStep(delta)) onStep?.(delta);
-                }}
-                variant="Surface"
-                radii="Pill"
-                size="300"
-              >
-                <Icon
-                  src={delta < 0 ? Icons.ChevronLeft : Icons.ChevronRight}
-                  size="50"
-                  data-directional
-                />
-              </IconButton>
-            ))}
-        </Box>
-      </Box>
+              <Icon src={stepIcon(delta)} size="100" data-directional aria-hidden />
+            </button>
+          ))}
+      </div>
     );
   }
 );

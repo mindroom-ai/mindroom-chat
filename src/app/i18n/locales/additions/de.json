@@ -234,7 +234,8 @@
       "close": "Schließen",
       "previous": "Vorheriges Bild",
       "next": "Nächstes Bild",
-      "wheelZoomHint": "{{key}} + Scrollen zum Zoomen"
+      "controls": "Bildsteuerung",
+      "fit": "Bild einpassen"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} wurde eingeladen.",

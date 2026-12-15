@@ -40,7 +40,12 @@ function CopyLinkAction({
     : t('mindroomUi.messages.messageCopyActions.copyLink');
   const icon = failed ? Icons.Warning : Icons.Link;
   return attachmentName === undefined ? (
-    <MenuEntry label={label} icon={icon} critical={failed} onSelect={() => void handleCopy()} />
+    <MenuEntry
+      label={label}
+      icon={icon}
+      critical={failed}
+      onSelect={(event) => void handleCopy(event.currentTarget)}
+    />
   ) : (
     <IconButton
       size="300"
@@ -90,6 +95,26 @@ export function AttachmentCopyLinkButton({
       eventId={owner.eventId}
       getRoom={() => client.getRoom(owner.roomId)}
       attachmentName={name}
+    />
+  );
+}
+
+/** The same attachment permalink in a viewer menu, for the picture currently shown. */
+export function AttachmentCopyLinkItem({
+  owner,
+  onClose,
+}: {
+  owner: EventAttachmentOwner;
+  onClose: () => void;
+}) {
+  const client = useMatrixClient();
+  return (
+    <CopyLinkAction
+      key={`${owner.roomId}/${owner.eventId}`}
+      roomId={owner.roomId}
+      eventId={owner.eventId}
+      getRoom={() => client.getRoom(owner.roomId)}
+      onClose={onClose}
     />
   );
 }

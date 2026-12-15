@@ -1,131 +1,190 @@
-import { globalStyle, keyframes, style } from '@vanilla-extract/css';
-import { DefaultReset, color, config } from 'folds';
+import { globalStyle, style } from '@vanilla-extract/css';
+import { DefaultReset } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 
-const surfacePaint = { color: color.Surface.OnContainer, background: color.Surface.Container };
-const centeredFlex = { display: 'flex', alignItems: 'center', justifyContent: 'center' } as const;
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
+const safeInline = 'max(env(safe-area-inset-left), env(safe-area-inset-right))';
+const safeBlock = 'max(env(safe-area-inset-top), env(safe-area-inset-bottom))';
+const cornerTop = 'max(5px, env(safe-area-inset-top))';
+const cornerInset = `max(6px, ${safeInline})`;
+const gutter = `max(54px, 5.8dvh, calc(${safeBlock} + 49px))`;
 
-// The viewer fills its modal: the header bar on top, the zoomable image area below.
-export const ImageViewer = style([
-  DefaultReset,
-  surfacePaint,
-  { inlineSize: '100%', blockSize: '100%' },
-]);
-
-export const ImageViewerHeader = style([
-  DefaultReset,
-  {
-    paddingInline: config.space.S200,
-    gap: config.space.S200,
-    flexShrink: 0,
-    borderBlockEnd: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  },
-]);
-
-// On phones, Back and the filename share a row clear of the attachment actions.
-export const AttachmentHeader = style({
+export const Backdrop = style({
+  background: '#0a0b0b',
+  // One modest backdrop on desktop; no full-screen filter on touch devices.
   '@media': {
-    [phone]: {
-      display: 'grid',
-      gridTemplateColumns: 'auto minmax(0, 1fr)',
-      blockSize: 'auto',
-      paddingBlock: config.space.S100,
-      rowGap: config.space.S100,
+    [`(min-width: ${MOBILE_MAX_WIDTH + 1}px) and (hover: hover) and (pointer: fine)`]: {
+      background: 'rgb(9 10 11 / 87%)',
+      backdropFilter: 'blur(5px)',
+      WebkitBackdropFilter: 'blur(5px)',
     },
   },
 });
 
-export const AttachmentActions = style({
-  '@media': { [phone]: { gridColumn: '1 / -1', justifyContent: 'end', gap: config.space.S100 } },
-});
-
-globalStyle(`${AttachmentHeader} > button, ${AttachmentActions} > button`, {
-  '@media': { [phone]: { minInlineSize: 44, minBlockSize: 44, blockSize: 'auto' } },
-});
-
-export const DownloadText = style({
-  '@media': { [phone]: { whiteSpace: 'normal', overflowWrap: 'anywhere', textAlign: 'center' } },
-});
-
-// Pointer gestures pan the image here, so the browser must not scroll or zoom the page.
-export const ImageViewerContent = style([
+export const ImageViewer = style([
   DefaultReset,
-  centeredFlex,
+  { position: 'absolute', inset: 0, overflow: 'hidden', color: '#eef0f1' },
+]);
+
+export const GestureArea = style({ position: 'absolute', inset: 0, touchAction: 'none' });
+
+// The chrome does not participate in image layout. Reserve the same space when it is hidden.
+export const ImageViewerStage = style({
+  position: 'absolute',
+  insetBlock: gutter,
+  insetInline: safeInline,
+  display: 'grid',
+  placeItems: 'center',
+  containerType: 'size',
+  selectors: {
+    '&[data-gallery]': { insetInline: `calc(${safeInline} + max(52px, 4vw))` },
+    '&[data-zoomed]': { overflow: 'hidden' },
+  },
+  '@media': { [phone]: { selectors: { '&[data-gallery]': { insetInline: safeInline } } } },
+});
+
+export const Picture = style([
+  DefaultReset,
   {
-    flexGrow: 1,
-    minWidth: 0,
-    overflow: 'hidden',
-    backgroundColor: color.SurfaceVariant.Container,
-    touchAction: 'none',
+    position: 'relative',
+    display: 'block',
+    border: 0,
+    background: 'none',
+    padding: 0,
+    cursor: 'inherit',
   },
 ]);
 
-// Fits inside the area at 100% zoom; zoom and pan only change its transform.
 export const ImageViewerImg = style([
   DefaultReset,
   {
-    maxInlineSize: '100%',
-    maxBlockSize: '100%',
+    display: 'block',
+    maxInlineSize: '100cqw',
+    maxBlockSize: '100cqh',
     objectFit: 'contain',
     userSelect: 'none',
-    transition: 'transform 100ms ease-out',
-    selectors: {
-      '&[data-gesture="true"]': {
-        transition: 'none',
+    '@media': {
+      '(prefers-reduced-motion: no-preference)': {
+        selectors: { '&[data-gesture="false"]': { transition: 'transform 100ms ease-out' } },
       },
     },
   },
 ]);
 
-// Holds the image area and, over its middle edges, the arrows to the previous and next picture.
-export const ImageViewerStage = style([
-  DefaultReset,
-  {
-    position: 'relative',
-    display: 'flex',
-    flexGrow: 1,
-    minHeight: 0,
-  },
-]);
-
-export const ImageViewerStep = style({
+export const GalleryPosition = style({
   position: 'absolute',
-  insetBlockStart: '50%',
-  transform: 'translateY(-50%)',
+  insetBlockStart: 'calc(100% + 12px)',
+  insetInlineStart: '50%',
+  translate: '-50%',
+  display: 'flex',
+  alignItems: 'center',
+  blockSize: 16,
+  color: '#a4a8a9',
+  fontSize: 11,
+  letterSpacing: '0.055em',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  pointerEvents: 'none',
   selectors: {
-    '&[data-edge="start"]': { insetInlineStart: config.space.S200 },
-    '&[data-edge="end"]': { insetInlineEnd: config.space.S200 },
-    '&[aria-disabled="true"]': { opacity: 0.4, cursor: 'default' },
+    '&:dir(rtl)': { translate: '50%' },
+    '&[data-floating]': { insetBlockStart: `calc(100% - ${gutter} + 12px)` },
   },
 });
 
-const zoomHintFade = keyframes({ to: { opacity: 0, visibility: 'hidden' } });
-
-// "⌘ + scroll to zoom" over the bottom of the image area, for a mouse or trackpad only. It fades
-// a few seconds after the viewer opens, and hides at once when the image is zoomed.
-export const ImageViewerZoomHint = style([
-  DefaultReset,
-  surfacePaint,
-  {
-    display: 'none',
-    position: 'absolute',
-    insetBlockEnd: config.space.S400,
-    insetInline: 0,
-    marginInline: 'auto',
-    inlineSize: 'fit-content',
-    paddingBlock: config.space.S100,
-    paddingInline: config.space.S300,
-    borderRadius: config.radii.Pill,
-    border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-    pointerEvents: 'none',
-    whiteSpace: 'nowrap',
-    animation: `${zoomHintFade} 400ms ease-out 4s forwards`,
-    '@media': {
-      '(hover: hover) and (pointer: fine)': { display: 'block' },
-    },
-    selectors: {
-      '&[data-zoomed="true"]': { visibility: 'hidden' },
+export const PositionText = style({
+  '@media': {
+    [phone]: {
+      selectors: {
+        '[data-dotted] > &': {
+          position: 'absolute',
+          inlineSize: 1,
+          blockSize: 1,
+          overflow: 'hidden',
+          clipPath: 'inset(50%)',
+        },
+      },
     },
   },
+});
+
+export const Dots = style({ display: 'none', '@media': { [phone]: { display: 'flex', gap: 7 } } });
+export const Dot = style({
+  inlineSize: 4,
+  blockSize: 4,
+  borderRadius: '50%',
+  background: '#eef0f1',
+  opacity: 0.43,
+  selectors: { '&[data-current]': { opacity: 1, scale: '1.2' } },
+});
+
+export const ChromeButton = style([
+  DefaultReset,
+  {
+    display: 'grid',
+    placeItems: 'center',
+    position: 'absolute',
+    zIndex: 1,
+    inlineSize: 48,
+    blockSize: 48,
+    border: 0,
+    borderRadius: 8,
+    padding: 0,
+    background: 'none',
+    color: '#cbd0d2',
+    cursor: 'pointer',
+    touchAction: 'manipulation',
+    ':hover': { color: '#fff' },
+    ':focus-visible': { color: '#fff', outline: '2px solid currentColor', outlineOffset: -3 },
+    ':disabled': { opacity: 0.42, cursor: 'default' },
+    selectors: { '[data-quiet] &': { display: 'none' } },
+  },
 ]);
+
+export const Corner = style({
+  zIndex: 3,
+  insetBlockStart: cornerTop,
+  selectors: {
+    '&[data-corner="close"]': { insetInlineStart: cornerInset },
+    '&[data-corner="more"]': { insetInlineEnd: cornerInset },
+    '&[data-corner="download"]': { insetInlineEnd: `calc(${cornerInset} + 48px)` },
+    '&[data-error]': { color: '#ffae9f' },
+  },
+});
+
+globalStyle(`${Corner} svg`, { inlineSize: 21, blockSize: 21, strokeWidth: 1.45 });
+
+export const ImageViewerStep = style({
+  inlineSize: 52,
+  blockSize: '36%',
+  insetBlockStart: '32%',
+  color: '#9da4a8',
+  selectors: {
+    '&[data-edge="start"]': { insetInlineStart: safeInline },
+    '&[data-edge="end"]': { insetInlineEnd: safeInline },
+    '&[aria-disabled="true"]': { color: '#555a5d', cursor: 'default' },
+  },
+  '@media': { [phone]: { display: 'none' } },
+});
+
+export const MenuShield = style({ position: 'absolute', inset: 0, zIndex: 2 });
+export const ActionsMenu = style({
+  position: 'absolute',
+  zIndex: 4,
+  insetBlockStart: `calc(${cornerTop} + 48px)`,
+  insetInlineEnd: cornerInset,
+  inlineSize: `min(244px, calc(100% - 2 * ${cornerInset}))`,
+  maxBlockSize: `calc(100% - ${cornerTop} - 58px - env(safe-area-inset-bottom))`,
+});
+
+export const Filename = style({
+  padding: '6px 8px 8px',
+  overflowWrap: 'anywhere',
+});
+
+export const Error = style({
+  position: 'absolute',
+  insetBlockStart: '50%',
+  insetInline: '20%',
+  translate: '0 -50%',
+  textAlign: 'center',
+});

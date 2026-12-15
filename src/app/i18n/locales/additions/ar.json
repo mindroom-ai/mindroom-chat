@@ -254,7 +254,8 @@
       "close": "إغلاق",
       "previous": "الصورة السابقة",
       "next": "الصورة التالية",
-      "wheelZoomHint": "⁨{{key}}⁩ + التمرير للتكبير"
+      "controls": "عناصر التحكم بالصورة",
+      "fit": "ملاءمة الصورة"
     },
     "inviteUserPrompt": {
       "invited": "تمت دعوة ⁨{{user}}⁩.",

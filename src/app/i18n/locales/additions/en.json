@@ -234,7 +234,8 @@
       "close": "Close",
       "previous": "Previous image",
       "next": "Next image",
-      "wheelZoomHint": "{{key}} + scroll to zoom"
+      "controls": "Image controls",
+      "fit": "Fit image"
     },
     "inviteUserPrompt": {
       "invited": "Invited {{user}}.",
