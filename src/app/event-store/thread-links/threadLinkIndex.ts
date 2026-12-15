@@ -6,6 +6,7 @@ import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
+import { getThreadRootCandidate } from '../threads/threadUtils';
 import {
   endpointKey,
   messageThread,
@@ -17,6 +18,9 @@ import {
 } from './threadLinkEvidence';
 
 const EMPTY: readonly ThreadConnection[] = [];
+const MAX_DETACHED_EVENTS = 1024;
+const isEncrypted = (event: MatrixEvent | undefined) =>
+  matchesEnum(event?.getType(), EventType.RoomMessageEncrypted);
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
 
 /** One projection of observed Matrix events, not another source of room history. Reading a row
@@ -24,14 +28,14 @@ const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadI
  * waiting for that event. Changes in a sync or cache batch share one projection. */
 export function createThreadLinkIndex(mx: MatrixClient) {
   type RoomEvents = {
-    events: Map<string, MatrixEvent>;
-    live: Set<string>;
-    roots: Map<string, MatrixEvent>;
+    observed: WeakSet<MatrixEvent>;
+    roots: Set<string>;
     redacted: Set<string>;
-    edits: Map<string, Map<string, MatrixEvent>>;
+    edits: Map<string, Set<string>>;
     editedTargets: Map<string, string>;
   };
   const rooms = new Map<string, RoomEvents>();
+  const detached = new Map<string, MatrixEvent>();
   const evidence = new Map<string, Map<string, EvidenceRecord>>();
   const subscribers = new Set<() => void>();
   let dependencies = new Set<string>();
@@ -52,9 +56,8 @@ export function createThreadLinkIndex(mx: MatrixClient) {
 
   const roomEvents = (roomId: string) => {
     const held = rooms.get(roomId) ?? {
-      events: new Map(),
-      live: new Set(),
-      roots: new Map(),
+      observed: new WeakSet(),
+      roots: new Set(),
       redacted: new Set(),
       edits: new Map(),
       editedTargets: new Map(),
@@ -64,10 +67,13 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   };
   const joined = (roomId: string) => isJoinedRoom(mx.getRoom(roomId));
   const event = (roomId: string, eventId: string): MatrixEvent | undefined => {
+    const room = mx.getRoom(roomId);
     const held = rooms.get(roomId);
-    if (!joined(roomId) || held?.redacted.has(eventId)) return undefined;
-    const found = held?.events.get(eventId);
-    return found && !found.isRedacted() ? found : undefined;
+    if (!room || !isJoinedRoom(room) || !held || held.redacted.has(eventId)) return undefined;
+    const owned = getThreadRootCandidate(room, eventId);
+    if (owned?.isRedacted()) return undefined;
+    const copy = detached.get(keyOf(roomId, eventId));
+    return owned && held.observed.has(owned) && (!isEncrypted(owned) || !copy) ? owned : copy;
   };
   const root = ({ roomId, threadId }: ThreadEndpoint) => {
     const found = event(roomId, threadId);
@@ -106,7 +112,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     for (const edit of [
       original.replacingEvent(),
       getShallowSerializedReplacementEvent(original),
-      ...(held?.edits.get(originalId)?.values() ?? []),
+      ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
     ]) {
       const id = edit?.getId();
       if (
@@ -127,8 +133,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       ? (newest.getOriginalContent()['m.new_content'] as Record<string, unknown>)
       : original.getOriginalContent();
   };
-  const update = (roomId: string, id: string) => {
-    const original = event(roomId, id);
+  const update = (roomId: string, id: string, original = event(roomId, id)) => {
     if (original && messageThread(original) === id) queueCatalogue();
     const next = original && readLinkEvidence(original, currentContent(roomId, original));
     const records = evidence.get(roomId);
@@ -146,21 +151,30 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     const held = roomEvents(roomId);
     if (held.redacted.has(id)) return;
     held.redacted.add(id);
-    held.events.delete(id);
-    held.live.delete(id);
+    detached.delete(keyOf(roomId, id));
     if (held.roots.delete(id)) queueCatalogue();
     update(roomId, id);
     const target = held.editedTargets.get(id);
     if (target) {
       held.editedTargets.delete(id);
-      held.edits.get(target)?.delete(id);
+      const revisions = held.edits.get(target);
+      revisions?.delete(id);
+      if (!revisions?.size) held.edits.delete(target);
       update(roomId, target);
     }
   };
   const record = (incoming: MatrixEvent, live = true) => {
     const roomId = incoming.getRoomId();
     const id = incoming.getId();
-    if (!roomId || !joined(roomId) || !isEventId(id) || incoming.status || incoming.isState())
+    const room = roomId && mx.getRoom(roomId);
+    if (
+      !roomId ||
+      !room ||
+      !isJoinedRoom(room) ||
+      !isEventId(id) ||
+      incoming.status ||
+      incoming.isState()
+    )
       return;
     if (incoming.isRedaction()) {
       const target = incoming.getAssociatedId();
@@ -172,36 +186,46 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       return;
     }
     const type = incoming.getType();
-    const encrypted = matchesEnum(type, EventType.RoomMessageEncrypted);
-    if (!matchesEnum(type, EventType.RoomMessage) && !encrypted && type !== MINDROOM_THREAD_LINK)
-      return;
+    if (!matchesEnum(type, EventType.RoomMessage) && type !== MINDROOM_THREAD_LINK) return;
     const held = roomEvents(roomId);
-    const previous = held.events.get(id);
-    const waitingForDecryption = matchesEnum(previous?.getType(), EventType.RoomMessageEncrypted);
-    if (held.redacted.has(id) || (!live && held.live.has(id) && !waitingForDecryption)) return;
-    if (encrypted && previous && !waitingForDecryption) return;
-    if (live) held.live.add(id);
-    held.events.set(id, incoming);
-    if (messageThread(incoming) === id) held.roots.set(id, incoming);
-    else held.roots.delete(id);
-    // Also track a bundled edit's ID: the redaction may come in separately from the root.
-    const rememberEdit = (edit: MatrixEvent, target: string) => {
-      const editId = edit.getId();
-      if (!isEventId(editId) || held.redacted.has(editId)) return;
-      const revisions = held.edits.get(target) ?? new Map<string, MatrixEvent>();
-      revisions.set(editId, edit);
+    const owned = getThreadRootCandidate(room, id);
+    if (held.redacted.has(id) || owned?.isRedacted()) return;
+    const key = keyOf(roomId, id);
+    if (owned === incoming || (owned && !isEncrypted(owned) && !live)) {
+      held.observed.add(owned);
+      detached.delete(key);
+    } else if (type !== MINDROOM_THREAD_LINK) {
+      // Only non-SDK copies need a strong reference. Bound it across the entire session.
+      if (live || !detached.has(key)) {
+        detached.delete(key);
+        detached.set(key, incoming);
+      }
+      if (detached.size > MAX_DETACHED_EVENTS) {
+        const [oldKey, old] = detached.entries().next().value!;
+        detached.delete(oldKey);
+        const oldRoom = old.getRoomId();
+        const oldId = old.getId();
+        if (oldRoom && oldId && !event(oldRoom, oldId)) rooms.get(oldRoom)?.roots.delete(oldId);
+        if (dependencies.has(oldKey)) refresh();
+      }
+    }
+    const original = event(roomId, id) ?? incoming;
+    if (messageThread(original) === id) held.roots.add(id);
+    // Track bundled edit IDs too: the redaction may come in separately from the root.
+    const relation = original.getRelation();
+    const isEdit = relation?.rel_type === RelationType.Replace && isEventId(relation.event_id);
+    const editId = isEdit
+      ? id
+      : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
+    if (isEventId(editId) && !held.redacted.has(editId)) {
+      const target = isEdit ? relation.event_id : id;
+      const revisions = held.edits.get(target) ?? new Set<string>();
+      revisions.add(editId);
       held.edits.set(target, revisions);
       held.editedTargets.set(editId, target);
-    };
-    const relation = incoming.getRelation();
-    if (relation?.rel_type === RelationType.Replace && isEventId(relation.event_id)) {
-      rememberEdit(incoming, relation.event_id);
-      update(roomId, relation.event_id);
-    } else {
-      const edit = incoming.replacingEvent() ?? getShallowSerializedReplacementEvent(incoming);
-      if (edit) rememberEdit(edit, id);
-      update(roomId, id);
     }
+    if (isEdit) update(roomId, relation.event_id);
+    else update(roomId, id, original);
   };
   return {
     record,
@@ -210,7 +234,12 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     locate,
     event,
     root,
-    roots: (roomId: string) => (joined(roomId) ? rooms.get(roomId)?.roots.values() : undefined),
+    *roots(roomId: string) {
+      for (const id of rooms.get(roomId)?.roots ?? []) {
+        const found = root({ roomId, threadId: id });
+        if (found) yield found;
+      }
+    },
     currentContent,
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
@@ -226,6 +255,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     },
     forgetRoom(roomId: string) {
       rooms.delete(roomId);
+      for (const [key, copy] of detached) if (copy.getRoomId() === roomId) detached.delete(key);
       evidence.delete(roomId);
       refresh();
       flush();
@@ -237,6 +267,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     reset() {
       queued = false;
       rooms.clear();
+      detached.clear();
       evidence.clear();
       dependencies.clear();
       snapshots.clear();

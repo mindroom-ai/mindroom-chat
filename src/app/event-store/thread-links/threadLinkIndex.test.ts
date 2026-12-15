@@ -142,6 +142,28 @@ describe('connected conversations', () => {
 });
 
 describe('evidence owners and ambiguity', () => {
+  it('reuses SDK-owned copies and bounds detached messages during long sessions', () => {
+    const { index, rooms, event, text } = setup();
+    const room = rooms[0]!;
+    const placed = room.addKnownEvent(
+      event({
+        type: 'm.room.message',
+        event_id: '$placed',
+        content: { msgtype: 'm.text', body: 'SDK-owned' },
+      })
+    );
+    index.record(placed);
+    index.record(event({ ...placed.event }), false);
+    expect(index.event(local, '$placed')).toBe(placed);
+    text('$earlyDetached');
+    for (let i = 0; i < 2048; i += 1) text(`$ordinary-${i}`);
+    expect(index.event(local, '$earlyDetached')).toBeUndefined();
+    expect(index.event(local, '$ordinary-2047')).toBeDefined();
+    expect(index.event(local, '$placed')).toBe(placed);
+    room.forgetKnownEvent('$placed');
+    expect(index.event(local, '$placed')).toBeUndefined();
+  });
+
   it('does not show an ID paired with three distinct roots, or accept a tombstone from elsewhere', () => {
     const { put, read, text, redact } = setup();
     fixture.manualHalves.forEach(put);

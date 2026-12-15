@@ -14,6 +14,7 @@ import { ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
 import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
 import {
@@ -451,8 +452,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const scheduleWarmContent = () => {
           if (firstPaint.isOpen() && isCurrentThreadOpen()) warmup.schedule();
         };
+        const links = threadLinkIndex(mx);
         const appendOpenRows: typeof render.append = (id, events) => {
           render.append(id, events);
+          events.forEach((event) => links.record(event, false));
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({

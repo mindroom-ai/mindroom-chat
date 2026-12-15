@@ -13,13 +13,7 @@ import {
 } from 'matrix-js-sdk';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import {
-  decryptDetachedEvents,
-  loadLatestCachedRoomEvents,
-  loadLatestCachedThreadEvents,
-  loadLatestCachedThreadEventsBatch,
-  yieldMacrotask,
-} from '../cache/eventRepository';
+import { decryptDetachedEvents } from '../cache/eventRepository';
 import type { SyncEngine } from '../engine/types';
 import {
   getRoomStandaloneRoots,
@@ -59,7 +53,8 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     _older?: boolean,
     removed?: boolean
   ) => {
-    if (!removed) onEvent(event);
+    if (removed) index.refresh();
+    else onEvent(event);
   };
   const replay = (room?: Room) => {
     if (!room || !isJoinedRoom(room)) return;
@@ -77,6 +72,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
       for (const id of ids) {
         const event = room.getKnownEvent?.(id);
         if (event) onEvent(event);
+        else index.refresh();
       }
     };
     const seenRoots = new WeakSet<MatrixEvent>();
@@ -141,41 +137,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.on(MatrixEventEvent.Replaced, onEvent);
   mx.getRooms().forEach(watch);
 
-  // History already downloaded by the client is useful immediately after a restart. Read only
-  // a recent window, one room at a time; further coverage comes from normal history backfill.
-  const warm = async () => {
-    if (!engine) return;
-    const recent = mx
-      .getRooms()
-      .filter(isJoinedRoom)
-      .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())
-      .slice(0, 16);
-    /* eslint-disable no-await-in-loop -- Keep IndexedDB and decryption work serial across rooms. */
-    for (const room of recent) {
-      await yieldMacrotask();
-      if (active.signal.aborted) return;
-      const read = detachedThreadLinkEvents(mx, room.roomId, active.signal);
-      const tail = await loadLatestCachedRoomEvents(engine.sessionId, room.roomId, 96);
-      await read(tail.events);
-      const recentThreads = room
-        .getThreads()
-        .sort((a, b) => (b.replyToEvent?.getTs() ?? 0) - (a.replyToEvent?.getTs() ?? 0))
-        .slice(0, 4);
-      const pages = await loadLatestCachedThreadEventsBatch(
-        engine.sessionId,
-        room.roomId,
-        recentThreads.map(({ id }) => id),
-        24
-      );
-      for (const { rootEvent, events } of pages.values()) {
-        await read(rootEvent ? [rootEvent, ...events] : events);
-      }
-    }
-    /* eslint-enable no-await-in-loop */
-  };
-  void warm().catch(() => undefined);
   return () => {
-    active.abort();
     watchers.forEach((stop) => stop());
     mx.off(ClientEvent.Event, onEvent);
     mx.off(ClientEvent.Room, watch);
@@ -191,37 +153,23 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   };
 }
 
-/** One page of local sideband relations and the cached tail of the thread being read. No recursive
- * requests for the opaque counterpart: it appears when its own half is observed. */
+/** One page of local sideband relations on visit. The normal thread opener owns message history.
+ * No search for an opaque counterpart: it appears when its own half is observed. */
 export function primeThreadLinks(
   mx: MatrixClient,
   room: Room,
   threadId: string,
-  sessionId: string | undefined,
   signal: AbortSignal
 ) {
   if (!isJoinedRoom(room)) return;
-  const index = threadLinkIndex(mx);
-  const held = room.getThread(threadId)?.rootEvent ?? room.getKnownEvent?.(threadId);
-  if (held) index.record(held);
   const read = detachedThreadLinkEvents(mx, room.roomId, signal);
-  if (sessionId)
-    void loadLatestCachedThreadEvents(sessionId, room.roomId, threadId, 96)
-      .then(({ rootEvent, events }) => read(rootEvent ? [rootEvent, ...events] : events))
-      .catch(() => undefined);
-  const options = { abortSignal: signal, localTimeoutMs: 8_000 };
-  if (!held)
-    void mx
-      .fetchRoomEvent(room.roomId, threadId, options)
-      .then((raw) => read([raw]))
-      .catch(() => undefined);
   void mx
     .fetchRelations(
       room.roomId,
       threadId,
       RelationType.Reference,
       room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
-      { ...options, dir: Direction.Backward, limit: 50 }
+      { abortSignal: signal, localTimeoutMs: 8_000, dir: Direction.Backward, limit: 50 }
     )
     .then(({ chunk }) => read(chunk))
     .catch(() => undefined);
