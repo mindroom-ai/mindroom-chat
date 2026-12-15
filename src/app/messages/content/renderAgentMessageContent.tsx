@@ -338,7 +338,9 @@ function AgentReplyBody({
   const chronological = useContext(ChronologicalRoom);
   const mentionBody = hasRoomMention(renderableContent) ? plainBody : undefined;
   const displayDom = useMemo(
-    () => plan && (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
+    () =>
+      plan &&
+      (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
   const fold = useMemo(

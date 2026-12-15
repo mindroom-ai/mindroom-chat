@@ -123,7 +123,9 @@ const visibleBodyText = (
   const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
   if (!html) return runError ? stripTrailingRunErrorText(body, runError).body : body;
   if (!agentReply && !chronological) return visibleHtmlText(html);
-  const question = agentReply ? readInteractiveQuestion(content, event.getOriginalContent()) : undefined;
+  const question = agentReply
+    ? readInteractiveQuestion(content, event.getOriginalContent())
+    : undefined;
   const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
   const project = () => {
     const canonicalDom = parseFindHtml(html);

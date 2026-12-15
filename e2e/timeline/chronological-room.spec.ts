@@ -107,11 +107,13 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
   await expect
     .poll(() =>
-      classic.locator(`[data-message-id="${mention}"] [data-room-mention]`).evaluate(
-        (pill) => [...(CSS.highlights.get('mindroom-find-active') ?? [])].some(
-          (range) => range.toString() === '@here' && pill.contains(range.startContainer)
+      classic
+        .locator(`[data-message-id="${mention}"] [data-room-mention]`)
+        .evaluate((pill) =>
+          [...(CSS.highlights.get('mindroom-find-active') ?? [])].some(
+            (range) => range.toString() === '@here' && pill.contains(range.startContainer)
+          )
         )
-      )
     )
     .toBe(true);
   await query.fill('@room');

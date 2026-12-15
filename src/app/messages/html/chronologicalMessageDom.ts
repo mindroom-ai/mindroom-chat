@@ -75,10 +75,10 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
   const tokens = new Map<Text, Token[]>();
   let sourceIndex = 0;
   for (const match of text.matchAll(ROOM_TOKEN)) {
-    while (sources[sourceIndex] && sources[sourceIndex]!.start + sources[sourceIndex]!.node.data.length <= match.index) {
-      sourceIndex += 1;
+    let source = sources[sourceIndex];
+    while (source && source.start + source.node.data.length <= match.index) {
+      source = sources[++sourceIndex];
     }
-    const source = sources[sourceIndex];
     if (!source) break;
     const offset = match.index - source.start;
     if (offset < 0 || offset + match[0].length > source.node.data.length) continue;
@@ -98,7 +98,10 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
         if (matches) return mentionNodes(node, matches);
       } else if (isTag(node) && node.children.length) {
         const projected = rewrite(node.children);
-        if (projected.length !== node.children.length || projected.some((child, i) => child !== node.children[i])) {
+        if (
+          projected.length !== node.children.length ||
+          projected.some((child, i) => child !== node.children[i])
+        ) {
           return [new Element(node.name, node.attribs, projected)];
         }
       }
@@ -112,4 +115,6 @@ export const projectChronologicalMessageDom = (
   nodes: readonly ChildNode[],
   roomMentionBody?: string
 ): readonly ChildNode[] =>
-  importedLinkLists(roomMentionBody ? projectMentions(nodes, roomMentionBody) : nodes);
+  importedLinkLists(
+    roomMentionBody === undefined ? nodes : projectMentions(nodes, roomMentionBody)
+  );

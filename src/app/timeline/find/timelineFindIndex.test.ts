@@ -87,18 +87,30 @@ const agent = { sender: '@mindroom_helper:example.org' };
 const viewer = createClient({ baseUrl: 'https://example.org', userId: '@viewer:example.org' });
 const formatted = (html: string) => ({ format: 'org.matrix.custom.html', formatted_body: html });
 
-it.each([undefined, agent])('indexes the chronological mention label, not the raw HTML label', (sender) => {
-  const html = formatted('<p>@room, a calendar note.</p>');
-  const here = message('$here', { ...html, body: '@here, a calendar note.', 'm.mentions': { room: true } }, sender);
-  const all = message('$all', { ...html, body: '@all, a calendar note.', 'm.mentions': { room: true } }, sender);
-  const literal = message('$literal', { ...html, body: '@here, a calendar note.' }, sender);
-  const entries = [here, all, literal].map((event) => ({ event, chronologicalRoom: true }));
-  const matches = (query: string) => buildTimelineFindIndex(entries, query, viewer).map((m) => m.eventId);
-  expect(matches('@here')).toEqual(['$here']);
-  expect(matches('@all')).toEqual(['$all']);
-  expect(matches('@room')).toEqual(['$literal']);
-  expect(buildTimelineFindIndex([{ event: here }], '@room', viewer)).toHaveLength(1);
-});
+it.each([undefined, agent])(
+  'indexes the chronological mention label, not the raw HTML label',
+  (sender) => {
+    const html = formatted('<p>@room, a calendar note.</p>');
+    const here = message(
+      '$here',
+      { ...html, body: '@here, a calendar note.', 'm.mentions': { room: true } },
+      sender
+    );
+    const all = message(
+      '$all',
+      { ...html, body: '@all, a calendar note.', 'm.mentions': { room: true } },
+      sender
+    );
+    const literal = message('$literal', { ...html, body: '@here, a calendar note.' }, sender);
+    const entries = [here, all, literal].map((event) => ({ event, chronologicalRoom: true }));
+    const matches = (query: string) =>
+      buildTimelineFindIndex(entries, query, viewer).map((m) => m.eventId);
+    expect(matches('@here')).toEqual(['$here']);
+    expect(matches('@all')).toEqual(['$all']);
+    expect(matches('@room')).toEqual(['$literal']);
+    expect(buildTimelineFindIndex([{ event: here }], '@room', viewer)).toHaveLength(1);
+  }
+);
 
 it('indexes imported bullets as list text only in chronological rooms', () => {
   const event = message('$links', {

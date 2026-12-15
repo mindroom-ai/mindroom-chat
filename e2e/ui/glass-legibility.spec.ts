@@ -68,7 +68,7 @@ const register = async (username: string) =>
 
 /**
  * A reader and an agent in a room of long messages, one of them a thread of long replies with a
- * title. The agent makes it a MindRoom room, so the Threads view shows its filter bar.
+ * title. The agent makes the filter bar available in Threads.
  */
 const seed = async (name: string) => {
   const reader = await register(`glass_${name}_${RUN}`);
@@ -152,10 +152,6 @@ const synced = (page: Page) =>
 const roomHeader = (page: Page) =>
   page.locator('header').filter({ has: page.getByRole('heading', { name: ROOM, exact: true }) });
 
-/**
- * Signs in and keeps the room in its Threads view (a room with an agent opens in Compact), with
- * the filter bar shown.
- */
 const signIn = (page: Page, world: World) =>
   loginWithPassword(page, {
     homeserver: HOMESERVER,
@@ -163,7 +159,7 @@ const signIn = (page: Page, world: World) =>
     password: PASSWORD,
   });
 
-/** Keeps the room in a view (a room with an agent opens in Compact), with the filter bar shown. */
+/** Keeps the room in the requested view (a room with an agent opens in Compact). */
 const chooseView = (page: Page, world: World, viewMode: 'threaded' | 'compact') =>
   seedRoomOverviewState({
     page,

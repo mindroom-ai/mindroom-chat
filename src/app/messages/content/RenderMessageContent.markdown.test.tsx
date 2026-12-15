@@ -132,7 +132,7 @@ describe('RenderMessageContent with a plain body', () => {
         'm.mentions': Object.freeze({ room: true }),
       });
       render(PERSON, content, true);
-      expect(mentions().map((node) => node.children.join(''))).toEqual([label]);
+      expect(mentions().map(renderedText)).toEqual([label]);
       expect(content.formatted_body).toContain('@room');
     }
   );
@@ -170,7 +170,7 @@ describe('RenderMessageContent with a plain body', () => {
       },
       true
     );
-    expect(mentions().map((node) => node.children.join(''))).toEqual(['@room']);
+    expect(mentions().map(renderedText)).toEqual(['@room']);
     expect(renderer!.root.findByType('a').children.join('')).toBe('@room');
     const [prose] = renderer!.root.findAllByType('p');
     expect(prose && renderedText(prose)).toContain('@room:example.org');
@@ -181,7 +181,7 @@ describe('RenderMessageContent with a plain body', () => {
     render(PERSON, plain, true);
     expect(mentions()).toHaveLength(0);
     render(PERSON, { ...plain, 'm.mentions': { room: true } }, true);
-    expect(mentions().map((node) => node.children.join(''))).toEqual(['@room']);
+    expect(mentions().map(renderedText)).toEqual(['@room']);
   });
 
   it("keeps a person's plain body as plain text", () => {
