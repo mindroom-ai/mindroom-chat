@@ -17,7 +17,10 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
-import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
+import {
+  useThreadOverviewCachedMetadata,
+  type ThreadOverviewCachedMetadataController,
+} from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -147,8 +150,7 @@ const mount = async ({
   );
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
-  let getRootPreview: (id: string) => string | undefined = () => undefined;
-  let replyPreviews: ReadonlyMap<string, string> = new Map();
+  let latestRows: ThreadOverviewCachedMetadataController['rows'] = new Map();
   function Harness({
     records = initial,
     activeRoom = room,
@@ -167,12 +169,7 @@ const mount = async ({
       [overviewRefreshCounter, records]
     );
     const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom, sessionId);
-    getRootPreview = (id) => cachedMetadata.rows.get(id)?.root?.text;
-    replyPreviews = new Map(
-      [...cachedMetadata.rows].flatMap(([id, row]) =>
-        row.reply?.text ? [[id, row.reply.text] as const] : []
-      )
-    );
+    latestRows = cachedMetadata.rows;
     const size = cachedMetadata.rows.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
@@ -199,8 +196,13 @@ const mount = async ({
     publishedSizes,
     roots,
     storeSummary,
-    getReplyPreviews: () => replyPreviews,
-    getRootPreview: (id: string) => getRootPreview(id),
+    getReplyPreviews: () =>
+      new Map(
+        [...latestRows].flatMap(([id, row]) =>
+          row.reply?.text ? [[id, row.reply.text] as const] : []
+        )
+      ),
+    getRootPreview: (id: string) => latestRows.get(id)?.root?.text,
     refresh: async (
       records = new Map(initial),
       scope: { sessionId?: string; roomId?: string; hidden?: boolean } = {}

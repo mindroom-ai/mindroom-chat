@@ -20,13 +20,15 @@ import {
 } from '../../event-store/threads/threadBundledPreviews';
 import {
   buildThreadRecord,
-  getLoadedThreadEvents,
   resolveThreadRootRevision,
   type ThreadCardEvidence,
 } from '../../event-store/threads/threadRecord';
 import { withPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
-import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
+import {
+  getLoadedThreadEvents,
+  getPreferredVisibleThreadReplyEvents,
+} from '../../event-store/threads/threadUtils';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
 import { isThreadResolved } from '../../event-store/threads/threadTags';

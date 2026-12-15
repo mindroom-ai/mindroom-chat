@@ -43,10 +43,13 @@ export type ThreadStatusSnapshot = {
   snoozedAtTs?: number;
 };
 
-export type ThreadCacheCoverage = {
-  eventCount: number;
+export type ThreadEventBounds = {
   oldestTs?: number;
   newestTs?: number;
+};
+
+export type ThreadCacheCoverage = ThreadEventBounds & {
+  eventCount: number;
   backwardToken?: string | null;
   hasMoreBackward?: boolean;
   snapshotComplete?: boolean;
@@ -86,11 +89,6 @@ export type HydratedThreadCachePage = {
   hydratedRootEvent?: MatrixEvent;
   hasMoreBefore: boolean;
   rootEvent?: Partial<IEvent>;
-};
-
-export type ThreadEventBounds = {
-  oldestTs?: number;
-  newestTs?: number;
 };
 
 export type ThreadRecord = ThreadId & {

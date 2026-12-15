@@ -88,7 +88,7 @@ it('only reads signals for threads with a known base time at or before the cutof
   expect(eligibleIds).toEqual(new Set(['$woke-long-ago', '$stale']));
 });
 
-it('uses cache fallback and the latest wake, outcome, or news, then sorts by age and index', () => {
+it('uses the oldest event and latest wake, outcome, or news to sort by age and index', () => {
   const older = makeRecord('$older', { lastActivityTs: undefined, replyCount: 2 }, 9);
   older.eventBounds = { oldestTs: cutoffTs - 3 };
   const woke = makeRecord('$woke', { lastActivityTs: cutoffTs - 5, snoozedUntilTs: cutoffTs }, 1);

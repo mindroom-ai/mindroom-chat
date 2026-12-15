@@ -21,6 +21,7 @@ import {
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
   getKnownThreadReplyCount,
+  getLoadedThreadEvents,
   getPreferredVisibleThreadReplyEvents,
   getThreadParticipantSenderId,
   getVisibleThreadMessageCount,
@@ -307,15 +308,6 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   sameOption(left.threadResolution, right.threadResolution) &&
   sameOption(left.scheduledStatus, right.scheduledStatus);
 
-export const getLoadedThreadEvents = (
-  thread: ReturnType<Room['getThread']>
-): MatrixEvent[] | undefined =>
-  thread?.events && thread.events.length > 0
-    ? thread.events
-    : thread?.timeline && thread.timeline.length > 0
-      ? thread.timeline
-      : undefined;
-
 const isPendingThreadEvent = (event: MatrixEvent | undefined): boolean =>
   isPendingLocalEchoEvent(event) || isPendingLocalEchoEvent(event?.replacingEvent?.());
 
@@ -360,7 +352,7 @@ export const shouldRenderZeroReplyThreadBadge = (room: Room, mEvent: MatrixEvent
   const eventId = mEvent.getId();
   if (eventId) {
     const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
-    if (loadedThreadEvents && loadedThreadEvents.length > 0) {
+    if (loadedThreadEvents) {
       const visibleThreadReplyCount =
         buildVisibleThreadReplyCountMap(loadedThreadEvents, room).get(eventId) ?? 0;
       return visibleThreadReplyCount === 0;
@@ -384,7 +376,7 @@ export const getThreadReplyParticipantIds = (
   const eventId = mEvent?.getId();
   if (eventId) {
     const loadedThreadEvents = getLoadedThreadEvents(room.getThread(eventId));
-    if (loadedThreadEvents && loadedThreadEvents.length > 0) {
+    if (loadedThreadEvents) {
       const participants =
         buildVisibleThreadParticipantMap(loadedThreadEvents, THREAD_PARTICIPANT_LIMIT, room).get(
           eventId

@@ -10,6 +10,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -91,9 +92,7 @@ const getRecentlyResolvedTs = (
   record: ThreadRecord,
   tagSnapshots?: ReadonlyMap<string, Pick<ThreadTagSnapshot, 'resolvedTs'>>
 ): number | undefined =>
-  tagSnapshots?.get(record.threadRootId)?.resolvedTs ??
-  record.status.lastActivityTs ??
-  record.eventBounds?.oldestTs;
+  tagSnapshots?.get(record.threadRootId)?.resolvedTs ?? getThreadRecordActivityTs(record);
 
 export const classifyCompactRoomEmptyState = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord>,

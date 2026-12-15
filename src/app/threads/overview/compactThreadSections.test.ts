@@ -216,7 +216,7 @@ describe('buildCompactThreadSections', () => {
     ]);
   });
 
-  it('orders Working by when each thread started, from the index entry or the cache', () => {
+  it('orders Working by start time from the index entry or oldest event', () => {
     const records = recordsOf(
       record('$loaded', { isStreaming: true, lastActivityTs: 900 }),
       record('$rootless', { isStreaming: true, lastActivityTs: 100 }, 50)
