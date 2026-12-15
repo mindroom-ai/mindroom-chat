@@ -401,7 +401,8 @@ const checkTabletMemberProfile = async (page: Page, roomId: string) => {
   // At tablet width the members panel is itself a trapped dialog over the room.
   const drawer = page.getByRole('dialog', { name: 'Members', exact: true });
   await expect(drawer.getByTestId('resizable-members-panel')).toBeVisible();
-  const focusInDrawer = () => drawer.evaluate((element) => element.contains(document.activeElement));
+  const focusInDrawer = () =>
+    drawer.evaluate((element) => element.contains(document.activeElement));
   await expect.poll(focusInDrawer).toBe(true);
   const opener = drawer.getByRole('button', { name: 'Sam Taylor', exact: true });
   const profile = page.getByRole('dialog', { name: /^@dfocus_member_/ });
