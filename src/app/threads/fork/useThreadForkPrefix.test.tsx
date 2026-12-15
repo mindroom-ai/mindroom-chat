@@ -118,6 +118,7 @@ const makeRoom = (parentEvents: MatrixEvent[], thread: Thread | null = null) =>
   ({
     roomId,
     getThread: (threadId: string) => (threadId === '$p' ? thread : null),
+    getMyMembership: () => 'join',
     findEventById: (eventId: string) => parentEvents.find((event) => event.getId() === eventId),
   }) as unknown as Room;
 

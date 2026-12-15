@@ -24,6 +24,7 @@ import {
   useSyncEngine,
   type BackfillScheduler,
 } from '../../event-store/engine';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { parseThreadForkRef } from '../../event-store/threads/threadFork';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -223,7 +224,18 @@ export const useThreadForkPrefix = (
         return { events: [], parent: parseThreadForkRef(shownRoot.getOriginalContent()) };
       })
       .then((prefix) => {
-        if (current) setLoaded({ rootId: shownRoot.getId(), parentKey, prefix, watchedRoomIds });
+        if (!current) return;
+        const { parent, events } = prefix;
+        if (parent && mx.getRoom(room.roomId) === room && isJoinedRoom(room)) {
+          const parentRoomId = parent.roomId ?? room.roomId;
+          const index = threadLinkIndex(mx);
+          // Observe only the exact fork endpoints, keeping cache provenance on the held copies.
+          for (const id of new Set([parent.threadId, parent.eventId])) {
+            const anchor = events.find((e) => e.getRoomId() === parentRoomId && e.getId() === id);
+            if (anchor) index.record(anchor);
+          }
+        }
+        setLoaded({ rootId: shownRoot.getId(), parentKey, prefix, watchedRoomIds });
       });
     return () => {
       current = false;
