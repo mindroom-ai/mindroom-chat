@@ -82,7 +82,7 @@ const SELECTION_STOP_STYLE: CSSProperties = {
 const NOTICE_GAP = config.space.S400;
 const NOTICE_STYLE: CSSProperties = {
   background: color.SurfaceVariant.Container,
-  margin: `0 ${NOTICE_GAP} ${NOTICE_GAP}`,
+  margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
   borderRadius: config.radii.R400,

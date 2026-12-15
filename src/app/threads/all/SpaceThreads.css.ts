@@ -8,6 +8,8 @@ import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import {
+  composerGutter,
+  desktopCardComposerGutter,
   Footer,
   headerInset,
   Overview as FilterSlot,
@@ -129,6 +131,7 @@ export const RoomBadge = style([
 
 export const ComposerDock = style([
   Footer,
+  desktopCardComposerGutter,
   {
     display: 'flex',
     flexDirection: 'column',
@@ -142,7 +145,7 @@ export const ComposerDock = style([
 export const ComposerStatusCard = style([
   Editor,
   glassDenseOverBackdrop,
-  { marginInline: config.space.S400, overflowY: 'auto' },
+  { marginInline: composerGutter, overflowY: 'auto' },
 ]);
 
 const shrinkableColumn = { display: 'flex', flexDirection: 'column', minBlockSize: 0 } as const;

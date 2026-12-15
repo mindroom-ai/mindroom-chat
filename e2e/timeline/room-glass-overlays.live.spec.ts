@@ -136,6 +136,18 @@ for (const width of [390, 1280]) {
       const filtersBox = (await filters.boundingBox())!;
       const footerBox = (await footer.boundingBox())!;
       const scrollBox = (await scroll.boundingBox())!;
+      const glass = footer.locator('[data-composer-expanded] > :has(> [data-editor-layout])');
+      const glassBox = (await glass.boundingBox())!;
+      const cardBox = (await cards.first().boundingBox())!;
+      if (width === 1280) {
+        for (const { x, width: surfaceWidth } of [filtersBox, cardBox]) {
+          expect(glassBox.x).toBeCloseTo(x, 0);
+          expect(glassBox.x + glassBox.width).toBeCloseTo(x + surfaceWidth, 0);
+        }
+      } else {
+        expect(glassBox.x - footerBox.x).toBeCloseTo(16, 0);
+        expect(footerBox.x + footerBox.width - glassBox.x - glassBox.width).toBeCloseTo(16, 0);
+      }
       expect(scrollBox.y).toBeLessThanOrEqual(headerBox.y);
       expect(scrollBox.y + scrollBox.height).toBeGreaterThanOrEqual(
         footerBox.y + footerBox.height - 1
