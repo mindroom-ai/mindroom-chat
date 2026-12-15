@@ -62,6 +62,9 @@ export function useThreadListFind({
     pendingFocus.current = false;
     if (!enabled) searchHandleRef.current?.close();
   }, [enabled, scopeKey]);
+  useLayoutEffect(() => {
+    if (!hidden) setRevealedScope(undefined);
+  }, [hidden]);
   useFindTarget({
     containerRef,
     enabled,

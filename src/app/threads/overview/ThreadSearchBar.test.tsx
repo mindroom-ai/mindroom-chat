@@ -109,6 +109,20 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
   }
 });
 
+it('hides the filter bar after an explicit show replaces a temporary Find reveal', () => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const { rerender } = render(<Toolbar {...props} />);
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const input = screen.getByRole('textbox');
+  rerender(<Toolbar {...props} hidden={false} />);
+  expect(screen.getByRole('textbox')).toBe(input);
+  rerender(<Toolbar {...props} hidden />);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(props.flushSearch).not.toHaveBeenCalled();
+});
+
 it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {
   render(<Toolbar hidden={false} flushSearch={vi.fn()} openPreferred={vi.fn()} />);
   const card = screen.getByRole('button', { name: 'Focused card' });

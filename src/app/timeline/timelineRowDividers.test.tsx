@@ -2,6 +2,12 @@
 import { act, create, type ReactTestInstance } from 'react-test-renderer';
 import { MatrixEvent, type EventTimelineSet } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createInstance } from 'i18next';
+import { createStore, Provider } from 'jotai';
+import { I18nextProvider } from 'react-i18next';
+import { timeDayMonthYear } from '../lib/time';
+import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
+import { settingsAtom } from '../preferences/settings';
 import { renderTimelineTiles } from './roomTimelineRows';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import { NO_VOICE_TRANSCRIPTS } from '../messages/voiceTranscripts';
@@ -273,6 +279,54 @@ it('refreshes mounted date dividers and message headers after midnight on a plac
   expect(dividerText()).toBe('Yesterday');
   expect(nonDividerHeader()).toBe('Yesterday 12:05');
   act(() => renderer.unmount());
+});
+
+it('uses the custom date and localized digits only on chronological day dividers', async () => {
+  const language = createInstance();
+  await language.init({ lng: 'bn', resources: { bn: { translation: {} } } });
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 10, 6, 12));
+  const store = createStore();
+  const frame = (chronological: boolean) => (
+    <Provider store={store}>
+      <I18nextProvider i18n={language}>
+        <ChronologicalRoom value={chronological}>
+          {renderTimelineTiles({
+            virtualItems: [{ index: 0, key: 0, start: 0, size: 40, end: 40, lane: 0 }],
+            roomWindowRows: [event('$old', 'm.room.message', START)],
+            ignoredUsersSet: new Set(),
+            showHiddenEvents: true,
+            timelineSet: {} as EventTimelineSet,
+            focusItem: undefined,
+            messageData,
+            renderEvent,
+            isQuietMarkerRow: () => false,
+            measureElement: () => undefined,
+            showFirstDate: true,
+          })}
+        </ChronologicalRoom>
+      </I18nextProvider>
+    </Provider>
+  );
+  const savedSettings = localStorage.getItem('settings');
+  let renderer!: ReturnType<typeof create>;
+  try {
+    act(() => {
+      renderer = create(frame(true));
+    });
+    const label = () => text(renderer.root.findByProps({ role: 'separator' }));
+    expect(label()).toBe('৩ Nov ২০২৬'); // The default setting is the Short preset.
+    act(() => {
+      store.set(settingsAtom, { ...store.get(settingsAtom), dateFormatString: 'YYYY-MM-DD' });
+    });
+    expect(label()).toBe('২০২৬-১১-০৩');
+    act(() => renderer.update(frame(false)));
+    expect(label()).toBe(timeDayMonthYear(START, 'bn'));
+  } finally {
+    act(() => renderer?.unmount());
+    if (savedSettings === null) localStorage.removeItem('settings');
+    else localStorage.setItem('settings', savedSettings);
+  }
 });
 
 describe('a folded voice echo', () => {

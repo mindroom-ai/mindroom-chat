@@ -19,12 +19,17 @@ import {
   type SecretRequestRowScope,
 } from '../messages/inlineSecretRequests';
 import { useTranslation } from 'react-i18next';
+import dayjs from 'dayjs';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
 import { RoomDayDivider } from './RoomTimeline.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { inSameDay, today, timeDayMonthYear, yesterday } from '../lib/time';
+import { localDigits } from '../lib/localDigits';
+import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
+import { settingsAtom } from '../preferences/settings';
+import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
@@ -432,9 +437,12 @@ function DividerLabel({
 
 function DayDivider({ ts }: { ts: number }) {
   const { t, i18n } = useTranslation();
+  const chronological = useContext(ChronologicalRoom);
+  const format = useSettingValue(settingsAtom, 'dateFormatString');
   let label = timeDayMonthYear(ts, i18n.language);
   if (today(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.today');
   else if (yesterday(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.yesterday');
+  else if (chronological && format) label = localDigits(dayjs(ts).format(format), i18n.language);
   return <DividerLabel label={label} className={RoomDayDivider} />;
 }
 
