@@ -178,7 +178,7 @@ export const focusedCompactCard = (root?: Node | null): HTMLElement | undefined 
 
 /** The first card below the floating header, which a card scrolled under it is not. */
 const firstCardInView = (cards: readonly HTMLElement[]): HTMLElement | undefined => {
-  const view = cards[0]?.closest(VIEW_SELECTOR);
+  const view = compactViewOf(cards[0]);
   if (!view) return cards[0];
   const { top } = compactScrollBounds(view);
   return cards.find((card) => card.getBoundingClientRect().top >= top - 1) ?? cards[0];

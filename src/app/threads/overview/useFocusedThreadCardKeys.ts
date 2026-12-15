@@ -32,11 +32,7 @@ export function useFocusedThreadCardKeys({
     const view = hostRef.current?.querySelector<HTMLElement>(listSelector) ?? null;
     const card = view?.ownerDocument.activeElement;
     // Covers make the hidden subtree inert, but a side-panel list can still be visible.
-    if (
-      !view ||
-      (event.target && event.target !== card) ||
-      !isVisibleCompactCard(card, view)
-    )
+    if (!view || (event.target && event.target !== card) || !isVisibleCompactCard(card, view))
       return undefined;
     const nav = navigationIn(view);
     const id = compactCardKey(card, nav?.idOf);
