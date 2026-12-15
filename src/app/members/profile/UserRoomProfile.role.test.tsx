@@ -2,16 +2,18 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { MINDROOM_SERVER_EVENT } from '../../computer/agentServer';
+import { ClientConfigProvider } from '../../config/useClientConfig';
 import { UserRoomProfile } from './UserRoomProfile';
 
 const navigate = vi.hoisted(() => vi.fn());
 vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
-vi.mock('../../connections/useConnectionsTransport', () => ({
-  useConnectionsServerOrigins: () => ['https://server.example'],
-}));
 const viewer = vi.hoisted(() => ({ id: '@me:x' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getSafeUserId: () => viewer.id, getUser: () => null }),
+  useMatrixClient: () => ({
+    getUserId: () => viewer.id,
+    getSafeUserId: () => viewer.id,
+    getUser: () => null,
+  }),
 }));
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -91,7 +93,13 @@ const roomWith = async (published: Record<string, Record<string, unknown>>) => {
 /** The card's lines of text, from its heading on, buttons' labels included. */
 const cardText = (room: Room, userId: string): string[] => {
   act(() => {
-    renderer = create(<UserRoomProfile room={room} userId={userId} onDone={() => undefined} />);
+    renderer = create(
+      <ClientConfigProvider
+        value={{ mindroom: { computers: { apiUrl: 'https://server.example' } } }}
+      >
+        <UserRoomProfile room={room} userId={userId} onDone={() => undefined} />
+      </ClientConfigProvider>
+    );
   });
   return renderer!.root
     .findAll(
@@ -116,11 +124,13 @@ describe('UserRoomProfile role', () => {
 
   it.each([
     ['https://server.example', '?view=agents&server=https%3A%2F%2Fserver.example'],
-    ['https://other.example', '?view=agents'],
+    ['https://other.example/', '?view=agents&server=https%3A%2F%2Fother.example'],
+    ['https://other.example/path', '?view=agents'],
+    [undefined, '?view=agents'],
   ])(
-    'opens agent connections without trusting an unknown server claim (%s)',
+    'opens agent connections with a hint only for a valid published origin (%s)',
     async (claim, query) => {
-      cardText(await roomWith({ [HELPER]: { api_origin: claim } }), HELPER);
+      cardText(await roomWith(claim ? { [HELPER]: { api_origin: claim } } : {}), HELPER);
       const action = renderer!.root.find(
         (node) => node.type === 'button' && node.children.includes('Manage agent connections')
       );

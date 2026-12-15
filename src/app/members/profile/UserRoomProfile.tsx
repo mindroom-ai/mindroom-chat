@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { IconPlug } from '@tabler/icons-react';
 import { useOpenConnections } from '../../routes/useOpenConnections';
 import { useRoomAgentServers } from '../../computer/useAgentServers';
-import { useConnectionsServerOrigins } from '../../connections/useConnectionsTransport';
 import { KitButton } from '../../ui/kit/Button';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -51,9 +50,8 @@ const CHIPS = 'sharedUi.userChips';
 function AgentConnectionsAction({ room, userId, onDone }: CardProps) {
   const { t } = useTranslation();
   const openConnections = useOpenConnections();
-  const origins = useConnectionsServerOrigins();
-  const origin = useRoomAgentServers(room).find((agent) => agent.agentUserId === userId)?.apiUrl;
-  const server = origin !== undefined && origins.includes(origin) ? origin : undefined;
+  // The workspace checks whether this hint matches a server it can use.
+  const server = useRoomAgentServers(room).find((agent) => agent.agentUserId === userId)?.apiUrl;
   return (
     <KitButton
       size="sm"
