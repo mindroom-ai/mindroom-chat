@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   Direction,
+  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -19,6 +20,7 @@ import {
   getRoomStandaloneRoots,
   subscribeRoomStandaloneRoots,
 } from '../threads/roomStandaloneRoots';
+import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
 
@@ -160,15 +162,38 @@ export function primeThreadLinks(
   threadId: string,
   signal: AbortSignal
 ) {
-  if (!isJoinedRoom(room)) return;
-  const read = detachedThreadLinkEvents(mx, room.roomId, signal);
+  if (!isJoinedRoom(room) || signal.aborted) return;
+  const { roomId } = room;
+  const index = threadLinkIndex(mx);
+  const read = detachedThreadLinkEvents(mx, roomId, signal);
+  const options = { abortSignal: signal, localTimeoutMs: 8_000 };
+  const attempted = new Set<string>();
+  // A cold open may load the destination and its edit, but not the older same-room source.
+  // Resolve only the exact IDs carried by original messages in this thread, once per visit.
+  const resolveLocalOrigins = () => {
+    for (const id of index.localOriginIds({ roomId, threadId })) {
+      if (attempted.size >= 8) break;
+      if (attempted.has(id) || index.event(roomId, id)) continue;
+      attempted.add(id);
+      const owned = getThreadRootCandidate(room, id);
+      if (owned && owned.getType() !== EventType.RoomMessageEncrypted) index.record(owned);
+      else
+        void mx
+          .fetchRoomEvent(roomId, id, options)
+          .then((raw) => raw.event_id === id && read([raw]))
+          .catch(() => undefined);
+    }
+  };
+  const stop = index.subscribe(resolveLocalOrigins);
+  signal.addEventListener('abort', stop, { once: true });
+  resolveLocalOrigins();
   void mx
     .fetchRelations(
       room.roomId,
       threadId,
       RelationType.Reference,
       room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
-      { abortSignal: signal, localTimeoutMs: 8_000, dir: Direction.Backward, limit: 50 }
+      { ...options, dir: Direction.Backward, limit: 50 }
     )
     .then(({ chunk }) => read(chunk))
     .catch(() => undefined);

@@ -163,7 +163,7 @@ test(
 
     const mention = await send(
       trail,
-      `Consult the route: ${permalink(map, route)}`,
+      `Consult the route and double-check the old mill, visitor centre and northern footbridge before the volunteers arrive: ${permalink(map, route)}`,
       threadRelation(launch)
     );
     await links(page).click();
@@ -226,9 +226,17 @@ test(
       sendPlainMarker(user, map, { ...marker, ...localMarker(printing) }),
     ]);
     // Put both markers beyond normal initial sync, and make the source room most recent.
-    await Promise.all(Array.from({ length: 48 }, (_, i) => send(map, `Map archive update ${i}`)));
+    const mapArchive = await send(map, 'Map archive');
+    const trailArchive = await send(trail, 'Trail archive');
     await Promise.all(
-      Array.from({ length: 48 }, (_, i) => send(trail, `Trail archive update ${i}`))
+      Array.from({ length: 48 }, (_, i) =>
+        send(map, `Map archive update ${i}`, threadRelation(mapArchive))
+      )
+    );
+    await Promise.all(
+      Array.from({ length: 48 }, (_, i) =>
+        send(trail, `Trail archive update ${i}`, threadRelation(trailArchive))
+      )
     );
     await login(page, user);
     await page.goto('/threads/');
@@ -323,6 +331,39 @@ for (const encrypted of [false, true]) {
     }
   );
 }
+
+test(
+  'recovers an edited send’s exact older source on a cold destination open',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { user, trail, launch, anchor, send } = await seedRooms();
+    // The trigger is no longer the recent or bundled reply in the source thread.
+    await Promise.all(
+      Array.from({ length: 48 }, (_, i) =>
+        send(trail, `Bridge archive update ${i}`, threadRelation(launch))
+      )
+    );
+    const destination = await send(trail, 'Archive the bridge measurements');
+    const received = await send(trail, 'Initial measurement: 17 metres', {
+      ...threadRelation(destination),
+      'io.mindroom.origin': { v: 1, thread_id: launch, event_id: anchor },
+    });
+    const corrected = 'Corrected measurement: 19 metres';
+    await sendMessageEdit(HS, user.accessToken, trail, received, corrected);
+    await login(page, user);
+    const exactSource = page.waitForResponse(
+      (res) => decodeURIComponent(res.url()).includes(`/rooms/${trail}/event/${anchor}`) && res.ok()
+    );
+    await page.goto(
+      `/home/${encodeURIComponent(trail)}/${encodeURIComponent(received)}?threadId=${encodeURIComponent(destination)}`
+    );
+    await expect(row(page, received)).toContainText(corrected, { timeout: TIMEOUT });
+    await exactSource;
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    await page.locator('[data-thread-origin="sentFrom"]').click();
+    await checkJump(page, launch, anchor);
+  }
+);
 
 test.describe('phone thread links', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

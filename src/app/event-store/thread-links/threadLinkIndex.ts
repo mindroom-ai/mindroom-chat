@@ -213,18 +213,21 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (messageThread(original) === id) held.roots.add(id);
     // Track bundled edit IDs too: the redaction may come in separately from the root.
     const relation = original.getRelation();
-    const isEdit = relation?.rel_type === RelationType.Replace && isEventId(relation.event_id);
-    const editId = isEdit
+    const editTarget =
+      relation?.rel_type === RelationType.Replace && isEventId(relation.event_id)
+        ? relation.event_id
+        : undefined;
+    const editId = editTarget
       ? id
       : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
     if (isEventId(editId) && !held.redacted.has(editId)) {
-      const target = isEdit ? relation.event_id : id;
+      const target = editTarget ?? id;
       const revisions = held.edits.get(target) ?? new Set<string>();
       revisions.add(editId);
       held.edits.set(target, revisions);
       held.editedTargets.set(editId, target);
     }
-    if (isEdit) update(roomId, relation.event_id);
+    if (editTarget) update(roomId, editTarget);
     else update(roomId, id, original);
   };
   return {
@@ -232,6 +235,21 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     flush,
     refresh,
     locate,
+    *localOriginIds({ roomId, threadId }: ThreadEndpoint) {
+      for (const item of evidence.get(roomId)?.values() ?? []) {
+        const { origin } = item;
+        if (
+          item.threadId === threadId &&
+          origin &&
+          'threadId' in origin &&
+          origin.threadId !== threadId &&
+          event(roomId, item.eventId)
+        ) {
+          yield origin.threadId;
+          yield origin.eventId;
+        }
+      }
+    },
     event,
     root,
     *roots(roomId: string) {
