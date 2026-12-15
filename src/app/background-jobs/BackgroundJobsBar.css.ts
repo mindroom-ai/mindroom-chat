@@ -833,9 +833,9 @@ globalStyle(`${tightFolded} > [data-job-logo], ${tightFolded} ${Chevron}`, {
   '@container': { [tightRoom]: { display: 'none' } },
 });
 
-// Let the three controls flow onto a second line rather than take the space needed by the title.
+// Let the controls flow onto a second line rather than take the space needed by the title.
 // Within its own lane the title and approval get priority, and the resume badge can wrap.
-const touchResume = `${Folded}${threeActions}[data-job-annotated-time]`;
+const touchResume = `${Folded}[data-job-annotated-time]`;
 const titleFloor = '7ch';
 const touchPhone = (rule: CSSProperties) => ({
   '@container': { [phone]: { '@media': { '(pointer: coarse)': rule } } },

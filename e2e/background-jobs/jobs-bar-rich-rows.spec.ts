@@ -338,64 +338,54 @@ test.describe('folded quiet jobs on touch at minimum room width', () => {
     const toggle = folded.locator('button[aria-expanded]');
     await publish('running');
     await expect(toggle).toHaveText(/#lanterns$/);
-    await sendRun(
-      room,
-      entry.run,
-      { subagent: entry.subagent, title: 'Lantern inventory and stock check' },
-      []
-    );
-    await expect(toggle).toHaveText('Lantern inventory and stock check');
-
     const approval = folded.locator('button[data-job-review-approval]');
-    const checkLayout = async (waiting: boolean) => {
-      await expect(folded.getByText('This turn', { exact: true })).toBeVisible();
+    const checkLayout = async (waiting: boolean, actions = 3, clock = 'This turn') => {
+      await expect(folded.getByText(clock, { exact: true })).toBeVisible();
       if (waiting) await expect(approval).toBeVisible();
       expect(
-        await folded.evaluate((row, waiting) => {
-          const title = row.querySelector('button[aria-expanded]')!;
-          const resumed = title.nextElementSibling!;
-          const box = (node: Element) => node.getBoundingClientRect();
-          const inside = (inner: DOMRect, outer: DOMRect) =>
-            inner.width > 0 &&
-            inner.height > 0 &&
-            inner.left >= outer.left - 0.5 &&
-            inner.right <= outer.right + 0.5 &&
-            inner.top >= outer.top - 0.5 &&
-            inner.bottom <= outer.bottom + 0.5;
-          const controls = [
-            ...row.querySelectorAll(
-              'button[data-job-open], button[data-job-thread], button[data-cancel-job]'
-            ),
-          ];
-          const pill = row.querySelector('button[data-job-review-approval]');
-          if (waiting && pill) controls.push(pill);
-          const ink = document.createRange();
-          ink.selectNodeContents(resumed);
-          const timer = row.querySelector('[data-job-elapsed]')!.parentElement!;
-          return {
-            title: box(title).width >= 32 && inside(box(title), box(row)),
-            resume: inside(ink.getBoundingClientRect(), box(resumed.parentElement!)),
-            timer: inside(box(timer), box(row)) && timer.scrollWidth <= timer.clientWidth,
-            controls:
-              controls.length === (waiting ? 4 : 3) &&
-              controls.every((control) => {
-                const rect = box(control);
-                return (
-                  inside(rect, box(row)) &&
-                  control.contains(
-                    document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-                  )
-                );
-              }),
-          };
-        }, waiting)
+        await folded.evaluate(
+          (row, { waiting, actions }) => {
+            const title = row.querySelector('button[aria-expanded]')!;
+            const resumed = title.nextElementSibling!;
+            const box = (node: Element) => node.getBoundingClientRect();
+            const inside = (inner: DOMRect, outer: DOMRect) =>
+              inner.width > 0 &&
+              inner.height > 0 &&
+              inner.left >= outer.left - 0.5 &&
+              inner.right <= outer.right + 0.5 &&
+              inner.top >= outer.top - 0.5 &&
+              inner.bottom <= outer.bottom + 0.5;
+            const controls = [
+              ...row.querySelectorAll(
+                'button[data-job-open], button[data-job-thread], button[data-cancel-job]'
+              ),
+            ];
+            const pill = row.querySelector('button[data-job-review-approval]');
+            if (waiting && pill) controls.push(pill);
+            const ink = document.createRange();
+            ink.selectNodeContents(resumed);
+            const timer = row.querySelector('[data-job-elapsed]')!.parentElement!;
+            return {
+              title: box(title).width >= 32 && inside(box(title), box(row)),
+              resume: inside(ink.getBoundingClientRect(), box(resumed.parentElement!)),
+              timer: inside(box(timer), box(row)) && timer.scrollWidth <= timer.clientWidth,
+              controls:
+                controls.length === actions + Number(waiting) &&
+                controls.every((control) => {
+                  const rect = box(control);
+                  return (
+                    inside(rect, box(row)) &&
+                    control.contains(
+                      document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                    )
+                  );
+                }),
+            };
+          },
+          { waiting, actions }
+        )
       ).toEqual({ title: true, resume: true, timer: true, controls: true });
     };
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      await checkLayout(false);
-    }
-
     await matrixFetch(
       server,
       `/rooms/${encodeURIComponent(room.roomId)}/send/io.mindroom.tool_approval/lantern-check`,
@@ -434,14 +424,38 @@ test.describe('folded quiet jobs on touch at minimum room width', () => {
     });
     await joinRoom(server, typer.accessToken, room.roomId);
     const typing = (active: boolean) => setRoomTyping(server, room.roomId, typer, active);
+    const inlineTyping = folded.locator('[data-inline-typing]');
+    await typing(true);
+    await expect(inlineTyping).toBeVisible();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await checkLayout(true, 2, 'Job age');
+    }
+    await typing(false);
+    await expect(inlineTyping).toHaveCount(0);
+    await publish('running');
+    await expect(approval).toHaveCount(0);
+    await sendRun(
+      room,
+      entry.run,
+      { subagent: entry.subagent, title: 'Lantern inventory and stock check' },
+      []
+    );
+    await expect(toggle).toHaveText('Lantern inventory and stock check');
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await checkLayout(false);
+    }
+
+    await publish('awaiting_approval');
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await checkLayout(true);
       await typing(true);
-      await expect(folded.locator('[data-inline-typing]')).toBeVisible();
+      await expect(inlineTyping).toBeVisible();
       await checkLayout(true);
       await typing(false);
-      await expect(folded.locator('[data-inline-typing]')).toHaveCount(0);
+      await expect(inlineTyping).toHaveCount(0);
     }
     await page.setViewportSize({ width: 320, height: 844 });
     await approval.tap();
