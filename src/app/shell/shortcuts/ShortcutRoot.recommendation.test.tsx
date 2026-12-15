@@ -19,7 +19,11 @@ import { ShortcutRoot } from './ShortcutRoot';
 vi.mock('./ShortcutHelpDialog', () => ({ ShortcutHelpDialog: () => null }));
 vi.mock('./ShortcutHints', () => ({ ShortcutHints: () => null, useShortcutHintHold: () => false }));
 vi.mock('../../composer/voiceHoldShortcut', () => ({ useVoiceHoldShortcut: () => undefined }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(document, 'elementFromPoint');
+});
 
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -38,11 +42,34 @@ class ThreadEnabledClient extends MatrixClient {
   }
 }
 
-function render(ui: ReactNode, fetchFn = vi.fn<typeof fetch>()) {
+const text = (id: string, sender: string, body: string, ts: number, rootId?: string) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: ROOM,
+    sender,
+    type: 'm.room.message',
+    origin_server_ts: ts,
+    content: {
+      msgtype: 'm.text',
+      body,
+      ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+    },
+  });
+
+const sourceId = (name: string) => `$${name.replaceAll(' ', '-')}`;
+
+async function render(
+  ui: ReactNode,
+  fetchFn = vi.fn<typeof fetch>(),
+  events = ['Green', 'Regular question', 'Orange'].map((name) =>
+    text(sourceId(name), AGENT, name, 2)
+  )
+) {
   const mx = new ThreadEnabledClient(fetchFn);
   const room = new Room(ROOM, mx, VIEWER, {});
   mx.store.storeRoom(room);
   room.on(RoomEvent.LocalEchoUpdated, trackPendingThreadEvent);
+  await room.addLiveEvents(events, { addToState: false });
   return {
     ...renderDom(ui, {
       wrapper: ({ children }) => <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>,
@@ -53,20 +80,15 @@ function render(ui: ReactNode, fetchFn = vi.fn<typeof fetch>()) {
 
 function Pane({
   covered,
-  threadId,
   children,
   timelineChildren,
 }: {
   covered?: boolean;
-  threadId?: string;
   children?: ReactNode;
   timelineChildren: ReactNode;
 }) {
   return (
-    <div
-      data-conversation-pane={covered ? 'inactive' : 'active'}
-      data-conversation-thread={threadId}
-    >
+    <div data-conversation-pane={covered ? 'inactive' : 'active'}>
       <div>
         <div data-message-scrollport="" tabIndex={-1}>
           {timelineChildren}
@@ -79,7 +101,12 @@ function Pane({
 
 function Suggested({ name, choose }: { name: string; choose?: () => void }) {
   return (
-    <section aria-label={name} data-question-answerable={2} data-question-room={ROOM}>
+    <section
+      aria-label={name}
+      data-question-answerable={sourceId(name)}
+      data-question-room={ROOM}
+      data-question-asked-at={2}
+    >
       <button type="button" aria-pressed={false}>
         Other {name}
       </button>
@@ -101,61 +128,36 @@ const enter = (init?: KeyboardEventInit) =>
   });
 
 function mockReadingLayout() {
-  const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800);
-  const height = vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
-  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-    this: Element
-  ) {
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800);
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.hasAttribute('data-message-scrollport')) return new DOMRect(0, 0, 500, 400);
     if (this.closest('[data-offscreen]')) return new DOMRect(0, 600, 100, 40);
     return new DOMRect(12, 40, 100, 40);
   });
   const hit = vi.fn<() => Element | null>();
   document.elementFromPoint = hit;
-  return {
-    hit,
-    restore: () => {
-      [width, height, rects].forEach((mock) => mock.mockRestore());
-      Reflect.deleteProperty(document, 'elementFromPoint');
-    },
-  };
+  return hit;
 }
 
-it.each(['room', 'thread', 'thread root', 'room root'])(
-  'does not answer a %s question by shortcut after a typed reply',
-  async (scope) => {
+it.each([
+  ['a room question', '$question', undefined, undefined, undefined],
+  ['a thread reply', '$question', '$root', '$root', '$root'],
+  ['a root answered in the room then opened as a thread', '$root', undefined, undefined, '$root'],
+  ['a root answered in its thread then opened in the room', '$root', undefined, '$root', undefined],
+] as const)(
+  'disarms the shortcut for %s only after a numeric reply',
+  async (_name, questionId, questionThread, answerThread, openThread) => {
     const fetchFn = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json({ event_id: '$reaction' }));
-    const threadId = scope.startsWith('thread') ? '$root' : undefined;
-    const questionIsRoot = scope.endsWith('root');
-    const text = (id: string, sender: string, body: string, ts: number, rootId?: string) =>
-      new MatrixEvent({
-        event_id: id,
-        room_id: ROOM,
-        sender,
-        type: 'm.room.message',
-        origin_server_ts: ts,
-        content: {
-          msgtype: 'm.text',
-          body,
-          ...(rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
-        },
-      });
+    const question = text(questionId, AGENT, 'Which file format?', 2, questionThread);
     const root = text('$root', VIEWER, 'Export the report', 1);
-    const question = text(
-      questionIsRoot ? '$root' : '$question',
-      AGENT,
-      'Which file format?',
-      2,
-      questionIsRoot ? undefined : threadId
-    );
-    const { hit, restore } = mockReadingLayout();
-    const { room } = render(
+    const other = text('$other', VIEWER, 'A separate thread', 1);
+    const view = (threadId: string | undefined) => (
       <>
         <ShortcutRoot />
         <Pane
-          threadId={threadId}
           timelineChildren={
             <QuestionCard
               question={{
@@ -168,7 +170,7 @@ it.each(['room', 'thread', 'thread root', 'room root'])(
               }}
               mEvent={question}
               roomId={ROOM}
-              threadId={questionIsRoot ? '$root' : threadId}
+              threadId={threadId}
               showText
             />
           }
@@ -177,49 +179,62 @@ it.each(['room', 'thread', 'thread root', 'room root'])(
             <div contentEditable data-slate-editor="true" role="textbox" />
           </div>
         </Pane>
-      </>,
-      fetchFn
+      </>
     );
-    try {
-      await room.addLiveEvents(questionIsRoot ? [question] : [root, question], {
-        addToState: false,
-      });
-      if (questionIsRoot) room.createThread('$root', question, [], false);
-      // Sending "1" creates a local echo before sync, then clears the composer. No reaction arrives.
-      const answer = text('~answer', VIEWER, '1', 3, threadId);
-      answer.setStatus(EventStatus.SENDING);
-      answer.setTxnId('answer');
-      room.addPendingEvent(answer, 'answer');
-      const recommended = screen.getByRole('button', { name: /Text/ });
-      hit.mockReturnValue(recommended);
-      screen.getByRole('textbox').focus();
-      expect(enter()).toBe(true);
-      room.updatePendingEvent(answer, EventStatus.SENT, '$answer');
-      await room.addLiveEvents(
-        [new MatrixEvent({ ...answer.event, unsigned: { transaction_id: 'answer' } })],
-        { addToState: false }
-      );
-      const pdf = screen.getByRole('button', { name: 'PDF' });
-      pdf.focus();
-      expect(enter()).toBe(true);
-      expect(fetchFn).not.toHaveBeenCalled();
+    const hit = mockReadingLayout();
+    const { room, rerender } = await render(view(answerThread), fetchFn, [
+      ...(questionThread ? [root] : []),
+      other,
+      question,
+    ]);
+    if (questionId === '$root') room.createThread('$root', question, [], false);
+    await room.addLiveEvents(
+      [
+        text('$unrelated', VIEWER, '1', 3, questionThread ? undefined : '$other'),
+        text('$message', VIEWER, '1 file please', 4, answerThread),
+      ],
+      { addToState: false }
+    );
+    const recommended = screen.getByRole('button', { name: /Text/ });
+    const click = vi.spyOn(recommended, 'click').mockImplementation(() => undefined);
+    const pdf = screen.getByRole('button', { name: 'PDF' });
+    hit.mockReturnValue(recommended);
+    pdf.focus();
+    expect(enter()).toBe(false);
+    expect(click).toHaveBeenCalledOnce();
 
-      fireEvent.click(pdf);
-      await waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
-      expect(fetchFn.mock.calls[0]?.[1]).toMatchObject({ body: expect.stringContaining('📄') });
-    } finally {
-      restore();
-    }
+    // A typed answer creates an echo before sync and leaves the composer empty.
+    const answer = text('~answer', VIEWER, '  1  ', 5, answerThread);
+    answer.setStatus(EventStatus.SENDING);
+    answer.setTxnId('answer');
+    room.addPendingEvent(answer, 'answer');
+    expect(enter()).toBe(true);
+    rerender(view(openThread));
+    screen.getByRole('textbox').focus();
+    expect(enter()).toBe(true);
+    room.updatePendingEvent(answer, EventStatus.SENT, '$answer');
+    await room.addLiveEvents(
+      [new MatrixEvent({ ...answer.event, unsigned: { transaction_id: 'answer' } })],
+      { addToState: false }
+    );
+    pdf.focus();
+    expect(enter()).toBe(true);
+    expect(click).toHaveBeenCalledOnce();
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    fireEvent.click(pdf);
+    await waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+    expect(fetchFn.mock.calls[0]?.[1]).toMatchObject({ body: expect.stringContaining('📄') });
   }
 );
 
 it.each(['Linux', 'MacIntel'])(
   'answers from an open thread’s auto-focused idle composer on %s',
-  (os) => {
-    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(os);
-    const { hit, restore } = mockReadingLayout();
+  async (os) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(os);
+    const hit = mockReadingLayout();
     const choose = vi.fn();
-    const { container } = render(
+    const { container } = await render(
       <>
         <ShortcutRoot />
         <Pane timelineChildren={<Suggested name="Green" choose={choose} />}>
@@ -231,39 +246,34 @@ it.each(['Linux', 'MacIntel'])(
     );
     const composer = screen.getByRole('textbox');
     const chord = { metaKey: os === 'MacIntel', ctrlKey: os !== 'MacIntel' };
-    try {
-      hit.mockReturnValue(screen.getByText('Green'));
-      composer.focus();
-      expect(enter({ ...chord, repeat: true })).toBe(true);
-      expect(enter({ ...chord, isComposing: true })).toBe(true);
-      expect(enter({ ...chord, altKey: true })).toBe(true);
-      expect(choose).not.toHaveBeenCalled();
-      expect(enter(chord)).toBe(false);
-      expect(choose).toHaveBeenCalledOnce();
-      expect(document.activeElement).toBe(composer);
+    hit.mockReturnValue(screen.getByText('Green'));
+    composer.focus();
+    expect(enter({ ...chord, repeat: true })).toBe(true);
+    expect(enter({ ...chord, isComposing: true })).toBe(true);
+    expect(enter({ ...chord, altKey: true })).toBe(true);
+    expect(choose).not.toHaveBeenCalled();
+    expect(enter(chord)).toBe(false);
+    expect(choose).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(composer);
 
-      composer.textContent = 'draft';
-      expect(enter(chord)).toBe(true);
-      composer.textContent = '';
-      const root = composer.parentElement!;
-      root.dataset.questionComposer = 'send';
-      expect(enter(chord)).toBe(true);
-      root.dataset.questionComposer = 'busy';
-      container.querySelector<HTMLElement>('[data-message-scrollport]')!.focus();
-      expect(enter(chord)).toBe(true); // Unfocused staged draft in this pane.
-      root.dataset.questionComposer = 'idle';
-      expect(choose).toHaveBeenCalledOnce();
-    } finally {
-      restore();
-      platform.mockRestore();
-    }
+    composer.textContent = 'draft';
+    expect(enter(chord)).toBe(true);
+    composer.textContent = '';
+    const root = composer.parentElement!;
+    root.dataset.questionComposer = 'send';
+    expect(enter(chord)).toBe(true);
+    root.dataset.questionComposer = 'busy';
+    container.querySelector<HTMLElement>('[data-message-scrollport]')!.focus();
+    expect(enter(chord)).toBe(true); // Unfocused staged draft in this pane.
+    root.dataset.questionComposer = 'idle';
+    expect(choose).toHaveBeenCalledOnce();
   }
 );
 
-it('answers while reading a message row, but not from its nested controls', () => {
-  const { hit, restore } = mockReadingLayout();
+it('answers while reading a message row, but not from its nested controls', async () => {
+  const hit = mockReadingLayout();
   const choose = vi.fn();
-  const { container } = render(
+  const { container } = await render(
     <>
       <ShortcutRoot />
       <Pane
@@ -279,26 +289,22 @@ it('answers while reading a message row, but not from its nested controls', () =
   );
   const row = container.querySelector<HTMLElement>('[data-message-reading-row]')!;
   const menu = screen.getByText('Message menu');
-  try {
-    hit.mockReturnValue(screen.getByText('Green'));
-    row.focus();
-    expect(enter()).toBe(false);
-    row.blur();
-    // In WebKit the click can leave focus on body even though the pointer was in the row.
-    fireEvent.pointerDown(screen.getByText('Which color?'));
-    expect(enter()).toBe(false);
-    fireEvent.pointerDown(menu);
-    expect(enter()).toBe(true);
-    menu.focus();
-    expect(enter()).toBe(true);
-    expect(choose).toHaveBeenCalledTimes(2);
-  } finally {
-    restore();
-  }
+  hit.mockReturnValue(screen.getByText('Green'));
+  row.focus();
+  expect(enter()).toBe(false);
+  row.blur();
+  // In WebKit the click can leave focus on body even though the pointer was in the row.
+  fireEvent.pointerDown(screen.getByText('Which color?'));
+  expect(enter()).toBe(false);
+  fireEvent.pointerDown(menu);
+  expect(enter()).toBe(true);
+  menu.focus();
+  expect(enter()).toBe(true);
+  expect(choose).toHaveBeenCalledTimes(2);
 });
 
-it('uses the reading pane only, never another pane or a covered, ambiguous or offscreen question', () => {
-  const { hit, restore } = mockReadingLayout();
+it('uses the reading pane only, never another pane or a covered, ambiguous or offscreen question', async () => {
+  const hit = mockReadingLayout();
   const first = vi.fn();
   const beside = vi.fn();
   const open = vi.fn(() => false);
@@ -337,61 +343,57 @@ it('uses the reading pane only, never another pane or a covered, ambiguous or of
       </>
     );
   }
-  const { container, rerender } = render(<Cards />);
+  const { container, rerender } = await render(<Cards />);
   const viewport = (n: number) =>
     container.querySelectorAll<HTMLElement>('[data-message-scrollport]')[n]!;
   const green = screen.getByText('Green');
   // Leave the chord to Open beside on a Compact card; the following presses see it decline.
-  try {
-    screen.getByText('Compact card').focus();
-    open.mockReturnValueOnce(true);
-    expect(enter()).toBe(false);
-    expect(open).toHaveBeenCalledOnce();
-    expect(enter()).toBe(true);
-    expect(first).not.toHaveBeenCalled();
-    expect(beside).not.toHaveBeenCalled();
+  screen.getByText('Compact card').focus();
+  open.mockReturnValueOnce(true);
+  expect(enter()).toBe(false);
+  expect(open).toHaveBeenCalledOnce();
+  expect(enter()).toBe(true);
+  expect(first).not.toHaveBeenCalled();
+  expect(beside).not.toHaveBeenCalled();
 
-    hit.mockReturnValue(green);
-    viewport(0).focus();
-    expect(enter()).toBe(false);
-    expect(first).toHaveBeenCalledOnce();
-    viewport(1).focus();
-    expect(enter()).toBe(true); // Hit-testing sees the wrong pane, with no fallback to Green.
-    hit.mockReturnValue(screen.getByText('Orange'));
-    viewport(1).blur();
-    expect(enter()).toBe(false); // Body borrows the last used pane, not the first pane in DOM order.
-    expect(beside).toHaveBeenCalledOnce();
-    fireEvent.pointerDown(screen.getByText('Compact card'));
-    expect(enter()).toBe(true); // Outside clicks on WebKit do not borrow the last pane.
+  hit.mockReturnValue(green);
+  viewport(0).focus();
+  expect(enter()).toBe(false);
+  expect(first).toHaveBeenCalledOnce();
+  viewport(1).focus();
+  expect(enter()).toBe(true); // Hit-testing sees the wrong pane, with no fallback to Green.
+  hit.mockReturnValue(screen.getByText('Orange'));
+  viewport(1).blur();
+  expect(enter()).toBe(false); // Body borrows the last used pane, not the first pane in DOM order.
+  expect(beside).toHaveBeenCalledOnce();
+  fireEvent.pointerDown(screen.getByText('Compact card'));
+  expect(enter()).toBe(true); // Outside clicks on WebKit do not borrow the last pane.
 
-    rerender(<Cards approval />);
-    viewport(0).focus();
-    expect(enter()).toBe(true);
-    screen.getByText('Review approval').focus();
-    expect(enter()).toBe(true);
-    rerender(<Cards multiple covered />);
-    viewport(1).focus();
-    expect(enter()).toBe(true);
-    viewport(0).focus();
-    hit.mockReturnValue(green);
-    expect(enter()).toBe(true); // Even a question with no recommendation makes a choice ambiguous.
-    screen.getByText('Other Green').focus();
-    expect(enter()).toBe(false);
-    expect(first).toHaveBeenCalledTimes(2);
+  rerender(<Cards approval />);
+  viewport(0).focus();
+  expect(enter()).toBe(true);
+  screen.getByText('Review approval').focus();
+  expect(enter()).toBe(true);
+  rerender(<Cards multiple covered />);
+  viewport(1).focus();
+  expect(enter()).toBe(true);
+  viewport(0).focus();
+  hit.mockReturnValue(green);
+  expect(enter()).toBe(true); // Even a question with no recommendation makes a choice ambiguous.
+  screen.getByText('Other Green').focus();
+  expect(enter()).toBe(false);
+  expect(first).toHaveBeenCalledTimes(2);
 
-    const recommendation = green.closest('button')!;
-    recommendation.disabled = true;
-    expect(enter()).toBe(true);
-    recommendation.disabled = false;
-    green.closest('section')!.setAttribute('data-offscreen', '');
-    expect(enter()).toBe(true);
-    const dialog = render(<div role="dialog" />);
-    green.closest('section')!.removeAttribute('data-offscreen');
-    expect(enter()).toBe(true);
-    dialog.unmount();
-    expect(first).toHaveBeenCalledTimes(2);
-    expect(beside).toHaveBeenCalledOnce();
-  } finally {
-    restore();
-  }
+  const recommendation = green.closest('button')!;
+  recommendation.disabled = true;
+  expect(enter()).toBe(true);
+  recommendation.disabled = false;
+  green.closest('section')!.setAttribute('data-offscreen', '');
+  expect(enter()).toBe(true);
+  const dialog = renderDom(<div role="dialog" />);
+  green.closest('section')!.removeAttribute('data-offscreen');
+  expect(enter()).toBe(true);
+  dialog.unmount();
+  expect(first).toHaveBeenCalledTimes(2);
+  expect(beside).toHaveBeenCalledOnce();
 });

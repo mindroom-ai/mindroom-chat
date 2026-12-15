@@ -17,7 +17,7 @@ const onlyVisiblePane = () => {
 /** Only the conversation holding focus or reading interaction may act, never a neighboring pane. */
 export function answerVisibleRecommendation(
   lastInteraction: Element | null,
-  isCurrent: (card: Element, pane: Element) => boolean
+  isCurrent: (card: Element) => boolean
 ): boolean {
   const { activeElement: focus, body } = document;
   const origin = focus === body ? lastInteraction : focus;
@@ -80,7 +80,7 @@ export function answerVisibleRecommendation(
     (rect.left + rect.right) / 2,
     (rect.top + rect.bottom) / 2
   );
-  if (!button.contains(hit ?? null) || !isCurrent(card, pane)) return false;
+  if (!button.contains(hit ?? null) || !isCurrent(card)) return false;
   button.click();
   return true;
 }

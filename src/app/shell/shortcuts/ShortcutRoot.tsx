@@ -37,31 +37,35 @@ import { hasShortcutHandler, runShortcut, useShortcut } from '../../shortcuts/us
 import { instructionMicAtom, liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
 
-const isCurrentRecommendation = (
-  mx: MatrixClient | undefined,
-  card: Element,
-  pane: Element
-): boolean => {
-  const roomId = card.getAttribute('data-question-room');
-  const room = roomId && mx?.getRoom(roomId);
-  if (!room) return false;
-  // A thread root is also a room message. The open pane, not its SDK thread link, owns it.
-  const threadId =
-    pane.getAttribute('data-conversation-thread') ?? card.getAttribute('data-question-thread');
-  const timeline = threadId ? room.getThread(threadId)?.liveTimeline : room.getLiveTimeline();
-  const askedAt = Number(card.getAttribute('data-question-answerable'));
-  // Human text may have answered the question. Its local echo counts before sync, but only
-  // in this conversation. Do not infer an option or close the manual answer controls.
-  const laterText = (event: MatrixEvent) =>
-    (event.status != null || event.getTs() >= askedAt) &&
-    matchesEnum(event.getType(), EventType.RoomMessage) &&
-    event.getOriginalContent().msgtype === MsgType.Text &&
-    !event.isRelation(RelationType.Replace) &&
-    !isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);
+const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): boolean => {
+  const room = mx?.getRoom(card.getAttribute('data-question-room') ?? '');
+  const eventId = card.getAttribute('data-question-answerable');
+  const source = eventId && room?.findEventById(eventId);
+  if (!room || !eventId || !source) return false;
+  // A root can get a numeric answer in the room or in its own thread, regardless of the pane.
+  const relation = source.getRelation();
+  const threadId = relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
+  const answerThreadId = threadId ?? eventId;
+  const pages = threadId ? [] : getLinkedTimelines(room.getLiveTimeline());
+  const thread = room.getThread(answerThreadId);
+  if (thread) pages.push(...getLinkedTimelines(thread.liveTimeline));
+  const askedAt = Number(card.getAttribute('data-question-asked-at'));
+  const possibleAnswer = (event: MatrixEvent) => {
+    const { msgtype, body } = event.getOriginalContent<Record<string, unknown>>();
+    return (
+      (event.status != null || event.getTs() >= askedAt) &&
+      matchesEnum(event.getType(), EventType.RoomMessage) &&
+      msgtype === MsgType.Text &&
+      typeof body === 'string' &&
+      /^\d$/.test(body.trim()) &&
+      !event.isRelation(RelationType.Replace) &&
+      !isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room)
+    );
+  };
   return (
-    !!timeline &&
-    !(threadId && getPendingThreadEvents(room, threadId).some(laterText)) &&
-    !getLinkedTimelines(timeline).some((page) => page.getEvents().findLast(laterText))
+    pages.some((page) => page.getEvents().some((event) => event.getId() === eventId)) &&
+    !getPendingThreadEvents(room, answerThreadId).some(possibleAnswer) &&
+    !pages.some((page) => page.getEvents().some(possibleAnswer))
   );
 };
 
@@ -148,8 +152,8 @@ export function ShortcutRoot() {
           !hasOpenOverlay() &&
           !store.get(liveCaptureAtom) &&
           !store.get(instructionMicAtom) &&
-          answerVisibleRecommendation(lastInteraction.current, (card, pane) =>
-            isCurrentRecommendation(mx, card, pane)
+          answerVisibleRecommendation(lastInteraction.current, (card) =>
+            isCurrentRecommendation(mx, card)
           )
         )
           event.preventDefault();

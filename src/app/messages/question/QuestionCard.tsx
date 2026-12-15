@@ -286,9 +286,9 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
-      data-question-answerable={canAnswer && !answer ? askedAt : undefined}
+      data-question-answerable={canAnswer && !answer ? eventId : undefined}
       data-question-room={roomId}
-      data-question-thread={answerThreadId === eventId ? undefined : answerThreadId}
+      data-question-asked-at={askedAt}
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">
