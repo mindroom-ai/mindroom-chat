@@ -32,28 +32,56 @@ const cardGeometry = (page: Page) =>
     })
   );
 
-test('long Columns have their full native range and keep only a window of mixed-height cards', async ({ page }) => {
+test('long Columns have their full native range and keep only a window of mixed-height cards', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1240, height: 840 });
   await page.goto('/e2e/fixtures/compact-thread-cards.html?longColumns=1');
   const column = page.locator('[data-compact-column-body="done"]');
   const cards = column.locator('[data-thread-root-id]');
   const first = column.locator('[data-thread-root-id="$thread-100"]');
   const last = column.locator('[data-thread-root-id="$thread-1299"]');
+  const header = page.locator('[data-compact-column-header="done"]');
+  const jumpToBottom = () =>
+    column.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+  const bottomDistance = () =>
+    column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
   await expect(first).toBeInViewport();
-  expect(await column.evaluate((el) => el.scrollHeight)).toBeGreaterThan(90_000);
+  const initialExtent = await column.evaluate((el) => el.scrollHeight);
+  expect(initialExtent).toBeGreaterThan(90_000);
   expect(await cards.count()).toBeLessThan(32);
 
   // One native scrollbar jump, not a succession of jumps to artificial bottoms.
-  await column.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await jumpToBottom();
   await expect(last).toBeInViewport({ ratio: 0.98 });
-  await expect.poll(() => column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+  await expect.poll(bottomDistance).toBeLessThanOrEqual(1);
   expect(await cards.count()).toBeLessThan(32);
   await expect(first).toHaveCount(0);
 
-  await page.locator('[data-compact-column-header="done"]').click();
+  await header.click();
   await page.locator('[data-compact-column-rail="done"]').click();
   await expect(last).toBeInViewport({ ratio: 0.98 });
-  await column.evaluate((el) => { el.scrollTop = 0; });
+  // Native jumps back through a mostly unvisited column must still paint cards at each stop.
+  const painted = await column.evaluate(async (el) => {
+    const result: number[] = [];
+    for (const fraction of [0.8, 0.24, 0.63, 0.1, 0]) {
+      el.scrollTop = fraction * el.scrollHeight;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+      const viewport = el.getBoundingClientRect();
+      result.push(
+        [...el.querySelectorAll('[data-thread-root-id]')].filter((card) => {
+          const { top, bottom } = card.getBoundingClientRect();
+          return top < viewport.bottom && bottom > viewport.top;
+        }).length
+      );
+    }
+    return result;
+  });
+  expect(Math.min(...painted)).toBeGreaterThan(3);
   await expect(first).toBeInViewport();
   await expect(last).toHaveCount(0);
 
@@ -63,6 +91,37 @@ test('long Columns have their full native range and keep only a window of mixed-
   await expect(last).toBeFocused();
   await page.keyboard.press('Home');
   await expect(page.locator('[data-thread-root-id="$thread-24"]')).toBeFocused();
+
+  // Scrolling leaves the focused card mounted. Tab crosses the intervening unmounted cards.
+  await column.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await first.focus();
+  await jumpToBottom();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(column.locator('[data-thread-root-id="$thread-101"]')).toBeFocused();
+  await jumpToBottom();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await header.focus();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+
+  // Page Zoom changes both the estimates and the natural size of mounted cards.
+  await header.focus();
+  await jumpToBottom();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await page.setViewportSize({ width: 480, height: 840 });
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '9px';
+  });
+  await expect
+    .poll(() => column.evaluate((el) => el.scrollHeight))
+    .toBeLessThan(initialExtent * 0.65);
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect.poll(bottomDistance).toBeLessThanOrEqual(1);
+  expect(await cards.count()).toBeLessThan(40);
 });
 
 test('compact cards give the title and preview the full width on a phone', async ({

@@ -1,0 +1,349 @@
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  defaultRangeExtractor,
+  useVirtualizer,
+  type Range,
+  type VirtualItem,
+} from '@tanstack/react-virtual';
+import classNames from 'classnames';
+import { Text } from 'folds';
+import { tabbablesOf } from '../../lib/overlayFocus';
+import { VirtualTile } from '../../ui/VirtualTile';
+import { useCompactCardSwipeList } from './CompactCardSwipe';
+import { SwipeList } from './CompactCardSwipe.css';
+import { focusCompactCardAt, handleCardArrowKey } from './compactCardKeys';
+import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
+import { CompactTimeBandDivider } from './CompactTimeBandDivider';
+import type { CompactTimeBandId } from './compactTimeBands';
+import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { type CompactBodyCards, useCompactBodyCards } from './useCompactBodyCards';
+import * as css from './CompactThreadColumns.css';
+
+export type CompactColumnPosition = { top: number; measurements?: VirtualItem[]; rem?: number };
+type PlaceCard = (id: string, complete: (card: HTMLElement) => void) => boolean;
+export type CompactColumnPlacers = Map<CompactThreadSectionId, PlaceCard>;
+
+export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | 'singleRoom'> & {
+  section: CompactThreadSection;
+  count: number;
+  emptyNeedsYouLabel?: string;
+  bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
+  touchSwipeEnabled: boolean;
+  positions?: Map<CompactThreadSectionId, CompactColumnPosition>;
+  placers?: CompactColumnPlacers;
+  onWindowLayout?: () => void;
+  menuProtectedId?: string;
+  quietStaleAction?: StaleCleanupAction;
+};
+
+const CARD = '[data-thread-root-id]';
+const OVERSCAN = 5;
+const rootRem = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+
+/** Transfers native sequential focus to a card that is not mounted yet. */
+function ColumnTabBoundary({ enter }: { enter: () => void }) {
+  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A focus sentinel, not an additional control.
+  return <span className={css.TabBoundary} tabIndex={0} onFocus={enter} />;
+}
+const tileIndex = (body: HTMLElement | null, node: EventTarget | null) => {
+  const tile = node instanceof Element && node.closest<HTMLElement>(`.${css.CardTile}`);
+  return tile && body?.contains(tile) ? Number(tile.dataset.index) : -1;
+};
+
+function ColumnCardWindow({
+  singleRoom,
+  renderCard,
+  ids,
+  bodyRef,
+  children,
+}: Required<Pick<CompactBodyCards, 'singleRoom'>> & {
+  renderCard: CompactBodyCards['renderCard'];
+  ids: string[];
+  bodyRef: RefObject<HTMLDivElement | null>;
+  children: (render: (id: string) => ReactNode) => ReactNode;
+}) {
+  const { renderRow } = useCompactBodyCards({ singleRoom, renderCard, visibleIds: ids });
+  return children((id) => renderRow(id, bodyRef));
+}
+
+export function CompactOpenColumnBody({
+  section: { id, rootIds },
+  count,
+  emptyNeedsYouLabel,
+  bandBeforeId,
+  touchSwipeEnabled,
+  positions,
+  placers,
+  onWindowLayout,
+  menuProtectedId,
+  quietStaleAction,
+  singleRoom,
+  renderCard,
+}: CompactOpenColumnBodyProps) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const gesture = useRef<{ index: number; pointerId?: number }>(undefined);
+  const [request, setRequest] = useState<{ key: string; complete: Parameters<PlaceCard>[1] }>();
+  const [rem, setRem] = useState(rootRem);
+  const hasCleanup = id === 'quiet' && !!quietStaleAction?.count;
+  const first = Number(hasCleanup);
+  const last = first + rootIds.length - 1;
+  const ids = useMemo(
+    () => new Map(rootIds.map((key, index) => [key, index + first])),
+    [first, rootIds]
+  );
+  const cardId = useCallback((index: number) => rootIds[index - first], [first, rootIds]);
+  const getItemKey = useCallback((index: number) => rootIds[index - first] ?? -1, [first, rootIds]);
+  const protectedIndex = menuProtectedId === undefined ? undefined : ids.get(menuProtectedId);
+  const requestedIndex = request && ids.get(request.key);
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indices = new Set(defaultRangeExtractor(range));
+      const body = bodyRef.current;
+      for (const index of [
+        protectedIndex,
+        requestedIndex,
+        gesture.current?.index,
+        tileIndex(body, body?.ownerDocument.activeElement ?? null),
+      ]) {
+        if (index !== undefined && index >= 0 && index < range.count) indices.add(index);
+      }
+      if (hasCleanup) indices.add(0);
+      return [...indices].sort((a, b) => a - b);
+    },
+    [hasCleanup, protectedIndex, requestedIndex]
+  );
+
+  const saved = useRef(positions?.get(id));
+  const scale = rem / 16;
+  const padding = 8 * scale;
+  const virtual = useVirtualizer({
+    count: last + 1,
+    getScrollElement: () => bodyRef.current,
+    getItemKey,
+    // The usual one-line card, not a height constraint. Keep estimates stable during scroll.
+    estimateSize: (index) => {
+      const key = cardId(index);
+      return (key === undefined ? 28 : bandBeforeId?.has(key) ? 116 : 86) * scale;
+    },
+    measureElement: (node, entry) =>
+      entry?.borderBoxSize[0]?.blockSize ?? node.getBoundingClientRect().height,
+    gap: 4 * scale,
+    paddingStart: padding,
+    paddingEnd: padding,
+    scrollPaddingStart: padding,
+    scrollPaddingEnd: padding,
+    overscan: OVERSCAN,
+    rangeExtractor,
+    initialOffset: saved.current?.top ?? 0,
+    initialMeasurementsCache: saved.current?.rem === rem ? saved.current.measurements : undefined,
+    // A native scrollbar jump to the end stays at the end while the last screen is measured.
+    anchorTo: 'end',
+    scrollEndThreshold: 2,
+  });
+  useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
+
+  const remRef = useRef(rem);
+  const zoomAnchor = useRef<number | 'end'>(undefined);
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const zoom = new MutationObserver(() => {
+      const next = rootRem();
+      if (next === remRef.current) return;
+      zoomAnchor.current =
+        body.scrollTop > 0
+          ? virtual.isAtEnd()
+            ? 'end'
+            : virtual.getVirtualItemForOffset(body.scrollTop)?.index
+          : undefined;
+      remRef.current = next;
+      virtual.measure();
+      setRem(next);
+    });
+    zoom.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+    const release = (event: Event) => {
+      if (
+        event.target === window ||
+        event.type === 'dragend' ||
+        ('pointerId' in event && event.pointerId === gesture.current?.pointerId)
+      )
+        gesture.current = undefined;
+    };
+    const releases = ['pointerup', 'pointercancel', 'dragend', 'blur'];
+    releases.forEach((event) => window.addEventListener(event, release, true));
+    return () => {
+      zoom.disconnect();
+      releases.forEach((event) => window.removeEventListener(event, release, true));
+      if (virtual.options.count > 0) {
+        positions?.set(id, {
+          top: body.clientHeight ? body.scrollTop : (virtual.scrollOffset ?? 0),
+          measurements: virtual.takeSnapshot(),
+          rem: remRef.current,
+        });
+      }
+    };
+  }, [id, positions, virtual]);
+
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current;
+    zoomAnchor.current = undefined;
+    if (anchor === 'end') virtual.scrollToEnd();
+    else if (anchor !== undefined) virtual.scrollToIndex(anchor, { align: 'start' });
+  }, [rem, virtual]);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || Math.abs(body.scrollTop - (virtual.scrollOffset ?? 0)) <= 1) return;
+    // Like navScrollMemory: a formerly tall column can clamp a warm or checkpoint offset.
+    const frame = requestAnimationFrame(() => body.dispatchEvent(new Event('scroll')));
+    return () => cancelAnimationFrame(frame);
+  }, [virtual]);
+
+  const requestCard = useCallback<PlaceCard>(
+    (key, complete) => {
+      if (!ids.has(key)) return false;
+      setRequest({ key, complete });
+      return true;
+    },
+    [ids]
+  );
+  useLayoutEffect(() => {
+    placers?.set(id, requestCard);
+    return () => {
+      placers?.delete(id);
+    };
+  }, [id, placers, requestCard]);
+
+  const items = virtual.getVirtualItems();
+  const indexes = virtual.getVirtualIndexes();
+  const visibleIds = useMemo(
+    () => indexes.flatMap((index) => cardId(index) ?? []),
+    [indexes, cardId]
+  );
+  const findCard = useCallback(
+    (index: number) =>
+      contentRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
+    []
+  );
+  useLayoutEffect(() => onWindowLayout?.(), [items, onWindowLayout, rootIds]);
+  useLayoutEffect(() => {
+    if (!request || requestedIndex === undefined) return;
+    const card = findCard(requestedIndex);
+    if (!card) return;
+    request.complete(card);
+    setRequest(undefined);
+  }, [findCard, items, request, requestedIndex]);
+
+  const focusIndex = (index: number, reverse = false) => {
+    const key = cardId(index);
+    if (key)
+      requestCard(key, (card) => focusCompactCardAt(card, reverse ? 'last' : undefined, true));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') {
+      handleCardArrowKey(event);
+      return;
+    }
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = tileIndex(bodyRef.current, event.target);
+    const next = index + (event.shiftKey ? -1 : 1);
+    if (index < 0 || next < first || next > last || findCard(next)) return;
+    const { target } = event;
+    const tile = target instanceof Element && target.closest(`.${css.CardTile}`);
+    if (!tile) return;
+    const controls = tabbablesOf(tile);
+    if (target !== (event.shiftKey ? controls[0] : controls.at(-1))) return;
+    event.preventDefault();
+    focusIndex(next, event.shiftKey);
+  };
+
+  const tile = (item: VirtualItem, render: (key: string) => ReactNode) => {
+    const key = cardId(item.index);
+    const band = key && bandBeforeId?.get(key);
+    return (
+      <VirtualTile
+        key={item.key}
+        virtualItem={item}
+        className={css.CardTile}
+        ref={virtual.measureElement}
+      >
+        {band && <CompactTimeBandDivider band={band} />}
+        {key !== undefined
+          ? render(key)
+          : quietStaleAction && (
+              <CompactStaleCleanupButton action={quietStaleAction} trigger="quiet-column" />
+            )}
+      </VirtualTile>
+    );
+  };
+  const tiles = (render: (key: string) => ReactNode) => (
+    <>
+      {hasCleanup && items[0]?.index === 0 && tile(items[0], render)}
+      {last >= first && !items.some((item) => item.index === first) && (
+        <ColumnTabBoundary enter={() => focusIndex(first)} />
+      )}
+      {items.filter((item) => item.index >= first).map((item) => tile(item, render))}
+    </>
+  );
+  return (
+    <div
+      ref={bodyRef}
+      className={classNames(touchSwipeEnabled && SwipeList, css.ColumnBody)}
+      data-allow-body-swipe={touchSwipeEnabled ? '' : undefined}
+      data-compact-column-body={id}
+      onKeyDown={onKeyDown}
+      onPointerDownCapture={(event) => {
+        if (event.isPrimary)
+          gesture.current = {
+            index: tileIndex(bodyRef.current, event.target),
+            pointerId: event.pointerId,
+          };
+      }}
+      onDragStartCapture={(event) => {
+        gesture.current = { index: tileIndex(bodyRef.current, event.target) };
+      }}
+    >
+      {id === 'needsYou' && last < 0 && count === 0 && emptyNeedsYouLabel && (
+        <Text
+          as="p"
+          size="T200"
+          priority="300"
+          className={css.EmptyColumnMessage}
+          data-compact-column-empty="needsYou"
+        >
+          {emptyNeedsYouLabel}
+        </Text>
+      )}
+      <div className={css.ColumnExtent} ref={contentRef} style={{ height: virtual.getTotalSize() }}>
+        {singleRoom ? (
+          <ColumnCardWindow
+            singleRoom={singleRoom}
+            renderCard={renderCard}
+            ids={visibleIds}
+            bodyRef={bodyRef}
+          >
+            {tiles}
+          </ColumnCardWindow>
+        ) : (
+          tiles((key) => renderCard(key, bodyRef))
+        )}
+        {last >= first && !items.some((item) => item.index === last) && (
+          <ColumnTabBoundary enter={() => focusIndex(last, true)} />
+        )}
+      </div>
+    </div>
+  );
+}

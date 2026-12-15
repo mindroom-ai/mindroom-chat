@@ -10,7 +10,11 @@ import {
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { stubCompactLayout, tickFrames } from '../../threads/overview/compactBlocks.test.shared';
+import {
+  stubColumnLayout,
+  stubCompactLayout,
+  tickFrames,
+} from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
 import { installDesktopHistorySwipe } from '../../navigation/desktopHistorySwipe';
 import {
@@ -35,6 +39,7 @@ import {
 } from '../../threads/all/test-utils/fakeListRoom';
 import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
+import { ColumnExtent } from '../../threads/overview/CompactThreadColumns.css';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -133,13 +138,16 @@ const swipeCard = (shell: HTMLElement, toX = 70) => {
   pointer('pointerup', toX);
 };
 
+let restoreColumns: () => void;
 beforeEach(() => {
+  restoreColumns = stubColumnLayout(ColumnExtent, 700);
   menuProps.mockClear();
   resetPendingThreadTagsForTests();
 });
 
 afterEach(() => {
   cleanup();
+  restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -903,9 +911,9 @@ describe('AllThreadsList in a Space', () => {
     }
   );
 
-  it('renders Columns mode with real layout geometry without render loops and preserves per-column scroll across Columns <-> Vertical toggles', () => {
+  it('keeps the Space Columns window bounded and restores it across layout switches', () => {
     const room = makeRoom(ROOM_A, 'Engineering');
-    const entries = Array.from({ length: 45 }, (_, i) =>
+    const entries = Array.from({ length: 120 }, (_, i) =>
       entry(ROOM_A, `$space-col-${i}`, `Thread ${i}`, { lastActivityTs: 10_000 - i })
     );
     const sections: CompactThreadSection[] = [
@@ -916,7 +924,7 @@ describe('AllThreadsList in a Space', () => {
       width: () => 1000,
       clientHeight: 700,
       gap: 4,
-      rowHeight: () => 84,
+      rowHeight: () => 86,
     });
 
     const { container, rerenderProps } = renderScenario({
@@ -928,20 +936,25 @@ describe('AllThreadsList in a Space', () => {
 
     rerenderProps({ columns: true });
     expect(container.querySelector('[data-compact-columns-board="true"]')).not.toBeNull();
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(40);
-
-    // Reveal past 40 cards, save deep scrollTop, toggle to Vertical and back -> both limit & scrollTop restored.
-    fireEvent.click(container.querySelector('[data-compact-column-show-more="needsYou"]')!);
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(45);
+    const mounted = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[data-thread-root-id]')].map(
+        (button) => button.dataset.threadRootId
+      );
+    expect(mounted()).toContain('$space-col-0');
+    expect(mounted().length).toBeLessThan(24);
     const body = container.querySelector<HTMLDivElement>('[data-compact-column-body="needsYou"]')!;
-    body.scrollTop = 3_400;
+    body.scrollTop = 8_400;
     fireEvent.scroll(body);
+    const deepWindow = mounted();
+    const deepTop = body.scrollTop;
+    expect(deepWindow).not.toContain('$space-col-0');
+    expect(deepWindow.length).toBeLessThan(24);
     rerenderProps({ columns: false });
     expect(container.querySelector('[data-compact-columns-board]')).toBeNull();
     rerenderProps({ columns: true });
-    expect(container.querySelectorAll('button[data-thread-root-id]')).toHaveLength(45);
+    expect(mounted()).toEqual(deepWindow);
     expect(
       container.querySelector<HTMLDivElement>('[data-compact-column-body="needsYou"]')?.scrollTop
-    ).toBe(3_400);
+    ).toBe(deepTop);
   });
 });

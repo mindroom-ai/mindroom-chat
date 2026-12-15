@@ -3448,7 +3448,6 @@
     "collapseColumn": "Recolher {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Recolher",
-    "showMoreInColumn": "Mostrar mais {{count}}",
     "live": {
       "title": "Tópicos ativos",
       "resize": "Redimensionar tópicos ativos",

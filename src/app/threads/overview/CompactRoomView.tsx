@@ -128,7 +128,7 @@ export function CompactRoomView({
   // A fully stable click handler keeps the memoized cards from re-rendering
   // when unrelated threads update; the per-thread summary text and the latest
   // onThreadClick are resolved through refs at click time.
-  const viewModelByRootRef = useRef<ReadonlyMap<string, CompactThreadCardViewModel>>(new Map());
+  const viewModelByRootRef = useRef<Map<string, CompactThreadCardViewModel>>(new Map());
   const handlers = { onThreadClick, setResolved, unsnooze, setPinned: pinning.setPinned };
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {

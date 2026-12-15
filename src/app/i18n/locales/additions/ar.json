@@ -3781,7 +3781,6 @@
     "collapseColumn": "طي ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "expandColumn": "توسيع ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "foldColumn": "طي",
-    "showMoreInColumn": "عرض ⁨{{count}}⁩ إضافية",
     "live": {
       "title": "المواضيع النشطة",
       "resize": "تغيير حجم المواضيع النشطة",

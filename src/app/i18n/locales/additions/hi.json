@@ -3337,7 +3337,6 @@
     "collapseColumn": "{{section}} समेटें ({{count}})",
     "expandColumn": "{{section}} फैलाएं ({{count}})",
     "foldColumn": "समेटें",
-    "showMoreInColumn": "{{count}} और दिखाएं",
     "live": {
       "title": "सक्रिय थ्रेड",
       "resize": "सक्रिय थ्रेड का आकार बदलें",

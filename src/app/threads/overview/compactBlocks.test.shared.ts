@@ -121,3 +121,42 @@ export function stubCompactLayout({
       }),
   };
 }
+
+/** A native Columns viewport with synthetic measured cards. jsdom does not lay out scroll boxes. */
+export function stubColumnLayout(extentClass: string, height = 500) {
+  const isBody = (node: HTMLElement) => node.hasAttribute('data-compact-column-body');
+  const viewport = function viewport(this: HTMLElement) {
+    return isBody(this) ? height : 0;
+  };
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return isBody(this) ? 320 : 0;
+  });
+  const offset = vi
+    .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    .mockImplementation(viewport);
+  const client = vi
+    .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+    .mockImplementation(viewport);
+  const extent = vi
+    .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const size = this.querySelector<HTMLElement>(`.${extentClass}`)?.style.height;
+      return Math.max(this.clientHeight, Number.parseFloat(size ?? '') || 0);
+    });
+  const prototype = HTMLElement.prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'scrollTo');
+  Object.defineProperty(prototype, 'scrollTo', {
+    configurable: true,
+    value(this: HTMLElement, { top }: ScrollToOptions) {
+      if (top !== undefined)
+        this.scrollTop = Math.max(0, Math.min(top, this.scrollHeight - height));
+    },
+  });
+  return () => {
+    if (descriptor) Object.defineProperty(prototype, 'scrollTo', descriptor);
+    else Reflect.deleteProperty(prototype, 'scrollTo');
+    [width, offset, client, extent].forEach((mock) => mock.mockRestore());
+  };
+}

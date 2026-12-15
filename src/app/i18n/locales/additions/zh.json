@@ -3226,7 +3226,6 @@
     "collapseColumn": "折叠{{section}} ({{count}})",
     "expandColumn": "展开{{section}} ({{count}})",
     "foldColumn": "折叠",
-    "showMoreInColumn": "再显示 {{count}} 项",
     "live": {
       "title": "活跃话题",
       "resize": "调整活跃话题面板大小",

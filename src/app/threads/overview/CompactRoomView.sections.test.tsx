@@ -29,10 +29,10 @@ import { clearCompactRoomSectionsStore } from './compactRoomSections';
 import { CompactRoomView, type CompactRoomViewProps } from './CompactRoomView';
 import type { useCompactThreadSections } from './useCompactThreadSections';
 import { ScrollExtentStrut } from './CompactRoomView.css';
-import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
+import { stubColumnLayout, stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
 import { focusCompactCard } from './compactCardKeys';
-import { COMPACT_COLUMN_INITIAL_CARDS } from './compactColumnsLayout';
+import { ColumnExtent } from './CompactThreadColumns.css';
 
 const ROOM_ID = '!room:example.org';
 const ME = '@me:example.org';
@@ -43,7 +43,7 @@ const state = vi.hoisted(() => ({
   sections: undefined as CompactThreadSection[] | undefined,
   needsYouActivityTs: undefined as ReadonlyMap<string, number> | undefined,
   enabled: [] as boolean[],
-  lastViewModelIds: [] as string[],
+  viewModelRequests: [] as string[][],
   unreachable: false,
   canResolve: false,
   resolvedId: undefined as string | undefined,
@@ -58,6 +58,7 @@ const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
   titleText: threadRootId,
   displayTitleText: threadRootId,
   previewText: 'No replies yet',
+  recentThreadSummaryText: `Summary: ${threadRootId}`,
   messageCount: 0,
   messageCountLabel: '0 replies',
   messageCountText: '0',
@@ -89,7 +90,7 @@ vi.mock('./useCompactThreadSections', () => ({
 }));
 vi.mock('./compactThreadCardViewModel', () => ({
   useCompactThreadCardViewModels: ({ threadRootIds }: { threadRootIds: string[] }) => {
-    state.lastViewModelIds = threadRootIds;
+    state.viewModelRequests.push(threadRootIds);
     return threadRootIds.map(viewModel);
   },
 }));
@@ -167,7 +168,10 @@ const header = (id: string) => {
   return button;
 };
 
+let restoreColumns: () => void;
 beforeEach(() => {
+  restoreColumns = stubColumnLayout(ColumnExtent, 700);
+  state.viewModelRequests = [];
   viewMemory.clear();
   state.pinned = [];
   state.canResolve = false;
@@ -185,6 +189,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  restoreColumns();
   resetPendingThreadTagsForTests();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -260,15 +265,36 @@ describe('Compact order while scanning with the mouse', () => {
       return view([...records.keys()], true, room, undefined, false, false, records);
     };
     const { rerender } = render(draw(NOW + 90, NOW - 30));
-    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$other-scheduled', '$scheduled']);
+    expect(rows()).toEqual([
+      '#needsYou 2',
+      '$a',
+      '$b',
+      '#later 2',
+      '$other-scheduled',
+      '$scheduled',
+    ]);
 
     move();
     act(() => setPendingThreadTag(ROOM_ID, '$scheduled', 'snoozed', null));
     rerender(draw(undefined, NOW - 10));
     expect(list().hasAttribute('data-order-held')).toBe(true);
-    expect(rows()).toEqual(['#needsYou 2', '$a', '$b', '#later 2', '$scheduled', '$other-scheduled']);
+    expect(rows()).toEqual([
+      '#needsYou 2',
+      '$a',
+      '$b',
+      '#later 2',
+      '$scheduled',
+      '$other-scheduled',
+    ]);
     rest();
-    expect(rows()).toEqual(['#needsYou 2', '$b', '$a', '#later 2', '$scheduled', '$other-scheduled']);
+    expect(rows()).toEqual([
+      '#needsYou 2',
+      '$b',
+      '$a',
+      '#later 2',
+      '$scheduled',
+      '$other-scheduled',
+    ]);
   });
 
   it('holds a menu mutation until dismissal, then bypasses while the mouse is still moving', async () => {
@@ -1343,7 +1369,7 @@ describe('the Compact room in sections', () => {
   );
 
   it('keeps the focused Columns action after a live move, or focuses the card if the action disappears', () => {
-    const needsYou = Array.from({ length: COMPACT_COLUMN_INITIAL_CARDS }, (_, i) => `$read-${i}`);
+    const needsYou = Array.from({ length: 100 }, (_, i) => `$read-${i}`);
     const ids = [...needsYou, '$job', '$done'];
     state.canResolve = true;
     state.sections = [
@@ -1364,7 +1390,7 @@ describe('the Compact room in sections', () => {
     });
     expect(document.activeElement).toBe(workingMore);
 
-    // Finishing the run moves the card past the destination's initial cap.
+    // Finishing the run moves the card past the destination's viewport.
     state.sections = [
       { id: 'needsYou', rootIds: [...needsYou, '$job'] },
       { id: 'done', rootIds: ['$done'] },
@@ -1395,16 +1421,17 @@ describe('the Compact room in sections', () => {
       view(['$read', '$job', '$streaming', '$snoozed', '$done'], true, room, undefined, true)
     );
     expect(document.querySelector('[data-compact-columns-board="true"]')).not.toBeNull();
-    // Done starts folded -> 0 cards mounted in Done and $done is omitted from view models!
+    // No models are requested for a folded bucket.
     expect(
       document.querySelector('[data-compact-column="done"][data-collapsed="true"]')
     ).not.toBeNull();
-    expect(state.lastViewModelIds).toEqual(['$read', '$job', '$streaming', '$snoozed']);
-    expect(state.lastViewModelIds).not.toContain('$done');
+    expect(new Set(state.viewModelRequests.flat())).toEqual(
+      new Set(['$read', '$job', '$streaming', '$snoozed'])
+    );
 
     // Clicking the collapsed Done rail expands it and requests $done view model.
     fireEvent.click(document.querySelector('[data-compact-column-rail="done"]')!);
-    expect(state.lastViewModelIds).toContain('$done');
+    expect(state.viewModelRequests.flat()).toContain('$done');
 
     // Empty list falls back to empty state instead of an empty board.
     rerender(view([], true, room, undefined, true));
@@ -1412,7 +1439,7 @@ describe('the Compact room in sections', () => {
     expect(screen.getByText('mindroomUi.threads.compactRoomView.noThreads')).toBeTruthy();
   });
 
-  it('renders Columns mode with real layout geometry without render loops, preserves per-column scroll, releases touch pointerCancel hold, reveals End/focusRequest past 40 cards', () => {
+  it('bounds Columns models and mounts, keeps per-column position, and reaches offscreen IDs via End and links', () => {
     const manyIds = Array.from({ length: 75 }, (_, i) => `$col-${i}`);
     state.sections = [
       { id: 'needsYou', rootIds: ['$need-0'] },
@@ -1422,19 +1449,20 @@ describe('the Compact room in sections', () => {
       width: () => 1000,
       clientHeight: 700,
       gap: 4,
-      rowHeight: () => 84,
+      rowHeight: () => 86,
     });
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
 
     const commits: number[] = [];
+    const onThreadClick = vi.fn();
     const renderView = (columnsMode: boolean, focusRequest?: CompactFocusRequest) => (
       <Profiler id="columns-loop-guard" onRender={() => commits.push(1)}>
         <CompactRoomView
           room={room}
           threadRootIds={['$need-0', ...manyIds]}
           threadRecordMap={new Map()}
-          onThreadClick={vi.fn()}
+          onThreadClick={onThreadClick}
           compactRoomScrollStateRef={{ current: viewMemory }}
           sectionsNow={NOW}
           columnsMode={columnsMode}
@@ -1446,7 +1474,9 @@ describe('the Compact room in sections', () => {
     const { rerender } = render(renderView(true));
     // Nonzero card/viewport geometry must NOT trigger a virtualizer render loop.
     expect(commits.length).toBeLessThanOrEqual(4);
-    expect(document.querySelectorAll('button[data-thread-root-id]')).toHaveLength(41);
+    const mounted = () => document.querySelectorAll('button[data-thread-root-id]').length;
+    expect(mounted()).toBeLessThan(24);
+    expect(state.viewModelRequests.every((ids) => ids.length < 24)).toBe(true);
 
     // Complete pointerHandlers forwarding: pointerCancel and prevented touchEnd release orderHeld.
     const board = document.querySelector<HTMLElement>('[data-compact-columns-board="true"]')!;
@@ -1464,7 +1494,7 @@ describe('the Compact room in sections', () => {
     });
     expect(board.getAttribute('data-order-held')).toBeNull();
 
-    // Pressing End from the first card expands the last open column past 40 cards and focuses $col-74.
+    // End focuses the logical last card in another column. Both columns still own their models.
     expect(document.querySelector('button[data-thread-root-id="$col-74"]')).toBeNull();
     const firstCard = document.querySelector<HTMLButtonElement>(
       'button[data-thread-root-id="$need-0"]'
@@ -1476,23 +1506,29 @@ describe('the Compact room in sections', () => {
     )!;
     expect(lastCard).not.toBeNull();
     expect(document.activeElement).toBe(lastCard);
+    expect(mounted()).toBeLessThan(24);
+    fireEvent.click(firstCard);
+    fireEvent.click(lastCard);
+    expect(onThreadClick).toHaveBeenCalledWith('$need-0', 'Summary: $need-0');
+    expect(onThreadClick).toHaveBeenCalledWith('$col-74', 'Summary: $col-74');
 
-    // Per-column limit (>40) and deep scrollTop are BOTH preserved across Columns -> Vertical -> Columns remounts.
+    // Columns -> Vertical -> Columns returns to the saved window.
     const workingBody = document.querySelector<HTMLDivElement>(
       '[data-compact-column-body="working"]'
     )!;
     workingBody.scrollTop = 4_200;
     fireEvent.scroll(workingBody);
+    const workingTop = workingBody.scrollTop;
     rerender(renderView(false));
     expect(document.querySelector('[data-compact-columns-board]')).toBeNull();
     rerender(renderView(true));
-    // All 75 working cards (+ 1 needsYou card = 76) stay revealed immediately on return before scrollTop restore.
-    expect(document.querySelectorAll('button[data-thread-root-id]')).toHaveLength(76);
+    expect(mounted()).toBeLessThan(24);
+    expect(document.querySelector('button[data-thread-root-id="$col-49"]')).not.toBeNull();
     expect(
       document.querySelector<HTMLDivElement>('[data-compact-column-body="working"]')?.scrollTop
-    ).toBe(4_200);
+    ).toBe(workingTop);
 
-    // Pushed focusRequest on a fresh memory targeting card >40 reveals & meets it.
+    // Pushed focusRequest on a fresh memory targeting an unmounted card meets it.
     const freshMemory: ScrollAnchorMemory = new Map();
     const renderFresh = (focusRequest?: CompactFocusRequest) => (
       <CompactRoomView
@@ -1518,11 +1554,13 @@ describe('the Compact room in sections', () => {
     takeCompactFocusRequest(freshMemory, ROOM_ID, pushedReq);
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
     pushedRender.rerender(renderFresh(pushedReq));
-    expect(document.querySelector('button[data-thread-root-id="$col-65"]')).not.toBeNull();
+    expect(scrollIntoView.mock.contexts).toEqual([
+      expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
+    ]);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(false);
 
-    // Fresh-tab direct ?focusEvent=1 link (entryKey: "default", non-pushed) targeting card >40 reveals & scrolls once.
+    // Fresh-tab direct ?focusEvent=1 link (entryKey: "default", non-pushed) targeting an unmounted card scrolls once.
     cleanup();
     scrollIntoView.mockClear();
     const directMemory: ScrollAnchorMemory = new Map();
@@ -1540,7 +1578,9 @@ describe('the Compact room in sections', () => {
         focusRequest={directReq}
       />
     );
-    expect(document.querySelector('button[data-thread-root-id="$col-65"]')).not.toBeNull();
+    expect(scrollIntoView.mock.contexts).toEqual([
+      expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
+    ]);
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
 

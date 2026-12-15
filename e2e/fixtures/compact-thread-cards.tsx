@@ -1,7 +1,5 @@
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createClient } from 'matrix-js-sdk';
-import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
@@ -452,7 +450,13 @@ function ColumnsFixture() {
             const isResolved = resolvedId === id || (longColumn && index >= 100);
             const sample =
               longColumn && index % 5 === 4
-                ? { ...columnSample, title: 'Planning a neighborhood seed swap and checking the garden inventory '.repeat(4) }
+                ? {
+                    ...columnSample,
+                    title:
+                      'Planning a neighborhood seed swap and checking the garden inventory '.repeat(
+                        4
+                      ),
+                  }
                 : columnSample;
             const viewModel = toViewModel({ ...sample, isResolved }, index);
             return (
@@ -476,13 +480,7 @@ function ColumnsFixture() {
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
   createRoot(document.getElementById('root')!).render(
-    params.has('columns') || longColumn ? (
-      <MatrixClientProvider value={createClient({ baseUrl: 'https://fixture.invalid' })}>
-        <ColumnsFixture />
-      </MatrixClientProvider>
-    ) : (
-      <Fixture />
-    )
+    params.has('columns') || longColumn ? <ColumnsFixture /> : <Fixture />
   );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';

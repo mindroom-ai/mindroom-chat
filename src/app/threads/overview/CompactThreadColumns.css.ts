@@ -16,14 +16,6 @@ const focusRing = {
   outlineOffset: '-2px',
 };
 
-const hoverSurface = {
-  '@media': {
-    '(hover: hover)': {
-      selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
-    },
-  },
-};
-
 export const Board = style({
   display: 'flex',
   flex: '1 1 auto',
@@ -234,37 +226,24 @@ globalStyle(`${ColumnHeader}:has(${UnreadDot}) ${PingDot}`, {
 });
 
 export const ColumnBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S100,
   flex: '1 1 auto',
   minBlockSize: 0,
   minInlineSize: 0,
   overflowY: 'auto',
   overflowX: 'hidden',
-  padding: config.space.S200,
+  overflowAnchor: 'none',
+  paddingInline: config.space.S200,
   isolation: 'isolate',
 });
 
-export const EmptyColumnMessage = style({ overflowWrap: 'anywhere' });
+export const EmptyColumnMessage = style({
+  overflowWrap: 'anywhere',
+  paddingBlock: config.space.S200,
+});
 
-export const ShowMoreButton = style([
-  DefaultReset,
-  hoverSurface,
-  {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    inlineSize: '100%',
-    paddingBlock: config.space.S200,
-    paddingInline: config.space.S300,
-    borderRadius: config.radii.R300,
-    border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-    backgroundColor: color.SurfaceVariant.Container,
-    color: color.SurfaceVariant.OnContainer,
-    cursor: 'pointer',
-    transition: transition(['background-color'], motion.duration.Normal),
-    selectors: { '&:focus-visible': focusRing },
-  },
-]);
+export const ColumnExtent = style({ position: 'relative', overflow: 'clip' });
+
+export const CardTile = style({ display: 'flex', flexDirection: 'column', gap: config.space.S100 });
+
+// A Tab into a scrolled column enters its logical first or last card, not its overscan.
+export const TabBoundary = style({ position: 'absolute', inlineSize: 1, blockSize: 1, opacity: 0 });

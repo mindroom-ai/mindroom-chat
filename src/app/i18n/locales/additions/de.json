@@ -3337,7 +3337,6 @@
     "collapseColumn": "{{section}} einklappen ({{count}})",
     "expandColumn": "{{section}} ausklappen ({{count}})",
     "foldColumn": "Einklappen",
-    "showMoreInColumn": "{{count}} weitere anzeigen",
     "live": {
       "title": "Aktive Threads",
       "resize": "Größe der aktiven Threads ändern",

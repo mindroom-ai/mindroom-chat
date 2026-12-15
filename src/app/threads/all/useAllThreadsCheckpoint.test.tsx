@@ -45,6 +45,8 @@ import {
   getCompactRoomSectionsAtom,
 } from '../overview/compactRoomSections';
 import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
+import { ColumnExtent } from '../overview/CompactThreadColumns.css';
+import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
   clearRoomThreadFiltersStore,
@@ -329,9 +331,12 @@ const viewerMatches = (room: Room, entry: CrossRoomThreadIndexEntry) =>
     }).orderedKeys.includes(entry.key)
   );
 
+let restoreColumns: (() => void) | undefined;
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
   cleanup();
+  restoreColumns?.();
+  restoreColumns = undefined;
   clearThreadSummarySharedState(SESSION);
   clearCompactRoomSectionsStore(ME);
   clearRoomThreadFiltersStore(ME);
@@ -4644,6 +4649,7 @@ it.each(['list', 'group', 'columns'] as const)(
     ]);
     const done = liveBench(room, '$done', 'Done orchard notes');
     vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    restoreColumns = stubColumnLayout(ColumnExtent);
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
     store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
     store.set(crossRoomThreadIndexAtom, {
@@ -4716,6 +4722,7 @@ it.each(['group', 'columns'] as const)(
       }),
     ]);
     vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    restoreColumns = stubColumnLayout(ColumnExtent);
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
     store.set(crossRoomThreadIndexAtom, {
       ...store.get(crossRoomThreadIndexAtom),
@@ -4820,6 +4827,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   if (layout === 'columns')
     store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  restoreColumns = stubColumnLayout(ColumnExtent);
   stubResizeObserver();
   const live = liveBench(room);
   store.set(crossRoomThreadIndexAtom, {

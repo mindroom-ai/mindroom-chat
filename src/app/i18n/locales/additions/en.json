@@ -3337,7 +3337,6 @@
     "collapseColumn": "Collapse {{section}} ({{count}})",
     "expandColumn": "Expand {{section}} ({{count}})",
     "foldColumn": "Fold",
-    "showMoreInColumn": "Show {{count}} more",
     "live": {
       "title": "Live threads",
       "resize": "Resize Live threads",

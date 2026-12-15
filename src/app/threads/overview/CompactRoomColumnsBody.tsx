@@ -5,9 +5,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import type { CompactTimeBandId } from './compactTimeBands';
 import type { CompactListBodyProps } from './CompactRoomVerticalBody';
 import * as css from './CompactRoomView.css';
-import { findCompactCard } from './compactCardKeys';
 import { isCompactFocusRequestOpen, meetCompactFocusRequest } from './compactFocusRequest';
-import { useCompactBodyCards } from './useCompactBodyCards';
 import { PinFailedAlert } from './CompactThreadCardChrome';
 import { CompactThreadColumns, getCompactColumnSignal } from './CompactThreadColumns';
 import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
@@ -18,6 +16,7 @@ export type CompactRoomColumnsBodyProps = CompactListBodyProps & {
   sections: readonly CompactThreadSection[];
   sectionOrder?: readonly CompactThreadSectionId[];
   getRecord: (id: string) => ThreadRecord | undefined;
+  menuProtectedId?: string;
   boardProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   onReorder: (order: CompactThreadSectionId[]) => void;
 };
@@ -45,6 +44,7 @@ export function CompactRoomColumnsBody({
   pinError,
   notice,
   boardProps,
+  menuProtectedId,
   fixedDone,
   quietStaleAction,
   onToggleFold,
@@ -62,7 +62,6 @@ export function CompactRoomColumnsBody({
     getRowId,
     onViewport: passive ? undefined : onViewport,
   });
-  const { renderRow } = useCompactBodyCards({ ...cards, visibleIds: board.visibleIds });
 
   // Honor both initial mount `?focusEvent=1` links (including fresh-tab `entryKey: "default"`)
   // and subsequent pushed links while avoiding overrides when returning to saved column scroll.
@@ -83,29 +82,16 @@ export function CompactRoomColumnsBody({
       ? focusRequest.eventId
       : undefined;
 
-  const { visibleIds, revealCard } = board;
+  const { placeCard } = board;
   useLayoutEffect(() => {
     if (requestKey !== mountRequestKeyRef.current) mountRequestKeyRef.current = undefined;
     if (!focusRequest || !openFocusEventId) return;
-    if (!visibleIds.includes(openFocusEventId)) {
-      revealCard(openFocusEventId);
-      return;
-    }
-    const card = findCompactCard(viewRef.current, openFocusEventId);
-    if (!card) return;
-    card.scrollIntoView?.({ block: 'nearest' });
-    if (isMountRequest) mountRequestHandledRef.current = true;
-    meetCompactFocusRequest(memory, focusRequest);
-  }, [
-    focusRequest,
-    isMountRequest,
-    memory,
-    openFocusEventId,
-    requestKey,
-    revealCard,
-    viewRef,
-    visibleIds,
-  ]);
+    placeCard(openFocusEventId, (card) => {
+      card.scrollIntoView?.({ block: 'nearest' });
+      if (isMountRequest) mountRequestHandledRef.current = true;
+      meetCompactFocusRequest(memory, focusRequest);
+    });
+  }, [focusRequest, isMountRequest, memory, openFocusEventId, requestKey, placeCard]);
 
   return (
     <Box
@@ -126,9 +112,11 @@ export function CompactRoomColumnsBody({
         emptyNeedsYouLabel={emptyNeedsYouLabel}
         folded={folded}
         fullOrder={sectionOrder}
-        columnLimits={board.limits}
-        onShowMore={board.showMore}
-        scrollTops={board.scrollTops}
+        scopeKey={scopeKey}
+        placers={board.placers}
+        positions={board.positions}
+        onWindowLayout={onViewport ? board.onWindowLayout : undefined}
+        menuProtectedId={menuProtectedId}
         bucketMotion={bucketMotion}
         countPending={countPending}
         bandBeforeId={bandBeforeId}
@@ -140,7 +128,8 @@ export function CompactRoomColumnsBody({
         quietStaleAction={quietStaleAction}
         onToggleFold={onToggleFold}
         onReorder={onReorder}
-        renderCard={renderRow}
+        renderCard={cards.renderCard}
+        singleRoom={cards.singleRoom}
       />
     </Box>
   );

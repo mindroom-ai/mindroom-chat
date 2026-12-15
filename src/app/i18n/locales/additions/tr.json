@@ -3337,7 +3337,6 @@
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
-    "showMoreInColumn": "{{count}} tane daha göster",
     "live": {
       "title": "Etkin ileti dizileri",
       "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",

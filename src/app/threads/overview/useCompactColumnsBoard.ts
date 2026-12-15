@@ -1,5 +1,4 @@
 import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import {
   captureScrollAnchors,
   watchScrollViewport,
@@ -8,17 +7,8 @@ import {
   type ScrollAnchorMemory,
   type ScrollAnchorSnapshot,
 } from '../../ui/scrollAnchorMemory';
-import {
-  compactCardNavigation,
-  findCompactCard,
-  focusCompactCardAt,
-  type CompactCardFocusTarget,
-} from './compactCardKeys';
-import {
-  COMPACT_COLUMN_CARDS_STEP,
-  COMPACT_COLUMN_INITIAL_CARDS,
-  getVisibleColumnCardIds,
-} from './compactColumnsLayout';
+import { compactCardNavigation, findCompactCard, focusCompactCardAt } from './compactCardKeys';
+import type { CompactColumnPlacers, CompactColumnPosition } from './CompactOpenColumnBody';
 import {
   isCompactThreadSectionId,
   type CompactThreadSection,
@@ -29,8 +19,7 @@ import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 
 type ScopeColumnsMemory = {
   scrollLeft?: number;
-  scrollTops: Map<CompactThreadSectionId, number>;
-  limits: Map<CompactThreadSectionId, number>;
+  positions: Map<CompactThreadSectionId, CompactColumnPosition>;
 };
 const columnsMemories = new WeakMap<ScrollAnchorMemory, Map<string, ScopeColumnsMemory>>();
 
@@ -45,7 +34,7 @@ const getScopeColumnsMemory = (
   }
   let scope = scopes.get(scopeKey);
   if (!scope) {
-    scope = { scrollTops: new Map(), limits: new Map() };
+    scope = { positions: new Map() };
     scopes.set(scopeKey, scope);
   }
   return scope;
@@ -58,14 +47,12 @@ export const seedCompactColumnsPosition = (
   position: ColumnViewport
 ) => {
   const scope = getScopeColumnsMemory(memory, scopeKey);
-  if (scope.scrollLeft !== undefined || scope.scrollTops.size || scope.limits.size) return false;
+  if (scope.scrollLeft !== undefined || scope.positions.size) return false;
   scope.scrollLeft = position.left;
   for (const panel of position.panels) {
     const { id } = panel;
     if (!isCompactThreadSectionId(id)) continue;
-    scope.scrollTops.set(id, panel.top);
-    if (panel.limit && panel.limit > COMPACT_COLUMN_INITIAL_CARDS)
-      scope.limits.set(id, panel.limit);
+    scope.positions.set(id, { top: panel.top });
   }
   return true;
 };
@@ -80,12 +67,7 @@ export type UseCompactColumnsBoardOptions = {
   getRowId?: (row: Element) => string | undefined;
 };
 
-/**
- * Shared board controller for Columns mode across CompactRoomView and SpaceThreadsList:
- * owns per-column progressive card caps, reveals target cards on demand (for `End`/arrow
- * navigation and deep links), registers full open-column card order with keyboard navigation,
- * and preserves column state and horizontal scroll across List <-> Columns remounts.
- */
+/** Board-wide logical order, navigation and scoped viewport memory. Each column owns its window. */
 export const useCompactColumnsBoard = ({
   viewRef,
   scopeKey,
@@ -96,12 +78,10 @@ export const useCompactColumnsBoard = ({
   getRowId,
 }: UseCompactColumnsBoardOptions) => {
   const scopeState = getScopeColumnsMemory(scrollMemory, scopeKey);
-  // Capture before scroll listeners or cap persistence can populate this scope.
   const [hadSavedColumnsOnMount] = useState(
     () =>
       scopeState.scrollLeft !== undefined ||
-      scopeState.limits.size > 0 ||
-      [...scopeState.scrollTops.values()].some((top) => top > 0)
+      [...scopeState.positions.values()].some(({ top }) => top > 0)
   );
   const boardRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -112,102 +92,44 @@ export const useCompactColumnsBoard = ({
       scopeState.scrollLeft = board.scrollLeft;
     };
     board.addEventListener('scroll', save, { passive: true });
-    return () => board.removeEventListener('scroll', save);
+    return () => {
+      if (board.clientWidth > 0) save();
+      board.removeEventListener('scroll', save);
+    };
   }, [scopeState]);
-  // Start each visit with a snapshot of the scope’s committed limits.
-  const savedLimits = useMemo<ReadonlyMap<CompactThreadSectionId, number>>(
-    () => new Map(scopeState.limits),
-    [scopeState]
-  );
-  const [limitState, setLimitState] = useState({ savedLimits, limits: savedLimits });
-  const limits = limitState.savedLimits === savedLimits ? limitState.limits : savedLimits;
-  const pendingFocusRef = useRef<{ id: string; target?: CompactCardFocusTarget }>(undefined);
 
-  const foldedSet = useMemo(() => new Set(folded), [folded]);
-  const allOpenIds = useMemo(
-    () => sections.flatMap((section) => (foldedSet.has(section.id) ? [] : section.rootIds)),
-    [foldedSet, sections]
-  );
-  const visibleIds = useMemo(
-    () => getVisibleColumnCardIds(sections, folded, limits),
-    [folded, limits, sections]
-  );
-  const latestRef = useLatestRef({ sections, foldedSet, limits });
+  const [placers] = useState<CompactColumnPlacers>(() => new Map());
+  const allOpenIds = useMemo(() => {
+    const foldedSet = new Set(folded);
+    return sections.flatMap((section) => (foldedSet.has(section.id) ? [] : section.rootIds));
+  }, [folded, sections]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
-
-  useLayoutEffect(() => {
-    limits.forEach((limit, id) => {
-      if (limit > (scopeState.limits.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS)) {
-        scopeState.limits.set(id, limit);
-      }
-    });
-  }, [limits, scopeState]);
-
-  const updateLimit = useCallback(
-    (id: CompactThreadSectionId, getNext: (current: number) => number) => {
-      setLimitState((prev) => {
-        const base = prev.savedLimits === savedLimits ? prev.limits : savedLimits;
-        const current = base.get(id) ?? COMPACT_COLUMN_INITIAL_CARDS;
-        const next = getNext(current);
-        if (next <= current) return prev;
-        return { savedLimits, limits: new Map(base).set(id, next) };
-      });
-    },
-    [savedLimits]
-  );
-  const showMore = useCallback(
-    (id: CompactThreadSectionId) =>
-      updateLimit(id, (current) => current + COMPACT_COLUMN_CARDS_STEP),
-    [updateLimit]
-  );
-
-  const revealCard = useCallback(
-    (cardId: string): boolean => {
-      const { sections: currentSections, foldedSet: currentFolded } = latestRef.current;
-      for (const section of currentSections) {
-        if (currentFolded.has(section.id)) continue;
-        const index = section.rootIds.indexOf(cardId);
-        if (index < 0) continue;
-        const needed =
-          Math.ceil((index + 1) / COMPACT_COLUMN_CARDS_STEP) * COMPACT_COLUMN_CARDS_STEP;
-        updateLimit(section.id, () => needed);
+  const placeCard = useCallback(
+    (id: string, complete: (card: HTMLElement) => void): boolean => {
+      const card = findCompactCard(viewRef.current, id);
+      if (card) {
+        complete(card);
         return true;
       }
+      for (const place of placers.values()) if (place(id, complete)) return true;
       return false;
     },
-    [latestRef, updateLimit]
+    [placers, viewRef]
   );
-
   useLayoutEffect(() => {
     const view = viewRef.current;
-    if (!view || typeof document === 'undefined') return undefined;
-    const focus = (id: string | undefined, target?: CompactCardFocusTarget): boolean => {
-      if (!id) return false;
-      const existing = findCompactCard(view, id);
-      if (existing) {
-        pendingFocusRef.current = undefined;
-        return focusCompactCardAt(existing, target, true);
-      }
-      if (!revealCard(id)) return false;
-      pendingFocusRef.current = { id, target };
-      return true;
+    if (!view) return undefined;
+    const nav: NonNullable<ReturnType<typeof compactCardNavigation.get>> = {
+      ids: allOpenIds,
+      idOf,
+      focus: (id, target) =>
+        id !== undefined && placeCard(id, (card) => focusCompactCardAt(card, target, true)),
     };
-    const nav = { ids: allOpenIds, idOf, focus };
     compactCardNavigation.set(view, nav);
-
-    const pending = pendingFocusRef.current;
-    if (
-      pending &&
-      (!allOpenIds.includes(pending.id) ||
-        focusCompactCardAt(findCompactCard(view, pending.id), pending.target, true))
-    ) {
-      pendingFocusRef.current = undefined;
-    }
-
     return () => {
       if (compactCardNavigation.get(view) === nav) compactCardNavigation.delete(view);
     };
-  }, [allOpenIds, idOf, revealCard, viewRef, visibleIds]);
+  }, [allOpenIds, idOf, placeCard, viewRef]);
 
   const scheduleViewport = useRef<() => void>(undefined);
   useLayoutEffect(() => {
@@ -221,7 +143,7 @@ export const useCompactColumnsBoard = ({
       for (const body of board.querySelectorAll<HTMLElement>('[data-compact-column-body]')) {
         const { compactColumnBody: id } = body.dataset;
         if (!isCompactThreadSectionId(id)) continue;
-        panels.push({ id, top: body.scrollTop, limit: latestRef.current.limits.get(id) });
+        panels.push({ id, top: body.scrollTop });
         const rect = body.getBoundingClientRect();
         if (rect.right > left && rect.left < right)
           anchors.push(...captureScrollAnchors(body, getRowId).anchors);
@@ -235,21 +157,19 @@ export const useCompactColumnsBoard = ({
       stop();
       read(true);
     };
-  }, [getRowId, latestRef, onViewport, scopeState]);
-  useLayoutEffect(() => {
-    scheduleViewport.current?.();
-  }, [folded, limits, sections, visibleIds]);
+  }, [getRowId, onViewport, scopeState]);
+  const onWindowLayout = useCallback(() => scheduleViewport.current?.(), []);
+  useLayoutEffect(onWindowLayout, [folded, sections, onWindowLayout]);
 
   const focusSnapshot = useCompactFocusRecovery({ viewRef, ids: allOpenIds, idOf });
   return {
     boardRef,
     focusSnapshot,
     hadSavedColumnsOnMount,
-    limits,
     allOpenIds,
-    visibleIds,
-    scrollTops: scopeState.scrollTops,
-    showMore,
-    revealCard,
+    positions: scopeState.positions,
+    placers,
+    placeCard,
+    onWindowLayout,
   };
 };
