@@ -32,14 +32,16 @@ export type LiveTranscriptView = {
   serverKnown: boolean;
 };
 
-type ReadView = Pick<LiveTranscriptView, 'state' | 'live'>;
+type ReadView = Pick<LiveTranscriptView, 'state' | 'live'> & {
+  proof?: { client: LiveReader; signal: AbortSignal };
+};
 type LiveReader = Pick<TranscriptionClient, 'live'>;
 
 /** The server and room reads come from, and the last line they read there. */
 type LastRead = { client: LiveReader; roomId: string; lineId?: string };
 
-const matchesExternalCall = ({ call }: LiveCall, callId: string) =>
-  call?.id === callId && call.source === 'external';
+const matchesExternalCall = ({ call }: LiveCall, roomId: string, id: string) =>
+  call?.id === id && call.roomId === roomId && call.source === 'external' && call.endedAt === null;
 
 /**
  * One client per account and server, so rows, panels and remounts share it, and reads on the
@@ -76,7 +78,9 @@ const useLiveCallReads = (
   const reading = usePageShown() && wanted;
   const { roomId } = room;
   const deployment = useMindroomDeploymentRoute(externalCallId === undefined ? undefined : mx);
-  const { transport } = useRoomMindroomServer(mx, roomId);
+  const { transport } = useRoomMindroomServer(mx, roomId, true, {
+    allowDeploymentFallback: externalCallId === undefined,
+  });
   const client = useMemo<LiveReader | undefined>(() => {
     const roomClient = transport ? sharedClient(transport) : undefined;
     if (!deployment || externalCallId === undefined) return roomClient;
@@ -96,7 +100,7 @@ const useLiveCallReads = (
           const live = await deploymentClient.live(...args);
           signal?.throwIfAborted();
           assertDispatchAuthorized(authorize);
-          if (!fallback || matchesExternalCall(live, externalCallId)) return live;
+          if (!fallback || matchesExternalCall(live, roomId, externalCallId)) return live;
         } catch (error) {
           signal?.throwIfAborted();
           if (!fallback) throw error;
@@ -107,11 +111,11 @@ const useLiveCallReads = (
           if (outage && isNotTranscribed(error)) throw outage.error;
           throw error;
         });
-        if (outage && !matchesExternalCall(live, externalCallId)) throw outage.error;
+        if (outage && !matchesExternalCall(live, roomId, externalCallId)) throw outage.error;
         return live;
       },
     };
-  }, [deployment, externalCallId, mx, transport]);
+  }, [deployment, externalCallId, mx, roomId, transport]);
   const [view, setView] = useState<ReadView>({ state: 'loading' });
   const lastRead = useRef<LastRead>(undefined);
   useEffect(() => {
@@ -132,7 +136,7 @@ const useLiveCallReads = (
       everyMs,
       stop.signal,
       (live) => {
-        if (externalCallId !== undefined && !matchesExternalCall(live, externalCallId)) {
+        if (externalCallId !== undefined && !matchesExternalCall(live, roomId, externalCallId)) {
           // The room can move on to another call while this row is still selected.
           read.lineId = undefined;
           setView({ state: 'live' });
@@ -141,6 +145,7 @@ const useLiveCallReads = (
         read.lineId = live.lines[live.lines.length - 1]?.id ?? read.lineId;
         setView((shown) => ({
           state: 'live',
+          proof: { client, signal: stop.signal },
           live: applyLiveUpdate(shown.live, roomId, { type: 'live', live }),
         }));
       },
@@ -153,7 +158,14 @@ const useLiveCallReads = (
     });
     return () => stop.abort();
   }, [client, everyMs, externalCallId, reading, roomId]);
-  return client ? { ...view, serverKnown: true } : { state: 'not-transcribed', serverKnown: false };
+  if (!client) return { state: 'not-transcribed', serverKnown: false };
+  const { state, live, proof } = view;
+  const currentProof = reading && proof?.client === client && !proof.signal.aborted;
+  if (externalCallId !== undefined && live && !currentProof) {
+    // A different or restarted reader has not proved anything live yet.
+    return { state: 'loading', serverKnown: true };
+  }
+  return { state, live, serverKnown: true };
 };
 
 /**

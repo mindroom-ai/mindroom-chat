@@ -597,7 +597,7 @@ function RoomContent() {
       close: transcript.dismiss,
       // The call controls and the call row open it in the call store.
       opensElsewhere: true,
-      label: t('featureUi.calls.transcription.liveTranscript'),
+      label: t('featureUi.calls.transcript.transcript'),
       covers: mobile,
       render: () => (
         <ResizablePanel
@@ -607,8 +607,8 @@ function RoomContent() {
           minContentWidth={CONVERSATION_MIN_WIDTH}
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           passthrough={mobile}
-          resizeLabel={t('featureUi.calls.transcription.resize')}
-          collapseLabel={t('featureUi.calls.transcription.close')}
+          resizeLabel={t('featureUi.calls.window.resizeTranscript')}
+          collapseLabel={t('featureUi.calls.transcript.close')}
           onCollapse={transcript.close}
           testId="resizable-transcript-panel"
         >

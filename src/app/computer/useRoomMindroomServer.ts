@@ -102,8 +102,16 @@ const useRoutingConfig = (enabled = true) => {
  * change it. `unavailable` when only a trusted published server could be used and the binding
  * check failed.
  */
-export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled = true) => {
-  const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled && !!roomId);
+export const useRoomMindroomServer = (
+  mx: MatrixClient,
+  roomId?: string,
+  enabled = true,
+  { allowDeploymentFallback = true } = {}
+) => {
+  const { bindingState, trusted, deploymentUrl: configured } = useRoutingConfig(
+    enabled && !!roomId
+  );
+  const deploymentUrl = allowDeploymentFallback ? configured : undefined;
   // A room the client does not know yet has no agent; its members render again once it does.
   const room = enabled && roomId ? mx.getRoom(roomId) : null;
   const published = useRoomAgentServers(room);

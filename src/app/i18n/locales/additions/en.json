@@ -934,6 +934,7 @@
       "transcript": {
         "title": "Voice call",
         "transcript": "Transcript",
+        "close": "Close transcript",
         "turns_one": "{{count}} turn",
         "turns_other": "{{count}} turns",
         "moreTurns_one": "{{count}} more turn not shown",

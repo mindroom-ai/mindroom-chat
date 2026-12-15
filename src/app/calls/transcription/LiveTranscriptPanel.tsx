@@ -6,7 +6,7 @@ import { PanelHeaderControls } from '../../ui/panels/PanelFrame';
 import { useActiveCall } from '../callStore';
 import { LiveTranscriptBody } from './LiveTranscriptBody';
 import { PauseControl } from './PauseControl';
-import { transcriptPanelAtom } from './transcriptPanel';
+import { transcriptPanelAtom, transcriptTitleKey } from './transcriptPanel';
 import { useLiveTranscript, type LiveTranscriptView } from './useLiveTranscript';
 import * as panelCss from '../CallPanel.css';
 
@@ -66,7 +66,7 @@ function RoomTranscript({
   const pausable = view.ownCall && active?.kind !== 'agent';
   const call = view.live?.call;
   const nativeCall = call?.source === 'external' ? undefined : call;
-  const title = t('featureUi.calls.transcription.liveTranscript');
+  const title = t(transcriptTitleKey(externalCallId === undefined || (state === 'live' && !!call)));
 
   return (
     <section className={panelCss.Panel} aria-label={title} data-testid="live-transcript-panel">
@@ -83,7 +83,7 @@ function RoomTranscript({
         </div>
         <PanelHeaderControls
           onClose={onClose}
-          closeLabel={t('featureUi.calls.transcription.close')}
+          closeLabel={t('featureUi.calls.transcript.close')}
         >
           {pausable && state === 'live' && nativeCall && <PauseControl room={room} small />}
         </PanelHeaderControls>

@@ -48,8 +48,7 @@ import { revealDirectionControls } from '../ui/directional';
 import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../routes/pathUtils';
 import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
 import { useMeetingCapture } from '../calls/transcription/meetingCaptureState';
-import { useOptionalClientConfig } from '../config/useClientConfig';
-import { resolveComputerApiUrl } from '../computer/api';
+import { useMindroomDeploymentRoute } from '../computer/useMindroomDeploymentRoute';
 import { hasJoinedRoutingAgent } from '../computer/useRoomMindroomServer';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
@@ -373,7 +372,7 @@ function DesktopMeetingEntry({ room, close }: RoomActionProps) {
   const { t } = useTranslation();
   const { state, controller } = useMeetingCapture();
   const client = useMatrixClient();
-  const deployment = resolveComputerApiUrl(useOptionalClientConfig()?.mindroom?.computers?.apiUrl);
+  const deployment = useMindroomDeploymentRoute(client);
   const members = useRoomMembers(client, controller && !deployment ? room.roomId : undefined);
   const encrypted = useStateEvent(room, StateEvent.RoomEncryption);
   if (

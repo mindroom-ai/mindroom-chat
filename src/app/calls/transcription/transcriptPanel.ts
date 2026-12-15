@@ -92,6 +92,9 @@ export const transcriptRoomId = (store: Store, roomId: string): string => {
     : callHomeRoomId(active);
 };
 
+export const transcriptTitleKey = (live: boolean) =>
+  live ? 'featureUi.calls.transcription.liveTranscript' : 'featureUi.calls.transcript.transcript';
+
 /** Whether the room shows its live transcript, and the ways to close or dismiss it. */
 export const useTranscriptPanel = (roomId: string) => {
   const store = useStore();

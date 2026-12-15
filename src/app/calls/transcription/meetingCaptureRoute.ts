@@ -1,6 +1,7 @@
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getClientConfig } from '../../config/useClientConfig';
 import { resolveComputerApiUrl } from '../../computer/api';
+import { trustedServerOrigins } from '../../computer/agentServer';
 import { mindroomTransport } from '../../computer/mindroomTransport';
 import { resolveRoomMindroomTransport } from '../../computer/useRoomMindroomServer';
 import { readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
@@ -18,9 +19,14 @@ export const meetingRoomEligible = (room: Room | null): room is Room =>
   !room.isSpaceRoom() &&
   !room.hasEncryptionStateEvent();
 
-const hasExplicitDeployment = () => {
-  const apiUrl: unknown = getClientConfig()?.mindroom?.computers?.apiUrl;
-  return typeof apiUrl === 'string' && !!resolveComputerApiUrl(apiUrl);
+const roomRoutePolicy = () => {
+  const { homeserverList, mindroom } = getClientConfig() ?? {};
+  const trusted = trustedServerOrigins(mindroom?.computers);
+  return JSON.stringify([
+    homeserverList,
+    resolveComputerApiUrl(mindroom?.computers?.apiUrl),
+    trusted && [...trusted].sort(),
+  ]);
 };
 
 export const meetingAccountAuthority = (client: MatrixClient) => {
@@ -56,13 +62,16 @@ export async function resolveMeetingDispatch(
   if (!meetingRoomEligible(room)) return undefined;
   const accountAndRoomUnchanged = () =>
     accountStillActive() && client.getRoom(roomId) === room && meetingRoomEligible(room);
-  const routeUnchanged = () =>
-    deployment ? deployment.authorize() : explicit && !hasExplicitDeployment();
-  if (!accountAndRoomUnchanged() || !routeUnchanged()) return undefined;
-  const route = deployment
+  const direct = deployment?.authorize() ? deployment : undefined;
+  if (!accountAndRoomUnchanged() || (!direct && !explicit)) return undefined;
+  // Configuration is not deployment authority. An explicit room route can use its own proof,
+  // but consent on that route is not transferable after a change in deployment policy.
+  const policy = roomRoutePolicy();
+  const routeUnchanged = direct?.authorize ?? (() => roomRoutePolicy() === policy);
+  const route = direct
     ? {
-        transport: mindroomTransport(client, { directOrigin: deployment.origin }),
-        authorizeTarget: (key: string) => key === deployment.origin,
+        transport: mindroomTransport(client, { directOrigin: direct.origin }),
+        authorizeTarget: (key: string) => key === direct.origin,
       }
     : await resolveRoomMindroomTransport(client, room, signal);
   if (!route) return undefined;

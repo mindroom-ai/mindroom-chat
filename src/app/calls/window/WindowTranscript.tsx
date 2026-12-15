@@ -11,7 +11,7 @@ import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
 import { callTranscriptionAtom } from '../transcription/transcriptionState';
-import { dismissCallTranscriptPanel, transcriptRoomId } from '../transcription/transcriptPanel';
+import { dismissCallTranscriptPanel, transcriptRoomId, transcriptTitleKey } from '../transcription/transcriptPanel';
 import { useLiveTranscript } from '../transcription/useLiveTranscript';
 import { useCallWindowSize } from './callWindowFrame';
 import {
@@ -221,7 +221,7 @@ function Transcript({ room, layout, grow, paneRef }: TranscriptProps) {
           className={css.PaneBody}
           members={false}
           // Out of sight under the subtitle, it takes no focus; its log still announces each line.
-          label={subtitle ? undefined : t('featureUi.calls.transcription.liveTranscript')}
+          label={subtitle ? undefined : t(transcriptTitleKey(view.state !== 'unavailable'))}
         />
       </div>
       {subtitle && <Subtitle room={room} line={lines[lines.length - 1]} />}
