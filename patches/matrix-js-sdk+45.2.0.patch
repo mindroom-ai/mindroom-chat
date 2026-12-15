@@ -4746,12 +4746,18 @@ index ef65150..791af51 100644
    }
  
    /**
-@@ -267,7 +269,28 @@ export class RoomEncryptor {
+@@ -267,7 +269,34 @@ export class RoomEncryptor {
      } else {
        encryptedContent = await this.olmMachine.encryptRoomEvent(room, type, content);
      }
 -    event.makeEncrypted(EventType.RoomMessageEncrypted, JSON.parse(encryptedContent), this.olmMachine.identityKeys.curve25519.toBase64(), this.olmMachine.identityKeys.ed25519.toBase64());
 +    const parsedEncryptedContent = JSON.parse(encryptedContent);
++    // Thread link markers are bookkeeping. Expose only the suppression bit, not the record.
++    if (type === "io.mindroom.thread.link" &&
++        !event.isState() && event.getContent()["io.mindroom.suppress_push"] === true) {
++        parsedEncryptedContent["io.mindroom.suppress_push"] = true;
++    }
++
 +    // MindRoom: add an allowlisted cleartext ring hint on encrypted call rings so the
 +    // homeserver push rules and push gateway can classify them without decrypting.
 +    if (!event.isState() && type === EventType.RTCNotification) {
@@ -10856,11 +10862,17 @@ index aa19be8..ccc3fa2 100644
      }
  
      /**
-@@ -332,9 +334,29 @@ export class RoomEncryptor {
+@@ -332,9 +334,35 @@ export class RoomEncryptor {
              encryptedContent = await this.olmMachine.encryptRoomEvent(room, type, content);
          }
  
 +        const parsedEncryptedContent = JSON.parse(encryptedContent);
++        // Thread link markers are bookkeeping. Expose only the suppression bit, not the record.
++        if (type === "io.mindroom.thread.link" &&
++            !event.isState() && event.getContent()["io.mindroom.suppress_push"] === true) {
++            parsedEncryptedContent["io.mindroom.suppress_push"] = true;
++        }
++
 +        // MindRoom: add an allowlisted cleartext ring hint on encrypted call rings so the
 +        // homeserver push rules and push gateway can classify them without decrypting.
 +        if (!event.isState() && type === EventType.RTCNotification) {
