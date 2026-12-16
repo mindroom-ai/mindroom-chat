@@ -7,7 +7,11 @@ import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
-import { contextReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
+import {
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+  type RoomReceiptLookup,
+} from '../../matrix/receiptReadTs';
 import { getMemberDisplayName } from '../../matrix/room';
 import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -60,10 +64,10 @@ import {
   isVisibleThreadReplyEvent,
 } from '../../event-store/threads/threadUtils';
 import {
+  isReplyUnread,
   getUnreadThreadReply,
   getThreadListRoot,
   hasCompleteServerThreadList,
-  isReplyUnread,
 } from '../../event-store/threads/roomThreadList';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -518,33 +522,38 @@ export const createCheckpointRoomReader = (
     let unreadReply =
       latest && eventId && !gone(eventId) ? unreadPoint(eventId, latest, thread) : undefined;
     const previousUnread = fact?.unreadReply;
-    if (
+    const keepPrevious =
       previousUnread &&
       previousUnread.eventId !== current?.summaryInfo?.eventId &&
       !complete &&
       exactCount !== 0 &&
       (!decreased || previousUnread.eventId === evidence.replyId) &&
-      previousUnread.ts > (unreadReply?.ts ?? -Infinity)
-    ) {
-      const readTs = contextReceiptReadTs(room, userId, thread ?? room, receipts, id, detached);
-      unreadReply = previousUnread.ts > (readTs ?? -Infinity) ? previousUnread : undefined;
-    }
+      previousUnread.ts > (unreadReply?.ts ?? -Infinity);
     // Before SDK replay, a new finish advances saved activity; a correction only moves the edit.
     const savedReplyTs = fact?.replyId === replyId ? fact?.replyTs : undefined;
     const finish =
       detached && detached !== latest && getFinishingEdit(detached, thread ?? undefined);
-    if (
+    const checkFinish =
       detached &&
       finish &&
       finish.getTs() > Math.max(savedReplyTs ?? -Infinity, unreadReply?.ts ?? -Infinity) &&
       !isThreadSummaryEvent(detached) &&
-      (thread
-        ? isReplyUnread(thread, userId, detached, undefined, receipts, detached)
-        : detached.getSender() !== userId &&
-          finish.getTs() >
-            (contextReceiptReadTs(room, userId, room, receipts, id, detached) ?? -Infinity))
-    )
-      unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+      detached.getSender() !== userId;
+    if (keepPrevious || checkFinish) {
+      const state = exactThreadReceiptState(room, userId, id, {
+        thread,
+        lookup: receipts,
+        knownEvents: [detached, finish || undefined],
+      });
+      const readTs = state.readUpToTs ?? -Infinity;
+      if (keepPrevious) unreadReply = previousUnread.ts > readTs ? previousUnread : undefined;
+      if (
+        checkFinish &&
+        finish.getTs() > (unreadReply?.ts ?? -Infinity) &&
+        isAfterThreadReceipt(state, detached, finish)
+      )
+        unreadReply = { eventId: detached.getId()!, ts: finish.getTs() };
+    }
     const unread = !!unreadReply || rootUnread;
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);

@@ -71,8 +71,12 @@ const setup = (
     getThread: (threadId: string) =>
       threadId in threadReceipts
         ? {
+            id: threadId,
+            room,
             getReadReceiptForUserId: (userId: string) =>
-              userId === ME ? { eventId: threadReceipts[threadId] } : null,
+              userId === ME
+                ? { eventId: threadReceipts[threadId], data: { ts: NOW, thread_id: threadId } }
+                : null,
           }
         : null,
   } as unknown as Room;
@@ -329,8 +333,19 @@ describe('readMessageNotice', () => {
       // Asked about an event it cannot find, the SDK warns that this should not happen.
       expect(glanced.hasUserReadEvent).not.toHaveBeenCalledWith(ME, edit.getId());
 
-      const watched = setup(loud, [reply], [replyId], { $root: defined(edit.getId(), 'edit id') });
+      const editId = defined(edit.getId(), 'edit id');
+      const watched = setup(loud, [reply], [replyId], { $root: editId });
       expect(readMessageNotice(watched.client, watched.room, edit, NOW)).toBeUndefined();
+
+      const thread = defined(watched.room.getThread('$root'), 'thread');
+      vi.spyOn(watched.room, 'getThread').mockReturnValue(thread);
+      vi.spyOn(thread, 'getReadReceiptForUserId').mockReturnValue({
+        eventId: editId,
+        data: { ts: NOW, thread_id: '$another-thread' },
+      });
+      expect(readMessageNotice(watched.client, watched.room, edit, NOW)).toMatchObject({
+        eventId: replyId,
+      });
     });
 
     it('stays quiet for a placeholder still in progress, whatever its msgtype', () => {

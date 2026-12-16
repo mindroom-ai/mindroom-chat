@@ -1,3 +1,4 @@
+import { useWorkspaceThemeProps } from '../theme/useTheme';
 import {
   type ComponentPropsWithoutRef,
   type Dispatch,
@@ -88,6 +89,7 @@ function TitlebarButton({
 }
 
 function MacTitlebarControls({ children }: PropsWithChildren) {
+  const workspace = useWorkspaceThemeProps(css.Controls);
   const { t } = useTranslation();
   const { canCollapse, collapsed, setCollapsed } = useDesktopPageNav();
   const fillsWindow = Boolean(usePluginPage()?.page.fillsWindow);
@@ -96,7 +98,7 @@ function MacTitlebarControls({ children }: PropsWithChildren) {
 
   return (
     <>
-      <div className={css.Controls} data-titlebar-controls="">
+      <div {...workspace} data-titlebar-controls="">
         {canCollapse && !fillsWindow && (
           <TitlebarButton
             label={

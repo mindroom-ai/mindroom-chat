@@ -13,7 +13,6 @@ import { isServerAdmin } from '../server-admin/accounts';
 import { parseDsn } from '../bug-reports/error-reporting/errorReporting';
 import { isPluginEnabled } from '../plugins/pluginConfig';
 import { registeredPlugins } from '../plugins/registry';
-import { settingsAtom } from '../preferences/settings';
 import { themeSettingsAtom } from '../theme/useTheme';
 import type { SettingsContext } from '../preferences/settingsRegistry';
 
@@ -21,9 +20,9 @@ import type { SettingsContext } from '../preferences/settingsRegistry';
 export const useSettingsContext = (): SettingsContext => {
   const localMindroom = useShowLocalMindroom();
   const railButtons = useOfferedRailButtons();
-  const { developerTools } = useAtomValue(settingsAtom);
-  // As the Appearance page shows it, with the deployment's default theme.
-  const { useSystemTheme } = useAtomValue(themeSettingsAtom);
+  // As the Appearance page shows it, with the deployment's defaults.
+  const { developerTools, useSystemTheme, applyThemeToConversations } =
+    useAtomValue(themeSettingsAtom);
   const clientConfig = useClientConfig();
   const errorReporting = parseDsn(clientConfig.errorReporting?.dsn) !== undefined;
   const serverAdmin = isServerAdmin(useCapabilities());
@@ -41,6 +40,7 @@ export const useSettingsContext = (): SettingsContext => {
     localMindroom,
     serverAdmin,
     useSystemTheme,
+    applyThemeToConversations,
     developerTools,
     errorReporting,
     railButtons,

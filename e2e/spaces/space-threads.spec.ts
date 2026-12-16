@@ -8,6 +8,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -387,6 +388,16 @@ test.describe.serial('Space Threads overview', () => {
         'data-space-composer-active-target',
         webRoomId
       );
+      const singleDestination = page
+        .locator('[data-composer-header]')
+        .getByText('Post to:', { exact: true });
+      await expect(singleDestination).toBeVisible();
+      await page.setViewportSize({ width: 390, height: 800 });
+      await expect(singleDestination).toBeHidden();
+      await expect(
+        page.getByRole('button', { name: 'Post to web-client', exact: true })
+      ).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 800 });
       await saveShot(page, 'after-space-threads-only.png');
 
       // Navigating out of All threads and back preserves the selected room.
@@ -586,7 +597,9 @@ test.describe.serial('Space Threads overview', () => {
     }
   });
 
-  test('keeps the picker and three avatar shortcuts in one row at 320px', async ({ browser }) => {
+  test('keeps the picker and three avatar shortcuts in one row at 320px and 390px', async ({
+    browser,
+  }) => {
     const { user } = workspace;
     const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
     const names = [
@@ -599,6 +612,18 @@ test.describe.serial('Space Threads overview', () => {
       names.map(async (name) => {
         const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name });
         await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+        if (name === names[0]) {
+          await sendStateEvent(
+            HOMESERVER,
+            user.accessToken,
+            roomId,
+            'io.mindroom.thread_mode',
+            '',
+            {
+              mode: 'thread',
+            }
+          );
+        }
       })
     );
     const { page, context } = await openInContext(
@@ -638,21 +663,23 @@ test.describe.serial('Space Threads overview', () => {
         selectedName.evaluate(
           (el) => el.clientWidth / Number.parseFloat(getComputedStyle(el).fontSize)
         );
-      const expectOneRow = async (avatarSize = 24) => {
+      const placeholder = composer.locator('[data-slate-placeholder]');
+      const expectOneRow = async (avatarSize = 28) => {
         await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
         const pickerBox = (await picker.boundingBox())!;
         const bar = (await header.boundingBox())!;
-        for (const name of names.slice(1)) {
-          const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
+        let previousRight = pickerBox.x + pickerBox.width;
+        for (const button of await buttons.all()) {
           const box = (await button.boundingBox())!;
           expect(
             Math.abs(box.y + box.height / 2 - (pickerBox.y + pickerBox.height / 2)),
             'the picker and shortcuts share one row'
           ).toBeLessThan(1);
-          expect(box.x).toBeGreaterThanOrEqual(pickerBox.x + pickerBox.width);
-          expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width);
-          expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+          expect(box.x).toBeGreaterThanOrEqual(previousRight);
+          previousRight = box.x + box.width;
+          expect(previousRight).toBeLessThanOrEqual(bar.x + bar.width);
+          expect([box.width, box.height]).toEqual([44, 44]);
           const tile = button.locator(':scope > [aria-hidden="true"] > :first-child');
           await expect(tile).toBeVisible();
           const tileBox = (await tile.boundingBox())!;
@@ -679,6 +706,15 @@ test.describe.serial('Space Threads overview', () => {
           .toBeLessThanOrEqual(2);
       };
       await expectOneRow();
+      // The picker extends touch reach beyond its visible border box.
+      expect(
+        await picker.evaluate((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [-21.5, 21.5].every((dy) =>
+            el.contains(document.elementFromPoint(x + width / 2, y + height / 2 + dy))
+          );
+        })
+      ).toBe(true);
       await expectBalancedInsets(320);
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
@@ -692,13 +728,15 @@ test.describe.serial('Space Threads overview', () => {
       expect(await selectedName.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(24);
       await shortcuts.getByRole('button', { name: `Post to ${names[1]}`, exact: true }).tap();
       await expect(picker).toHaveAccessibleName(`Post to ${names[1]}`);
+      await expect(placeholder).toHaveText('Send a message...');
       await shortcuts.getByRole('button', { name: `Post to ${names[0]}`, exact: true }).tap();
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
 
       await page.setViewportSize({ width: 390, height: 700 });
-      await expect(postTo).toBeVisible();
-      await expect(shortcuts.getByText('Recent', { exact: true })).toBeVisible();
-      await expect(clock).toBeHidden();
+      await expect(postTo).toBeHidden();
+      await expect(shortcuts.getByText('Recent', { exact: true })).toBeHidden();
+      await expect(clock).toBeVisible();
+      await expect(placeholder).toHaveText('New thread…');
       await expectOneRow();
       await expectBalancedInsets(390);
 
@@ -712,7 +750,8 @@ test.describe.serial('Space Threads overview', () => {
         'the selected room has space for text, not just an ellipsis, at 150% Page Zoom'
       ).toBeGreaterThanOrEqual(2);
       await expect(clock).toBeHidden();
-      await expectOneRow(24 * 1.5);
+      // The button's inner bounds can cap the enlarged tile before it reaches its rem size.
+      await expectOneRow(36);
 
       // Leave room below the enlarged headers and filters so only width hides shortcuts.
       await page.setViewportSize({ width: 480, height: 960 });
@@ -726,6 +765,45 @@ test.describe.serial('Space Threads overview', () => {
       expect((await picker.boundingBox())!.y - (await header.boundingBox())!.y).toBeCloseTo(18);
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
       expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('keeps the locked phone destination caption while sending', async ({ browser }) => {
+    const { user } = workspace;
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
+    const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name: 'Notes' });
+    await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+    // Room mode leaves the editor visible during a send instead of opening the pending thread.
+    await sendStateEvent(HOMESERVER, user.accessToken, roomId, 'io.mindroom.thread_mode', '', {
+      mode: 'room',
+    });
+
+    const { context, page } = await openInContext(browser, PHONE, 'dark-theme', user);
+    try {
+      // Hold the media request until the context closes so the send stays cancellable.
+      await page.route('**/_matrix/media/*/upload**', () => undefined);
+      await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
+      const composer = page.locator('[data-space-composer]');
+      const header = composer.locator('[data-composer-header]');
+      const picker = header.getByRole('button', { name: 'Post to Notes', exact: true });
+      const caption = header.getByText('Post to:', { exact: true });
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
+
+      await attachFiles(page, composer, 'notes.txt');
+      await composer.getByRole('button', { name: 'Send message', exact: true }).tap();
+      await expect(picker).toHaveCount(0);
+      await expect(header.getByText('Notes', { exact: true })).toBeVisible();
+      await expect(caption).toBeVisible();
+
+      await composer
+        .locator('[data-pending-submission]')
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .tap();
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
     } finally {
       await context.close();
     }

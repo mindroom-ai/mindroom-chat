@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Arbeitsbereich-Design",
+        "conversations": "Unterhaltungen",
+        "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
+        "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
+        "conversationAppearance": "Darstellung der Unterhaltungen"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persönliches Paket",
@@ -2609,6 +2616,33 @@
         "copied": "Anfrage kopiert. Füge sie in deinen Entwurf ein."
       }
     },
+    "personalCodex": {
+      "title": "Meine Codex-Konten",
+      "organizationUsage": "Nutzung der Organisation",
+      "description": "Erfasst wird die einer Verbindung zugeordnete MindRoom-Nutzung der letzten sieben Tage. API-Preisschätzungen sind keine Rechnungen. Quotenwerte werden bei der Codex-Nutzung aktualisiert und können andere Apps einbeziehen.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Meine Codex-Konten aktualisieren",
+      "loading": "Deine Codex-Konten werden geprüft…",
+      "pending": "Der Aktivitätsbericht wird noch erstellt. Die Quote kann früher angezeigt werden. Du kannst erneut aktualisieren.",
+      "unavailable": "Der persönliche Bericht ist auf diesem Server nicht verfügbar.",
+      "empty": "Es wurden keine persönlichen Codex-Verbindungen gemeldet.",
+      "defaultConnection": "Standardverbindung",
+      "notReported": "Nicht gemeldet",
+      "apiEstimate": "API-Schätzung: {{cost}}",
+      "partial": "Unvollständige Daten",
+      "asOf": "Aktivitätsstand: {{time}} UTC",
+      "observed": "Quota erfasst: {{time}} UTC",
+      "expired": "Ein Quotenzeitraum ist abgelaufen. Ein neuer Messwert steht noch aus.",
+      "details": "Aktivitäts- und Quotendetails",
+      "daily": "Tägliche Aktivität (UTC)",
+      "history": "Quotenmesswerte (UTC)",
+      "primary": "Primärer Zeitraum",
+      "secondary": "Sekundärer Zeitraum",
+      "used": "{{percent}} verbraucht",
+      "pace": "Beim jüngsten Tempo könnten bis zur Rücksetzung etwa {{percent}} verbraucht sein.",
+      "paceExhausted": "Beim jüngsten Tempo könnte die Quote vor der Rücksetzung ausgeschöpft sein."
+    },
     "usage": {
       "title": "Nutzung & Limits",
       "navLowQuota": "Nutzung (niedriges Kontingent)",
@@ -2747,6 +2781,7 @@
       "settingDescription": "Halte Senden gedrückt, um für eine Nachricht anders zu wählen."
     },
     "replyInThread": "Im Thread antworten…",
+    "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
     "newThreadWith": "Neuer Thread mit {{name}}…",
     "aiEdit": {

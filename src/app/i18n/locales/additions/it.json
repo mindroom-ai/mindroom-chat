@@ -619,6 +619,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema dell’area di lavoro",
+        "conversations": "Conversazioni",
+        "applyThemeToConversations": "Applica il tema alle conversazioni",
+        "applyThemeDescription": "Usa i colori dell’area di lavoro in tutta l’app, comprese le conversazioni.",
+        "conversationAppearance": "Aspetto delle conversazioni"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Pacchetto personale",
@@ -2700,6 +2707,33 @@
         "copied": "Richiesta copiata. Incollala nella tua bozza."
       }
     },
+    "personalCodex": {
+      "title": "I miei account Codex",
+      "organizationUsage": "Utilizzo dell’organizzazione",
+      "description": "Attività di MindRoom associata a ogni connessione negli ultimi sette giorni. Le stime ai prezzi dell’API non sono fatture. Le letture della quota si aggiornano con l’uso di Codex e possono includere altre app.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Aggiorna i miei account Codex",
+      "loading": "Verifica dei tuoi account Codex…",
+      "pending": "Il resoconto dell’attività è ancora in preparazione. La quota potrebbe apparire prima. Puoi aggiornare di nuovo.",
+      "unavailable": "Il resoconto personale non è disponibile su questo server.",
+      "empty": "Non è stata segnalata alcuna connessione Codex personale.",
+      "defaultConnection": "Connessione predefinita",
+      "notReported": "Non rilevato",
+      "apiEstimate": "Stima API: {{cost}}",
+      "partial": "Dati parziali",
+      "asOf": "Attività al {{time}} UTC",
+      "observed": "Quota rilevata il {{time}} UTC",
+      "expired": "Un periodo di quota è scaduto. In attesa di una nuova lettura.",
+      "details": "Dettagli di attività e quota",
+      "daily": "Attività giornaliera (UTC)",
+      "history": "Letture della quota (UTC)",
+      "primary": "Periodo principale",
+      "secondary": "Periodo secondario",
+      "used": "{{percent}} utilizzato",
+      "pace": "Al ritmo recente, al ripristino si potrebbe aver usato circa il {{percent}}.",
+      "paceExhausted": "Al ritmo recente, la quota potrebbe esaurirsi prima del ripristino."
+    },
     "usage": {
       "title": "Utilizzo e limiti",
       "navLowQuota": "Utilizzo (quota bassa)",
@@ -2840,6 +2874,7 @@
       "settingDescription": "Tieni premuto Invia per scegliere per un solo messaggio."
     },
     "replyInThread": "Rispondi nel thread…",
+    "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
     "newThreadWith": "Nuovo thread con {{name}}…",
     "aiEdit": {

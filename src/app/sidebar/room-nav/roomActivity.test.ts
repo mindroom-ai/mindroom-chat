@@ -269,6 +269,7 @@ describe('useRoomActivityListener', () => {
 
   const mockEvent = (opts: { type?: string; stateKey?: string; replace?: boolean } = {}) => ({
     getType: () => opts.type ?? 'm.room.message',
+    getContent: () => ({}),
     getStateKey: () => opts.stateKey,
     getRelation: () => (opts.replace ? { rel_type: RelationType.Replace } : null),
     isRedacted: () => false,

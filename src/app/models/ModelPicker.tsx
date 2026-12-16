@@ -32,6 +32,7 @@ import { EffortGlyph, effortBars } from './EffortGlyph';
 import { ModelEffortColumn, ModelEffortEntry } from './ModelEffortColumn';
 import type { ModelCatalogEntry, ModelInheritedEntry, ReasoningLevel } from './modelProtocol';
 import { ModelIcon } from './ModelIcon';
+import { useHasPersonalCodexUsage } from '../usage/personalCodexUsageAvailable';
 import type { ProviderUsageSnapshot } from '../usage/providerUsageProtocol';
 import { InlineQuotaSummary, singleAccountForModels } from '../usage/QuotaBar';
 import { useRuntimeProviderUsage } from '../usage/useProviderUsage';
@@ -746,6 +747,7 @@ export function ModelPicker({
 }) {
   const { t } = useTranslation();
   const usage = useRuntimeProviderUsage(membersRoom?.roomId, state.runtime);
+  const hasPersonalUsage = useHasPersonalCodexUsage();
   const [openedFor, setOpenedFor] = useState<string | null>();
   const open = openedFor !== undefined;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -872,7 +874,7 @@ export function ModelPicker({
             defaults={defaults}
             room={room}
             usageSnapshot={usage.snapshot}
-            usageAvailable={usage.available}
+            usageAvailable={usage.available || hasPersonalUsage}
             onBeforeOpenUsage={() => setOpenedFor(undefined)}
             requestClose={close}
             onCommand={() => {

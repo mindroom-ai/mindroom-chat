@@ -27,6 +27,7 @@ const dark = params.has('dark');
 document.documentElement.className = `${configClass} ${varsClass} ${
   dark ? darkTheme : lightTheme
 } ${dark ? 'dark-theme' : 'light-theme'}`;
+document.documentElement.dataset.themeKind = dark ? 'dark' : 'light';
 const parser = getReactCustomHtmlParser({} as MatrixClient, undefined, {
   linkifyOpts: LINKIFY_OPTS,
 });
