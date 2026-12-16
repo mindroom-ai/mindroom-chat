@@ -6,6 +6,7 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
+import { readRunningSilentRun, SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
@@ -44,7 +45,18 @@ vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
   useThreadWritersBackfill: vi.fn(),
 }));
 
-const makeThreadRoom = () => {
+// This harness exercises surface placement; protocol trust and Stop have their own fixtures.
+vi.mock('../silentRunPresentation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../silentRunPresentation')>()),
+  useRoomRunningSilentRuns: (_room: unknown, events: Parameters<typeof readRunningSilentRun>[0][]) =>
+    events.flatMap((event) => readRunningSilentRun(event) ?? []),
+}));
+vi.mock('../SilentRunLiveCard', () => ({
+  SilentRunLiveCard: ({ fold }: { fold: { live: { id: string } } }) =>
+    React.createElement('div', { 'data-quiet-target': fold.live.id }),
+}));
+
+const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[]) => {
   const streaming = makeEvent('$streaming-root', { isThreadRoot: true, ts: 1 });
   const scheduled = makeEvent('$scheduled-root', { isThreadRoot: true, ts: 2 });
   const plain = makeEvent('$plain-root', { isThreadRoot: true, ts: 3 });
@@ -66,7 +78,7 @@ const makeThreadRoom = () => {
     scheduledEventsByType.get(MINDROOM_SCHEDULED_TASK_EVENT)!
   );
   const room = makeRoom({
-    liveEvents: [streaming, scheduled, plain],
+    liveEvents: [streaming, scheduled, plain, ...extraEvents],
     threads: [
       { id: streaming.getId(), rootEvent: streaming },
       { id: scheduled.getId(), rootEvent: scheduled },
@@ -86,7 +98,11 @@ const makeThreadRoom = () => {
   };
 };
 
-const setup = async (hasMindroomAgents = true, isAgentDm = false) => {
+const setup = async (
+  hasMindroomAgents = true,
+  isAgentDm = false,
+  extraEvents: ReturnType<typeof makeEvent>[] = []
+) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
   const Harness = ({ room }: { room: ReturnType<typeof makeRoom> }) => {
@@ -120,7 +136,7 @@ const setup = async (hasMindroomAgents = true, isAgentDm = false) => {
       })
     );
   };
-  const roomState = makeThreadRoom();
+  const roomState = makeThreadRoom(extraEvents);
   let renderer: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(React.createElement(Harness, { room: roomState.room }));
@@ -156,6 +172,37 @@ describe('RoomTimeline filter query wiring', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('keeps one live room disclosure outside ordered Threads results', async () => {
+    const live = makeEvent('$room-live', {
+      ts: 4,
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      content: {
+        'io.mindroom.silent_scheduled': true,
+        'io.mindroom.suppress_push': true,
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          outcome: 'running',
+          task_id: 'plants',
+          trigger_event_id: 'opaque-trigger',
+          agent_name: 'gardener',
+          started_at_ms: 4,
+        },
+      },
+    });
+    const { renderer, update, streamingId } = await setup(true, false, [live]);
+    try {
+      const progress = () => renderer.root.findAllByProps({ 'data-quiet-target': '$room-live' });
+      await update((prev) => ({ ...prev, sortBy: 'lastReply', sortDirection: 'desc' }));
+      expect(getRenderedEventIds(renderer)).toContain(streamingId);
+      expect(progress()).toHaveLength(1);
+      await update((prev) => ({ ...prev, sortDirection: 'asc', streaming: 'include' }));
+      expect(progress()).toHaveLength(1);
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('passes the For me action to the bar so it can render the button', async () => {
