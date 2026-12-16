@@ -14,6 +14,7 @@ export const state = {
   resolved: false,
   lastInBucket: false,
   working: ['$a', '$b'],
+  needsYouActivityTs: undefined as ReadonlyMap<string, number> | undefined,
   done: [] as string[],
 };
 
@@ -66,16 +67,22 @@ vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 vi.mock('./useCompactThreadSections', () => ({
   useCompactThreadSections: ({ now }: { now?: number }) => {
     if (now === undefined) return undefined;
+    const needsYouActivityTs = state.needsYouActivityTs;
+    const bucket = needsYouActivityTs ? 'needsYou' : 'working';
     const sections = (resolved: boolean) => {
       const working = resolved ? state.working.filter((id) => id !== '$a') : state.working;
       const done = resolved ? ['$a', ...state.done] : state.done;
       return [
-        ...(working.length ? [{ id: 'working', rootIds: working }] : []),
+        ...(working.length ? [{ id: bucket, rootIds: working }] : []),
         ...(state.lastInBucket ? [{ id: 'later', rootIds: ['$b'] }] : []),
         ...(done.length ? [{ id: 'done', rootIds: done }] : []),
       ];
     };
-    return { sections: sections(state.resolved), beforeResolve: { sections: sections(false) } };
+    return {
+      sections: sections(state.resolved),
+      needsYouActivityTs,
+      beforeResolve: { sections: sections(false), needsYouActivityTs },
+    };
   },
 }));
 vi.mock('react-i18next', () => ({
@@ -128,6 +135,7 @@ export const setupCompactMotion = () => {
   state.resolved = false;
   state.lastInBucket = false;
   state.working = ['$a', '$b'];
+  state.needsYouActivityTs = undefined;
   state.done = [];
   const motion = standInForListMotion();
   return {

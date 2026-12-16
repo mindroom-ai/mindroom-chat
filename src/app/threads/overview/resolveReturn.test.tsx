@@ -426,6 +426,22 @@ it.each([
   expect(page.container.querySelector<HTMLElement>(selector)?.style.translate).toBe('0px 100px');
 });
 
+it('keeps the Columns divider in the held slot with its card', async () => {
+  vi.useFakeTimers();
+  state.working = ['$x', '$a', '$b'];
+  state.needsYouActivityTs = new Map(state.working.map((id) => [id, activityTs(id)]));
+  const page = startReturn({ layout: 'columns', delayed: true });
+  resolveAndBack(page);
+  await act(() => vi.advanceTimersByTimeAsync(32));
+
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
+  const column = page.container.querySelector('[data-compact-column-body="needsYou"]');
+  const card = column?.querySelector<HTMLElement>('[data-motion-row="$b"]');
+  const divider = column?.querySelector<HTMLElement>('[data-time-band="thisWeek"]');
+  expect(card?.style.translate).toBe('0px 100px');
+  expect(divider?.style.translate).toBe('0px 100px');
+});
+
 it('holds the new header in the departing slot but reveals it on keyboard focus', () => {
   state.working = ['$b', '$a'];
   const done = '[data-compact-section="done"]';
