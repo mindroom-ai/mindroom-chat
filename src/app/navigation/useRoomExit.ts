@@ -20,6 +20,7 @@ import {
   getThreadsPath,
   getThreadsRoomPath,
 } from '../routes/pathUtils';
+import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
 import { isJoinedRoom } from './routeVisibility';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { routeSegment } from './useRoomRouteParams';
@@ -49,6 +50,7 @@ export function usePendingRoomExit() {
 export function useRoomExit() {
   const client = useMatrixClient();
   const store = useStore();
+  const rememberedPaths = useOptionalNavToActivePathAtom();
   const location = useContext(UNSAFE_LocationContext)?.location;
   const router = useContext(UNSAFE_DataRouterContext)?.router;
   return (roomId: string, previewAddress?: string) => {
@@ -105,6 +107,18 @@ export function useRoomExit() {
       });
       const parent =
         matches.length === 1 && activeRoute?.route.path !== ROOM_LINK_PATH ? matches[0] : undefined;
+      // A section list on a phone preserves its last room. Do not restore a room we just exited.
+      if (rememberedPaths) {
+        for (const [navId, { pathname }] of store.get(rememberedPaths)) {
+          const address = routeSegment(pathname, 2);
+          if (
+            address &&
+            (address === roomSegment || resolveKnownRoomId(client, address) === roomId)
+          ) {
+            store.set(rememberedPaths, { type: 'DELETE', navId });
+          }
+        }
+      }
       void router
         .navigate(sectionPathOf(selectedSpace, section, parent), { replace: true })
         .finally(clear);

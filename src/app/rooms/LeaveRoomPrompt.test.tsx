@@ -11,6 +11,8 @@ import { forgetRoomIssueAtom } from './ForgetRoomNotice';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { markClientDeactivated } from '../matrix/client/closeClient';
 import { pendingRoomExitAtom } from '../navigation/useRoomExit';
+import { makeNavToActivePathAtom } from '../routes/navToActivePath';
+import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
 
 const SPACE = '!s:test';
@@ -86,6 +88,11 @@ describe('LeaveRoomPrompt', () => {
     ['account cleanup cancelled the exit', '!r:test', 'reset', '/home/!r:test/', 'POP'],
   ])('%s', async (_case, activeRoom, interruption, path, historyAction) => {
     const store = createStore();
+    const remembered = makeNavToActivePathAtom('@exit:test');
+    const departed = { pathname: '/direct/!r%3Atest/', search: '?threadId=%24old', hash: '' };
+    const other = { pathname: '/home/!other%3Atest/', search: '', hash: '' };
+    store.set(remembered, { type: 'PUT', navId: 'direct', path: departed });
+    store.set(remembered, { type: 'PUT', navId: 'home', path: other });
     let finish = () => {};
     const response = new Promise<object>((resolve) => {
       finish = () => resolve({});
@@ -115,7 +122,9 @@ describe('LeaveRoomPrompt', () => {
     act(() =>
       root.render(
         <Provider store={store}>
-          <RouterProvider router={router} />
+          <NavToActivePathProvider value={remembered}>
+            <RouterProvider router={router} />
+          </NavToActivePathProvider>
         </Provider>
       )
     );
@@ -130,6 +139,10 @@ describe('LeaveRoomPrompt', () => {
     });
     expect(router.state.location.pathname).toBe(path);
     expect(router.state.historyAction).toBe(historyAction);
+    expect(store.get(remembered).get('direct')).toEqual(
+      historyAction === 'REPLACE' ? undefined : departed
+    );
+    expect(store.get(remembered).get('home')).toEqual(other);
   });
 
   it('keeps the current space and goes to the still-joined parent there', async () => {
