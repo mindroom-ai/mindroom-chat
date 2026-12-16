@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { compactJumpArea } from '../../ui/styles/roomArea.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
@@ -30,7 +31,7 @@ export const TypingStrip = style([
     paddingBlock: config.space.S100,
     paddingInlineStart: config.space.S300,
     paddingInlineEnd: toRem(2),
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     color: color.SurfaceVariant.OnContainer,
     '@media': {
       '(prefers-reduced-motion: no-preference)': {

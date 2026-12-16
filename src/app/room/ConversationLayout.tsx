@@ -87,7 +87,7 @@ const NOTICE_STYLE: CSSProperties = {
   margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
-  borderRadius: corner.card,
+  borderRadius: corner.composer,
 };
 
 const setInset = (area: HTMLElement, property: string, height: number) => {

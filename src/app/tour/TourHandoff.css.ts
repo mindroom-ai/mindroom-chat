@@ -31,7 +31,6 @@ export const Ring = style({
   position: 'absolute',
   insetBlockStart: 0,
   insetInlineStart: 0,
-  borderRadius: `calc(${config.radii.R400} + ${toRem(4)})`,
   opacity: 0,
   animation: `${pulse} ${PULSE_MS}ms ${motion.easing.Standard} 2`,
   '@media': { '(prefers-reduced-motion: reduce)': { animation: 'none' } },
