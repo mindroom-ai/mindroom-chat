@@ -1,4 +1,12 @@
-import { useContext, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
+import {
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
@@ -28,9 +36,13 @@ import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import { projectChronologicalMessageDom } from '../html/chronologicalMessageDom';
 import { hasRoomMention } from '../html/roomMentions';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
-import { MessageTextBodyRefContext } from '../layout/layout';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
-import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
+import {
+  getAiRunInfo,
+  isAiRunStreaming,
+  isFinishedAgentReply,
+  readReplyPhase,
+} from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
 import type { LongTextSource } from '../../matrix/protocol/longText';
 import { getRenderableLongTextSource } from './renderableLongText';
@@ -102,13 +114,12 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
   return rest;
 };
 
-const isReplyEngaged = (body: HTMLDivElement | null | undefined): boolean => {
+const hasActiveReading = (body: HTMLDivElement | null): boolean => {
   if (!body) return false;
   const doc = body.ownerDocument;
-  // A local trigger marks its open portal even when focus is outside the body.
-  if (body.contains(doc.activeElement) || body.querySelector('[data-reply-portal-open]')) {
-    return true;
-  }
+  if (body.contains(doc.activeElement)) return true;
+  // A seam can be held open by hover alone, without captured input or focus.
+  if (body.querySelector('[data-compaction-seam] [aria-expanded="true"]')) return true;
   const selection = doc.getSelection();
   if (!selection) return false;
   for (let i = 0; i < selection.rangeCount; i += 1) {
@@ -247,6 +258,7 @@ type AgentReplyBodyProps = {
   thinkingPlaceholder?: ReactNode;
   metadataStatus?: ToolMetadataStatus;
   canFold?: boolean;
+  foldCompactions?: boolean;
   allowFallback?: boolean;
   allowRunError?: boolean;
 };
@@ -263,6 +275,7 @@ function AgentReplyBody({
   thinkingPlaceholder,
   metadataStatus,
   canFold = true,
+  foldCompactions = false,
   allowFallback = true,
   allowRunError = true,
 }: AgentReplyBodyProps) {
@@ -361,7 +374,7 @@ function AgentReplyBody({
     [plan, chronological, mentionBody]
   );
   const compactionsForFold =
-    options.passive || question
+    !foldCompactions || question
       ? undefined
       : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
   const fold = useMemo(
@@ -376,21 +389,6 @@ function AgentReplyBody({
         : undefined,
     [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]
   );
-  const split = fold?.split;
-  const compactionsOnly = split?.compactionsOnly === true;
-  const bodyRef = useContext(MessageTextBodyRefContext);
-  const [allowCompactionFold, setAllowCompactionFold] = useState<boolean | undefined>(
-    compactionsOnly ? true : undefined
-  );
-  // Regeneration can make the same reply eligible again, with different reader engagement.
-  if (!compactionsOnly && allowCompactionFold !== undefined) setAllowCompactionFold(undefined);
-  // Ordinary finished-work folds bypass this check. Inspect the still-mounted body once per
-  // compaction-only completion and keep it whole if the reader is using it.
-  useLayoutEffect(() => {
-    if (compactionsOnly && allowCompactionFold === undefined) {
-      setAllowCompactionFold(!isReplyEngaged(bodyRef?.current));
-    }
-  }, [allowCompactionFold, bodyRef, compactionsOnly]);
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -439,9 +437,10 @@ function AgentReplyBody({
         durationMs={workDurationMs}
         whole={wrapReasoning(renderDom(displayDom))}
         folded={
-          split && (!compactionsOnly || allowCompactionFold)
-            ? { work: wrapReasoning(renderDom(split.work)), answer: renderDom(split.answer) }
-            : undefined
+          fold?.split && {
+            work: wrapReasoning(renderDom(fold.split.work)),
+            answer: renderDom(fold.split.answer),
+          }
         }
       />
     ) : (
@@ -490,6 +489,22 @@ function AgentTextMessage({
     hydrate: options.hydrateLongText ?? true,
     readCachedOnly: options.passive,
   });
+  const trackInteraction = fromMindroomAgent && !options.passive && !options.highlightRegex;
+  const finished = trackInteraction && isFinishedAgentReply(outerContent);
+  const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const interacted = useRef(false);
+  const [foldCompactions, setFoldCompactions] = useState(finished);
+  useLayoutEffect(() => {
+    if (!ended) interacted.current = false; // A regenerated run starts fresh.
+    if (!finished) setFoldCompactions(false);
+    // Inspect the still-mounted body for a selection that had no input event.
+    else if (!interacted.current && !hasActiveReading(bodyRef.current)) setFoldCompactions(true);
+  }, [ended, finished]);
+  const markInteraction = () => {
+    if (!finished) interacted.current = true;
+  };
+
   const isThinkingPlaceholder =
     kind !== 'emote' && isStreaming && isThinkingPlaceholderBody(resolved.content);
   const callTranscript = useMemo(
@@ -566,12 +581,24 @@ function AgentTextMessage({
             plainBody={props.body}
             customBody={props.customBody}
             canFold={resolved.canFold}
+            foldCompactions={foldCompactions}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
           />
         ),
     renderAfterBody: renderRunErrorCard(options, resolved.content),
     wrapBody: options.wrapTextBody,
+    // React capture follows the reply tree, including portals and non-bubbling scrolls.
+    bodyProps: trackInteraction
+      ? {
+          ref: bodyRef,
+          onFocusCapture: markInteraction,
+          onClickCapture: markInteraction,
+          onAuxClickCapture: markInteraction,
+          onContextMenuCapture: markInteraction,
+          onScrollCapture: markInteraction,
+        }
+      : undefined,
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined

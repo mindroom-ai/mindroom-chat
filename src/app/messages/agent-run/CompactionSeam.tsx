@@ -302,7 +302,6 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
         type="button"
         className={css.Trigger}
         aria-expanded={isOpen}
-        data-reply-portal-open={isOpen || undefined}
         aria-describedby={isOpen ? cardId : undefined}
         {...hover}
         onFocus={() => {

@@ -1,7 +1,6 @@
-import { createContext, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { ComponentProps, ReactNode } from 'react';
 import classNames from 'classnames';
 import { Box, Text, as } from 'folds';
-import { useObjectRef } from 'react-aria';
 import type { MessageSpacing } from '../../preferences/settings';
 import { MESSAGE_LAYOUT_GAP } from './config';
 import * as css from './layout.css';
@@ -120,26 +119,19 @@ type MessageTextBodyProps = {
   priority?: ComponentProps<typeof Text>['priority'];
 };
 
-export const MessageTextBodyRefContext = createContext<RefObject<HTMLDivElement | null> | null>(
-  null
-);
-
 /** Text block of a message body. */
 export const MessageTextBody = as<'div', MessageTextBodyProps>(
   ({ className, preWrap, jumboEmoji, emote, notice, priority = '400', ...props }, ref) => {
     const variant = css.MessageTextBody({ preWrap, jumboEmoji, emote, notice });
-    const bodyRef = useObjectRef(ref);
     return (
       <Text
         as="div"
         size="T400"
         priority={priority}
         {...props}
-        ref={bodyRef}
+        ref={ref}
         className={classNames(variant, className)}
-      >
-        <MessageTextBodyRefContext value={bodyRef}>{props.children}</MessageTextBodyRefContext>
-      </Text>
+      />
     );
   }
 );
