@@ -60,6 +60,10 @@ struct MeetingEpisodesTests {
         precondition(MeetingCommand.decode(Data(#"{"type":"configure","watcherEnabled":true,"offerId":"bad id","destinations":[{"id":"!row:test","label":"Test"}]}"#.utf8)) == nil,
                      "Reject an unbound offer on the native wire")
         print("Meeting episode lifecycle passed (synthetic)")
+        candidateOrder()
+        captureClock()
+        consentDefault()
+        print("Meeting candidate order and capture clock passed (synthetic)")
     }
 
     static func manualObservation(_ app: MeetingProcessID, automatic: MeetingConfig) {
@@ -93,4 +97,53 @@ struct MeetingEpisodesTests {
         precondition(!episodes.tracking && !episodes[app].usingMic, "An observation opt-out clears history immediately")
     }
 
+    static func candidateOrder() {
+        let idle = MeetingApp(identity: .init(pid: 51, birth: 1), bundle: "app.alpha", name: "Alpha")
+        let first = MeetingApp(identity: .init(pid: 30, birth: 1), bundle: "app.beta", name: "Beta")
+        let second = MeetingApp(identity: .init(pid: 40, birth: 2), bundle: "app.beta", name: "Beta")
+        let recycled = MeetingProcessID(pid: second.pid, birth: 3)
+        let users = Set([first.identity, second.identity])
+        for apps in [[idle, first, second], [second, first, idle], [first, idle, second]] {
+            precondition(manualMeetingApps(apps, micUsers: users) == [first, second, idle], "Mic users first; same-name order is stable")
+            precondition(manualMeetingApps(apps, micUsers: [recycled]) == [idle, first, second], "Mic use belongs to the exact process")
+            let qualified = apps.filter { users.contains($0.identity) }
+            precondition(automaticMeetingApp(qualified, foreground: second.identity) == second)
+            for foreground in [idle.identity, recycled, nil] {
+                precondition(automaticMeetingApp(qualified, foreground: foreground) == first,
+                             "An ineligible or recycled foreground PID cannot beat the stable fallback")
+            }
+        }
+        precondition(automaticMeetingApp([second, idle], foreground: nil) == idle, "Bundle takes precedence over PID")
+        precondition(automaticMeetingApp([], foreground: first.identity) == nil)
+    }
+
+    static func captureClock() {
+        var clock = MeetingCaptureClock()
+        precondition(clock.elapsed(now: 100) == 0, "Waiting for audio is not recording")
+        clock.setRecording(true, now: 100)
+        clock.setRecording(true, now: 101)
+        precondition(clock.elapsed(now: 102) == 2, "Repeated recording updates do not reset time")
+        clock.setRecording(false, now: 102.75)
+        clock.setRecording(false, now: 109)
+        precondition(clock.elapsed(now: 120) == 2, "Paused time does not count")
+        clock.setRecording(true, now: 120)
+        precondition(clock.elapsed(now: 120.25) == 3, "Keep fractional time across pause")
+        clock.setRecording(false, now: 120.5)
+        precondition(clock.elapsed(now: 135) == 3, "Time freezes while the audio route is down")
+        clock.setRecording(true, now: 135)
+        precondition(clock.elapsed(now: 136) == 4, "A recovered route resumes the same clock")
+        clock.setRecording(false, now: 136)
+        precondition(clock.elapsed(now: 150) == 4, "Closing the route freezes the clock")
+    }
+
+    static func consentDefault() {
+        let shared = MeetingDestination(id: "!shared:example", label: "Shared", personal: false)
+        let unspecified = MeetingDestination(id: "!unknown:example", label: "Unknown")
+        let personal = MeetingDestination(id: "!personal:example", label: "Personal", personal: true)
+        let destinations = [shared, unspecified, personal]
+        for room in destinations {
+            let config = MeetingConfig(destinations: destinations, defaultID: room.id)
+            precondition(config.defaultID == (room.personal == true ? room.id : nil), "Only verified personal choices can default")
+        }
+    }
 }

@@ -28,13 +28,6 @@ private func objects(_ selector: AudioObjectPropertySelector) -> [AudioObjectID]
     return Array(values.prefix(Int(size) / stride))
 }
 
-struct MeetingApp: Equatable {
-    let identity: MeetingProcessID
-    let bundle: String
-    let name: String
-    var pid: pid_t { identity.pid }
-}
-
 private func process(_ pid: pid_t) -> (id: MeetingProcessID, parent: pid_t)? {
     var info = proc_bsdinfo()
     let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -115,6 +108,12 @@ final class MeetingProcesses {
     }
 
     func alive(_ app: MeetingApp) -> Bool { process(app.pid)?.id == app.identity }
+
+    func foregroundIdentity() -> MeetingProcessID? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let identity = process(app.processIdentifier)?.id, !app.isTerminated else { return nil }
+        return identity
+    }
 }
 
 // Compare topology without our own private aggregate, whose creation is not a route change.

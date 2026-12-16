@@ -6,7 +6,7 @@ final class MeetingSession {
     let app: MeetingApp
     let destination: MeetingDestination
     let startedAt = Int64(Date().timeIntervalSince1970 * 1000)
-    let uptime = ProcessInfo.processInfo.systemUptime
+    var clock = MeetingCaptureClock()
     // Start with no mic history; watcher dismissal never applies to a consented session.
     private var micEpisode = MeetingEpisode()
     private let manual: Bool
@@ -20,7 +20,7 @@ final class MeetingSession {
         self.app = app
         self.destination = destination
         self.manual = manual
-        micEpisode.update(input: usingMic, now: uptime)
+        micEpisode.update(input: usingMic, now: ProcessInfo.processInfo.systemUptime)
     }
 
     func shouldAutoEnd(snapshot: MeetingProcesses.Snapshot, now: TimeInterval) -> Bool {
@@ -29,14 +29,16 @@ final class MeetingSession {
         return micEpisode.ended(now: now)
     }
 
-    func closeAudio(final: ((String, MeetingStretch) -> Void)? = nil) {
+    func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                    final: ((String, MeetingStretch) -> Void)? = nil) {
+        clock.setRecording(false, now: now)
         audio?.close(final: paused ? nil : final)
         audio = nil
     }
 
     func rebuildRoute(now: TimeInterval, final: ((String, MeetingStretch) -> Void)?) {
         // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
-        closeAudio(final: final)
+        closeAudio(now: now, final: final)
         if !paused && recoverBy == nil { recoverBy = now + 3 }
     }
 }

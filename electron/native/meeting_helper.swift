@@ -117,10 +117,11 @@ private final class MeetingHelper {
         case .resume(let id): if let session, session.id == id { pause(session, false) }
         case .stop(let id): if let session, session.id == id { finish(session, reason: "user-stop") }
         case .saved(let id, let room, let event):
-            guard session == nil, prompt == nil, let index = ended.firstIndex(where: { $0.id == id && $0.destination.id == room })
+            guard let event, !event.isEmpty, session == nil, prompt == nil,
+                  let index = ended.firstIndex(where: { $0.id == id && $0.destination.id == room })
             else { return }
             let destination = ended.remove(at: index).destination
-            panel.toast("Saved to \(destination.label)", action: "Open") { [weak self] in self?.open(destination.id, event) }
+            panel.toast("Saved to \(destination.label)", action: "Open transcript") { [weak self] in self?.open(destination.id, event) }
         case .quit: quit()
         }
     }
@@ -128,12 +129,13 @@ private final class MeetingHelper {
     @discardableResult
     private func showPrompt(_ app: MeetingApp?, manual: Bool, snapshot: MeetingProcesses.Snapshot) -> Bool {
         // Dismiss suppresses the passive episode, not an explicit later manual request.
-        let choices = snapshot.apps.filter { manual || !episodes[$0.identity].dismissed }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let micUsers = manual ? snapshot.micUsers : []
+        let choices = manual ? manualMeetingApps(snapshot.apps, micUsers: micUsers)
+            : snapshot.apps.filter { !episodes[$0.identity].dismissed }
         guard let offerID = config.offerID, app.map({ choices.contains($0) }) ?? !choices.isEmpty else { return false }
         let current = Prompt(offerID: offerID, app: app, manual: manual)
         prompt = current
-        panel.prompt(app: app, choices: choices, config: config, manual: manual) { [weak self] chosen, id in
+        panel.prompt(app: app, choices: choices, micUsers: micUsers, config: config, manual: manual) { [weak self] chosen, id in
             self?.consent(token: current.token, app: chosen, id: id)
         } dismiss: { [weak self] chosen in
             guard let self, self.prompt?.token == current.token else { return }
@@ -153,9 +155,12 @@ private final class MeetingHelper {
 
     // Called only by the native consent button. Config changes invalidate this exact prompt token.
     private func consent(token: UUID, app: MeetingApp, id: String) {
-        guard prompt?.token == token, session == nil,
+        guard let prompt, prompt.token == token, session == nil,
               let destination = config.destination(id), !config.ignored.contains(app.bundle) else { return }
         if micPermission() == "not-determined" {
+            let snapshot = process.snapshot(ignoring: config.ignored)
+            guard snapshot.apps.contains(app), snapshot.hasConsentTrigger(for: app, manual: prompt.manual)
+            else { cancelPrompt(); return }
             panel.hide()
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
                 DispatchQueue.main.async {
@@ -202,13 +207,14 @@ private final class MeetingHelper {
             }
         }
         session.audio = audio
+        session.clock.setRecording(true, now: ProcessInfo.processInfo.systemUptime)
         session.scope = scope
         session.devices = MeetingDevices(excluding: audio.aggregate)
         session.recoverBy = nil
     }
 
     private func showSession(_ active: MeetingSession) {
-        panel.capture(app: active.app.name, paused: active.paused, elapsed: elapsed(active)) { [weak self, weak active] in
+        panel.capture(app: active.app.name, personal: active.destination.personal == true) { [weak self, weak active] in
             guard let self, let active, self.session === active else { return }
             self.pause(active, !active.paused)
         } stop: { [weak self, weak active] in
@@ -218,9 +224,13 @@ private final class MeetingHelper {
             guard let active, self?.session === active else { return }
             self?.open(active.destination.id, nil)
         }
+        updateSession(active)
     }
 
-    private func elapsed(_ active: MeetingSession) -> Int { Int(ProcessInfo.processInfo.systemUptime - active.uptime) }
+    private func updateSession(_ active: MeetingSession) {
+        let state: MeetingPanel.CaptureState = active.paused ? .paused : active.audio == nil ? .reconnecting : .recording
+        panel.tick(state: state, elapsed: active.clock.elapsed(now: ProcessInfo.processInfo.systemUptime))
+    }
 
     private func pause(_ active: MeetingSession, _ paused: Bool) {
         guard active.paused != paused else { return }
@@ -232,7 +242,7 @@ private final class MeetingHelper {
             recover(active, preserveAudio: false)
         }
         emit("session-paused", ["sessionId": active.id, "paused": paused])
-        showSession(active)
+        updateSession(active)
     }
 
     private func recover(_ active: MeetingSession, preserveAudio: Bool) {
@@ -260,18 +270,21 @@ private final class MeetingHelper {
             }
             guard process.alive(active.app) else { finish(active, reason: "app-exited", error: .app); return }
             if active.shouldAutoEnd(snapshot: snapshot, now: now) { finish(active, reason: "auto-end"); return }
-            panel.tick(app: active.app.name, paused: active.paused, elapsed: elapsed(active))
             if !active.paused { pump(active, scope: snapshot.scope(active.app), now: now) }
+            if session === active { updateSession(active) }
             return
         }
         if let current = prompt {
-            if let app = current.app, !process.alive(app) || !snapshot.hasConsentTrigger(for: app, manual: current.manual) {
+            // An unknown input sample is not a mic-off sample, but it can't authorize a start.
+            if let app = current.app, !process.alive(app) ||
+                (snapshot.streams != nil && !snapshot.hasConsentTrigger(for: app, manual: current.manual)) {
                 cancelPrompt()
             }
             return
         }
-        guard !panel.showingToast,
-              let target = snapshot.apps.first(where: { users.contains($0.identity) && episodes.ready($0.identity, now: now) }) else { return }
+        guard !panel.showingToast, snapshot.streams != nil else { return }
+        let qualified = snapshot.apps.filter { users.contains($0.identity) && episodes.ready($0.identity, now: now) }
+        guard !qualified.isEmpty, let target = automaticMeetingApp(qualified, foreground: process.foregroundIdentity()) else { return }
         showPrompt(target, manual: false, snapshot: snapshot)
     }
 
@@ -347,7 +360,7 @@ private final class MeetingHelper {
     }
 
     func quit() -> Never {
-        session?.audio?.close()
+        session?.closeAudio()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         panel.hide()
         exit(0)

@@ -11,24 +11,61 @@ private final class MeetingButton: NSButton {
     var perform: (() -> Void)?
     @objc func invoke() { perform?() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
 }
 
 @MainActor
 private final class MeetingPicker: NSPopUpButton {
     var changed: (() -> Void)?
     @objc func invoke() { changed?() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
+}
+
+@MainActor
+private final class MeetingGlass: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private func clamp(_ frame: NSRect, to area: NSRect) -> NSRect {
+    let x = max(area.minX, min(area.maxX - frame.width, frame.minX))
+    let y = max(area.minY, min(area.maxY - frame.height, frame.minY))
+    return NSRect(x: x, y: y, width: frame.width, height: frame.height)
+}
+
+@MainActor
+private final class MeetingSurface: NSView {
+    private var dragStart: (pointer: NSPoint, frame: NSRect)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        dragStart = window.map { (NSEvent.mouseLocation, $0.frame) }
+    }
+    override func mouseDragged(with event: NSEvent) {
+        let pointer = NSEvent.mouseLocation
+        guard let dragStart, let window,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? window.screen else { return }
+        // Use the original pointer offset, not the last (possibly clamped) window frame.
+        let frame = dragStart.frame.offsetBy(dx: pointer.x - dragStart.pointer.x, dy: pointer.y - dragStart.pointer.y)
+        window.setFrameOrigin(clamp(frame, to: screen.visibleFrame).origin)
+    }
+    override func mouseUp(with event: NSEvent) { dragStart = nil }
 }
 
 @MainActor
 final class MeetingPanel {
+    enum CaptureState: String {
+        case recording = "Recording", paused = "Paused", reconnecting = "Reconnecting audio"
+    }
+
     private let panel = MeetingPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                           backing: .buffered, defer: false)
     private var timer: Timer?
-    private var pillLabel: MeetingButton?
-    private var controls: NSStackView?
+    private var updateCapture: ((CaptureState, Int) -> Void)?
     var showingToast: Bool { timer != nil }
 
     init() {
+        panel.title = "Meeting transcription"
         panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -36,7 +73,8 @@ final class MeetingPanel {
         panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isMovableByWindowBackground = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.autorecalculatesKeyViewLoop = true
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
     }
@@ -44,114 +82,121 @@ final class MeetingPanel {
     func hide() {
         timer?.invalidate()
         timer = nil
-        pillLabel = nil
-        controls = nil
+        updateCapture = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }
 
-    func prompt(app: MeetingApp?, choices: [MeetingApp], config: MeetingConfig, manual: Bool,
+    func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
                 transcribe: @escaping (MeetingApp, String) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
         hide()
-        let title = label(app.map { "Meeting in \($0.name)" } ?? "Choose a meeting app", title: true)
-        let appPicker = picker("Select an app", options: choices.map { "\($0.name) (\($0.pid))" })
-        let destination = picker("Choose a destination", options: config.destinations.map { option in
+        let width: CGFloat = 356
+        let titleText = app.map { manual ? $0.name : "\($0.name) is using the microphone" } ?? "Choose a meeting app"
+        let title = label(titleText, size: 17, bold: true)
+        let appPicker = picker("Select an app", options: choices.map { choice in
+            let status = micUsers.contains(choice.identity) ? "Mic in use · " : ""
+            return "\(status)\(choice.name) (\(choice.pid))"
+        })
+        let selectedApp: () -> MeetingApp? = { [weak appPicker] in
+            let index = (appPicker?.indexOfSelectedItem ?? 0) - 1
+            return app ?? (choices.indices.contains(index) ? choices[index] : nil)
+        }
+        let destination = picker("Choose who can read them", options: config.destinations.map { option in
             let name = config.destinations.filter { $0.label == option.label }.count > 1
                 ? "\(option.label) (\(option.id))" : option.label
             return (option.personal == true ? "Private · " : "Shared · ") + name
         })
-        if let index = config.destinations.firstIndex(where: { $0.id == config.defaultID }) {
+        if let index = config.destinations.firstIndex(where: { $0.id == config.defaultID && $0.personal == true }) {
             destination.selectItem(at: index + 1)
         }
-        let start = button(manual ? "Start, I’ll stop it" : "Transcribe") { [weak appPicker, weak destination] in
-            guard let destination, config.destinations.indices.contains(destination.indexOfSelectedItem - 1) else { return }
-            let index = (appPicker?.indexOfSelectedItem ?? 0) - 1
-            guard let target = app ?? (choices.indices.contains(index) ? choices[index] : nil) else { return }
-            transcribe(target, config.destinations[destination.indexOfSelectedItem - 1].id)
-        }
-        let audience = label("Choose who will have access to the transcript.")
-        let update: () -> Void = { [weak self, weak start, weak appPicker, weak destination, weak audience] in
+        let start = button("Transcribe") { [weak destination] in
             let index = (destination?.indexOfSelectedItem ?? 0) - 1
-            if config.destinations.indices.contains(index) {
-                audience?.stringValue = config.destinations[index].personal == true
-                    ? "Private conversation. The transcript and any notes go to your personal assistant room."
-                    : "Shared conversation. People with access to this room can read the transcript and any notes."
-            } else {
-                audience?.stringValue = "Choose who will have access to the transcript."
-            }
-
-            start?.isEnabled = (app != nil || (appPicker?.indexOfSelectedItem ?? 0) > 0)
-                && (destination?.indexOfSelectedItem ?? 0) > 0
-            self?.place(width: 332, opacity: 1)
+            guard config.destinations.indices.contains(index), let target = selectedApp() else { return }
+            transcribe(target, config.destinations[index].id)
         }
-        appPicker.changed = update
-        destination.changed = update
-        update()
-        if !manual { start.keyEquivalent = "\r" }
         start.bezelColor = .controlAccentColor
-        let cancel = button("Dismiss") { [weak appPicker] in
-            let index = (appPicker?.indexOfSelectedItem ?? 0) - 1
-            dismiss(app ?? (choices.indices.contains(index) ? choices[index] : nil))
-        }
+        let cancel = button("Dismiss") { dismiss(selectedApp()) }
         cancel.keyEquivalent = "\u{1b}"
-        let note = label("Transcribe your default microphone and all audio from the selected app. If it’s a browser, that includes every tab.")
-        var body: [NSView] = [title, note]
-        if manual {
-            body.append(label("When starting manually, use Stop to end transcription. Closing a browser tab may not stop recording."))
+
+        let audience = label("")
+        let update: (_ resize: Bool) -> Void = { [weak self, weak start, weak destination, weak audience] resize in
+            let index = (destination?.indexOfSelectedItem ?? 0) - 1
+            let room = config.destinations.indices.contains(index) ? config.destinations[index] : nil
+            if let room {
+                audience?.stringValue = room.personal == true
+                    ? "The transcript and any notes go to your personal assistant room."
+                    : "People with access to this room can read the transcript and any notes."
+            } else {
+                audience?.stringValue = "Choose a conversation before you transcribe."
+            }
+            start?.isEnabled = selectedApp() != nil && room != nil
+            if resize, let self { self.place(width: width, anchor: self.panel.frame) }
         }
+        appPicker.changed = { update(false) }
+        destination.changed = { update(true) }
+        update(false)
+
+        let mic = NSImageView(image: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil) ?? NSImage())
+        mic.contentTintColor = .secondaryLabelColor
+        mic.setAccessibilityElement(false)
+        let header = row([mic, label(manual ? "MANUAL TRANSCRIPTION" : "MIC ACTIVITY", size: 10, bold: true), NSView()])
+        let observed = manual && app.map { micUsers.contains($0.identity) } == true
+        var body: [NSView] = [header, title, label(observed ? "Microphone in use. Not recording." : "Not recording.")]
         if app == nil { body.append(appPicker) }
-        body += [destination, audience, row([cancel, start])]
-        show(body, width: 332)
+        body += [label("Audio", bold: true),
+                 label("Your default microphone and all audio from the selected app. For a browser, that includes every tab.")]
+        if manual { body.append(label("Use Stop to end recording. Closing a tab may not stop it.")) }
+        body += [label("Transcript & notes", bold: true), destination, audience, row([NSView(), cancel, start])]
+        show(body, width: width)
     }
 
-    func capture(app: String, paused: Bool, elapsed: Int, expanded: Bool = false,
-                 toggle: @escaping () -> Void, stop: @escaping () -> Void, open: @escaping () -> Void) {
-        let previousExpansion = controls.map { !$0.isHidden } ?? expanded
-        timer?.invalidate()
-        timer = nil
-        let actions = row([button(paused ? "Resume" : "Pause", toggle), button("Stop", stop), button("Open", open)])
-        actions.isHidden = !previousExpansion
-        let summary = button("") { [weak self, weak actions] in
-            guard let self, let actions else { return }
-            actions.isHidden.toggle()
-            self.place(width: 282, opacity: actions.isHidden ? 0.9 : 1)
+    func capture(app: String, personal: Bool, toggle: @escaping () -> Void, stop: @escaping () -> Void, open: @escaping () -> Void) {
+        let state = label("", size: 14, bold: true)
+        let indicator = label("●", size: 12)
+        indicator.setAccessibilityElement(false)
+        let duration = NSTextField(labelWithString: "00:00")
+        duration.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        duration.textColor = .secondaryLabelColor
+        duration.setAccessibilityLabel("Elapsed recording time")
+        duration.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        let stopButton = button("Stop", stop)
+        stopButton.bezelColor = .systemRed
+        let toggleButton = button("Pause", toggle)
+        let appLabel = NSTextField(labelWithString: "\(personal ? "Private" : "Shared") · \(app)")
+        appLabel.font = .systemFont(ofSize: 12)
+        appLabel.lineBreakMode = .byTruncatingTail
+        appLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        appLabel.toolTip = app
+        updateCapture = { status, elapsed in
+            if state.stringValue != status.rawValue {
+                state.stringValue = status.rawValue
+                indicator.textColor = status == .recording ? .systemRed : status == .paused ? .secondaryLabelColor : .systemOrange
+                toggleButton.title = status == .paused ? "Resume" : "Pause"
+            }
+            let time = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
+            if duration.stringValue != time { duration.stringValue = time }
         }
-        summary.isBordered = false
-        summary.heightAnchor.constraint(equalToConstant: 18).isActive = true
-        summary.alignment = .left
-        summary.lineBreakMode = .byTruncatingTail
-        summary.toolTip = "Show or hide meeting controls"
-        pillLabel = summary
-        controls = actions
-        tick(app: app, paused: paused, elapsed: elapsed)
-        show([summary, actions], width: 282, opacity: actions.isHidden ? 0.9 : 1)
+        tick(state: .recording, elapsed: 0)
+        show([row([indicator, state, duration, NSView(), stopButton]),
+              row([appLabel, NSView(), toggleButton, button("Open room", open)])], width: 332, anchor: panel.frame)
     }
 
-    func tick(app: String, paused: Bool, elapsed: Int) {
-        let duration = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
-        let state = paused ? "Paused" : "Live"
-        let title = "\(state) · \(duration) · \(app)"
-        guard let pillLabel, pillLabel.title != title else { return }
-        pillLabel.attributedTitle = NSAttributedString(string: title, attributes: [
-            .foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
-        ])
-        pillLabel.setAccessibilityLabel("\(title), meeting controls")
-    }
+    func tick(state: CaptureState, elapsed: Int) { updateCapture?(state, elapsed) }
 
     func toast(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
         hide()
-        var items: [NSView] = [label(text, title: true)]
-        if let action, let perform { items.append(button(action, perform)) }
+        var items: [NSView] = [label(text, size: 14, bold: true)]
+        if let action, let perform { items.append(row([NSView(), button(action, perform)])) }
         show(items, width: 332)
         let timer = Timer(timeInterval: 6, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.hide() } }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    private func label(_ text: String, title: Bool = false) -> NSTextField {
+    private func label(_ text: String, size: CGFloat = 12, bold: Bool = false) -> NSTextField {
         let view = NSTextField(wrappingLabelWithString: text)
-        view.font = title ? .systemFont(ofSize: 14, weight: .semibold) : .systemFont(ofSize: 12)
-        view.textColor = title ? .labelColor : .secondaryLabelColor
+        view.font = .systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        view.textColor = bold ? .labelColor : .secondaryLabelColor
         return view
     }
 
@@ -161,6 +206,7 @@ final class MeetingPanel {
         view.target = view
         view.action = #selector(MeetingButton.invoke)
         view.bezelStyle = .rounded
+        view.setContentCompressionResistancePriority(.required, for: .horizontal)
         return view
     }
 
@@ -168,6 +214,8 @@ final class MeetingPanel {
         let view = MeetingPicker(frame: .zero, pullsDown: false)
         view.target = view
         view.action = #selector(MeetingPicker.invoke)
+        view.lineBreakMode = .byTruncatingTail
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.addItem(withTitle: placeholder)
         view.menu?.autoenablesItems = false
         view.item(at: 0)?.isEnabled = false
@@ -180,44 +228,67 @@ final class MeetingPanel {
 
     private func row(_ views: [NSView]) -> NSStackView {
         let stack = NSStackView(views: views)
+        stack.distribution = .fill
+        stack.alignment = .centerY
         stack.spacing = 8
         return stack
     }
 
-    private func show(_ views: [NSView], width: CGFloat, opacity: CGFloat = 1) {
-        let surface = NSVisualEffectView(frame: .zero)
-        surface.material = .hudWindow
-        surface.blendingMode = .behindWindow
-        surface.state = .active
+    private func show(_ views: [NSView], width: CGFloat, anchor: NSRect? = nil) {
+        // Use an opaque surface when Reduce Transparency is on; don't dim the text or controls.
+        let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let surface = MeetingSurface(frame: .zero)
         surface.wantsLayer = true
-        surface.layer?.cornerRadius = 14
+        surface.layer?.cornerCurve = .continuous
+        surface.layer?.cornerRadius = 17
         surface.layer?.masksToBounds = true
+        surface.layer?.borderWidth = 1
+        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+            surface.layer?.borderColor = NSColor.separatorColor.cgColor
+            if solid { surface.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+        }
+        if !solid {
+            let glass = MeetingGlass(frame: surface.bounds)
+            glass.material = .hudWindow
+            glass.blendingMode = .behindWindow
+            glass.state = .active
+            glass.autoresizingMask = [.width, .height]
+            surface.addSubview(glass)
+        }
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 7
         stack.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -12),
-            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -14),
+            stack.topAnchor.constraint(equalTo: surface.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -12),
         ])
-        for view in views { view.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true }
+        for view in views {
+            (view as? NSTextField)?.preferredMaxLayoutWidth = width - 28
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
         panel.contentView = surface
-        place(width: width, opacity: opacity)
+        place(width: width, anchor: anchor)
         panel.orderFrontRegardless()
     }
 
-    private func place(width: CGFloat, opacity: CGFloat) {
-        guard let content = panel.contentView, let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+    private func place(width: CGFloat, anchor: NSRect?) {
+        let anchoredScreen = anchor.flatMap { frame in
+            NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }
+        }
+        guard let content = panel.contentView,
+              let area = (anchoredScreen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         let limit = content.widthAnchor.constraint(equalToConstant: width)
         limit.isActive = true
-        let size = NSSize(width: width, height: ceil(content.fittingSize.height))
+        let height = ceil(content.fittingSize.height)
         limit.isActive = false
-        panel.alphaValue = opacity
-        panel.setFrame(NSRect(x: area.minX + 12, y: area.maxY - 16 - size.height,
-                              width: size.width, height: size.height), display: true)
+        // Resize around the existing top-right corner, including after the user moves the panel.
+        let x = (anchor?.maxX ?? area.maxX - 14) - width
+        let y = (anchor?.maxY ?? area.maxY - 16) - height
+        panel.setFrame(clamp(NSRect(x: x, y: y, width: width, height: height), to: area), display: true)
     }
 }
