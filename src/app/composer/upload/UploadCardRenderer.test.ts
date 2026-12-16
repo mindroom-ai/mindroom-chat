@@ -17,7 +17,7 @@ const uploadMock = vi.hoisted(() => ({
   useBindUploadAtom: vi.fn(),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
 
   const forwardTag =
@@ -30,45 +30,14 @@ vi.mock('folds', async () => {
       reactModule.createElement(tag, { ...props, ref }, children);
 
   return {
-    Badge: forwardTag('span'),
+    ...(await importOriginal<typeof import('folds')>()),
     Box: forwardTag('div'),
-    Chip: forwardTag('button'),
     Icon: forwardTag('span'),
     IconButton: forwardTag('button'),
-    Icons: {
-      Check: 'Check',
-      Cross: 'Cross',
-      EyeBlind: 'EyeBlind',
-      File: 'File',
-      Photo: 'Photo',
-      Play: 'Play',
-      Vlc: 'Vlc',
-      Warning: 'Warning',
-    },
     ProgressBar: forwardTag('progress'),
     Text: forwardTag('span'),
-    color: {
-      Success: {
-        Main: 'green',
-      },
-    },
-    config: {
-      radii: {
-        R300: '8px',
-      },
-      space: {
-        S100: '4px',
-      },
-    },
-    percent: (min: number, max: number, value: number) => ((value - min) / (max - min)) * 100,
-    toRem: (value: number) => `${value / 16}rem`,
   };
 });
-
-vi.mock('./UploadCard.css', () => ({
-  UploadCard: () => 'upload-card',
-  UploadCardError: 'upload-card-error',
-}));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({}),
@@ -162,6 +131,24 @@ describe('upload card renderers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     uploadMock.mediaConfig = {};
+  });
+
+  it('shows progress and size on the same line and still removes the staged file', () => {
+    const file = createFile({ name: 'trail-markers.csv', type: 'text/csv', size: 1000 });
+    const onRemove = vi.fn();
+    uploadMock.upload = { file, status: 'loading', progress: { loaded: 640, total: 1000 } };
+    const { renderer } = renderCard({ fileItem: stagedItem(file), onRemove });
+    const progress = renderer.root.findByType('progress');
+    const line = progress.parent?.parent;
+    expect(line?.findAllByType('span').flatMap((span) => span.children)).toContain('64%');
+    expect(line?.findAllByType('span').flatMap((span) => span.children)).toContain('1.0 KB');
+    const remove = renderer.root.findByType('button');
+    act(() => {
+      remove.props.onClick();
+    });
+    expect(uploadMock.cancelUpload).toHaveBeenCalledOnce();
+    expect(onRemove).toHaveBeenCalledWith(file);
+    act(() => renderer.unmount());
   });
 
   it('renders friendly transient MatrixError text in the full upload card', () => {
@@ -460,9 +447,8 @@ describe('upload card renderers', () => {
 
     const zipBtn = renderer.root
       .findAllByType('button')
-      .find((btn) =>
-        btn.findAllByType('span').some((span) => span.children.includes('Compress (.zip)'))
-      );
+      .find((btn) => btn.children.includes('Compress (.zip)'));
+    expect(zipBtn).toBeDefined();
     act(() => {
       zipBtn?.props.onClick();
     });

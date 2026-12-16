@@ -333,6 +333,28 @@ describe('native poll row estimation', () => {
 });
 
 describe('formatted HTML body estimation', () => {
+  it('omits extra blank lines only for top-level paragraph breaks in open threads', () => {
+    const thread = { ...FINE, compactRhythm: true };
+    const paragraphs = ev({ content: html('<p>one</p>\n<p>two</p>') });
+    const breaks = ev({ content: html('<p>one</p><br>\n<br/><br><p>two</p>') });
+    const roomHeight = continuedH(paragraphs) + 2 * 22;
+
+    // The same event must be priced correctly when moving from room to thread and back.
+    expect(continuedH(breaks)).toBe(roomHeight);
+    expect(continuedH(breaks, thread)).toBe(continuedH(paragraphs, thread));
+    expect(continuedH(breaks)).toBe(roomHeight);
+    expect(continuedH(breaks, { ...FINE, chronologicalRoom: true })).toBe(roomHeight - 4);
+
+    const withAttributes = ev({ content: html('<p>one</p><br><br><br class="x"><p>two</p>') });
+    expect(continuedH(withAttributes)).toBe(roomHeight - 22);
+    expect(continuedH(withAttributes, thread)).toBe(continuedH(paragraphs, thread));
+
+    const inline = ev({ content: html('<p>one<br><br>two</p>') });
+    expect(continuedH(inline, thread)).toBe(4 + 3 * 22);
+    const nested = ev({ content: html('<blockquote><p>one</p><br><br><p>two</p></blockquote>') });
+    expect(continuedH(nested, thread)).toBe(continuedH(nested) - 4);
+  });
+
   it('falls back to plain body for empty HTML and prices inline HTML from visible text (not URLs)', () => {
     expect(continuedH(agentEv('$plain', text('plain')))).toBe(8 + 22);
     expect(continuedH(agentEv('$empty-html', html('   ', 'plain')))).toBe(8 + 22);
@@ -885,11 +907,14 @@ describe('estimateThreadRowHeight and estimateRoomRowHeight', () => {
     );
     expect(threadH(agentShort, first, FINE)).toBe(94);
     expect(threadH(agentShort, first, COARSE)).toBe(114);
+    expect(threadH(agentShort, first, { ...COARSE, compactRhythm: true })).toBe(102);
 
     const nextDay = ev({ id: '$next-day', ts: BASE_TS + 24 * 60 * MIN });
     expect(threadH(nextDay, first, COARSE)).toBe(90 + 34);
+    expect(threadH(nextDay, first, { ...COARSE, compactRhythm: true })).toBe(78 + 34);
     expect(threadH(nextDay, first, { compact: true, coarsePointer: true })).toBe(6 + 22 + 34);
     expect(roomH(nextDay, first)).toBe(68 + 34);
+    expect(roomH(first, undefined, { chronologicalRoom: true })).toBe(60);
     expect(roomH(first, undefined, { threadBadge: true })).toBe(68 + 31);
   });
 

@@ -24,7 +24,10 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
-import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
+import {
+  hasPendingThreadTags,
+  resetPendingThreadTagsForTests,
+} from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -141,11 +144,11 @@ let restoreColumns: () => void;
 beforeEach(() => {
   restoreColumns = stubColumnLayout(700);
   menuProps.mockClear();
-  resetPendingThreadTagsForTests();
 });
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -191,7 +194,7 @@ describe('AllThreadsList in a Space', () => {
       .fn()
       .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValue({ event_id: '$cleared' });
-    const { shellOf } = renderScenario({
+    const { roomsById, shellOf } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a1', '$a2', '$a-pinned', '$a-done'],
@@ -226,6 +229,7 @@ describe('AllThreadsList in a Space', () => {
     const a2Resolve = shellOf(ROOM_A, '$a2').querySelector<HTMLButtonElement>(
       '[data-compact-thread-resolve]'
     )!;
+    const consoleError = vi.spyOn(console, 'error');
     fireEvent.click(a1Resolve);
     expect(a1Resolve.disabled).toBe(true);
     expect(a2Resolve.disabled).toBe(false);
@@ -247,6 +251,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a1', 'snoozed')
+    );
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a1', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
     );
     expect(a1Resolve.disabled).toBe(false);
   });
@@ -388,7 +396,7 @@ describe('AllThreadsList in a Space', () => {
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
     const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$ok' });
-    const { shellOf, store } = renderScenario({
+    const { roomsById, shellOf, store } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a-open', '$a-done', '$a-pinned'],
@@ -417,6 +425,7 @@ describe('AllThreadsList in a Space', () => {
       buildPerTagStateKey('$a-open', 'resolved')
     );
 
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       swipeCard(shellOf(ROOM_A, '$a-done'));
       await Promise.resolve();
@@ -426,6 +435,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a-done', 'resolved')
+    );
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a-done', 'resolved')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Resolve failed:'
     );
 
     sendStateEvent.mockClear();
@@ -488,6 +501,7 @@ describe('AllThreadsList in a Space', () => {
       '[data-compact-card-swipe-action="snooze"]'
     )!;
     expect(unsnoozeBtn.textContent).toBe('Unsnooze');
+    const consoleError = vi.spyOn(console, 'error');
     await act(async () => {
       fireEvent.click(unsnoozeBtn);
       await Promise.resolve();
@@ -497,6 +511,10 @@ describe('AllThreadsList in a Space', () => {
       MINDROOM_THREAD_TAGS_EVENT,
       {},
       buildPerTagStateKey('$a-snoozed', 'snoozed')
+    );
+    expect(hasPendingThreadTags(roomA, '$a-snoozed', 'snoozed')).toBe(true);
+    expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
+      '[SpaceThreadsList] Unsnooze failed:'
     );
   });
 

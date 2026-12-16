@@ -9,6 +9,7 @@ import { stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { setOverlayOpener } from '../lib/overlayFocus';
 import { DialogOpenerContext } from './ModalLayer';
+import { ViewportBounds } from './ModalLayer.css';
 import * as css from './Modal500.css';
 import { useNestedMenuHost } from './useNestedMenuHost';
 
@@ -31,6 +32,8 @@ interface Modal500Props {
    * place between pages (the account switcher). A phone that fills its screen still fills it.
    */
   fitContent?: boolean;
+  /** Keep a dialog with text input above the on-screen keyboard. */
+  fitVisualViewport?: boolean;
   /** About 480 px wide instead of 800, for a short list such as the accounts. */
   narrow?: boolean;
   /** Sizes the dialog, such as the wider settings dialog. */
@@ -79,12 +82,14 @@ export function Modal500({
   focusDialog = false,
   fillPhoneScreen = false,
   fitContent = false,
+  fitVisualViewport = false,
   narrow = false,
   className,
   children,
 }: Modal500Props) {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const fullScreen = phone && fillPhoneScreen;
+  const center = centerClass(phone, fillPhoneScreen);
   const modalRef = useModalRef(opener);
   const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
   const pauseOpener = useContext(DialogOpenerContext);
@@ -125,7 +130,7 @@ export function Modal500({
   // the page behind them would otherwise read through their menus and lower their contrast.
   return (
     <Overlay open backdrop={<OverlayBackdrop />} data-react-aria-top-layer>
-      <OverlayCenter className={centerClass(phone, fillPhoneScreen)}>
+      <OverlayCenter className={classNames(center, fitVisualViewport && ViewportBounds)}>
         <FocusTrap focusTrapOptions={trapOptions}>
           <Modal
             ref={modalRef}

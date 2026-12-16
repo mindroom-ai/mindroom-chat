@@ -1,4 +1,4 @@
-import { lazy, useEffect, useId, type ComponentType, type ReactNode } from 'react';
+import { lazy, useEffect, useId, type ComponentType } from 'react';
 import type { ParseKeys } from 'i18next';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import { useOffersSubRooms, useParentRooms } from '../matrix/state/subRooms';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
+import { knownPreviewName } from '../rooms/roomPreviewName';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
 import {
@@ -46,6 +47,8 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
 import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../routes/pathUtils';
 import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
+import { TakeOffParentEntry } from './TakeOffParentEntry';
+import type { RoomActionDialog } from './useRoomActionDialog';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
 const InviteUserPrompt = lazy(() =>
@@ -65,9 +68,6 @@ const CreateSubRoomDialog = lazy(() =>
   }))
 );
 
-/** A dialog an entry opens; it outlives the menu, and `close` ends it. */
-export type RoomActionDialog = (close: () => void) => ReactNode;
-
 /** What every entry of a room menu gets: the room, where the menu opened, and its controls. */
 export type RoomActionProps = {
   room: Room;
@@ -83,8 +83,6 @@ export type RoomActionProps = {
   close: () => void;
   /** Shows a dialog, which stays after the menu has closed. */
   showDialog: (dialog: RoomActionDialog) => void;
-  /** Called once the person has left the room from its menu. */
-  onLeft?: () => void;
 };
 
 /**
@@ -209,37 +207,15 @@ function NewSubRoomEntry({ room, spaceId, close, showDialog }: RoomActionProps) 
   );
 }
 
-/**
- * Takes the room off the list of a chat room it is a sub-room of: an empty `m.space.child` there.
- * The room keeps naming that room as its parent, which MindRoom's agents read to leave it.
- */
-function TakeOffParentEntry({
-  room,
-  parent,
-  close,
-}: {
-  room: Room;
-  parent: Room;
-  close: () => void;
-}) {
-  const { t } = useTranslation();
-  const client = useMatrixClient();
+function ListedRoomAction({ parent, ...props }: RoomActionProps & { parent: Room }) {
   const refusal = useListRoomsRefusal(parent);
   return (
-    <MenuEntry
-      icon={Icons.ArrowGoLeft}
-      directional
-      label={t('featureUi.subRooms.takeOff', { name: revealDirectionControls(parent.name) })}
-      disabledReason={refusal}
-      onSelect={() => {
-        close();
-        void client.sendStateEvent(
-          parent.roomId,
-          StateEvent.SpaceChild as never,
-          {} as never,
-          room.roomId
-        );
-      }}
+    <TakeOffParentEntry
+      {...props}
+      parent={parent}
+      roomId={props.room.roomId}
+      roomLabel={knownPreviewName(props.room)}
+      refusal={refusal}
     />
   );
 }
@@ -301,7 +277,8 @@ const resolveRemoveFromSpaceId = (
 };
 
 /** Remove from, for each chat room the room is a sub-room of and the space listing it directly. */
-function TakeOffEntry({ room, spaceId, removeFromSpaceId, close }: RoomActionProps) {
+function TakeOffEntry(props: RoomActionProps) {
+  const { room, spaceId, removeFromSpaceId, close } = props;
   const client = useMatrixClient();
   const parentRooms = useParentRooms(room);
   const roomToParents = useAtomValue(roomToParentsAtom);
@@ -317,7 +294,7 @@ function TakeOffEntry({ room, spaceId, removeFromSpaceId, close }: RoomActionPro
   return (
     <>
       {parentRooms.map((parent) => (
-        <TakeOffParentEntry key={parent.roomId} room={room} parent={parent} close={close} />
+        <ListedRoomAction key={parent.roomId} {...props} parent={parent} />
       ))}
       {parentSpace && <RemoveFromSpaceEntry room={room} parentSpace={parentSpace} close={close} />}
     </>
@@ -448,7 +425,7 @@ function ArchiveEntry({ room, close }: RoomActionProps) {
   return <ArchiveRoomMenuItem room={room} onClose={close} />;
 }
 
-function LeaveEntry({ room, close, showDialog, onLeft }: RoomActionProps) {
+function LeaveEntry({ room, close, showDialog }: RoomActionProps) {
   const { t } = useTranslation();
   return (
     <MenuEntry
@@ -459,14 +436,7 @@ function LeaveEntry({ room, close, showDialog, onLeft }: RoomActionProps) {
       onSelect={() => {
         close();
         showDialog((done) => (
-          <LeaveRoomPrompt
-            roomId={room.roomId}
-            requestClose={done}
-            onLeft={() => {
-              done();
-              onLeft?.();
-            }}
-          />
+          <LeaveRoomPrompt roomId={room.roomId} requestClose={done} onLeft={done} />
         ));
       }}
     />

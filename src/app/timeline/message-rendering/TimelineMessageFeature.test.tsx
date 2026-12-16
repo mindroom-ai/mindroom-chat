@@ -50,6 +50,8 @@ import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { attachmentSendRows } from '../attachmentSendRows';
 
+vi.mock('../../messages/edit/MessageEditor', () => ({ MessageEditor: () => null }));
+
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
 
@@ -820,9 +822,11 @@ describe('timeline message feature', () => {
     expect(messages.map((message) => !!message.props.reactions)).toEqual([true, true, false]);
     expect(messages.map((message) => message.props.highlight)).toEqual([true, true, true]);
     await act(() => messages[0]!.props.onEditId('$0'));
-    expect(renderer.root.findByProps({ 'data-message-id': '$0' }).props.edit).toBe(true);
-    expect(messages[1]!.props.edit).toBeUndefined();
-    expect(messages[2]!.props.edit).toBeUndefined();
+    expect(renderer.root.findByProps({ 'data-message-id': '$0' }).props.editDraft?.status).toBe(
+      'editing'
+    );
+    expect(messages[1]!.props.editDraft).toBeUndefined();
+    expect(messages[2]!.props.editDraft).toBeUndefined();
   });
 
   it('gives message content its event ID so tool calls can find their approval cards', async () => {
@@ -948,8 +952,52 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(true);
   });
 
-  it.each(['@reader:example.org', '@mindroom_helper:example.org'])(
-    'uses ordinary folding and live expansion for a grouped caption from %s',
+  it('shares one surface only across consecutive ordinary files in a send', async () => {
+    const names = ['tracks.zip', 'map.pdf', 'notes.txt', 'markers.xlsx', 'readme.docx'];
+    const members = names.map(
+      (name, index) =>
+        makeEvent(`$file${index}`, {
+          content: { msgtype: 'm.file', body: name, url: `mxc://example.org/${index}` },
+        }) as unknown as MatrixEvent
+    );
+    const [anchor, ...rest] = members;
+    const unrelated = makeEvent('$unrelated', {
+      content: { msgtype: 'm.file', body: 'unrelated.zip', url: 'mxc://example.org/other' },
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature(
+      [rowFor(anchor!), rowFor(unrelated, 1)],
+      undefined,
+      undefined,
+      {
+        attachmentSends: {
+          byAnchor: new Map([['$file0', { anchor: anchor!, caption: undefined, members }]]),
+          hiddenEventIds: new Set(rest.map((event) => event.getId()!)),
+          anchorByTail: new Map([['$file4', '$file0']]),
+        },
+      }
+    );
+    const surfaces = renderer.root.findAll(
+      (node) => node.type === 'div' && 'data-attachment-file-group' in node.props
+    );
+    expect(
+      surfaces.map((surface) =>
+        surface
+          .findAllByType(RenderMessageContent)
+          .filter((body) => body.props.withinFileGroup)
+          .map((body) => body.props.eventId)
+      )
+    ).toEqual([
+      ['$file0', '$file1'],
+      ['$file3', '$file4'],
+    ]);
+    expect(renderedContent(renderer).map((body) => body.props.eventId)).toEqual([
+      ...members.map((event) => event.getId()),
+      '$unrelated',
+    ]);
+  });
+
+  it.each(['@alice:example.org', '@mindroom_helper:example.org'])(
+    'folds grouped captions and wires the draft for the owned caption (%s)',
     async (sender) => {
       const anchor = makeEvent('$file', {
         sender,
@@ -981,6 +1029,19 @@ describe('timeline message feature', () => {
       expect(fold().props.collapseMode).toBe('initially-expanded');
       expect(feature().isLiveExpansionCandidate('$caption')).toBe(false);
       update();
+      expect(fold().props.collapseMode).toBe('default');
+
+      const { Message } = await import('../../messages/Message');
+      const { MessageEditor } = await import('../../messages/edit/MessageEditor');
+      const row = () => renderer.root.findByType(Message);
+      // Exercise the draft handoff, not the edit action in the mocked row.
+      await act(() => row().props.onEditId('$caption'));
+      const editor = renderer.root.findByType(MessageEditor);
+      expect(editor.props.mEvent).toBe(caption);
+      expect(editor.props.draft).toBeDefined();
+      expect(editor.props.draft).toBe(row().props.editDraft);
+      await act(() => editor.props.draft.onDone());
+      expect(renderer.root.findAllByType(MessageEditor)).toHaveLength(0);
       expect(fold().props.collapseMode).toBe('default');
     }
   );

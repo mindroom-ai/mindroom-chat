@@ -7,6 +7,7 @@ import {
   useId,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { IN_MESSAGE_NAVIGATION_EVENT } from '../lib/dom';
 
 const HIGHLIGHT_MS = 1200;
 const HIGHLIGHT_ATTRIBUTE = 'data-footnote-highlight';
@@ -113,6 +114,7 @@ export function FootnoteLink({
     event.stopPropagation();
     const target = document.getElementById(scopedTargetId);
     if (!target) return;
+    target.dispatchEvent(new Event(IN_MESSAGE_NAVIGATION_EVENT, { bubbles: true }));
     target.scrollIntoView?.({
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
       block: 'nearest',

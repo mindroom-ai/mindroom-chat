@@ -1,8 +1,8 @@
-import { CSSProperties, ReactNode, useState } from 'react';
+import { type ComponentPropsWithRef, type CSSProperties, type ReactNode, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
-import { Box, Icon, Icons, Text, color, config, toRem } from 'folds';
+import { Box, Text, color, config, toRem } from 'folds';
 import {
   MessageBadEncryptedContent,
   MessageNotDecryptedContent,
@@ -17,6 +17,7 @@ import { getFormattedMessageBody, getMessageBodyUrls } from './bodyUrls';
 import * as fileCss from './FileRow.css';
 import { useGlassHighlight } from '../../ui/glass/liquid/useLiquidGlass';
 import { revealDirectionControls, textDirection } from '../../ui/directional';
+import { FileArtwork, FileName, fileIdentity } from '../../ui/FileIdentity';
 import {
   IAudioInfo,
   IEncryptedFile,
@@ -88,6 +89,7 @@ type TextMessageProps = {
   renderAfterBody?: ReactNode;
   renderUrlsPreview?: (urls: string[]) => ReactNode;
   wrapBody?: (body: ReactNode) => ReactNode;
+  bodyProps?: ComponentPropsWithRef<'div'>;
   style?: CSSProperties;
 };
 
@@ -101,6 +103,7 @@ function TextMessage({
   renderAfterBody,
   renderUrlsPreview,
   wrapBody,
+  bodyProps,
   style,
   prefix,
   notice,
@@ -120,6 +123,7 @@ function TextMessage({
   // Text follows its own direction; UI inside it keeps the interface direction (index.css).
   const text = (
     <MessageTextBody
+      {...bodyProps}
       priority={notice ? '300' : '400'}
       jumboEmoji={jumboEmoji}
       dir={direction ?? 'auto'}
@@ -446,14 +450,20 @@ export const hasTextFilePreview = (content: MessageContent): boolean =>
 
 const useFileTypeLabel = () => {
   const { t } = useTranslation();
-  return (fileName: string, mimeType: string): string => {
-    const base = getMimeTypeBase(mimeType);
-    if (base === 'application/pdf') return t('sharedUi.msgTypeRenderers.pdfDocument');
+  return (
+    name: string,
+    mime: string,
+    { kind, suffix }: ReturnType<typeof fileIdentity>
+  ): string => {
+    const base = getMimeTypeBase(mime);
+    if (kind === 'pdf' && (suffix || !getFileNameExt(name)))
+      return t('sharedUi.msgTypeRenderers.pdfDocument');
     if (base.startsWith('image/')) return t('mindroomUi.message-search.searchResultPreview.image');
-    if (isHtmlFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.htmlDocument');
-    if (isTextPreviewableFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.textFile');
+    if (isHtmlFile(name, mime)) return t('sharedUi.msgTypeRenderers.htmlDocument');
+    if (isTextPreviewableFile(name, mime)) return t('sharedUi.msgTypeRenderers.textFile');
     if (base.startsWith('video/')) return t('mindroomUi.message-search.searchResultPreview.video');
     if (base.startsWith('audio/')) return t('mindroomUi.message-search.searchResultPreview.audio');
+    if (suffix) return suffix.toUpperCase();
     return t('sharedUi.msgTypeRenderers.file');
   };
 };
@@ -465,48 +475,35 @@ type MFileProps = {
     renderRow: (actions: ReactNode) => ReactNode
   ) => ReactNode;
   outlined?: boolean;
+  compact?: boolean;
+  withinFileGroup?: boolean;
 };
 
 /** A file card with a metadata row and room for an optional drawer below it. */
 export function MFile(props: MFileProps) {
-  const { content, renderFileContent, outlined } = props;
+  const { content, renderFileContent, outlined, compact, withinFileGroup } = props;
   const { t } = useTranslation();
-  const cardRef = useGlassHighlight<HTMLDivElement>();
+  const cardRef = useGlassHighlight<HTMLDivElement>(undefined, !withinFileGroup);
   const typeLabel = useFileTypeLabel();
   const source = readMediaSource(content);
   if (!source) return <BrokenContent />;
   const info = readInfo<IFileInfo>(content);
   const mimeType = readMimeType(info);
   const fileName = readFileName(content) ?? t('sharedUi.msgTypeRenderers.unnamedFile');
-  // The name shows its direction controls, so `report<U+202E>fdp.exe` cannot pass for a PDF.
-  const shownName = revealDirectionControls(fileName);
-  const extension = getFileNameExt(fileName).slice(0, 4).toUpperCase();
+  const identity = fileIdentity(fileName, mimeType);
+  const type = typeLabel(fileName, mimeType, identity);
   const size = typeof info.size === 'number' && Number.isFinite(info.size) ? info.size : undefined;
   const detail =
-    size !== undefined
-      ? t('sharedUi.msgTypeRenderers.fileMeta', {
-          type: typeLabel(fileName, mimeType),
-          size: bytesToSize(size),
-        })
-      : typeLabel(fileName, mimeType);
+    size === undefined
+      ? type
+      : t('sharedUi.msgTypeRenderers.fileMeta', { type, size: bytesToSize(size) });
 
   const renderRow = (actions: ReactNode) => (
     <div className={fileCss.FileRow}>
       <div className={fileCss.FileIdentity}>
-        <div className={fileCss.FileTile} aria-hidden="true">
-          {extension || <Icon size="100" src={Icons.File} />}
-        </div>
+        <FileArtwork kind={identity.kind} />
         <div className={fileCss.FileInfo}>
-          <Text
-            as="span"
-            size="T300"
-            className={fileCss.FileName}
-            truncate
-            title={shownName}
-            data-find-searchable="body"
-          >
-            {shownName}
-          </Text>
+          <FileName name={fileName} searchable />
           <Text as="span" size="T200" priority="300" truncate>
             {detail}
           </Text>
@@ -516,12 +513,21 @@ export function MFile(props: MFileProps) {
     </div>
   );
 
+  const body = renderFileContent({ body: fileName, mimeType, ...source, size }, renderRow);
+  if (withinFileGroup) return <>{body}</>;
   return (
     <div
       ref={cardRef}
-      className={classNames(fileCss.FileCard, outlined && fileCss.FileRowOutlined)}
+      className={classNames(
+        fileCss.FileCard,
+        compact &&
+          !outlined &&
+          !isTextPreviewableFile(fileName, mimeType) &&
+          fileCss.CompactFileCard,
+        outlined && fileCss.FileRowOutlined
+      )}
     >
-      {renderFileContent({ body: fileName, mimeType, ...source, size }, renderRow)}
+      {body}
     </div>
   );
 }

@@ -92,7 +92,7 @@ const messageEvent = (id: string, body = 'hello', ts = DAY_1) =>
 
 const stateEvent = (
   id: string,
-  type: 'm.room.name' | 'm.room.topic' | 'm.room.avatar',
+  type: 'm.room.name' | 'm.room.topic' | 'm.room.avatar' | 'm.room.pinned_events',
   content: Record<string, unknown>,
   ts = DAY_1
 ) =>
@@ -208,7 +208,7 @@ describe('planMembershipFolds', () => {
     expect(folds[0]?.eventIds).toEqual(['$m1', '$m2', '$m3']);
   });
 
-  it('breaks runs on room name, topic, and avatar changes while keeping moderation events inside', () => {
+  it('breaks runs on visible room state changes while keeping moderation events inside', () => {
     const events = [
       joinEvent('$m1', '@a:x'),
       kickEvent('$m2', '@b:x'),
@@ -222,6 +222,9 @@ describe('planMembershipFolds', () => {
       joinEvent('$m8', '@h:x'),
       stateEvent('$avatar', 'm.room.avatar', { url: 'mxc://example.org/pic' }),
       joinEvent('$m9', '@i:x'),
+      stateEvent('$pin', 'm.room.pinned_events', { pinned: ['$msg'] }),
+      joinEvent('$m10', '@j:x'),
+      leaveEvent('$m11', '@i:x'),
     ];
 
     const folds = planMembershipFolds(events, defaultRules);
@@ -332,7 +335,7 @@ describe('planMembershipFolds', () => {
     expect(hidden[0]?.summary).toMatchObject({ total: 3, joined: 3, banned: 0 });
   });
 
-  it('keeps a run unfolded when any of its events is in pinnedIds', () => {
+  it('keeps segments shorter than the threshold unfolded around a protected event', () => {
     const events = [
       joinEvent('$m1', '@a:x'),
       joinEvent('$m2', '@b:x'),
@@ -350,27 +353,25 @@ describe('planMembershipFolds', () => {
     expect(folds.map((fold) => fold.eventIds)).toEqual([['$m4', '$m5', '$m6']]);
   });
 
-  it('keeps a run unfolded when an event passed over inside it is in pinnedIds', () => {
+  it('splits a fold at a protected skipped event without holding its position', () => {
     const events = [
       joinEvent('$m1', '@a:x'),
       reactionEvent('$react', '$msg0'),
       joinEvent('$m2', '@b:x'),
-      joinEvent('$hidden', '@ignored:x'),
       joinEvent('$m3', '@c:x'),
-      reactionEvent('$after', '$msg0'),
-      messageEvent('$msg'),
+      joinEvent('$hidden', '@ignored:x'),
+      joinEvent('$m4', '@d:x'),
+      joinEvent('$m5', '@e:x'),
+      joinEvent('$m6', '@f:x'),
     ];
-    const foldsWith = (...pinned: string[]) =>
-      planMembershipFolds(events, {
-        isSkipped: (event) => event.getId() === '$hidden',
-        pinnedIds: new Set(pinned),
-      }).map((fold) => fold.eventIds);
-    expect(foldsWith()).toEqual([['$m1', '$m2', '$m3']]);
-    // A jump to the reaction or to the hidden event lands where it would show: inside the run.
-    expect(foldsWith('$react')).toEqual([]);
-    expect(foldsWith('$hidden')).toEqual([]);
-    // One passed over after the run's last event is a row of its own after the fold.
-    expect(foldsWith('$after')).toEqual([['$m1', '$m2', '$m3']]);
+    const folds = planMembershipFolds(events, {
+      isSkipped: (event) => event.getId() === '$hidden',
+      pinnedIds: new Set(['$hidden']),
+    });
+    expect(folds.map((fold) => fold.spanIds)).toEqual([
+      ['$m1', '$react', '$m2', '$m3'],
+      ['$m4', '$m5', '$m6'],
+    ]);
   });
 });
 

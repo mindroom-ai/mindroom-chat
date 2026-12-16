@@ -361,7 +361,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   const resolvedTagSnapshot =
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
-  const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
+  const tagContent = withPendingThreadTags(room, threadRootId, liveTagContent);
   const bundledPreviews = previews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const root =

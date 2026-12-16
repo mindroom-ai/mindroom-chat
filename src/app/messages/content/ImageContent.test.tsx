@@ -3,6 +3,8 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
+import { RowInteractionScope } from '../../ui/rowInteraction';
+import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { FileDownloadButton } from './FileHeader';
 import { ImageContent } from './ImageContent';
 import { ImageGallery } from './ImageGallery';
@@ -153,35 +155,37 @@ const FILE = {
 describe('ImageContent', () => {
   let renderer: ReactTestRenderer | undefined;
 
-  const renderImageContent = ({
-    info = { w: 4, h: 3 },
-    ...options
-  }: Pick<
-    React.ComponentProps<typeof ImageContent>,
-    | 'mimeType'
-    | 'info'
-    | 'onFallbackToFile'
-    | 'autoPlay'
-    | 'albumMore'
-    | 'markedAsSpoiler'
-    | 'fallback'
-    | 'showAttachmentShortcuts'
-    | 'groupedAttachment'
-  >) => {
+  const renderImageContent = (
+    {
+      info = { w: 4, h: 3 },
+      ...options
+    }: Pick<
+      React.ComponentProps<typeof ImageContent>,
+      | 'mimeType'
+      | 'info'
+      | 'onFallbackToFile'
+      | 'autoPlay'
+      | 'albumMore'
+      | 'markedAsSpoiler'
+      | 'fallback'
+      | 'showAttachmentShortcuts'
+      | 'groupedAttachment'
+    >,
+    wrap: (image: React.ReactElement) => React.ReactElement = (image) => image
+  ) => {
     act(() => {
-      renderer = create(
-        React.createElement(ImageContent, {
-          body: 'Test image',
-          attachmentKey: 'test-image',
-          url: 'mxc://mindroom/image',
-          info,
-          encInfo: FILE,
-          owner: OWNER,
-          ...options,
-          renderImage: ({ onClick, ...props }) =>
-            React.createElement('button', { ...props, 'data-role': 'image', onClick }),
-        })
-      );
+      const image = React.createElement(ImageContent, {
+        body: 'Test image',
+        attachmentKey: 'test-image',
+        url: 'mxc://mindroom/image',
+        info,
+        encInfo: FILE,
+        owner: OWNER,
+        ...options,
+        renderImage: ({ onClick, ...props }) =>
+          React.createElement('button', { ...props, 'data-role': 'image', onClick }),
+      });
+      renderer = create(wrap(image));
     });
     return renderer!;
   };
@@ -292,6 +296,38 @@ describe('ImageContent', () => {
       expect(tree.root.findAllByType(FileDownloadButton)).toHaveLength(groupedAttachment ? 1 : 0);
     }
   );
+
+  it('chooses the source row while its gallery is owned by the viewport', () => {
+    const release = vi.fn();
+    const begin = vi.fn(() => release);
+    function Viewport({ children }: { children: React.ReactNode }) {
+      const [opening, openViewer] = React.useState<ImageSlide>();
+      return (
+        <ImageSlidesContext
+          value={{ getSlides: () => [], openViewer, openingEventId: opening?.eventId }}
+        >
+          <RowInteractionScope begin={begin} rowKey="$source-tile">
+            {children}
+          </RowInteractionScope>
+          {opening && <ImageGallery slide={opening} requestClose={() => openViewer(undefined)} />}
+        </ImageSlidesContext>
+      );
+    }
+    const tree = renderImageContent({ mimeType: 'image/png' }, (image) => (
+      <Viewport>{image}</Viewport>
+    ));
+    expect(begin).not.toHaveBeenCalled();
+    act(() => {
+      tree.root.findByProps({ 'data-role': 'image' }).props.onClick();
+    });
+    const gallery = tree.root.findByType(ImageGallery);
+    expect(gallery.props.slide.eventId).toBe('$image');
+    expect(begin).toHaveBeenCalledExactlyOnceWith('$source-tile');
+    act(() => {
+      gallery.props.requestClose();
+    });
+    expect(release).toHaveBeenCalledOnce();
+  });
 
   it('opens the viewer on Enter', () => {
     const tree = renderImageContent({ mimeType: 'image/png' });

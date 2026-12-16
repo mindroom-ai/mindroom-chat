@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Linked threads",
+    "count": "Linked threads ({{count}})",
+    "choose": "Link a thread…",
+    "link": "Link thread",
+    "unlink": "Unlink thread",
+    "untitled": "Untitled thread",
+    "paste": "Or paste a thread link",
+    "invalid": "Choose a different thread in a room you can use.",
+    "failed": "Could not complete the action. Try again."
+  },
   "options": {
     "themeName": {
       "custom": "Custom"
@@ -344,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Close",
       "forget": "Forget this room",
-      "forgetDescription": "Also remove it from your account, history included. You can join again later if the room lets you."
+      "forgetDescription": "Remove this room and its history from your account. This does not erase messages for anyone else.",
+      "personalDescription": "Leave this room for your account only. Other members stay in the room.",
+      "listingRemains": "If the room is listed under another room, that listing stays in place.",
+      "leaveAndForget": "Leave and forget",
+      "partialFailure": "You left the room, but it was not forgotten.",
+      "retryForget": "Retry forget"
     },
     "memberFilters": {
       "label": "Show members"
@@ -359,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Forget Room",
-      "banned": "You are banned from this room."
+      "banned": "You are banned from this room.",
+      "unavailableTitle": "Room unavailable",
+      "unavailableDescription": "This room may be private, may no longer exist, or its information could not be loaded. You can try again or go back.",
+      "unnamedRoom": "Room",
+      "forgetFailed": "Could not forget this room. You can try again."
     },
     "userRoomProfile": {
       "editProfile": "Edit Profile"
@@ -1030,7 +1050,10 @@
       "newSubRoom": "New Sub-room",
       "description": "Members of {{name}} can join it, and the agents in {{name}} join it on their own.",
       "noPermission": "You can't change the rooms listed under {{name}}",
-      "takeOff": "Remove from {{name}}"
+      "takeOff": "Remove from {{name}}",
+      "removeDescription": "This removes the listing for everyone. The room is not deleted, and people stay in it. Agents that joined automatically may leave.",
+      "removeFailed": "Could not remove the listing. You can try again.",
+      "removeListing": "Remove"
     },
     "quickCapture": {
       "title": "Quick Capture",
@@ -1813,6 +1836,7 @@
       "messageReactionActions": {
         "reactionFailed": "Couldn't change your reaction. Try again."
       },
+      "historicalActivity": "Historical activity",
       "pinHistory": {
         "pinnedBy": "{{name}} pinned a message",
         "pinned": "A message was pinned",
@@ -2781,6 +2805,7 @@
       "settingDescription": "Hold Send to choose for one message."
     },
     "replyInThread": "Reply in thread…",
+    "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
     "newThreadWith": "New thread with {{name}}…",
     "aiEdit": {
@@ -2921,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Keyboard shortcuts",
+      "search": "Search shortcuts",
       "close": "Close",
       "hintsSwitch": "Show shortcut hints while holding {{key}}"
     },

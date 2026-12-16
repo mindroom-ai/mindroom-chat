@@ -25,6 +25,7 @@ import { TourRenderer } from '../tour/TourRenderer';
 import { ClientInitStorageAtom } from './ClientInitStorageAtom';
 import { ClientNonUIFeatures } from './ClientNonUIFeatures';
 import { ModeratorGrantErrorNotice } from '../members/invite/ModeratorGrantErrorNotice';
+import { ForgetRoomNotice } from '../rooms/ForgetRoomNotice';
 import { DictationSendErrorNotice } from '../composer/dictation/DictationSendErrorNotice';
 import { ThreadIgnoreUndoNotice } from '../threads/ignore/ThreadIgnoreUndoNotice';
 import { ThreadResolveUndoNotice } from '../threads/tags/ThreadResolveUndoNotice';
@@ -87,6 +88,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
           <TourOffer />
           <ContextualTipNotice />
           <ModeratorGrantErrorNotice />
+          <ForgetRoomNotice />
           <DictationSendErrorNotice />
           <ThreadIgnoreUndoNotice />
           <ThreadResolveUndoNotice />

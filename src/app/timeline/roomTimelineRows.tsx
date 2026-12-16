@@ -31,6 +31,7 @@ import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
+import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
@@ -252,6 +253,7 @@ type SharedRowSizingOptions = Omit<
 };
 
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
+  readHistoricalActivity?: TimelineMessageData['readHistoricalActivity'];
   chronologicalRoom?: boolean;
   /** Extra rows to look past for dates, without changing their usual size estimates. */
   isHiddenForDate?: (event: MatrixEvent) => boolean;
@@ -391,11 +393,15 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
-    if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
+    const historicalActivityBody = o.readHistoricalActivity?.(event);
+    if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
+    const above = rows[position - 1];
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
     return (
-      estimateRoomRowHeight(event, rows[position - 1], {
+      estimateRoomRowHeight(event, above, {
+        historicalActivityBody,
+        forceAuthorHeader: !!(above && o.readHistoricalActivity?.(above)),
         ...estimateOpts,
         ...contentOpts,
         threadBadge,
@@ -417,6 +423,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     compact: o.compactLayout,
+    compactRhythm: true,
   };
   const estimateSize = (index?: number): number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_ESTIMATE_PX;
@@ -616,6 +623,7 @@ export const isTimelineRowHidden = (
 
 type TimelineRowContentProps = {
   tileKey: VirtualItem['key'];
+  beginRowInteraction?: BeginRowInteraction;
   eventId: string;
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
@@ -747,7 +755,9 @@ function TimelineRowContent(p: TimelineRowContentProps) {
           onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
         />
       ) : undefined}
-      <SecretRequestRowScopeContext value={rowScope}>{content}</SecretRequestRowScopeContext>
+      <RowInteractionScope begin={p.beginRowInteraction} rowKey={tileKey}>
+        <SecretRequestRowScopeContext value={rowScope}>{content}</SecretRequestRowScopeContext>
+      </RowInteractionScope>
     </div>
   );
 }
@@ -828,6 +838,7 @@ export const renderTimelineTiles = (p: {
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
   measureElement: (node: Element | null) => void;
+  beginRowInteraction?: BeginRowInteraction;
 }): ReactNode[] => {
   const { threadId, timelineSet, messageData, turnFolds, membershipFolds } = p;
   const now = new Date();
@@ -880,6 +891,10 @@ export const renderTimelineTiles = (p: {
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
+    breaksAuthorGroup:
+      !threadId && messageData.readHistoricalActivity
+        ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
+        : undefined,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,
@@ -961,6 +976,7 @@ export const renderTimelineTiles = (p: {
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
         <MemoizedTimelineRowContent
           tileKey={item.key}
+          beginRowInteraction={p.beginRowInteraction}
           eventId={id}
           roomRowIndex={threadId ? undefined : eventIndex}
           row={row}

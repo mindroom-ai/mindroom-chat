@@ -1,6 +1,7 @@
 import {
   Direction,
   EventStatus,
+  type IEvent,
   type MatrixClient,
   MatrixEvent,
   NotificationCountType,
@@ -18,15 +19,18 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import { untilAborted } from '../lib/mindroomRequestError';
 import { isClientClosed } from '../matrix/client/closeClient';
-import { exactThreadReceiptState } from '../matrix/receiptReadTs';
-import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
-import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
+import { exactThreadReceiptState } from '../matrix/receiptReadTs';
+import { confirmedReceiptTarget, threadTargetLookup } from '../matrix/receiptTargets';
 import { getThreadRootReadAction } from '../matrix/room';
-import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
+import { sendOwnReceipt } from '../matrix/state/roomToUnread';
+import { rememberThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
@@ -35,7 +39,10 @@ const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
 const isConfirmed = (event: MatrixEvent | undefined): event is MatrixEvent => {
   if (!event || !isConfirmedMatrixEventId(event.getId())) return false;
   const status = event.status;
-  return status === null || status === undefined || status === EventStatus.SENT;
+  return (
+    (status === null || status === undefined || status === EventStatus.SENT) &&
+    !isThreadLinkMarker(event)
+  );
 };
 
 /** The newer of two events; on equal timestamps, `preferred`. */
@@ -407,15 +414,36 @@ const markThreadRootAsRead = async (
 
 /**
  * What a view that renders the thread's `shown` events has read: the newest reply among them, or
- * the edit that finished it. A view that renders no reply has read none.
+ * a finishing edit of that reply or the render tail. A view that renders no reply has read none.
  */
 const reachedReply = (
   shown: readonly MatrixEvent[],
   thread: Thread | null,
   room: Room
 ): MatrixEvent | undefined => {
-  const reply = shown.findLast((event) => isConfirmedReply(event, room));
-  return reply && thread ? newer(reply, finishingEditOf(reply, thread)) : reply;
+  const last = shown.findLastIndex((event) => isConfirmedReply(event, room));
+  const renderTail = shown[last];
+  if (!renderTail || !thread) return renderTail;
+
+  let reply = renderTail;
+  // Advance only to a tied, shown reply the SDK orders later; otherwise keep render order.
+  for (let i = last - 1; i >= 0; i -= 1) {
+    const candidate = shown[i]!;
+    if (candidate.getTs() !== reply.getTs()) break;
+    const replyId = reply.getId();
+    const candidateId = candidate.getId();
+    if (
+      replyId &&
+      candidateId &&
+      isConfirmedReply(candidate, room) &&
+      (thread.timelineSet?.compareEventOrdering(replyId, candidateId) ?? 0) < 0
+    ) {
+      reply = candidate;
+    }
+  }
+  const target = newer(reply, finishingEditOf(reply, thread));
+  // Changing the reply on a tie must not skip a strictly newer finish on the render tail.
+  return reply === renderTail ? target : newer(finishingEditOf(renderTail, thread), target);
 };
 
 /**
@@ -554,14 +582,36 @@ const fetchLatestRoomEvent = async (
   roomId: string
 ): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
+  const deadline = abortDeadline(9_000);
   try {
-    const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
-    const raw = response.chunk?.[0];
-    const event = raw ? (mx.getEventMapper?.()(raw) ?? new MatrixEvent(raw)) : undefined;
-    return { ok: true, event: isConfirmed(event) ? event : undefined };
+    const map = mx.getEventMapper?.() ?? ((raw: Partial<IEvent>) => new MatrixEvent(raw));
+    // The explicit unthreaded read still needs to reach unloaded activity behind quiet metadata.
+    let from: string | null = null;
+    const visited = new Set<string>();
+    while (!deadline.signal.aborted) {
+      const request: ReturnType<MatrixClient['createMessagesRequest']> = mx.createMessagesRequest(
+        roomId,
+        from,
+        from ? 30 : 1,
+        Direction.Backward
+      );
+      // eslint-disable-next-line no-await-in-loop
+      const { chunk, end } = await untilAborted(request, deadline.signal);
+      for (const event of chunk ?? []) {
+        const candidate = map(event);
+        if (isConfirmed(candidate)) return { ok: true, event: candidate };
+      }
+      if (!from && !end && !chunk?.length) return { ok: true, event: undefined };
+      if (!end || visited.has(end)) break;
+      visited.add(end);
+      from = end;
+    }
   } catch {
-    return { ok: false };
+    // An unavailable room head cannot justify clearing all local counts.
+  } finally {
+    deadline.stop();
   }
+  return { ok: false };
 };
 
 /**

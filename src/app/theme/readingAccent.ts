@@ -1,5 +1,5 @@
 import { color } from 'folds';
-import { primaryColors, readingSurfaces, themePalettes } from './colors.css';
+import { primaryColors, readingPalettes } from './colors.css';
 import type { Theme } from './useTheme';
 
 const rgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -22,8 +22,9 @@ const mix = (from: string, to: string, amount: number) => {
 };
 
 const surfaceLimit = (kind: 'light' | 'dark') => {
-  const values = readingSurfaces[kind].flatMap(({ Container, ContainerHover, ContainerActive }) =>
-    [Container, ContainerHover, ContainerActive].map(luminance)
+  const values = readingPalettes[kind].surfaces.flatMap(
+    ({ Container, ContainerHover, ContainerActive }) =>
+      [Container, ContainerHover, ContainerActive].map(luminance)
   );
   return kind === 'light' ? Math.min(...values) : Math.max(...values);
 };
@@ -36,7 +37,7 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   const byKind = cache.get(workspace) ?? {};
   const cached = byKind[kind];
   if (cached) return cached;
-  const palette = themePalettes[kind];
+  const { className, palette } = readingPalettes[kind];
   const source =
     workspace.themePalette?.primary ??
     primaryColors[workspace.name === 'custom' ? kind : workspace.name];
@@ -63,6 +64,8 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   };
   const theme: Theme = {
     ...reading,
+    classNames: [...reading.classNames, className],
+    pageColor: palette.background,
     workspace,
     fonts: workspace.fonts,
     paletteOverrides: Object.entries(overrides).map(([ref, value]) => [ref.slice(4, -1), value]),

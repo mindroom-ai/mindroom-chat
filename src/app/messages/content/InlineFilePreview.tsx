@@ -85,6 +85,7 @@ function TextFilePreview({
               size="300"
               radii="300"
               aria-label={previewLabel}
+              data-message-disclosure-toggle=""
               aria-expanded={drawerOpen}
               aria-controls={drawerOpen ? drawerId : undefined}
               title={previewLabel}
@@ -103,6 +104,7 @@ function TextFilePreview({
               title={fullViewLabel}
               aria-label={openLabel}
               aria-description={fullViewLabel}
+              data-message-disclosure-toggle=""
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
               onClick={() => media.open('full', openButton)}

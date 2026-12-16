@@ -214,6 +214,7 @@ export function CodeBlockView({
       className={classNames(css.CodeBlockAction, disclosureClassName)}
       aria-label={disclosureText === undefined ? expandLabel : undefined}
       aria-controls={sourceId}
+      data-message-disclosure-toggle=""
       aria-expanded={expanded}
       onClick={() => {
         if (!expanded) armReveal();
@@ -231,6 +232,7 @@ export function CodeBlockView({
         aria-label={t('messageCodeBlock.wrap')}
         title={t('messageCodeBlock.wrap')}
         aria-pressed={wrap}
+        data-message-disclosure-toggle=""
         onClick={() => setWrap((value) => !value)}
       >
         <WrapTextIcon />

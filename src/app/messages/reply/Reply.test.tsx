@@ -1,6 +1,7 @@
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
+import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
 import { Reply } from './Reply';
 
 vi.mock('./Reply.css', () => ({ Reply: '', ReplyContent: '' }));
@@ -12,11 +13,37 @@ vi.mock('../content/FallbackContent', () => ({
 vi.mock('../html/react-custom-html-parser', () => ({}));
 vi.mock('../../event-store/cache/useRoomEvent', () => ({
   // Keep the real Matrix event and preview formatting; avoid fetching a room.
-  useRoomEvent: (_room: Room, _id: string, getLocal: () => MatrixEvent) => getLocal(),
+  useRoomEvent: vi.fn((_room: Room, _id: string, getLocal: () => MatrixEvent) => getLocal()),
 }));
-vi.mock('../ThreadIndicator', () => ({
-  ThreadIndicator: () => null,
-}));
+
+it('shows only the clickable quote when the quoted event is in a thread', () => {
+  const event = new MatrixEvent({
+    event_id: '$quoted',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Quoted text' },
+  });
+  const room = { findEventById: () => event } as unknown as Room;
+  const onClick = vi.fn();
+  let renderer!: ReturnType<typeof create>;
+  act(() => {
+    renderer = create(
+      <Reply room={room} replyEventId="$quoted" threadRootId="$root" onClick={onClick} />
+    );
+  });
+  try {
+    expect(useRoomEvent).toHaveBeenLastCalledWith(room, '$quoted', expect.any(Function), {
+      threadId: '$root',
+    });
+    expect(renderer.root.findAllByType('button')).toHaveLength(1);
+    expect(renderer.root.findByType('button').props).toMatchObject({
+      'data-event-id': '$quoted',
+      onClick,
+    });
+    expect(JSON.stringify(renderer.toJSON())).toContain('Quoted text');
+  } finally {
+    act(() => renderer.unmount());
+  }
+});
 
 it('shows compact readable tool summaries in replies and updates after an edit', () => {
   const event = new MatrixEvent({

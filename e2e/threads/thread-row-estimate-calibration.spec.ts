@@ -149,6 +149,14 @@ const buildCalibrationEvents = (): MatrixEventJson[] => {
 
   addPairs('tail', 10);
   addPairs('guard_bottom', 12);
+  push(
+    '$cal_guard_spacing',
+    2,
+    html(
+      '<p>First line<br>Still first.</p><br><p>Second paragraph.</p>\n<br>\n<br><p>Third paragraph.</p>',
+      'First line\nStill first.\n\nSecond paragraph.\n\nThird paragraph.'
+    )
+  );
   return events;
 };
 
@@ -254,9 +262,23 @@ test('phone thread row estimates calibrate against DOM tiles and bound upward ho
 
     await page.goto(`/home/${encodeURIComponent(ROOM)}?threadId=${encodeURIComponent(ROOT)}`);
     const timeline = page.locator('[data-timeline-rows][data-thread-count]');
-    await expect(timeline.locator(`[data-message-id="${finalId}"]`)).toBeVisible({
-      timeout: 30_000,
-    });
+    const finalRow = timeline.locator(`[data-message-id="${finalId}"]`);
+    await expect(finalRow).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(() =>
+        finalRow.locator('p').evaluateAll(([first, second, third]) => {
+          if (!first || !second || !third) return [];
+          const a = first.getBoundingClientRect();
+          const b = second.getBoundingClientRect();
+          const c = third.getBoundingClientRect();
+          return [
+            Math.round(b.top - a.bottom),
+            Math.round(c.top - b.bottom),
+            Math.round(a.height / b.height),
+          ];
+        })
+      )
+      .toEqual([8, 8, 2]); // A bare break run is one gap; the inline hard break stays a full line.
     await expect(timeline).toHaveAttribute('data-thread-count', String(expectedRowCount));
     const scroller = timeline.locator('xpath=../..');
     await expect

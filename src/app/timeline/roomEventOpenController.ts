@@ -390,7 +390,7 @@ export const useRoomEventOpenController = (opts: {
       const activeFoldedRows = o.foldedRowsRef ? o.foldedRowsRef.current : o.foldedRows;
       const foldedRow = threadId ? undefined : activeFoldedRows?.get(evtId);
       if (foldedRow !== undefined) {
-        // Loaded, inside a closed fold: the focus keeps its run unfolded from the next render on.
+        // Loaded, inside a closed fold: the focus keeps its position outside the fold on rerender.
         setFocusItem({ eventId: evtId, index: foldedRow, scrollTo: true, highlight });
         onScroll?.(true);
         return;

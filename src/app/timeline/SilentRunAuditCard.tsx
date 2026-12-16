@@ -186,6 +186,7 @@ function AuditRunRow({
       <button
         type="button"
         className={css.AuditRowButton}
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
@@ -170,6 +170,33 @@ for (const back of [false, true]) {
     await expect(pane).toHaveCount(0);
   });
 }
+
+test.describe('phone queued upload cancellation', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('one tap on queued Cancel after Back restores the draft', async ({ page }) => {
+    const { releaseUpload, sends, editor, composer } = await start(page, 'phone_cancel_after_back');
+    try {
+      const pane = page.locator('[data-pending-submission="pane"]');
+      await expect(pane.getByRole('heading', { name: 'Starting thread' })).toBeVisible();
+      await pane.getByRole('button', { name: 'Back', exact: true }).tap();
+      await expect(pane).toHaveCount(0);
+      const row = composer.locator('[data-pending-submission="row"]');
+      await expect(row).toContainText(caption);
+      const collapsed = composer.locator('[data-composer-expanded]');
+      await expect(collapsed).toHaveAttribute('data-composer-expanded', 'false');
+      const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await cancel.tap();
+      await expect(row).toHaveCount(0);
+      await expect(editor).toHaveText(caption);
+      await expect(composer.getByText(file, { exact: true })).toBeVisible();
+      expect(sends).toEqual([]);
+    } finally {
+      releaseUpload('ok');
+    }
+  });
+});
 
 test('All Threads pending uploads stay below the expanded toolbar on a short phone', async ({
   page,
@@ -401,16 +428,15 @@ test.describe('touch jobs dock', () => {
   });
 });
 
-test('both upload panels stay reachable above a short phone keyboard', async ({
-  page,
-  context,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+const checkUploadPanelsAboveKeyboard = async (
+  page: Page,
+  context: BrowserContext,
+  coarse: boolean
+) => {
   await standInVisualViewport(context);
-  const { composer, editor } = await openFixture(page, 'phone_keyboard', {
-    inThread: true,
-    populated: true,
-  });
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(coarse);
+  const label = coarse ? 'phone_keyboard_touch' : 'phone_keyboard';
+  const { composer, editor } = await openFixture(page, label, { inThread: true, populated: true });
   const moreNames = Array.from({ length: 7 }, (_, i) => `example-appendix-${i + 1}.txt`);
   const { releaseUpload, sends } = await queueUpload(page, composer, editor, ...moreNames);
   const row = composer.locator('[data-pending-submission="row"]');
@@ -434,7 +460,7 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   const keyboardHeight = () =>
     page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
   const banner = thread.locator('[data-thread-header]');
-  const stackLocator = row.locator('..');
+  const stackLocator = composer.locator('[data-room-upload-stack]');
   const keyboardWithTimeline = 460;
   await editor.focus();
   await page.evaluate(
@@ -507,7 +533,7 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await progress.scrollIntoViewIfNeeded();
   await expect(progress).toBeInViewport({ ratio: 1 });
   await expect(editor).toBeFocused();
-  await shot(page, 'queued-row-phone-keyboard');
+  await shot(page, coarse ? 'queued-row-phone-keyboard-touch' : 'queued-row-phone-keyboard');
 
   // At the end of the pending list, the next wheel gesture must scroll the outer stack.
   const pendingList = row.locator(':scope > div');
@@ -526,14 +552,26 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await page.mouse.wheel(0, toggleBox.y - stack.y + (toggleBox.height - stack.height) / 2);
   await expect(toggle).toBeInViewport({ ratio: 1 });
   await expect(removeAll).toBeInViewport({ ratio: 1 });
+  // Wheel over the header to reach the end of the outer stack, not the end of the file list.
+  const stackScrollRange = await stackLocator.evaluate((el) => el.scrollHeight - el.clientHeight);
   await removeAll.hover();
-  await page.mouse.wheel(0, 150);
+  await page.mouse.wheel(0, stackScrollRange);
+  await expect
+    .poll(() => stackLocator.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThanOrEqual(1);
   await expect(removeFile).toBeInViewport({ ratio: 1 });
-  await removeFile.click();
+  const removeSize = await removeFile.boundingBox();
+  const targetSize = coarse ? 44 : 36;
+  expect(removeSize?.width ?? 0).toBeGreaterThanOrEqual(targetSize);
+  expect(removeSize?.height ?? 0).toBeGreaterThanOrEqual(targetSize);
+  await expect(editor).toBeFocused();
+  await expect.poll(keyboardHeight).toBe(310);
+  if (coarse) await removeFile.tap();
+  else await removeFile.click();
   await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
 
-  await page.mouse.wheel(0, -150);
+  await page.mouse.wheel(0, -stackScrollRange);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await cancel.click();
   await expect(row).toHaveCount(0);
@@ -541,7 +579,16 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(composer.getByText(staged, { exact: true })).toBeVisible();
   releaseUpload('ok');
   expect(sends).toEqual([]);
-});
+};
+
+for (const coarse of [false, true]) {
+  test.describe(coarse ? 'coarse pointer' : 'standard pointer', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: coarse });
+
+    test('both upload panels stay reachable above a short phone keyboard', ({ page, context }) =>
+      checkUploadPanelsAboveKeyboard(page, context, coarse));
+  });
+}
 
 test('leaving a thread destroys its board but the queued batch still sends', async ({ page }) => {
   const { releaseUpload, sends, composer } = await start(page, 'leave', true);

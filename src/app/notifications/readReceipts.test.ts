@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import {
@@ -430,6 +431,48 @@ describe('markThreadAsRead', () => {
 });
 
 describe('markRoomAndThreadsAsRead', () => {
+  it.each([true, false])(
+    'looks behind multiple pages of link metadata (cursor advances: %s)',
+    async (found) => {
+      const local = makeMessageEvent('$main', 1);
+      const remote = makeThreadReplyEvent('$remote-reply', 2);
+      const marker = new MatrixEvent({
+        ...makeMessageEvent('$link', 3).event,
+        type: MINDROOM_THREAD_LINK,
+        content: linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID }),
+      });
+      const quietPage = Array.from({ length: 30 }, (_, i) => ({
+        ...marker.event,
+        event_id: `$older-marker-${i}`,
+      }));
+      const room = { ...makeRoom([local]), hasThreadUnreadNotification: () => true };
+      const mx = {
+        ...makeClient(room),
+        createMessagesRequest: vi
+          .fn()
+          .mockResolvedValueOnce({ chunk: [marker.event], end: 'older' })
+          .mockResolvedValueOnce({ chunk: quietPage, end: 'more' })
+          .mockResolvedValue({ chunk: found ? [remote.event] : quietPage, end: 'more' }),
+      };
+      const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
+      onTestFinished(() => sendOwnReceipt.mockRestore());
+
+      await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+
+      expect(mx.createMessagesRequest.mock.calls).toEqual([
+        [ROOM_ID, null, 1, Direction.Backward],
+        [ROOM_ID, 'older', 30, Direction.Backward],
+        [ROOM_ID, 'more', 30, Direction.Backward],
+      ]);
+      expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(
+        found ? remote : local,
+        ReceiptType.Read,
+        true
+      );
+      expect(sendOwnReceipt).toHaveBeenCalledTimes(found ? 1 : 0);
+    }
+  );
+
   it.each(['unloaded', 'thread counts', 'stale aggregate'])(
     'asks for one server event when the local room state is %s',
     async (state) => {

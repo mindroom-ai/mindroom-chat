@@ -48,6 +48,7 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
@@ -476,7 +477,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
 
   useRoomLocalEchoRefresh(room, (event, { initial }) => {
-    if (isSilentScheduledEvent(event, room)) return;
+    if (isThreadLinkMarker(event) || isSilentScheduledEvent(event, room)) return;
     repaint();
     // A message the reader sends in the room shows at once, wherever they were in it: its first
     // report, before its row renders, takes the view there (`onOwnSend`), and the New Messages
@@ -607,6 +608,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
   }, [atLiveEndRef, mx, paintAudits, room, roomTimelines, threadId]);
 
   useLiveEventArrive(room, (event, { liveEvent, timeline, toStartOfTimeline }) => {
+    if (isThreadLinkMarker(event)) return;
     if (o.repaintsLoadedPeer?.(event)) repaint();
     if (isSilentScheduledEvent(event, room)) {
       if (threadId) {

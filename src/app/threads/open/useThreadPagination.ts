@@ -24,8 +24,8 @@ import type { PersistThreadEventCache } from '../../event-store/engine/enginePer
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { getEarliestLoadedReplyAnchor } from './threadOpenBackwardCursor';
 import type {
+  ThreadOpenLease,
   ThreadPagination,
-  ThreadPaginationRequest,
   ThreadPrependViewportPort,
   ThreadRoute,
   ThreadSessionCommands,
@@ -53,24 +53,13 @@ export const useThreadPagination = (
   const [owner] = useState(() => {
     let identity = route;
     let alive = true;
-    let active:
-      { request: ThreadPaginationRequest; viewport: ThreadPrependViewportPort } | undefined;
+    type Request = { lease: ThreadOpenLease };
+    let active: Request | undefined;
     const wake = () => {
       if (alive) publish((revision) => revision + 1);
     };
-    const isCurrent = (request: ThreadPaginationRequest) =>
-      alive && active?.request === request && session.isCurrent(request.lease);
-    const reset = () => {
-      active?.viewport.finish(active.request);
-      active = undefined;
-    };
-    const finish = (request: ThreadPaginationRequest) => {
-      if (active?.request !== request) return;
-      const { viewport } = active;
-      active = undefined;
-      wake();
-      viewport.finish(request);
-    };
+    const isCurrent = (request: Request) =>
+      alive && active === request && session.isCurrent(request.lease);
     const paginateBack = async (singlePage = false): Promise<boolean> => {
       const lease = session.captureLease();
       if (!lease || active) return false;
@@ -78,17 +67,16 @@ export const useThreadPagination = (
       const { mx, room, sessionId, thread, threadEvents, viewport, beginThreadCacheWrite } =
         current;
       const persistThreadEventCache = beginThreadCacheWrite();
-      const request: ThreadPaginationRequest = { lease };
-      if (!viewport.begin(request)) return false;
-      active = { request, viewport };
-      wake();
-      session.beginManualHistoryRead();
+      const request = { lease };
+      active = request;
       const stillCurrent = () => {
         if (isCurrent(request)) return true;
         countCacheProbe('threadPaginateBackStaleThreadBails');
         return false;
       };
       try {
+        viewport.onAccepted();
+        wake();
         const timelineSet = thread?.getUnfilteredTimelineSet();
         const first = timelineSet
           ? getFirstLinkedTimeline(timelineSet.getLiveTimeline(), Direction.Backward)
@@ -186,7 +174,7 @@ export const useThreadPagination = (
             ) {
               cachedTimeline.setPaginationToken(beforeToken ?? null, Direction.Backward);
             }
-            await viewport.waitForQuiescence(request);
+            await viewport.waitForQuiescence();
             if (!stillCurrent()) return false;
             const committed = session.commitPage(lease, {
               kind: 'back-cache',
@@ -211,7 +199,7 @@ export const useThreadPagination = (
           return false;
         }
         if (!stillCurrent()) return false;
-        await viewport.waitForQuiescence(request);
+        await viewport.waitForQuiescence();
         if (!stillCurrent()) return false;
         const live = timelineSet.getLiveTimeline();
         if (live !== paginatedWindow) return false;
@@ -224,7 +212,10 @@ export const useThreadPagination = (
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;
       } finally {
-        finish(request);
+        if (active === request) {
+          active = undefined;
+          wake();
+        }
       }
     };
     const pagination: ThreadPagination = {
@@ -237,7 +228,8 @@ export const useThreadPagination = (
     return {
       pagination,
       observeRoute: (next: ThreadRoute) => {
-        if (identity.roomId !== next.roomId || identity.threadId !== next.threadId) reset();
+        if (identity.roomId !== next.roomId || identity.threadId !== next.threadId)
+          active = undefined;
         identity = next;
       },
       mount: () => {
@@ -245,7 +237,7 @@ export const useThreadPagination = (
       },
       cleanup: () => {
         alive = false;
-        reset();
+        active = undefined;
       },
     };
   });

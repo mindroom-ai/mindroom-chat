@@ -5,6 +5,7 @@ import { getShallowSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { parseMatrixToUser } from '../../matrix/matrix-to';
 import { isPendingLocalEchoEvent } from '../../matrix/protocol/pendingLocalEcho';
+import { isThreadLinkMarker } from '../../matrix/protocol/threadLinks';
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getLatestEdit, trimReplyFromBody } from '../../matrix/room';
 import type { IgnoredThreadEntry } from '../../preferences/roamingIgnoredThreads';
@@ -49,6 +50,7 @@ const canWake = (room: Room, event: MatrixEvent): boolean => {
   const type = event.getType();
   return (
     (isVisibleThreadTextMessageEventType(type) || type === 'm.sticker') &&
+    !isThreadLinkMarker(event) &&
     !event.isState() &&
     !event.isRedacted() &&
     !event.isDecryptionFailure() &&
@@ -146,7 +148,7 @@ const getLatestConfirmedThreadEventTs = ({ room, threadRootId, record }: ThreadS
     else unconfirmedTimes.add(ts);
   };
   const takeEvent = (event: MatrixEvent | null | undefined) => {
-    if (!event) return;
+    if (!event || isThreadLinkMarker(event)) return;
     take(event);
     // A locally applied edit can hide a still-confirmed bundled revision.
     take(event.replacingEvent());
@@ -245,7 +247,7 @@ export const isThreadCurrentlyIgnored = ({
   if (root && eventWakes(room, root, userId, watermark, false)) return false;
   let latestLoadedOwnReplyTs = 0;
   for (const reply of replies) {
-    if (!reply || reply.getId() === threadRootId) continue;
+    if (!reply || reply.getId() === threadRootId || isThreadLinkMarker(reply)) continue;
     if (shouldEventWakeIgnoredThread({ room, event: reply, userId, entry })) return false;
     if (reply.getSender() === userId) {
       latestLoadedOwnReplyTs = Math.max(

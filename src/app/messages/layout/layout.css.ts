@@ -3,6 +3,7 @@ import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
+import { readingPalettes } from '../../theme/colors.css';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
@@ -186,12 +187,24 @@ export const BubbleContent = style({
 // The reader's own bubble sits at the end of the content column.
 export const OwnBubble = style({ marginInlineStart: 'auto' });
 
+const inReadingTheme = (
+  scope = `:is(.${readingPalettes.light.className}, .${readingPalettes.dark.className})`
+) => `body${scope} &:not(:where([data-workspace-theme] *))`;
+
 // Sender names take the colour of the sender's standing in the room: whoever leads it (creators
 // and administrators) in blue, moderators in violet, everyone else in teal. The dark themes use
-// lighter shades of the same hues.
-const nameTone = (light: string, dark: string) => ({
+// lighter shades of the same hues. In split mode, the selected row and bubble need more contrast.
+const nameTone = (
+  light: string,
+  dark: string,
+  readingKind: 'light' | 'dark',
+  readingColor: string
+) => ({
   color: light,
-  selectors: { [inDarkTheme('&')]: { color: dark } },
+  selectors: {
+    [inDarkTheme('&')]: { color: dark },
+    [inReadingTheme(`.${readingPalettes[readingKind].className}`)]: { color: readingColor },
+  },
 });
 
 export const Username = recipe({
@@ -213,9 +226,9 @@ export const Username = recipe({
   ],
   variants: {
     tone: {
-      lead: nameTone('#4365B0', '#93AEF0'),
-      moderator: nameTone('#7C4AB0', '#C3A0EC'),
-      member: nameTone('#357381', '#7CC0CC'),
+      lead: nameTone('#4365B0', '#93AEF0', 'dark', '#9CB8F4'),
+      moderator: nameTone('#7C4AB0', '#C3A0EC', 'dark', '#CBAAF1'),
+      member: nameTone('#357381', '#7CC0CC', 'light', '#326A78'),
     },
   },
 });
@@ -233,6 +246,7 @@ export const MessageTextBody = recipe({
     jumboEmoji: { true: { fontSize: toRem(32), lineHeight: toRem(44) } },
     emote: { true: { fontStyle: 'italic' } },
     notice: { true: { opacity: config.opacity.P500 } },
+    ordinary: { true: { selectors: { [inReadingTheme()]: { opacity: 1 } } } },
   },
 });
 

@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
@@ -46,7 +47,7 @@ const tall = (body: string) => ({
   formatted_body: `<p>${body}</p><pre><code>${'placeholder\n'.repeat(14)}</code></pre>`,
 });
 
-const seed = async (tailLength: number, withOlder = false) => {
+const seed = async (tailLength: number, withOlder = false, tallPreview = false) => {
   const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const reader = await registerDisposableUser(`stage_${tag}`, 'placeholder-e2e-password');
   const agent = await registerAgentAccount(homeserver, `stage_${tag}`);
@@ -60,23 +61,31 @@ const seed = async (tailLength: number, withOlder = false) => {
   const human = (content: Record<string, unknown>) => send(reader.accessToken, content);
   const bot = (content: Record<string, unknown>) => send(agent.accessToken, content);
   const root = await bot({ body: 'Placeholder root' });
+  const ordered = (send: typeof human) => async (content: Record<string, unknown>) => {
+    // The thread breaks server timestamp ties by event ID, not fixture send order.
+    await wait(5);
+    return send(content);
+  };
+  const seedHuman = ordered(human);
+  const seedBot = ordered(bot);
   const relation = threadRelation(root);
   const older = withOlder
-    ? await human({ ...tall('Placeholder older reply'), ...relation })
+    ? await seedHuman({ ...tall('Placeholder older reply'), ...relation })
     : undefined;
-  const question = await human({ body: 'Placeholder question', ...relation });
-  const firstProgress = await bot({ body: 'Placeholder progress A', ...relation });
-  const secondProgress = await bot({ body: 'Placeholder progress B', ...relation });
-  await bot({ body: 'Placeholder progress C', ...relation });
-  const answer = await bot({ body: 'Placeholder answer', ...relation });
-  const readerReply = await human({ body: 'Placeholder reader reply', ...relation });
-  let lastTail: string | undefined;
+  const question = await seedHuman({ body: 'Placeholder question', ...relation });
+  const firstProgress = await seedBot({ body: 'Placeholder progress A', ...relation });
+  const secondProgress = await seedBot({ body: 'Placeholder progress B', ...relation });
+  await seedBot({ body: 'Placeholder progress C', ...relation });
+  const preview = (body: string) => (tallPreview ? tall(body) : { body });
+  const answer = await seedBot({ ...preview('Placeholder answer'), ...relation });
+  const readerReply = await seedHuman({ ...preview('Placeholder reader reply'), ...relation });
+  const tail: string[] = [];
   /* eslint-disable no-await-in-loop */
   for (let i = 0; i < tailLength; i += 1) {
-    lastTail = await human({ ...tall(`Placeholder tail ${i}`), ...relation });
+    tail.push(await seedHuman({ ...tall(`Placeholder tail ${i}`), ...relation }));
   }
   /* eslint-enable no-await-in-loop */
-  const empty = await human({ body: 'Placeholder empty root' });
+  const empty = await seedHuman({ body: 'Placeholder empty root' });
   return {
     reader,
     agent,
@@ -88,7 +97,8 @@ const seed = async (tailLength: number, withOlder = false) => {
     secondProgress,
     answer,
     readerReply,
-    lastTail,
+    lastTail: tail.at(-1),
+    tail,
     empty,
     human,
     bot,
@@ -325,14 +335,17 @@ for (const source of ['relations', 'cache'] as const) {
       // core would anchor to goes away; the reader's reply below the fold is already visible.
       const rows = page.locator('[data-thread-count]');
       await expect(rows).toBeAttached();
-      await readScroll(rows, { gap: 1e9 });
-      await expect(row(page, f.secondProgress)).toBeAttached();
       if (source === 'cache') {
+        await readScroll(rows, { gap: 1e9 });
+        await expect(row(page, f.secondProgress)).toBeAttached();
         await readScroll(rows, { eventId: f.secondProgress, offset: 15 });
       } else {
         const chip = boundary(page);
         await expect(chip).toBeDisabled();
-        expect((await readScroll(rows)).top).toBe(0);
+        await expect(reply).toBeInViewport();
+        // The first provable reader choice is on the visible preview, not the hidden loading band.
+        await readScroll(rows, { gap: 1e9 });
+        await expect.poll(async () => (await readScroll(rows)).top).toBe(0);
         const root = await row(page, f.root).boundingBox();
         const line = await chip.boundingBox();
         const first = await row(page, f.firstProgress).boundingBox();
@@ -369,6 +382,115 @@ for (const source of ['relations', 'cache'] as const) {
       await expect(boundary(page)).toHaveCount(0);
     } finally {
       releaseNetwork();
+    }
+  });
+}
+
+const clickVisibleControl = async (page: Page, button: Locator) => {
+  await expect(button).toBeInViewport();
+  const box = await button.boundingBox();
+  if (!box) throw new Error('Missing visible control');
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // Use a trusted click without Playwright scrolling the control into view first.
+  expect(
+    await button.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point)
+  ).toBe(true);
+  await page.mouse.click(point.x, point.y);
+};
+
+for (const action of ['header action', 'held press', 'scroll away', 'edit reply'] as const) {
+  test(`staged latest: ${action} during history hydration @webkit`, async ({ page }) => {
+    if (action === 'held press') await page.setViewportSize({ width: 390, height: 740 });
+    const f = await seed(8, false, action !== 'edit reply');
+    await hideOlderEvents(page, ...f.tail);
+    const { promise: history, resolve: release } = deferred<void>();
+    await page.route(
+      threadRelations(f.root),
+      teardownSafe(page, async (route) => {
+        await history;
+        await route.fulfill({ response: await route.fetch() });
+      })
+    );
+    await login(page, f);
+    await page.goto(threadPath(f.room, f.root));
+    const rows = page.locator('[data-thread-count]');
+    const banner = page.locator('[data-thread-context-banner]');
+    const preview = row(page, action === 'edit reply' ? f.question : f.readerReply);
+    const answer = row(page, f.answer);
+    const newest = row(page, f.lastTail!);
+    const editor = preview.locator('[data-editable-name="MessageEditor"]');
+    let held = false;
+    try {
+      await expect(preview).toBeInViewport();
+      await expect(newest).toHaveCount(0);
+      await expectAtEdge(rows);
+      const count = Number(await rows.getAttribute('data-thread-count'));
+      if (action === 'header action') {
+        await clickVisibleControl(
+          page,
+          banner.getByRole('button', { name: 'Thread options', exact: true })
+        );
+        await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+        await page.keyboard.press('Escape');
+      } else if (action === 'edit reply') {
+        await preview.getByText('Placeholder question', { exact: true }).hover();
+        await expectAtEdge(rows);
+        await clickVisibleControl(
+          page,
+          preview.getByRole('button', { name: 'Edit Message', exact: true })
+        );
+        await expect(editor).toBeFocused();
+        await expect(editor).toBeInViewport({ ratio: 1 });
+      } else if (action === 'held press') {
+        const box = await preview.boundingBox();
+        const scroller = await rows.evaluateHandle(findThreadScroller);
+        const viewport = await scroller.boundingBox();
+        await scroller.dispose();
+        if (!box || !viewport) throw new Error('Missing preview reply or viewport');
+        const x = box.x + box.width / 2;
+        const y = Math.min(box.y + box.height / 2, viewport.y + viewport.height - 80);
+        expect(
+          await preview.evaluate(
+            (el, point) => el.contains(document.elementFromPoint(point.x, point.y)),
+            { x, y }
+          )
+        ).toBe(true);
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        held = true;
+      } else {
+        await banner.hover();
+        await page.mouse.wheel(0, -220);
+        await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(20);
+        await settlePaint(page);
+        await expect(answer).toBeInViewport({ ratio: 0.5 });
+      }
+      release();
+      await expect
+        .poll(async () => Number(await rows.getAttribute('data-thread-count')))
+        .toBeGreaterThan(count);
+      await settlePaint(page);
+      if (action === 'scroll away') {
+        await expect(answer).toBeInViewport({ ratio: 0.5 });
+        await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(500);
+        await expect(newest).not.toBeInViewport();
+      } else if (action === 'edit reply') {
+        await expect(editor).toBeFocused();
+        await expect(editor).toBeInViewport({ ratio: 1 });
+        await expect(newest).not.toBeInViewport();
+      } else {
+        if (held) {
+          await expect(preview).toBeInViewport();
+          await expect(newest).not.toBeInViewport();
+          await page.mouse.up();
+          held = false;
+        }
+        await expect(newest).toBeInViewport();
+        await expectAtEdge(rows);
+      }
+    } finally {
+      release();
+      if (held) await page.mouse.up();
     }
   });
 }

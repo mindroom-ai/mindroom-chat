@@ -105,8 +105,10 @@ it('loads a small diff once and opens it in full view with the drawer collapsed 
 
   click('Hide preview');
   expect(embedded(container)).toBeNull();
-  click(open);
+  const opener = screen.getByRole('button', { name: open });
+  fireEvent.click(opener);
   const opened = await dialog();
+  expect(opener.hasAttribute('data-message-disclosure-toggle')).toBe(true);
   expect(opened.querySelector('code')?.textContent).toContain('+new<U+202E>');
   expect(within(opened).queryByRole('tablist')).toBeNull();
   fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));

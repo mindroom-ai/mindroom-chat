@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Hilos vinculados",
+    "count": "Hilos vinculados ({{count}})",
+    "choose": "Vincular un hilo…",
+    "link": "Vincular hilo",
+    "unlink": "Desvincular hilo",
+    "untitled": "Hilo sin título",
+    "paste": "O pega el enlace a un hilo",
+    "invalid": "Elige otro hilo en una sala que puedas usar.",
+    "failed": "No se pudo completar la acción. Inténtalo de nuevo."
+  },
   "options": {
     "themeName": {
       "custom": "Personalizado"
@@ -353,7 +364,12 @@
     "leaveRoomPrompt": {
       "close": "Cerrar",
       "forget": "Olvidar esta sala",
-      "forgetDescription": "También la quita de tu cuenta, con su historial. Podrás volver a unirte más tarde si la sala lo permite."
+      "forgetDescription": "Quita esta sala y su historial de tu cuenta. No borra los mensajes para nadie más.",
+      "personalDescription": "Solo tu cuenta saldrá de esta sala. Los demás miembros permanecerán en ella.",
+      "listingRemains": "Si la sala figura bajo otra sala, seguirá apareciendo en esa lista.",
+      "leaveAndForget": "Salir y olvidar",
+      "partialFailure": "Saliste de la sala, pero no se pudo olvidar.",
+      "retryForget": "Volver a intentar olvidar"
     },
     "memberFilters": {
       "label": "Mostrar miembros"
@@ -368,7 +384,11 @@
     },
     "roomCard": {
       "forget": "Olvidar sala",
-      "banned": "Tienes vetada la entrada a esta sala."
+      "banned": "Tienes vetada la entrada a esta sala.",
+      "unavailableTitle": "Sala no disponible",
+      "unavailableDescription": "Quizá la sala sea privada, ya no exista o no se haya podido cargar su información. Puedes intentarlo de nuevo o volver atrás.",
+      "unnamedRoom": "Sala",
+      "forgetFailed": "No se pudo olvidar esta sala. Puedes intentarlo de nuevo."
     },
     "userRoomProfile": {
       "editProfile": "Editar perfil"
@@ -1050,7 +1070,10 @@
       "newSubRoom": "Nueva subsala",
       "description": "Los miembros de {{name}} pueden unirse, y los agentes de {{name}} se unen por sí solos.",
       "noPermission": "No puedes cambiar las salas que figuran bajo {{name}}",
-      "takeOff": "Quitar de {{name}}"
+      "takeOff": "Quitar de {{name}}",
+      "removeDescription": "Esto quita la sala de la lista para todos. La sala no se elimina y las personas que están en ella se quedan. Los agentes que se unieron automáticamente pueden salir.",
+      "removeFailed": "No se pudo quitar la sala de la lista. Puedes intentarlo de nuevo.",
+      "removeListing": "Quitar"
     },
     "quickCapture": {
       "title": "Captura rápida",
@@ -1843,6 +1866,7 @@
       "messageReactionActions": {
         "reactionFailed": "No se pudo cambiar tu reacción. Inténtalo de nuevo."
       },
+      "historicalActivity": "Actividad histórica",
       "pinHistory": {
         "pinnedBy": "{{name}} fijó un mensaje",
         "pinned": "Se fijó un mensaje",
@@ -2874,6 +2898,7 @@
       "settingDescription": "Mantén pulsado Enviar para elegir en un solo mensaje."
     },
     "replyInThread": "Responder en el hilo…",
+    "newThread": "Nuevo hilo…",
     "newThreadIn": "Nuevo hilo en {{room}}…",
     "newThreadWith": "Nuevo hilo con {{name}}…",
     "aiEdit": {
@@ -3016,6 +3041,7 @@
   "shortcuts": {
     "help": {
       "title": "Atajos de teclado",
+      "search": "Buscar atajos de teclado",
       "close": "Cerrar",
       "hintsSwitch": "Mostrar pistas de atajos al mantener {{key}}"
     },

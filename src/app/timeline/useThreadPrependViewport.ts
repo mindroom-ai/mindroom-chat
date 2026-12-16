@@ -1,7 +1,6 @@
 import { useMemo, type RefObject } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import type { BottomFollowOwner } from './bottomFollowOwner';
-import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import type { ThreadPrependViewportPort } from '../threads/open/threadSessionTypes';
 import { waitForScrollQuiescence } from './scrollQuiescence';
 
@@ -11,28 +10,21 @@ import { waitForScrollQuiescence } from './scrollQuiescence';
  * place for every page that lands above them, so requests no longer capture an anchor.
  */
 export const useThreadPrependViewport = ({
-  controller,
   scrollRef,
   bottomFollow,
   virtualizer,
 }: {
-  controller: ThreadBackPaginationController;
   scrollRef: RefObject<HTMLDivElement | null>;
   bottomFollow: BottomFollowOwner;
   virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, 'cancelScroll'>;
 }): ThreadPrependViewportPort =>
   useMemo(
     () => ({
-      begin: (request) => {
-        if (!controller.begin(request)) return false;
+      onAccepted: () => {
         bottomFollow.disarm();
         virtualizer.cancelScroll();
-        return true;
       },
-      waitForQuiescence: async (request) => {
-        if (controller.owns(request)) await waitForScrollQuiescence(scrollRef.current);
-      },
-      finish: (request) => controller.finish(request),
+      waitForQuiescence: () => waitForScrollQuiescence(scrollRef.current),
     }),
-    [bottomFollow, controller, scrollRef, virtualizer]
+    [bottomFollow, scrollRef, virtualizer]
   );

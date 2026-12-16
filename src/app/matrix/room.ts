@@ -1,4 +1,5 @@
 import { isSilentScheduledEvent } from './protocol/silentScheduleRun';
+import { isThreadLinkMarker } from './protocol/threadLinks';
 import {
   Direction,
   EventTimeline,
@@ -816,6 +817,7 @@ export const getSuppressedMainUnreadCounts = (
   const saturated = () =>
     loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight;
   const affectsMainUnread = (event: MatrixEvent) =>
+    !isThreadLinkMarker(event) &&
     event.getStateKey() === undefined &&
     !event.isRedacted() &&
     !matchesEnum(event.getType(), EventType.RoomRedaction) &&

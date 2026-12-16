@@ -95,7 +95,6 @@ import {
   useTimelineScrollElement,
 } from './roomTimelineScroll';
 import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
-import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
   useTimelineScrollLedgerController,
   type WidthReflowControl,
@@ -318,10 +317,12 @@ export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
  */
 export const useTimelineScrollSetup = ({
   latestAtTop = false,
+  threadViewport = false,
   scrollRef: externalScrollRef,
   scrollToBottomRef: externalScrollToBottomRef,
 }: {
   latestAtTop?: boolean;
+  threadViewport?: boolean;
   scrollRef?: MutableRefObject<HTMLDivElement | null>;
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
 } = {}) => {
@@ -352,7 +353,8 @@ export const useTimelineScrollSetup = ({
     widthReflowRef,
     bottomFollow,
     latestAtTop,
-    topSpacer
+    topSpacer,
+    threadViewport
   );
   return {
     ...scroll,
@@ -376,7 +378,6 @@ export const useTimelineListLedger = (
     startAligned,
     forceRender,
     readerScrolledRef,
-    backController,
     ...ledgerOptions
   }: Omit<
     Parameters<typeof useTimelineScrollLedgerController>[0],
@@ -385,7 +386,6 @@ export const useTimelineListLedger = (
     startAligned: boolean;
     forceRender: () => void;
     readerScrolledRef: MutableRefObject<ViewScopedFlag>;
-    backController?: ThreadBackPaginationController;
   }
 ) => {
   const ledger = useTimelineScrollLedgerController({
@@ -404,7 +404,6 @@ export const useTimelineListLedger = (
     forceRender,
   });
   const onReaderGesture = useReaderGestureNotification({
-    backController,
     readerScrolledRef,
     onFirstGesture: forceRender,
   });
@@ -483,6 +482,7 @@ export const useTimelineNavReceipts = (
     'atBottomAnchorRef' | 'getScrollElement' | 'hideActivity' | 'mx' | 'room' | 'threadEventsLength'
   > & {
     clearHoldOffset: () => void;
+    clearReaderChoice?: () => void;
     eventId?: string;
     prefetchDepth?: number;
     setTimeline?: Dispatch<SetStateAction<Timeline>>;
@@ -509,7 +509,7 @@ export const useTimelineNavReceipts = (
     readUptoEventId: opts.unreadInfo?.readUptoEventId,
   });
   const { widthReflowRef, bottomFollow } = scroll;
-  const { clearHoldOffset } = opts;
+  const { clearHoldOffset, clearReaderChoice } = opts;
   const handleJumpToLatest = useCallback(() => {
     widthReflowRef.current.reset?.();
     clearHoldOffset();
@@ -519,9 +519,10 @@ export const useTimelineNavReceipts = (
   const stopFlick = useFlickStop(scroll.getScrollElement);
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();
+    clearReaderChoice?.();
     bottomFollow.arm();
     handleJumpToLatest();
-  }, [bottomFollow, handleJumpToLatest, stopFlick]);
+  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, stopFlick]);
   const { handleMarkAsRead } = useTimelineReadReceiptController({
     ...opts,
     room,
@@ -587,6 +588,7 @@ export type TimelineViewportProps = {
     | 'isQuietMarkerRow'
     | 'joinsQuietMarkerRun'
     | 'measureElement'
+    | 'beginRowInteraction'
     | 'messageData'
   > & {
     renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
@@ -711,6 +713,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
     measureElement: list.ledger.measureElement,
+    beginRowInteraction: list.ledger.beginRowInteraction,
   });
 
   return (

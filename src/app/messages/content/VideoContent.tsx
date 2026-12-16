@@ -101,7 +101,12 @@ export function VideoContent({
       </div>
       <Box style={{ position: 'absolute' }} direction="Column" alignItems="Center" gap="200">
         {!revealed && (
-          <Chip variant="Secondary" radii="Pill" onClick={() => setRevealed(true)}>
+          <Chip
+            variant="Secondary"
+            radii="Pill"
+            data-message-disclosure-toggle=""
+            onClick={() => setRevealed(true)}
+          >
             <Text size="B300">{t('sharedUi.videoContent.spoiler')}</Text>
           </Chip>
         )}
@@ -112,6 +117,7 @@ export function VideoContent({
             fill="Solid"
             radii="300"
             size="300"
+            data-message-disclosure-toggle=""
             title={status === 'error' ? t('sharedUi.videoContent.failedToLoadVideo') : undefined}
             before={
               <Icon size="100" src={status === 'error' ? Icons.Warning : Icons.Play} filled />

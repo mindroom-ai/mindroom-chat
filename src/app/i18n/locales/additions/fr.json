@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Fils liés",
+    "count": "Fils liés ({{count}})",
+    "choose": "Lier un fil…",
+    "link": "Lier le fil",
+    "unlink": "Dissocier le fil",
+    "untitled": "Fil sans titre",
+    "paste": "Ou collez le lien d’un fil",
+    "invalid": "Choisissez un autre fil dans un salon auquel vous avez accès.",
+    "failed": "Impossible de terminer l’action. Réessayez."
+  },
   "options": {
     "themeName": {
       "custom": "Personnalisé"
@@ -353,7 +364,12 @@
     "leaveRoomPrompt": {
       "close": "Fermer",
       "forget": "Oublier cette salle",
-      "forgetDescription": "La retire aussi de votre compte, historique compris. Vous pourrez la rejoindre plus tard si la salle le permet."
+      "forgetDescription": "Retire ce salon et son historique de votre compte. Cela n’efface les messages pour personne d’autre.",
+      "personalDescription": "Seul votre compte quitte ce salon. Les autres membres y restent.",
+      "listingRemains": "Si le salon figure dans la liste d’un autre salon, il y restera.",
+      "leaveAndForget": "Quitter et oublier",
+      "partialFailure": "Vous avez quitté le salon, mais il n’a pas pu être oublié.",
+      "retryForget": "Réessayer d’oublier"
     },
     "memberFilters": {
       "label": "Afficher les membres"
@@ -368,7 +384,11 @@
     },
     "roomCard": {
       "forget": "Oublier la salle",
-      "banned": "Vous êtes banni de cette salle."
+      "banned": "Vous êtes banni de cette salle.",
+      "unavailableTitle": "Salon indisponible",
+      "unavailableDescription": "Ce salon est peut-être privé, n’existe plus ou ses informations n’ont pas pu être chargées. Vous pouvez réessayer ou revenir en arrière.",
+      "unnamedRoom": "Salon",
+      "forgetFailed": "Impossible d’oublier ce salon. Vous pouvez réessayer."
     },
     "userRoomProfile": {
       "editProfile": "Modifier le profil"
@@ -1050,7 +1070,10 @@
       "newSubRoom": "Nouveau sous-salon",
       "description": "Les membres de {{name}} peuvent le rejoindre, et les agents de {{name}} le rejoignent d’eux-mêmes.",
       "noPermission": "Vous ne pouvez pas modifier les salons listés sous {{name}}",
-      "takeOff": "Retirer de {{name}}"
+      "takeOff": "Retirer de {{name}}",
+      "removeDescription": "Cette action retire le salon de la liste pour tout le monde. Le salon n’est pas supprimé et les personnes qui s’y trouvent y restent. Les agents qui l’ont rejoint automatiquement peuvent le quitter.",
+      "removeFailed": "Impossible de retirer le salon de la liste. Vous pouvez réessayer.",
+      "removeListing": "Retirer"
     },
     "quickCapture": {
       "title": "Capture rapide",
@@ -1843,6 +1866,7 @@
       "messageReactionActions": {
         "reactionFailed": "Impossible de modifier votre réaction. Réessayez."
       },
+      "historicalActivity": "Activité historique",
       "pinHistory": {
         "pinnedBy": "{{name}} a épinglé un message",
         "pinned": "Un message a été épinglé",
@@ -2874,6 +2898,7 @@
       "settingDescription": "Maintenez Envoyer pour choisir pour un seul message."
     },
     "replyInThread": "Répondre dans le fil…",
+    "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
     "newThreadWith": "Nouveau fil avec {{name}}…",
     "aiEdit": {
@@ -3016,6 +3041,7 @@
   "shortcuts": {
     "help": {
       "title": "Raccourcis clavier",
+      "search": "Rechercher des raccourcis clavier",
       "close": "Fermer",
       "hintsSwitch": "Afficher les indications de raccourcis en maintenant {{key}}"
     },

@@ -14,11 +14,18 @@ import {
   threadRelation,
 } from '../helpers/matrix';
 import { abortRelationsContinuations } from '../helpers/rideRecorder';
-import { deferred, settlePaint, threadPath } from '../helpers/threadHistory';
+import {
+  deferred,
+  settlePaint,
+  threadPath,
+  withheldEventPaths,
+  withholdEvents,
+} from '../helpers/threadHistory';
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 const REPLY_COUNT = 450;
+const OPENING_REPLY_COUNT = 100;
 const MAX_ANCHOR_DRIFT_PX = 64;
 const iPhone13 = devices['iPhone 13'];
 
@@ -174,19 +181,31 @@ const readThreadViewport = async (page: Page): Promise<ThreadViewport> =>
     };
   });
 
-const wheelToSettledReadingPosition = async (page: Page): Promise<ThreadViewport> => {
-  await page.locator('[data-thread-count] [data-message-id]').last().hover();
+const wheelToSettledReadingPosition = async (
+  page: Page,
+  latestReplyId: string
+): Promise<ThreadViewport> => {
+  const latestReply = page.locator(`[data-thread-count] [data-message-id="${latestReplyId}"]`);
+  await expect(latestReply).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const { bottomGap, threadCount } = await readThreadViewport(page);
+      return { atLatest: Math.abs(bottomGap) <= 2, threadCount };
+    })
+    .toEqual({ atLatest: true, threadCount: OPENING_REPLY_COUNT + 1 });
+  // The composer can intercept a hover over the latest row. Aim inside the scrollport instead.
+  await page.locator('[data-message-scrollport]').filter({ has: latestReply }).hover();
   const before = await readThreadViewport(page);
   await page.mouse.wheel(0, -800);
   let previous: ThreadViewport | undefined;
   // Do not sample the prepend anchor while WebKit still has setup wheel movement in flight.
+  // History can grow after the first sample, so compare departure from the tail, not scrollTop.
   await expect
     .poll(
       async () => {
         const viewport = await readThreadViewport(page);
         const settled =
-          viewport.bottomGap > 0 &&
-          viewport.scrollTop < before.scrollTop &&
+          viewport.bottomGap > Math.max(0, before.bottomGap) &&
           viewport.anchorIntersects &&
           viewport.scrollTop === previous?.scrollTop &&
           viewport.bottomGap === previous.bottomGap;
@@ -204,7 +223,6 @@ const holdNextRelationsContinuation = async (
   roomId: string,
   rootId: string
 ): Promise<{
-  dispose: () => Promise<void>;
   ready: Promise<HeldContinuation>;
   release: () => void;
 }> => {
@@ -250,13 +268,7 @@ const holdNextRelationsContinuation = async (
     }
   };
   await page.route(matcher, handler);
-  return {
-    dispose: async () => {
-      await page.unroute(matcher, handler);
-    },
-    ready,
-    release,
-  };
+  return { ready, release };
 };
 
 const startAnchorSampler = async (page: Page, anchor: VisibleAnchor): Promise<void> =>
@@ -428,9 +440,9 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
     const initialResponseIds = new Set<string>();
     const initialResponseReads: Promise<void>[] = [];
     const matchesTarget = targetRelations(roomId, rootId);
+    const matchesOpening = (url: URL) => matchesTarget(url) && !url.searchParams.has('from');
     const recordInitialRelationResponse = (response: Response) => {
-      const url = new URL(response.url());
-      if (!matchesTarget(url) || url.searchParams.has('from')) return;
+      if (!matchesOpening(new URL(response.url()))) return;
       initialResponseReads.push(
         response.json().then((body: RelationsBody) => {
           relationEventIds(body).forEach((eventId) => initialResponseIds.add(eventId));
@@ -439,14 +451,24 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
     };
     page.on('response', recordInitialRelationResponse);
 
-    let unrouteAbort: (() => Promise<void>) | undefined;
     let continuationBarrier: Awaited<ReturnType<typeof holdNextRelationsContinuation>> | undefined;
     let samplerStarted = false;
 
     try {
       // Abort continuation pages before login so room overview work cannot
       // drain this target thread before its reading position is established.
-      unrouteAbort = await abortRelationsContinuations(page);
+      const unrouteAbort = await abortRelationsContinuations(page);
+      // Room sync and history can deliver the same older replies around the relations barrier.
+      // Keep one opening window on all paths, without replacing the server's real cursor.
+      await page.route(
+        withheldEventPaths,
+        withholdEvents(new Set(replyIds.slice(0, -OPENING_REPLY_COUNT)))
+      );
+      await page.route(matchesOpening, (route) => {
+        const url = new URL(route.request().url());
+        url.searchParams.set('limit', String(OPENING_REPLY_COUNT));
+        return route.continue({ url: url.href });
+      });
 
       await loginWithPassword(page, { homeserver, username, password });
       await seedRoomOverviewState({
@@ -465,11 +487,10 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       const loadOlderButton = page.getByRole('button', { name: 'Load Older Messages' });
       await expect(loadOlderButton).toBeVisible({ timeout: 30_000 });
 
-      const readingViewport = await wheelToSettledReadingPosition(page);
+      const readingViewport = await wheelToSettledReadingPosition(page, replyIds.at(-1)!);
       expect(readingViewport.bottomGap).toBeGreaterThan(0);
       expect(readingViewport.anchorIntersects).toBe(true);
-      expect(readingViewport.threadCount).toBeGreaterThan(0);
-      expect(readingViewport.threadCount).toBeLessThan(REPLY_COUNT + 1);
+      expect(readingViewport.threadCount).toBe(OPENING_REPLY_COUNT + 1);
       const { threadCount: initialThreadCount } = readingViewport;
 
       const anchor = await captureVisibleThreadAnchor(page, replyIds);
@@ -514,7 +535,6 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
       expect(newlyIntroducedReplyIds.length).toBeGreaterThan(0);
 
       await unrouteAbort();
-      unrouteAbort = undefined;
       continuationBarrier.release();
 
       await expect
@@ -618,8 +638,7 @@ test.describe('ISSUE-070: thread prepend pagination preserves scroll anchor', ()
         'anchor sampler': async () => {
           if (samplerStarted) await stopAnchorSampler(page);
         },
-        'continuation route': () => continuationBarrier?.dispose(),
-        'abort route': () => unrouteAbort?.(),
+        routes: () => page.unrouteAll({ behavior: 'wait' }),
         'response listener': () => page.off('response', recordInitialRelationResponse),
         'response readers': () => Promise.all(initialResponseReads),
       });

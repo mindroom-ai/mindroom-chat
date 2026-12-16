@@ -19,7 +19,9 @@ import {
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
+import { MINDROOM_THREAD_LINK, linkRecordContent } from '../matrix/protocol/threadLinks';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
+import { createBottomFollowOwner, type BottomFollowOwner } from './bottomFollowOwner';
 
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
@@ -94,6 +96,7 @@ const pending = (event: MatrixEvent): MatrixEvent => {
 };
 
 type Scenario = {
+  bottomFollow?: BottomFollowOwner;
   threadId?: string;
   atBottom?: boolean;
   atLiveEnd?: boolean;
@@ -180,6 +183,7 @@ const renderController = (scenario: Scenario = {}) => {
 
   const Harness = () => {
     useRoomLiveRenderController({
+      bottomFollow: scenario.bottomFollow,
       atBottomRef: { current: scenario.atBottom ?? true },
       atLiveEndRef: { current: scenario.atLiveEnd ?? true },
       effectiveThreadFilterState: createDefaultThreadFilterState(),
@@ -263,6 +267,23 @@ const NO_PIN = { count: 0, smooth: false };
 const UNCHANGED = { start: 0, end: 10 };
 
 describe('useRoomLiveRenderController, room view', () => {
+  it.each([MINDROOM_THREAD_LINK, 'm.room.encrypted'])(
+    'does not read or move the room on a %s marker arrival or echo',
+    (type) => {
+      vi.stubGlobal('document', { hasFocus: () => true });
+      const view = renderController();
+      const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID });
+      view.arrive(makeEvent('$link', { type, content }), true);
+      const echo = pending(makeEvent('~own-link', { type, content, sender: ME }));
+      view.echoAdded(echo);
+      echo.setStatus(null);
+      view.echoStatusChanged(echo);
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(view.ranges()).toEqual([]);
+      expect(view.pin()).toEqual(NO_PIN);
+    }
+  );
+
   it('sends a read receipt for a live message the reader sees', () => {
     vi.stubGlobal('document', { hasFocus: () => true });
     const view = renderController({ hideActivity: true });
@@ -649,6 +670,20 @@ describe('useRoomLiveRenderController, room view', () => {
 });
 
 describe('useRoomLiveRenderController, thread open', () => {
+  it('paints live arrivals at the edge without following until the row layer closes', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit(THREAD_ID, true);
+    const release = owner.beginRowInteraction(THREAD_ID);
+    const view = renderController({ bottomFollow: owner, threadId: THREAD_ID });
+    view.arriveOn(threadReply('$while-menu-open'), 'thread');
+    expect(view.notifyThreadEventsChanged).toHaveBeenCalledOnce();
+    expect(view.pin()).toEqual(NO_PIN);
+    release?.();
+    expect(view.pin()).toEqual(NO_PIN);
+    view.arriveOn(threadReply('$after-menu-close'), 'thread');
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+  });
+
   it('does not pin for a local-echo m.replace edit in an open thread', () => {
     const view = renderController({
       threadId: THREAD_ID,

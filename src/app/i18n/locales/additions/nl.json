@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Gekoppelde threads",
+    "count": "Gekoppelde threads ({{count}})",
+    "choose": "Een thread koppelen…",
+    "link": "Thread koppelen",
+    "unlink": "Thread ontkoppelen",
+    "untitled": "Thread zonder titel",
+    "paste": "Of plak een threadlink",
+    "invalid": "Kies een andere thread in een ruimte die je kunt gebruiken.",
+    "failed": "De actie kon niet worden voltooid. Probeer het opnieuw."
+  },
   "options": {
     "themeName": {
       "custom": "Aangepast"
@@ -344,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Sluiten",
       "forget": "Deze kamer vergeten",
-      "forgetDescription": "Verwijdert hem ook uit je account, inclusief de geschiedenis. Je kunt later opnieuw deelnemen als de kamer dat toestaat."
+      "forgetDescription": "Verwijder deze kamer en haar geschiedenis uit je account. Berichten voor anderen blijven staan.",
+      "personalDescription": "Alleen jouw account verlaat deze kamer. Andere leden blijven in de kamer.",
+      "listingRemains": "Als de kamer onder een andere kamer staat, blijft die vermelding bestaan.",
+      "leaveAndForget": "Verlaten en vergeten",
+      "partialFailure": "Je hebt de kamer verlaten, maar ze kon niet worden vergeten.",
+      "retryForget": "Opnieuw proberen te vergeten"
     },
     "memberFilters": {
       "label": "Leden weergeven"
@@ -359,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Kamer vergeten",
-      "banned": "Je bent verbannen uit deze kamer."
+      "banned": "Je bent verbannen uit deze kamer.",
+      "unavailableTitle": "Kamer niet beschikbaar",
+      "unavailableDescription": "De kamer is mogelijk privé, bestaat niet meer of de informatie kon niet worden geladen. Je kunt het opnieuw proberen of teruggaan.",
+      "unnamedRoom": "Kamer",
+      "forgetFailed": "Deze kamer kon niet worden vergeten. Je kunt het opnieuw proberen."
     },
     "userRoomProfile": {
       "editProfile": "Profiel bewerken"
@@ -1030,7 +1050,10 @@
       "newSubRoom": "Nieuwe subkamer",
       "description": "Leden van {{name}} kunnen erin, en de agents in {{name}} komen er vanzelf bij.",
       "noPermission": "Je kunt de kamers onder {{name}} niet wijzigen",
-      "takeOff": "Verwijderen uit {{name}}"
+      "takeOff": "Verwijderen uit {{name}}",
+      "removeDescription": "Hiermee verdwijnt de vermelding voor iedereen. De kamer wordt niet verwijderd en mensen blijven erin. Agents die automatisch zijn toegetreden, kunnen de kamer verlaten.",
+      "removeFailed": "De vermelding kon niet worden verwijderd. Je kunt het opnieuw proberen.",
+      "removeListing": "Verwijderen"
     },
     "quickCapture": {
       "title": "Snelle invoer",
@@ -1813,6 +1836,7 @@
       "messageReactionActions": {
         "reactionFailed": "Je reactie kon niet worden gewijzigd. Probeer het opnieuw."
       },
+      "historicalActivity": "Historische activiteit",
       "pinHistory": {
         "pinnedBy": "{{name}} heeft een bericht vastgemaakt",
         "pinned": "Een bericht is vastgemaakt",
@@ -2781,6 +2805,7 @@
       "settingDescription": "Houd Verzenden ingedrukt om per bericht te kiezen."
     },
     "replyInThread": "Antwoorden in thread…",
+    "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
     "aiEdit": {
@@ -2921,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Sneltoetsen",
+      "search": "Sneltoetsen zoeken",
       "close": "Sluiten",
       "hintsSwitch": "Sneltoetshints tonen bij ingedrukt houden van {{key}}"
     },

@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Verknüpfte Threads",
+    "count": "Verknüpfte Threads ({{count}})",
+    "choose": "Thread verknüpfen…",
+    "link": "Thread verknüpfen",
+    "unlink": "Thread-Verknüpfung entfernen",
+    "untitled": "Unbenannter Thread",
+    "paste": "Oder einen Thread-Link einfügen",
+    "invalid": "Wähle einen anderen Thread in einem Raum, den du nutzen kannst.",
+    "failed": "Aktion konnte nicht abgeschlossen werden. Versuche es erneut."
+  },
   "options": {
     "themeName": {
       "custom": "Benutzerdefiniert"
@@ -344,7 +355,12 @@
     "leaveRoomPrompt": {
       "close": "Schließen",
       "forget": "Diesen Raum vergessen",
-      "forgetDescription": "Entfernt ihn auch aus deinem Konto, samt Verlauf. Du kannst später wieder beitreten, wenn der Raum es zulässt."
+      "forgetDescription": "Entfernt diesen Raum und seinen Verlauf aus deinem Konto. Für andere werden keine Nachrichten gelöscht.",
+      "personalDescription": "Du verlässt diesen Raum nur für dein eigenes Konto. Andere Mitglieder bleiben im Raum.",
+      "listingRemains": "Ist der Raum unter einem anderen Raum gelistet, bleibt der Eintrag erhalten.",
+      "leaveAndForget": "Verlassen und vergessen",
+      "partialFailure": "Du hast den Raum verlassen, aber er wurde nicht vergessen.",
+      "retryForget": "Erneut versuchen, den Raum zu vergessen"
     },
     "memberFilters": {
       "label": "Mitglieder anzeigen"
@@ -359,7 +375,11 @@
     },
     "roomCard": {
       "forget": "Raum vergessen",
-      "banned": "Du bist aus diesem Raum gesperrt."
+      "banned": "Du bist aus diesem Raum gesperrt.",
+      "unavailableTitle": "Raum nicht verfügbar",
+      "unavailableDescription": "Der Raum ist möglicherweise privat, existiert nicht mehr oder seine Informationen konnten nicht geladen werden. Du kannst es erneut versuchen oder zurückgehen.",
+      "unnamedRoom": "Raum",
+      "forgetFailed": "Der Raum konnte nicht vergessen werden. Du kannst es erneut versuchen."
     },
     "userRoomProfile": {
       "editProfile": "Profil bearbeiten"
@@ -1030,7 +1050,10 @@
       "newSubRoom": "Neuer Unterraum",
       "description": "Mitglieder von {{name}} können ihm beitreten, und die Agenten in {{name}} treten ihm von selbst bei.",
       "noPermission": "Du kannst die unter {{name}} aufgeführten Räume nicht ändern",
-      "takeOff": "Aus {{name}} entfernen"
+      "takeOff": "Aus {{name}} entfernen",
+      "removeDescription": "Der Eintrag wird für alle entfernt. Der Raum wird nicht gelöscht, und Personen bleiben im Raum. Agenten, die automatisch beigetreten sind, können den Raum aber verlassen.",
+      "removeFailed": "Der Eintrag konnte nicht entfernt werden. Du kannst es erneut versuchen.",
+      "removeListing": "Entfernen"
     },
     "quickCapture": {
       "title": "Schnellerfassung",
@@ -1813,6 +1836,7 @@
       "messageReactionActions": {
         "reactionFailed": "Deine Reaktion konnte nicht geändert werden. Versuche es erneut."
       },
+      "historicalActivity": "Historische Aktivität",
       "pinHistory": {
         "pinnedBy": "{{name}} hat eine Nachricht angeheftet",
         "pinned": "Eine Nachricht wurde angeheftet",
@@ -2781,6 +2805,7 @@
       "settingDescription": "Halte Senden gedrückt, um für eine Nachricht anders zu wählen."
     },
     "replyInThread": "Im Thread antworten…",
+    "newThread": "Neuer Thread…",
     "newThreadIn": "Neuer Thread in {{room}}…",
     "newThreadWith": "Neuer Thread mit {{name}}…",
     "aiEdit": {
@@ -2921,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Tastenkürzel",
+      "search": "Tastenkürzel suchen",
       "close": "Schließen",
       "hintsSwitch": "Tastenkürzel-Hinweise beim Halten von {{key}} anzeigen"
     },

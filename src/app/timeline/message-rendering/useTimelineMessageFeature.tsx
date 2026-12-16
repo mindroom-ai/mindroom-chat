@@ -155,6 +155,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   threadId?: string;
   onOpenThread?: (threadId: string) => void;
   showThreadRepliesInRoom: boolean;
+  onStartEdit?: () => void;
   recommendationShortcut?: boolean;
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
@@ -461,6 +462,7 @@ export const useTimelineMessageFeature = ({
   threadId,
   onOpenThread,
   showThreadRepliesInRoom,
+  onStartEdit,
   recommendationShortcut = true,
   getReaderScrollWait,
   hideActivity,
@@ -473,6 +475,13 @@ export const useTimelineMessageFeature = ({
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const onEditId = useCallback(
+    (eventId: string) => {
+      onStartEdit?.();
+      setEditingEventId(eventId);
+    },
+    [onStartEdit, setEditingEventId]
+  );
   const internalExpansionState = useTimelineExpansionState();
   const { liveExpansion, manualExpansionState } = expansionState ?? internalExpansionState;
   const {
@@ -517,9 +526,9 @@ export const useTimelineMessageFeature = ({
       const targetId = target?.getId();
       if (!targetId) return;
       evt.preventDefault();
-      setEditingEventId(targetId);
+      onEditId(targetId);
     },
-    [editor, findLatestEditableEvent, setEditingEventId]
+    [editor, findLatestEditableEvent, onEditId]
   );
   useKeyDown(window, editLatestOnArrowUp);
 
@@ -671,7 +680,10 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
-      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
+      const rowEditDraft =
+        editingEventId === (attachmentSend?.caption?.getId() ?? eventId) ? editDraft : undefined;
+      const historicalActivityBody =
+        !threadId && !rowEditDraft ? data.readHistoricalActivity?.(event) : undefined;
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -830,11 +842,6 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      const replyThreadId = event.threadRootId;
-      const replyThreadRecord =
-        !threadId && replyEventId && replyThreadId
-          ? data.threadRecordMap.get(replyThreadId)
-          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -888,7 +895,7 @@ export const useTimelineMessageFeature = ({
           CaptionContent: Content,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
-          editDraft: editing ? editDraft : undefined,
+          editDraft: rowEditDraft,
           liveExpansionIds,
           consumeLiveExpansion,
           isAgentReply,
@@ -1009,14 +1016,14 @@ export const useTimelineMessageFeature = ({
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
+            historicalActivityBody={historicalActivityBody}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editing ? true : undefined}
-            editDraft={editable && editing ? editDraft : undefined}
+            editDraft={editable ? rowEditDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
-            onEditId={editable ? setEditingEventId : undefined}
+            onEditId={editable ? onEditId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
             canPinEvent={!readOnly && canPinEvent}
@@ -1027,14 +1034,8 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  threadRootId={replyThreadId}
-                  threadReplyCount={
-                    replyThreadRecord?.foldedAttachmentReplies
-                      ? displayThreadReplyCount(replyThreadRecord)
-                      : undefined
-                  }
+                  threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
-                  hideThreadIndicator={!!threadId}
                   data-event-id={replyEventId}
                   onClick={
                     isCrossRoomRow && !data.forkPrefixEventIds?.has(replyEventId)
@@ -1193,6 +1194,7 @@ export const useTimelineMessageFeature = ({
       messageSpacing,
       navigateRoom,
       navigateRoomThread,
+      onEditId,
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
@@ -1204,7 +1206,6 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
-      setEditingEventId,
       showThreadRepliesInRoom,
       startFork,
       threadId,

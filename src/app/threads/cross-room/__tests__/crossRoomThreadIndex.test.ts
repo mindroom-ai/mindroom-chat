@@ -655,14 +655,14 @@ describe('crossRoomThreadIndex', () => {
     const before = entry();
     expect(before?.isResolved).toBe(false);
 
-    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, {
+    setPendingThreadTag(room, threadRootId, RESOLVED_TAG, {
       set_by: '@alice:example.org',
       set_at: '2026-05-06T00:00:00Z',
     });
     expect(entry()?.isResolved).toBe(true);
     expect(entry()?.resolvedTs).toBeUndefined();
 
-    clearPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG);
+    clearPendingThreadTag(room, threadRootId, RESOLVED_TAG);
     expect(entry()).toEqual(before);
   });
 
@@ -675,8 +675,8 @@ describe('crossRoomThreadIndex', () => {
     expect(entry()?.resolvedTs).toBe(100);
 
     const until = '2026-05-08T00:00:00Z';
-    setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
-    setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, { ...metadata, data: { until } });
+    setPendingThreadTag(room, threadRootId, RESOLVED_TAG, null);
+    setPendingThreadTag(room, threadRootId, SNOOZED_TAG, { ...metadata, data: { until } });
     expect(entry()).toMatchObject({ isResolved: false, snoozedUntilTs: Date.parse(until) });
     expect(entry()?.resolvedTs).toBeUndefined();
   });

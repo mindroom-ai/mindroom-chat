@@ -52,7 +52,7 @@ export type MembershipFoldRules = {
   /** Events hidden by other timeline rules that pass through without breaking a run. */
   isSkipped: (event: MatrixEvent) => boolean;
   breakIds?: ReadonlySet<string>;
-  /** Event IDs that must stay visible (route or jump targets). */
+  /** Event IDs whose positions a fold must leave intact (for example, jump targets). */
   pinnedIds: ReadonlySet<string>;
 };
 
@@ -144,9 +144,8 @@ export const summarizeMembershipRun = (events: readonly MatrixEvent[]): Membersh
 /**
  * Plans folds for consecutive visible `m.room.member` events across the full loaded room rows.
  * Day changes do not split a run; room state changes (name, topic, avatar) and messages do.
- * Rowless and skipped events pass through without splitting a run, and any run with a pinned
- * event ID stays unfolded, whether the ID is of one of its events or of one passed over between
- * them: a jump to that one finds no row of its own, and lands where it would show.
+ * Rowless and skipped events pass through unless pinned. A pinned ID splits a run, preserving
+ * the target's own row or, if it has none, the position where the jump lands.
  */
 const planFolds = <T>(
   events: readonly MatrixEvent[],
@@ -162,7 +161,7 @@ const planFolds = <T>(
 
   const flush = () => {
     const key = eventIds[0];
-    if (key && values.length >= min && !spanIds.some((id) => rules.pinnedIds.has(id))) {
+    if (key && values.length >= min) {
       folds.push({
         key,
         eventIds,
@@ -179,7 +178,7 @@ const planFolds = <T>(
   for (const event of events) {
     const id = event.getId();
     if (!id) continue;
-    if (rules.breakIds?.has(id)) {
+    if (rules.pinnedIds.has(id) || rules.breakIds?.has(id)) {
       flush();
       continue;
     }

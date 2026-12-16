@@ -87,10 +87,6 @@ const applyPending = (
   };
 };
 
-// ─── Hooks (pending version) ────────────────────────────────────────────────
-
-const usePendingVersion = usePendingThreadTagsVersion;
-
 // ─── Public hooks ───────────────────────────────────────────────────────────
 
 export const useThreadResolution = (room: Room, threadRootId?: string): ThreadResolutionState => {
@@ -105,11 +101,11 @@ export const useThreadResolution = (room: Room, threadRootId?: string): ThreadRe
 export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolutionState> => {
   const events = useStateEvents(room, MINDROOM_THREAD_TAGS_EVENT);
   const pinnedEventIds = usePinnedEventIds(room);
-  const pVersion = usePendingVersion();
+  const pVersion = usePendingThreadTagsVersion(room);
   const pendingRootIds = useMemo(
-    () => getPendingThreadTagRootIds(room.roomId),
+    () => getPendingThreadTagRootIds(room),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room.roomId, pVersion]
+    [room, pVersion]
   );
 
   const trustVersion = useAgentTrustVersion(room.roomId);
@@ -121,9 +117,9 @@ export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolu
   useEffect(() => {
     pendingRootIds.forEach((threadRootId) => {
       const actual = resolutionMap.get(threadRootId);
-      settlePendingThreadTags(room.roomId, threadRootId, { tags: actual?.tags ?? {} });
+      settlePendingThreadTags(room, threadRootId, { tags: actual?.tags ?? {} });
     });
-  }, [pendingRootIds, resolutionMap, room.roomId]);
+  }, [pendingRootIds, resolutionMap, room]);
 
   return useMemo(() => {
     if (pendingRootIds.length === 0 && pinnedEventIds.length === 0) return resolutionMap;
@@ -132,7 +128,7 @@ export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolu
     pendingRootIds.forEach((threadRootId) => {
       const current = next.get(threadRootId) ?? unresolvedState;
       const live = { tags: current.tags ?? {} };
-      const pending = withPendingThreadTags(room.roomId, threadRootId, live);
+      const pending = withPendingThreadTags(room, threadRootId, live);
       next.set(threadRootId, applyPending(current, pending));
     });
     pinnedEventIds.forEach((threadRootId) => {
@@ -140,7 +136,7 @@ export const useRoomThreadResolutionMap = (room: Room): Map<string, ThreadResolu
       if (current?.isResolved) next.set(threadRootId, { ...current, isResolved: false });
     });
     return next;
-  }, [pendingRootIds, resolutionMap, pinnedEventIds, room.roomId]);
+  }, [pendingRootIds, resolutionMap, pinnedEventIds, room]);
 };
 
 export const useCanToggleThreadTags = (room: Room): boolean => {

@@ -41,6 +41,7 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 
 type UseThreadRenderStateOpts = {
@@ -75,6 +76,11 @@ type ThreadFallbackState = {
 
 const EMPTY_THREAD_EVENTS: MatrixEvent[] = [];
 const NO_IGNORED_USERS = new Set<string>();
+
+// SDK timelines can seed quiet references that look like missing-key messages.
+// Keep them out of ordinary rows; the separate audit projection still adds silent runs.
+const isThreadRowSideband = (event: MatrixEvent, room: Room | undefined) =>
+  isThreadLinkMarker(event) || isSilentScheduledEvent(event, room);
 
 const indexEvents = (events: MatrixEvent[], indexes = new Map<string, number>()) => {
   events.forEach((event, index) => {
@@ -126,7 +132,7 @@ const buildThreadEvents = ({
     threadInitialCacheHydrated || threadInitialSdkLoaded || isLocalEchoEventId(threadId);
 
   const addThreadEvent = (mEvent?: MatrixEvent | null, requireThreadMatch = true) => {
-    if (!mEvent || isSilentScheduledEvent(mEvent, room)) return;
+    if (!mEvent || isThreadRowSideband(mEvent, room)) return;
     const eventId = mEvent.getId();
     if (!eventId) return;
     if (requireThreadMatch && eventId !== threadId && !eventBelongsToThread(mEvent, threadId))
@@ -165,7 +171,7 @@ const buildThreadEvents = ({
       const roomId = mEvent.getRoomId();
       const owner =
         roomId && roomId !== room.roomId ? (room.client?.getRoom?.(roomId) ?? undefined) : room;
-      if (isSilentScheduledEvent(mEvent, owner)) continue;
+      if (isThreadRowSideband(mEvent, owner)) continue;
       const eventId = mEvent.getId();
       if (!eventId || ownIds.has(eventId) || prefixIds.has(eventId)) continue;
       prefixIds.add(eventId);

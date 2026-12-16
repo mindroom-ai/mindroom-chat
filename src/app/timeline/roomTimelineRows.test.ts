@@ -5,6 +5,7 @@ import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { planPasteAttachments } from '../messages/pasteAttachments';
 import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
+import { foldMountedTimelineRowContexts } from './timelineRowFold';
 import { attachmentSendRows } from './attachmentSendRows';
 import {
   roomTimelineRowSizing,
@@ -23,6 +24,32 @@ const message = (body: string, id = '$first', extra: Record<string, unknown> = {
   });
 
 describe('timeline row sizing', () => {
+  it('keeps the following author and prices a notice without speech chrome', () => {
+    const rows = [
+      message('Before'),
+      message('Archive opened', '$activity'),
+      message('After', '$after'),
+    ];
+    const readHistoricalActivity = (event: MatrixEvent) =>
+      event === rows[1] ? 'Archive opened' : undefined;
+    const opts = { compactLayout: false, chronologicalRoom: true, roomRowsRef: { current: rows } };
+    const normal = roomTimelineRowSizing(opts);
+    const notices = roomTimelineRowSizing({ ...opts, readHistoricalActivity });
+    expect(notices.estimateSize(1)).toBeLessThan(normal.estimateSize(1));
+    expect(notices.estimateSize(2)).toBeGreaterThan(normal.estimateSize(2));
+
+    for (const indexes of [[0, 1, 2], [2]]) {
+      const context = foldMountedTimelineRowContexts({
+        indexes,
+        getEvent: (index) => rows[index],
+        isSkipped: () => false,
+        breaksAuthorGroup: (event) => readHistoricalActivity(event) !== undefined,
+      });
+      expect(context.get(2)?.collapse).toBe(false);
+      expect(context.get(2)?.dayDivider).toBe(false);
+    }
+  });
+
   it.each([
     { readingLayout: false, headerPx: 60 },
     { readingLayout: true, headerPx: 68 },
@@ -36,7 +63,7 @@ describe('timeline row sizing', () => {
       const rowPx = 8 + 22 + headerPx;
 
       expect(room.estimateSize(0)).toBe(rowPx + 0.5); // Room's unmeasured row offset.
-      expect(thread.estimateSize(0)).toBe(rowPx);
+      expect(thread.estimateSize(0)).toBe(rowPx - 12); // Halve the author gap and trim padding.
     }
   );
 
@@ -64,7 +91,7 @@ describe('timeline row sizing', () => {
     const { estimateSize } = room
       ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows } })
       : threadTimelineRowSizing({ ...options, threadEvents: rows });
-    const chrome = room ? 68.5 : 68;
+    const chrome = room ? 68.5 : 56;
 
     expect(estimateSize(0)).toBe(chrome + 176);
     manualExpansionState.set('$first', true);
@@ -96,15 +123,16 @@ describe('timeline row sizing', () => {
       68.5 + 264 + 155
     );
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
+    const threadChrome = 56;
+    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
     expect(threadTimelineRowSizing({ ...thread, pasteAttachments }).estimateSize(0)).toBe(
-      68 + 264 + 155
+      threadChrome + 264 + 155
     );
-    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
+    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
 
     const zoom = { foldedBodyPx: 220 };
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
-    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(68 + 220);
+    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(threadChrome + 220);
   });
 });
 
