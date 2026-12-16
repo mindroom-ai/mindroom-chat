@@ -1,31 +1,21 @@
 import { useCallback, useRef } from 'react';
 import { Box } from 'folds';
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
   hasChosenThreadFilters,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
-import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
 import { takeCompactFocusRequest } from '../threads/overview/compactFocusRequest';
 import { useCompactHistoryAtEnd } from '../threads/overview/useCompactHistoryAtEnd';
-import { liveSilentRunFold } from './membershipFolds';
+import { RoomLiveRuns } from './RoomLiveRuns';
 import type { RoomTimelineProps } from './RoomTimeline';
 import type { RoomSurfaceState } from './RoomSurface';
-import { SilentRunLiveCard } from './SilentRunLiveCard';
-import { useRoomRunningSilentRuns } from './silentRunPresentation';
 
 const COMPACT_FILTER_DEFAULTS = createDefaultRoomThreadFilterState('compact');
 const NOOP = () => undefined;
-
-function CompactRoomLiveRuns({ room, events }: { room: Room; events: readonly MatrixEvent[] }) {
-  return useRoomRunningSilentRuns(room, events).map((run) => (
-    <SilentRunLiveCard key={run.id} fold={liveSilentRunFold(run, room)} />
-  ));
-}
 
 export function CompactRoomSurface({
   props,
@@ -35,7 +25,6 @@ export function CompactRoomSurface({
   state: RoomSurfaceState;
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
-  const events = state.renderableEvents;
   const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
   const {
     threadIndex,
@@ -76,11 +65,7 @@ export function CompactRoomSurface({
       {state.filterBar}
       <CompactRoomView
         findListRef={state.findListRef}
-        leadingContent={
-          events.some((event) => event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE) && (
-            <CompactRoomLiveRuns room={room} events={events} />
-          )
-        }
+        leadingContent={<RoomLiveRuns room={room} events={state.renderableEvents} />}
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}

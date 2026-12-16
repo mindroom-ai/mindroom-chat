@@ -18,6 +18,7 @@ import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
+import { RoomLiveRuns } from './RoomLiveRuns';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
 import {
   hasThreadReplies,
@@ -1112,6 +1113,9 @@ export function RoomRowsTimeline({
     },
   });
 
+  const orderedRoomRuns = viewMode === 'threaded' && threadIndex.roomOverviewOrderActive && (
+    <RoomLiveRuns room={room} events={renderableEvents} />
+  );
   return (
     <TimelineViewport
       find={find}
@@ -1130,7 +1134,14 @@ export function RoomRowsTimeline({
           />
         )
       }
-      contentTop={latestAtTop && expandAllToggle}
+      contentTop={
+        latestAtTop && (
+          <>
+            {expandAllToggle}
+            {orderedRoomRuns}
+          </>
+        )
+      }
       contentBottom={
         latestAtTop ? (
           <>
@@ -1138,7 +1149,10 @@ export function RoomRowsTimeline({
             {backSentinel}
           </>
         ) : (
-          frontSentinel
+          <>
+            {frontSentinel}
+            {orderedRoomRuns}
+          </>
         )
       }
       topSentinel={latestAtTop ? frontSentinel : backSentinel}
