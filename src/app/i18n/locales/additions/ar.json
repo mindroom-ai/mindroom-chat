@@ -2908,6 +2908,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "استخدام نموذج الغرفة",
+        "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",
         "effortFor": "الجهد لـ ⁨{{model}}⁩",
         "effortLevel": "الجهد: ⁨{{level}}⁩",

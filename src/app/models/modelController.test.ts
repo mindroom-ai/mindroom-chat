@@ -1,6 +1,7 @@
 import {
   createClient,
   Device,
+  EventStatus,
   MatrixEvent,
   MatrixEventEvent,
   MatrixScheduler,
@@ -13,8 +14,8 @@ import {
   type SendToDeviceContentMap,
   type IStateEventWithRoomId,
 } from 'matrix-js-sdk';
-import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
-import { CryptoEvent, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { CryptoEvent, DecryptionFailureCode, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -41,6 +42,14 @@ const cleanups: (() => void)[] = [];
 const flush = async () => {
   for (let i = 0; i < 30; i += 1) await Promise.resolve();
 };
+const threadMessage = (room: Room, event_id: string, relation?: object) =>
+  new MatrixEvent({
+    event_id,
+    room_id: room.roomId,
+    sender: viewer,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Message', ...(relation && { 'm.relates_to': relation }) },
+  });
 const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') => {
   vi.useFakeTimers();
   const mx = createClient({
@@ -68,6 +77,10 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     return added;
   };
   const room = addRoom(roomId);
+  room.addKnownEvent(threadMessage(room, '$root'));
+  const fetchEvent = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockRejectedValue(new Error('Event unavailable'));
   const member = (id: string, membership = 'join') => memberOf(room, id, membership);
   vi.spyOn(mx, 'getRoom').mockImplementation((id) => rooms.get(id ?? '') ?? null);
   const device = (userId = router, deviceId = 'DEVICE', key = 'curve') =>
@@ -130,8 +143,8 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     });
   };
   const request = () => modelRequestOf(sent.at(-1)!);
-  const discover = async (changes?: object, target = room) => {
-    const unsubscribe = controller.subscribe(target, '$root', () => {});
+  const discover = async (changes?: object, target = room, threadId = '$root') => {
+    const unsubscribe = controller.subscribe(target, threadId, () => {});
     await flush();
     response(request(), changes);
     await flush();
@@ -203,6 +216,7 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     devices,
     crypto,
     sendToDevice,
+    fetchEvent,
     sent,
     send,
     controller,
@@ -603,6 +617,37 @@ describe('persisted room catalogs', () => {
     expect(reloaded.sendToDevice).not.toHaveBeenCalled();
   });
 
+  it.each(['select', 'reset'])(
+    'blocks %s on an unanswered thread when a signed disk-only runtime remains',
+    async (operation) => {
+      values.set(key, JSON.stringify({ version: 1, rooms: { '!room:test': [cachedCatalog] } }));
+      const h = setup();
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      h.controller.subscribe(h.room, '$unanswered', () => {});
+      await flush();
+      h.controller.subscribe(h.room, '$answered', () => {});
+      await flush();
+      h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+      await vi.advanceTimersByTimeAsync(12000);
+
+      expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(2);
+      expect(h.snapshot('$answered')).toMatchObject({
+        runtime: { deviceId: 'SECOND' },
+        canMutate: true,
+      });
+      if (operation === 'select') h.controller.selectModel(h.room, '$unanswered', 'fast');
+      else h.controller.resetToRoomDefault(h.room, '$unanswered');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.snapshot('$unanswered')).toMatchObject({
+        eligible: true,
+        runtime: undefined,
+        runtimes: [],
+        canMutate: false,
+      });
+    }
+  );
+
   it.each(['cold scope', 'watched scope'])(
     'preserves a disk seed through lazy hydration (%s)',
     async (kind) => {
@@ -905,7 +950,30 @@ describe('persisted room catalogs', () => {
     await other.discover();
 
     initial.controller.retain();
-    expect(initial.controller.getSnapshot(other.room, '$seed').eligible).toBe(true);
+    expect(initial.controller.getSnapshot(other.room, '$seed')).toMatchObject({
+      eligible: true,
+      canMutate: false,
+    });
+  });
+
+  it('uses a fresh sibling offer after restart without another answer from the old thread', async () => {
+    const h = setup();
+    const close = await h.discover();
+    expect(h.snapshot().canMutate).toBe(true);
+    h.controller.dispose();
+    const release = h.controller.retain();
+
+    const closeSibling = await h.discover(undefined, h.room, '$sibling');
+    expect(h.snapshot('$sibling').canMutate).toBe(true);
+    expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(1);
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'DEVICE' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    closeSibling();
+    close();
+    release();
   });
 
   it('reads only once and does not write for unrelated membership or device events', async () => {
@@ -1076,12 +1144,15 @@ describe('shared model discovery', () => {
     h.devices.set(other, new Map([['OTHER', h.device(other, 'OTHER', 'other-curve')]]));
 
     h.controller.subscribe(h.room, '$new', () => {});
-    expect(h.snapshot('$new')).toMatchObject({ eligible: true, canMutate: false });
+    expect(h.snapshot('$new')).toMatchObject({ eligible: true, canMutate: true });
     await flush();
     h.response(h.request(), {}, { senderCurve25519KeyBase64: 'other-curve' }, other);
     await flush();
-    await vi.advanceTimersByTimeAsync(12000);
-    expect(h.snapshot('$new')).toMatchObject({ runtime: { userId: other }, canMutate: true });
+    expect(h.snapshot('$new')).toMatchObject({
+      loading: true,
+      runtime: { userId: other },
+      canMutate: true,
+    });
 
     h.controller.selectModel(h.room, '$new', 'fast');
     expect(h.crypto.getUserDeviceInfo).toHaveBeenLastCalledWith([other], true);
@@ -1089,6 +1160,7 @@ describe('shared model discovery', () => {
     h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
     await flush();
     expect(h.send).toHaveBeenCalledOnce();
+    expect(h.fetchEvent).not.toHaveBeenCalled();
   });
   it('lets a watcher read a scope without asking for it', async () => {
     const h = setup();
@@ -1155,7 +1227,7 @@ describe('shared model discovery', () => {
       h.controller
         .runtimeModels(h.room, '$second', router, deviceId)
         .map((model) => model.display_name);
-    expect(h.snapshot('$second').runtime).toBeUndefined();
+    expect(h.snapshot('$second')).toMatchObject({ selectionUnknown: true, canMutate: true });
     expect(names('DEVICE')).toEqual(['Quick', 'Reset model']);
     expect(names('SECOND')).toEqual([]);
   });
@@ -1186,15 +1258,19 @@ describe('shared model discovery', () => {
     await flush();
     h.ack();
     await flush();
+    h.room.addKnownEvent(threadMessage(h.room, '$second'));
     h.controller.subscribe(h.room, '$second', () => {});
     await flush();
     expect(h.snapshot('$second').eligible).toBe(true);
     expect(h.snapshot('$second').override).toBeNull();
-    expect(h.snapshot('$second').runtime).toBeUndefined();
+    expect(h.snapshot('$second').inherited).toEqual([]);
+    expect(h.snapshot('$second').selectionUnknown).toBe(true);
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$second')).toEqual([]);
     expect(h.snapshot('$second').loading).toBe(true);
     h.controller.selectModel(h.room, '$second', 'fast');
     await flush();
-    expect(h.send).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.send.mock.calls[1]?.[1]).toBe('$second');
   });
   it('registers listener before a synchronous transport response', async () => {
     const h = setup();
@@ -1484,8 +1560,8 @@ describe('shared model discovery', () => {
     await flush();
     h.controller.subscribe(h.room, '$ninth', () => {});
     await flush();
-    expect(h.snapshot('$ninth')).toMatchObject({ eligible: true, canMutate: false });
-    expect(h.snapshot('$ninth').error).toBeDefined();
+    expect(h.snapshot('$ninth')).toMatchObject({ eligible: true, canMutate: true });
+    expect(h.snapshot('$ninth').error).toBeUndefined();
     const asked = h.sent.length;
     for (let wake = 0; wake < 6; wake += 1) {
       h.mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
@@ -1526,27 +1602,230 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ eligible: true, canMutate: true });
   });
-  it('gives up on one thread without evicting the room cache another thread just verified', async () => {
+  it('keeps verified choices usable when an unvisited thread never answers', async () => {
     const h = setup();
     await h.discover();
+    h.room.addKnownEvent(threadMessage(h.room, '$a'));
     h.controller.subscribe(h.room, '$a', () => {});
     await flush();
-    expect(h.snapshot('$a').eligible).toBe(true);
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, loading: true, canMutate: true });
     // Four unanswered attempts: 12 s, then retries after 3, 10 and 30 s.
     for (const delay of [0, 3000, 10000, 30000]) await vi.advanceTimersByTimeAsync(delay + 12000);
-    expect(h.snapshot('$a')).toMatchObject({ eligible: true, canMutate: false });
-    h.controller.subscribe(h.room, '$b', () => {});
-    await flush();
-    expect(h.request().thread_id).toBe('$b');
-    h.response(h.request());
-    await flush();
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: true });
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, loading: false, canMutate: true });
+    expect(h.snapshot('$a').error).toBeUndefined();
     // The fifth attempt, 60 s later, also goes unanswered.
     await vi.advanceTimersByTimeAsync(60000 + 12000);
-    expect(h.snapshot('$a').eligible).toBe(false);
-    expect(h.snapshot('$b').eligible).toBe(true);
-    h.controller.subscribe(h.room, '$c', () => {});
-    expect(h.snapshot('$c').eligible).toBe(true);
+    expect(h.snapshot('$a')).toMatchObject({ eligible: true, canMutate: true });
+    h.controller.selectModel(h.room, '$a', 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledWith(
+      h.room.roomId,
+      '$a',
+      expect.objectContaining({ body: '!model fast' })
+    );
+    expect(h.fetchEvent).not.toHaveBeenCalled();
+  });
+  it('keeps room offers ambiguous when a sibling discovery hears only one runtime', async () => {
+    const h = setup();
+    h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+    const close = h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request());
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+    await flush();
+    close();
+
+    h.controller.subscribe(h.room, '$partial', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+    h.controller.subscribe(h.room, '$unanswered', () => {});
+    await vi.advanceTimersByTimeAsync(12000);
+
+    expect(h.snapshot('$partial')).toMatchObject({
+      runtime: { deviceId: 'SECOND' },
+      canMutate: true,
+    });
+    for (const thread of ['$unanswered', '$unvisited']) {
+      expect(h.snapshot(thread).canMutate).toBe(false);
+      h.controller.selectModel(h.room, thread, 'fast');
+    }
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['select', { rel_type: 'm.thread', event_id: '$root' }],
+    ['reset', { rel_type: 'm.replace', event_id: '$root' }],
+    ['reset', { 'm.in_reply_to': { event_id: '$root' } }],
+  ] as const)(
+    'refuses a room-offer %s targeting a known child (%j)',
+    async (operation, relation) => {
+      const h = setup();
+      await h.discover();
+      h.room.addKnownEvent(threadMessage(h.room, '$child', relation));
+      if (operation === 'select') h.controller.selectModel(h.room, '$child', 'fast');
+      else h.controller.resetToRoomDefault(h.room, '$child');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.fetchEvent).not.toHaveBeenCalled();
+      expect(h.snapshot('$child')).toMatchObject({ pending: false });
+    }
+  );
+  it('does not send a room-offer pick to an encrypted event missing its key', async () => {
+    const h = setup();
+    await h.discover();
+    const target = '$encrypted';
+    const event = new MatrixEvent({
+      event_id: target,
+      room_id: h.room.roomId,
+      sender: viewer,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
+    await event.attemptDecryption({
+      decryptEvent: vi
+        .fn()
+        .mockRejectedValue(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+        ),
+    } as unknown as CryptoBackend);
+    expect(event.getType()).toBe('m.room.message');
+    expect(event.getContent()).toMatchObject({ msgtype: 'm.bad.encrypted' });
+    h.room.addKnownEvent(event);
+
+    h.controller.selectModel(h.room, target, 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.fetchEvent).not.toHaveBeenCalled();
+  });
+  it.each(['root', 'reply', 'wrong room', 'wrong event', 'unavailable'])(
+    'checks one unknown room-offer target on activation: %s',
+    async (result) => {
+      const h = setup();
+      await h.discover();
+      const target = '$unindexed';
+      const relation = result === 'reply' ? { rel_type: 'm.thread', event_id: '$root' } : undefined;
+      const event = threadMessage(h.room, result === 'wrong event' ? '$other' : target, relation);
+      if (result !== 'unavailable')
+        h.fetchEvent.mockResolvedValue({
+          ...event.event,
+          ...(result === 'wrong room' && { room_id: '!other:test' }),
+        });
+      h.controller.subscribe(h.room, target, () => {});
+      await flush();
+      expect(h.fetchEvent).not.toHaveBeenCalled();
+      h.controller.resetToRoomDefault(h.room, target);
+      await flush();
+      expect(h.fetchEvent).toHaveBeenCalledExactlyOnceWith(h.room.roomId, target);
+      if (result === 'root') {
+        expect(h.send).toHaveBeenCalledExactlyOnceWith(
+          h.room.roomId,
+          target,
+          expect.objectContaining({ body: '!model reset' })
+        );
+      } else expect(h.send).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['child learned', 'device replaced', 'generation changed'])(
+    'rechecks a room-offer command after looking up its root: %s',
+    async (change) => {
+      const h = setup();
+      await h.discover();
+      const root = threadMessage(h.room, '$unindexed');
+      let resolve!: (value: typeof root.event) => void;
+      const result = new Promise<typeof root.event>((done) => {
+        resolve = done;
+      });
+      h.fetchEvent.mockReturnValue(result);
+      h.controller.selectModel(h.room, '$unindexed', 'fast');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      if (change === 'child learned')
+        h.room.addKnownEvent(
+          threadMessage(h.room, '$unindexed', { 'm.in_reply_to': { event_id: '$root' } })
+        );
+      else if (change === 'device replaced') h.devices.get(router)!.delete('DEVICE');
+      else h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      resolve(root.event);
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.snapshot('$unindexed').pending).toBe(false);
+    }
+  );
+  it('cannot target a pending root, but can pick a model after the root is confirmed', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.room.forgetKnownEvent('$root');
+    const localId = '~pending';
+    const root = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: localId,
+      room_id: h.room.roomId,
+      sender: viewer,
+      content: { msgtype: 'm.text', body: 'A new thread' },
+    });
+    root.setStatus(EventStatus.SENDING);
+    h.room.addPendingEvent(root, 'pending');
+    const close = h.controller.subscribe(h.room, localId, () => {});
+    const requests = h.sent.length;
+    expect(h.snapshot(localId)).toMatchObject({ eligible: false, canMutate: false });
+    h.controller.selectModel(h.room, localId, 'fast');
+    h.controller.resetToRoomDefault(h.room, localId);
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.sent).toHaveLength(requests);
+    close();
+
+    h.room.updatePendingEvent(root, EventStatus.SENT, '$root');
+    const confirmedId = root.getId()!;
+    h.controller.subscribe(h.room, confirmedId, () => {});
+    expect(h.snapshot(confirmedId)).toMatchObject({ canMutate: true, selectionUnknown: true });
+    h.controller.selectModel(h.room, confirmedId, 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({ body: '!model fast' })
+    );
+    h.ack();
+    await flush();
+    expect(h.snapshot(confirmedId)).toMatchObject({ override: 'fast', pending: false });
+  });
+  it('updates an already-open thread as composer offers are learned, become ambiguous, and are withdrawn', async () => {
+    const h = setup();
+    h.devices.set(helper, new Map([['SECOND', h.device(helper, 'SECOND', 'curve2')]]));
+    const heard = vi.fn(() => h.snapshot());
+    h.controller.subscribe(h.room, '$root', heard);
+    await flush();
+    expect(h.snapshot().eligible).toBe(false);
+
+    const leave = h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(heard).toHaveLastReturnedWith(expect.objectContaining({ canMutate: true }));
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' }, helper);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ models: [], canMutate: false });
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    leave();
+
+    h.devices.delete(router);
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    expect(h.snapshot()).toMatchObject({ runtime: { deviceId: 'SECOND' }, canMutate: true });
+
+    h.controller.subscribe(h.room, undefined, () => {});
+    await flush();
+    const roomQuery = h.sent.map(modelRequestOf).findLast((request) => !request?.thread_id);
+    h.response(
+      roomQuery,
+      { capabilities: ['thread_model_on_root'] },
+      { senderCurve25519KeyBase64: 'curve2' },
+      helper
+    );
+    await flush();
+    expect(h.snapshot()).toMatchObject({ eligible: false, canMutate: false });
   });
   it('hides a revalidating button after 5 failed attempts and shows it on a later answer', async () => {
     const h = setup();
@@ -1591,18 +1870,18 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ eligible: true, canMutate: true });
   });
-  it('keeps a button opened from the room cache through its first membership change', async () => {
+  it('rediscovers selection after a join while the room offer still has the same agents', async () => {
     const h = setup();
     (await h.discover())();
     h.controller.subscribe(h.room, '$b', () => {});
     await flush();
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: false });
+    expect(h.snapshot('$b')).toMatchObject({ eligible: true, canMutate: true });
     const asked = h.request().request_id;
     h.member('@someone:test');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember('@someone:test')!);
     await flush();
     expect(h.request().request_id).not.toBe(asked);
-    expect(h.snapshot('$b')).toMatchObject({ eligible: true, loading: true, canMutate: false });
+    expect(h.snapshot('$b')).toMatchObject({ eligible: true, loading: true, canMutate: true });
   });
   it('shows a revisited thread its last selection at once after a membership change while away', async () => {
     const h = setup();
@@ -1632,7 +1911,7 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ override: 'fast', canMutate: true });
   });
-  it('shows a thread first opened from the room cache the room default at once', async () => {
+  it('shows choices from the live room catalog before learning this thread’s selection', async () => {
     const h = setup();
     (await h.discover())();
     h.controller.subscribe(h.room, '$second', () => {});
@@ -1640,9 +1919,10 @@ describe('shared model discovery', () => {
     expect(h.snapshot('$second')).toMatchObject({
       eligible: true,
       override: null,
-      inherited: [{ entity: 'helper', model: 'fast' }],
+      inherited: [],
+      selectionUnknown: true,
       loading: true,
-      canMutate: false,
+      canMutate: true,
     });
     expect(h.snapshot('$second').models).toHaveLength(2);
     h.response(h.request(), {
@@ -1650,6 +1930,7 @@ describe('shared model discovery', () => {
     });
     await flush();
     expect(h.snapshot('$second')).toMatchObject({ override: 'reset', canMutate: true });
+    expect(h.snapshot('$second').selectionUnknown).toBeUndefined();
   });
   it('keeps the room cache through a membership change that keeps its agents, not a departure', async () => {
     const h = setup();
@@ -1660,7 +1941,8 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot('$second')).toMatchObject({
       eligible: true,
-      inherited: [{ entity: 'helper', model: 'fast' }],
+      inherited: [],
+      canMutate: true,
     });
     h.member(helper, 'leave');
     h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember(helper)!);
@@ -1747,14 +2029,50 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ inherited: [{ entity: 'helper', model: 'fast' }] });
   });
-  it('drops the room cache when a command finds its runtime device gone', async () => {
+  it('rediscovers the open thread when preflight finds its runtime device replaced', async () => {
     const h = setup();
-    await h.discover();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
+    const oldRequest = h.request().request_id;
+    h.devices.set(router, new Map([['NEXT', h.device(router, 'NEXT', 'curve-next')]]));
+
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    const recovery = h.request();
+    expect(recovery.thread_id).toBe('$root');
+    expect(recovery.request_id).not.toBe(oldRequest);
+    expect(h.snapshot()).toMatchObject({ canMutate: false, loading: true, pending: false });
+
+    h.response(recovery, {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ runtime: { deviceId: 'NEXT' }, canMutate: true });
+    expect(h.send).not.toHaveBeenCalled();
+  });
+  it('restores fresh room offers after a stale-device command is refused before sending', async () => {
+    const h = setup();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot().canMutate).toBe(true);
     h.devices.set(router, new Map());
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
     expect(h.send).not.toHaveBeenCalled();
     expect(h.snapshot('$new').eligible).toBe(false);
+
+    h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+    h.controller.subscribe(h.room, '$sibling', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'NEXT' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    expect(h.send).not.toHaveBeenCalled();
   });
   it('starts counting failures again after an answer', async () => {
     const h = setup();
@@ -1967,11 +2285,10 @@ describe('shared model discovery', () => {
 describe('model mutation acknowledgement', () => {
   it('exposes recovery-blocked mutation availability after a settled send loses its acknowledgement', async () => {
     const h = setup();
-    await h.discover();
-    expect(h.snapshot().canMutate).toBe(true);
-    h.controller.refresh(h.room, '$root');
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
     await flush();
-    expect(h.snapshot().canMutate).toBe(true);
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
@@ -1989,15 +2306,131 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
-    const { error } = h.snapshot();
     h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
     h.controller.refresh(h.room, '$root');
     await flush();
     h.response(h.request());
     await flush();
-    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: false, error });
+    // Only an authenticated answer to this post-settlement query unblocks the room offer.
+    expect(h.snapshot()).toMatchObject({ loading: true, canMutate: true, error: undefined });
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.snapshot().canMutate).toBe(true);
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+  it('keeps Retry visible after a sibling refreshes the offer during mutation recovery', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    await vi.advanceTimersByTimeAsync(12000);
+    const { error } = h.snapshot();
+    expect(error).toContain('Model selection unconfirmed');
+
+    h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request(), { selection: { override: 'reset', inherited: [] } });
+    await flush();
+    for (const delay of [0, 3000, 10000, 30000, 60000]) {
+      await vi.advanceTimersByTimeAsync(12000 + delay);
+    }
+    expect(h.snapshot()).toMatchObject({
+      eligible: true,
+      canMutate: false,
+      loading: false,
+      selectionUnknown: true,
+      override: null,
+      inherited: [],
+      error,
+    });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+    h.controller.refresh(h.room, '$root');
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, error: undefined });
+  });
+  it('forgets a confirmed offer pick when a subsequent reset goes unacknowledged', async () => {
+    const h = setup();
+    await h.discover(
+      {
+        models: [
+          {
+            key: 'fast',
+            provider: 'openai',
+            id: 'a',
+            reasoning_levels: ['low'],
+            reasoning_default: 'low',
+          },
+        ],
+      },
+      h.room,
+      '$earlier'
+    );
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
+    await flush();
+    h.ack({ model: 'fast@low', override: 'fast@low' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low', canMutate: true });
+    const overrides = () => h.controller.getThreadModelOverrides(h.room.roomId, '$root');
+    expect(overrides()).toEqual([{ runtimeId: h.snapshot().runtime?.id, override: 'fast' }]);
+
+    h.send.mockResolvedValueOnce({ event_id: '$reset' });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.snapshot()).toMatchObject({
+      override: null,
+      reasoning: null,
+      selectionUnknown: true,
+      pending: false,
+      canMutate: false,
+    });
+    expect(overrides()).toEqual([]);
+  });
+  it('keeps mutation recovery across inactive scope eviction pressure after a settled send', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.member('@someone:test');
+    h.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), h.room.getMember('@someone:test')!);
+    expect(h.snapshot('$earlier').canMutate).toBe(false);
+
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(12000);
+    const { error } = h.snapshot();
+    expect(error).toContain('Model selection unconfirmed');
+    expect(h.snapshot()).toMatchObject({ pending: false, canMutate: false });
+    const abandoned = h.request();
+    leave();
+
+    for (let i = 0; i < 64; i += 1) h.snapshot('$cold-' + i);
+    // Catalog revalidation alone does not pin the old scope. The room's offer is still live.
+    expect(h.snapshot('$earlier')).toMatchObject({ canMutate: true, selectionUnknown: true });
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    const reopened = h.request();
+    expect(reopened.request_id).not.toBe(abandoned.request_id);
+    h.response(abandoned);
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: false, error });
+    h.controller.selectModel(h.room, '$root', 'fast');
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+
+    h.response(reopened, { selection: { override: 'fast', inherited: [] } });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, override: 'fast', error: undefined });
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(2);
@@ -2046,7 +2479,12 @@ describe('model mutation acknowledgement', () => {
       if (settlement === 'resolve') resolve({ event_id: '$command' });
       else reject(new Error('transport failed'));
       await flush();
-      expect(h.snapshot().loading).toBe(true);
+      expect(h.snapshot()).toMatchObject({
+        loading: true,
+        pending: false,
+        canMutate: false,
+        error: 'Model selection unconfirmed. Try again once the models reload.',
+      });
       expect(h.request().request_id).not.toBe(requestBeforeSettlement);
       h.controller.resetToRoomDefault(h.room, '$root');
       await flush();
@@ -2091,7 +2529,7 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
-    expect(h.snapshot().pending).toBe(true);
+    expect(h.snapshot()).toMatchObject({ pending: false, canMutate: false });
     h.response(afterSettlement, { selection: { override: 'fast', inherited: [] } });
     await flush();
     await vi.advanceTimersByTimeAsync(12000);
@@ -2115,7 +2553,8 @@ describe('model mutation acknowledgement', () => {
         }),
       ]);
       expect(h.room.currentState.getStateEvents('m.room.encryption', '')).not.toBeNull();
-      await h.discover();
+      await h.discover(undefined, h.room, '$earlier');
+      h.controller.subscribe(h.room, '$root', () => {});
       h.controller.selectModel(h.room, '$root', 'fast');
       await flush();
       const clear = h.ack();
@@ -2157,7 +2596,9 @@ describe('model mutation acknowledgement', () => {
   );
   it('does not send the command again after its send fails', async () => {
     const h = setup();
-    await h.discover();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
     h.send.mockRestore();
     // A synced client re-emits room local echo updates; the old fallback resent from those.
     h.mx.reEmitter.reEmit(h.room, [RoomEvent.LocalEchoUpdated]);
@@ -2168,11 +2609,15 @@ describe('model mutation acknowledgement', () => {
     });
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
-    await flush();
+    await vi.advanceTimersByTimeAsync(12000);
     expect(sends).toHaveLength(1);
-    expect(h.snapshot().error).toBe(
-      'Model selection unconfirmed. Try again once the models reload.'
-    );
+    expect(h.snapshot()).toMatchObject({
+      loading: false,
+      pending: false,
+      canMutate: false,
+      selectionUnknown: true,
+      error: 'Model selection unconfirmed. Try again once the models reload.',
+    });
   });
   it('sends reset without a model key and applies only a confirmed null override', async () => {
     const h = setup();
@@ -2219,6 +2664,106 @@ describe('model mutation acknowledgement', () => {
     };
     const sent = (h: ReturnType<typeof setup>, call = 0) =>
       h.send.mock.calls[call]![2] as unknown as Record<string, any>;
+
+    it.each([
+      ['removes the model', [], 'after ACK', false],
+      ['removes the level', [{ ...sol, reasoning_levels: ['high'] }], 'after ACK', false],
+      ['removes the model before the ACK', [], 'before ACK', false],
+      ['keeps the choice', [sol], 'after ACK', true],
+      ['keeps a known reset', [], 'after ACK', true],
+      ['adds an agent', [sol], 'after ACK', false],
+      ['adds a team before the ACK', [sol], 'before ACK', false],
+      ['adds a team before send', [sol], 'before send', false],
+      ['reorders identities and changes defaults', [sol], 'after ACK', true],
+    ] as const)(
+      'rechecks an offer pick when a sibling catalog %s',
+      async (change, models, timing, known) => {
+        const h = setup();
+        const fast = { key: 'fast', provider: 'openai', id: 'model' };
+        const second = '@mindroom_second:test';
+        const extra = change === 'adds an agent' ? '@mindroom_extra:test' : '@mindroom_team:test';
+        const addsIdentity = change.startsWith('adds');
+        h.member(second);
+        h.member(extra); // Already joined; only its addressability changes in the new offer.
+        const agentIds = [helper, second];
+        const inherited = [
+          { entity: 'helper', user_id: helper, model: 'fast' },
+          { entity: 'second', user_id: second, model: 'fast' },
+        ];
+        await h.discover(
+          {
+            models: [fast, sol],
+            agent_user_ids: agentIds,
+            selection: { override: null, inherited },
+          },
+          h.room,
+          '$earlier'
+        );
+        h.controller.subscribe(h.room, '$root', () => {});
+        let resolveRoot: (() => void) | undefined;
+        if (timing === 'before send') {
+          const root = h.room.findEventById('$root')!.event;
+          h.room.forgetKnownEvent('$root');
+          h.fetchEvent.mockReturnValue(
+            new Promise((resolve) => {
+              resolveRoot = () => resolve(root);
+            })
+          );
+        }
+        const reset = change === 'keeps a known reset';
+        if (reset) h.controller.resetToRoomDefault(h.room, '$root');
+        else h.controller.selectModel(h.room, '$root', 'sol', 'xhigh');
+        await flush();
+        const ack = async () => {
+          h.ack(
+            reset
+              ? { operation: 'reset', model: undefined, override: null }
+              : { model: 'sol@xhigh', override: 'sol@xhigh' }
+          );
+          await flush();
+        };
+        if (timing === 'after ACK') await ack();
+
+        h.controller.subscribe(h.room, '$reload', () => {});
+        await flush();
+        const nextAgents = [...agentIds];
+        const nextInherited = [...inherited];
+        if (change === 'adds an agent') nextAgents.push(extra);
+        if (addsIdentity) nextInherited.push({ entity: 'extra', user_id: extra, model: 'fast' });
+        const reordered = change === 'reorders identities and changes defaults';
+        if (reordered) {
+          nextAgents.reverse();
+          nextInherited.reverse();
+        }
+        h.response(h.request(), {
+          models: [fast, ...models],
+          agent_user_ids: nextAgents,
+          selection: {
+            override: null,
+            inherited: reordered
+              ? nextInherited.map((entry) => ({ ...entry, model: 'sol' }))
+              : nextInherited,
+          },
+        });
+        await flush();
+        if (timing === 'before ACK') await ack();
+        if (timing === 'before send') {
+          resolveRoot!();
+          await flush();
+          expect(h.send).not.toHaveBeenCalled();
+        }
+        expect(h.snapshot()).toMatchObject({
+          pending: false,
+          canMutate: true,
+          override: known && !reset ? 'sol' : null,
+          reasoning: known && !reset ? 'xhigh' : null,
+          selectionUnknown: known ? undefined : true,
+        });
+        expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual(
+          reset || addsIdentity ? [] : [{ runtimeId: h.snapshot().runtime?.id, override: 'sol' }]
+        );
+      }
+    );
 
     it('shows the level of the override and of each inherited model', async () => {
       const h = setup();
@@ -2350,23 +2895,124 @@ describe('model mutation acknowledgement', () => {
     expect(h.snapshot().override).toBe('reset');
     expect(h.snapshot().pending).toBe(false);
   });
-  it('buffers authenticated early acknowledgement until send yields event ID', async () => {
+  it('applies only the matching early result to a choice made from the room offer', async () => {
     const h = setup();
-    await h.discover();
+    await h.discover(
+      {
+        models: [
+          {
+            key: 'fast',
+            provider: 'openai',
+            id: 'example-model',
+            reasoning_levels: ['low'],
+            reasoning_default: 'low',
+          },
+        ],
+      },
+      h.room,
+      '$earlier'
+    );
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'high');
+    expect(h.snapshot().pending).toBe(false);
     let resolve!: (value: { event_id: string }) => void;
     h.send.mockImplementation(
       () =>
         new Promise((done) => {
           h.ack();
+          h.ack({ command_event_id: '$other', model: 'fast@low', override: 'fast@low' });
+          h.ack({ model: 'fast@low', override: 'fast@low' });
           resolve = done;
         })
     );
-    h.controller.selectModel(h.room, '$root', 'fast');
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
     await flush();
-    expect(h.snapshot().pending).toBe(true);
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({ body: '!model fast@low' })
+    );
+    expect(h.snapshot()).toMatchObject({ pending: true, selectionUnknown: true, override: null });
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual([]);
     resolve({ event_id: '$command' });
     await flush();
-    expect(h.snapshot().override).toBe('fast');
+    expect(h.snapshot()).toMatchObject({ pending: false, override: 'fast', reasoning: 'low' });
+    expect(h.snapshot().selectionUnknown).toBeUndefined();
+    expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual([
+      { runtimeId: h.snapshot().runtime?.id, override: 'fast' },
+    ]);
+  });
+  it('does not pin the old runtime after a room-offer command is rejected', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    h.ack({ status: 'rejected', override: undefined, error: 'Selection denied' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ error: 'Selection denied', selectionUnknown: true });
+    leave();
+
+    h.devices.set(router, new Map([['NEXT', h.device(router, 'NEXT', 'curve-next')]]));
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'NEXT' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    expect(h.send).toHaveBeenCalledOnce();
+  });
+  it('sends reset explicitly for an unknown selection and leaves rejection available for retry', async () => {
+    const h = setup();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({
+        body: '!model reset',
+        'io.mindroom.model_selection': {
+          version: 1,
+          operation: 'reset',
+          runtime_user_id: router,
+          runtime_device_id: 'DEVICE',
+        },
+      })
+    );
+    h.ack({
+      operation: 'reset',
+      model: undefined,
+      override: undefined,
+      status: 'rejected',
+      error: 'Selection denied',
+    });
+    await flush();
+    h.controller.refresh(h.room, '$root');
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.snapshot()).toMatchObject({
+      canMutate: true,
+      selectionUnknown: true,
+      error: 'Selection denied',
+    });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    h.ack({ operation: 'reset', model: undefined, override: null });
+    await flush();
+    expect(h.snapshot().selectionUnknown).toBeUndefined();
+    expect(h.snapshot()).toMatchObject({
+      canMutate: true,
+      override: null,
+      inherited: [],
+      error: undefined,
+    });
   });
   it.each([
     { command_event_id: '$other' },
@@ -2401,8 +3047,10 @@ describe('model mutation acknowledgement', () => {
   });
   it('waits for a joined agent result for the typed !model, even from another runtime', async () => {
     const h = setup();
-    await h.discover();
-    expect(h.snapshot().override).toBeNull();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    await flush();
+    expect(h.snapshot()).toMatchObject({ selectionUnknown: true, override: null });
     const asked = h.sent.length;
     h.message(viewer, '!model fast', '$typed');
     h.message(helper, 'Something else', '$unrelated');
@@ -2414,12 +3062,90 @@ describe('model mutation acknowledgement', () => {
     h.ack({ command_event_id: '$typed', runtime_user_id: helper }, { sender: helper });
     await flush();
     expect(h.sent.length).toBe(asked + 1);
+    expect(h.snapshot()).toMatchObject({ selectionUnknown: true, override: null });
     h.response(h.request(), { selection: { override: 'fast', inherited: [] } });
     await flush();
     expect(h.snapshot().override).toBe('fast');
     h.message(helper, 'Something else', '$later');
     await flush();
     expect(h.sent.length).toBe(asked + 1);
+  });
+
+  it.each([
+    ['!model', 'open'],
+    ['/model', 'open'],
+    ['!model', 'away after command'],
+    ['/model', 'away after command'],
+    ['!model', 'away before command'],
+    ['/model', 'away before command'],
+  ])('drops an offer pick after a %s reply while %s', async (command, view) => {
+    const h = setup();
+    const { roomId } = h.room;
+    const models = [
+      {
+        key: 'fast',
+        provider: 'openai',
+        id: 'a',
+        reasoning_levels: ['low'],
+        reasoning_default: 'low',
+      },
+      { key: 'deep', provider: 'anthropic', id: 'b' },
+    ];
+    await h.discover({ models, selection: { override: null, inherited: [] } }, h.room, '$earlier');
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast', 'low');
+    await flush();
+    h.ack({ model: 'fast@low', override: 'fast@low' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low' });
+
+    const events: MatrixEvent[] = [];
+    h.mx.on(ClientEvent.Event, (event) => events.push(event));
+    vi.spyOn(h.room, 'getThread').mockReturnValue({ events } as ReturnType<Room['getThread']>);
+    const badges = () =>
+      resolveCompactThreadParticipantModels(h.room, '$root', undefined, [helper], viewer, {
+        roomModel: undefined,
+        catalogs: h.controller.getRoomModels(roomId),
+        threadOverrides: (id) => h.controller.getThreadModelOverrides(roomId, id),
+      });
+    h.message(viewer, '!model deep', '$denied');
+    h.ack({ command_event_id: '$denied', model: 'deep', status: 'rejected', override: undefined });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ override: 'fast', reasoning: 'low' });
+    expect(badges()).toEqual([{ provider: 'openai', id: 'a' }]);
+
+    const previousQuery = h.request().request_id;
+    if (view === 'away before command') leave();
+    h.message(viewer, `${command} deep`, '$typed');
+    if (view === 'away after command') leave();
+    if (command === '!model') {
+      h.ack(
+        { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
+        { sender: helper, event_id: '$typedAck' }
+      );
+    } else {
+      h.message(helper, 'This thread now uses deep.', '$typedAck', {
+        eventId: '$typed',
+        isFallback: false,
+      });
+    }
+    if (view !== 'open') {
+      await flush();
+      expect(h.request().request_id).toBe(previousQuery);
+      h.controller.subscribe(h.room, '$root', () => {});
+    }
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.request().request_id).not.toBe(previousQuery);
+    expect.soft(h.snapshot()).toMatchObject({
+      selectionUnknown: true,
+      override: null,
+      reasoning: null,
+      canMutate: true,
+      models,
+    });
+    expect(badges()).toEqual([
+      command === '!model' ? { provider: 'anthropic', id: 'b' } : undefined,
+    ]);
   });
 
   it('reprobes once for each overlapping typed model command', async () => {

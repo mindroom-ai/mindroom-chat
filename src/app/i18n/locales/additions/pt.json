@@ -2635,6 +2635,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usar o modelo da sala",
+        "currentChoiceUnknown": "Ainda não se sabe qual modelo esta conversa está usando.",
         "effort": "Esforço",
         "effortFor": "Esforço de {{model}}",
         "effortLevel": "Esforço: {{level}}",

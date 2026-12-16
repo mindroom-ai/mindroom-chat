@@ -2544,6 +2544,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "रूम का मॉडल इस्तेमाल करें",
+        "currentChoiceUnknown": "इस थ्रेड का मौजूदा मॉडल अभी पता नहीं है।",
         "effort": "प्रयास",
         "effortFor": "{{model}} के लिए प्रयास",
         "effortLevel": "प्रयास: {{level}}",
