@@ -20,6 +20,9 @@ import type { MessageProps } from './Message';
 import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
+vi.mock('./edit/MessageEditor', () => ({
+  MessageEditor: () => <input aria-label="Edit Message" />,
+}));
 vi.mock('./reminders/useRemindersTransport', () => ({
   useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
 }));
@@ -94,9 +97,9 @@ const mountMessage = async (
   const content = { msgtype: 'm.text', body: 'plain reply' };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   if (eventStatus) mEvent.setStatus(eventStatus);
-  const message = (canvas: boolean, edit = false) => (
+  const message = (canvas: boolean, editDraft?: MessageProps['editDraft']) => (
     <Message
-      edit={edit}
+      editDraft={editDraft}
       onKeyDown={onKeyDown}
       room={room}
       mEvent={mEvent}
@@ -131,7 +134,10 @@ const mountMessage = async (
     onReactionToggle,
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
-    startEdit: () => rerender(message(withCanvas, true)),
+    startEdit: () => {
+      const draft = { document: {}, status: 'editing' as const, setStatus: vi.fn(), onDone: vi.fn() };
+      rerender(message(withCanvas, draft));
+    },
   };
 };
 
@@ -971,6 +977,7 @@ describe('Message toolbar with an inline canvas', () => {
     expect(addReaction()).toBeTruthy();
 
     startEdit();
+    expect(screen.getByRole('textbox', { name: 'Edit Message' })).toBeDefined();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(fireEvent.keyDown(row(), shiftF10)).toBe(true);
     expect(toolbarShown()).toBe(false);

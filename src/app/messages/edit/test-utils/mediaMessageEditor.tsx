@@ -144,6 +144,7 @@ export const setup = async ({
 } = {}) => {
   const matrixClient = client as unknown as MatrixClient;
   const onDone = vi.fn();
+  const draft = { document: {}, status: 'editing' as const, setStatus: vi.fn(), onDone };
   const paneKey = vi.fn();
   const event = makeMessage(content);
   if (edit) event.makeReplaced(edit);
@@ -155,7 +156,7 @@ export const setup = async ({
     getEventForTxnId: () => undefined,
   } as unknown as Room;
   const editor = (key?: string, target = event) => {
-    const child = key && <MessageEditor key={key} room={room} mEvent={target} onDone={onDone} />;
+    const child = key && <MessageEditor key={key} room={room} mEvent={target} draft={draft} />;
     const scopedEditor = (
       <div onKeyDown={paneKey}>
         {retainRow ? (

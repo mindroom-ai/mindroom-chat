@@ -7,6 +7,7 @@ import type { useLongTextResolvedContent } from '../content/useResolvedMessageCo
 import { getLiveReplyStore } from '../live/liveReplyStore';
 import { MessageLayout } from '../../preferences/settings';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import type { MessageEditDraft } from '../edit/useMessageEditDraft';
 
 type HostNodeMock = {
   focus: ReturnType<typeof vi.fn>;
@@ -508,7 +509,7 @@ const renderMessage = async (
     eventId = '$event',
     resolvedMessageContent,
     serverActions = false,
-    edit = false,
+    editDraft,
     redacted = false,
     onOpenInOriginalThread,
     midTurnStatusEventIds,
@@ -517,7 +518,7 @@ const renderMessage = async (
     eventId?: string;
     resolvedMessageContent?: Record<string, unknown>;
     serverActions?: boolean;
-    edit?: boolean;
+    editDraft?: MessageEditDraft;
     redacted?: boolean;
     onOpenInOriginalThread?: () => void;
     midTurnStatusEventIds?: readonly string[];
@@ -540,7 +541,7 @@ const renderMessage = async (
           canPinEvent: serverActions,
           canSendReaction: serverActions,
           resolvedMessageContent,
-          edit,
+          editDraft,
           onOpenInOriginalThread,
           midTurnStatusEventIds,
           messageLayout: MessageLayout.Modern,
@@ -568,7 +569,10 @@ it.each([
   { name: 'redacted human message', redacted: true },
   { name: 'agent reply', sender: '@mindroom_helper:example.org' },
   { name: 'local echo', eventId: '~sending' },
-  { name: 'message being edited', edit: true },
+  {
+    name: 'message being edited',
+    editDraft: { document: {}, status: 'editing' as const, setStatus: vi.fn(), onDone: vi.fn() },
+  },
   { name: 'read-only fork prefix', onOpenInOriginalThread: () => undefined },
 ])(
   'mounts a mid-turn live region only on eligible rows: $name',

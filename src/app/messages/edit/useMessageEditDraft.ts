@@ -15,9 +15,8 @@ export function useMessageEditDraft() {
   const [edit, setEdit] = useState<
     Pick<MessageEditDraft, 'document' | 'status'> & { eventId: string }
   >();
-  const setEditingEventId = useCallback((eventId?: string) => {
+  const setEditingEventId = useCallback((eventId: string) => {
     setEdit((current) => {
-      if (eventId === undefined) return undefined;
       if (current?.eventId === eventId) return current;
       return { eventId, document: {}, status: 'editing' };
     });

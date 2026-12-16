@@ -54,7 +54,11 @@ it("keeps a fork root's reference in the edit, which MindRoom reads as the messa
   const onDone = vi.fn();
 
   render(
-    <MessageEditor room={{ roomId: '!room:example.org' } as Room} mEvent={root} onDone={onDone} />
+    <MessageEditor
+      room={{ roomId: '!room:example.org' } as Room}
+      mEvent={root}
+      draft={{ document: {}, status: 'editing', setStatus: vi.fn(), onDone }}
+    />
   );
   await act(async () => {
     fireEvent.click(screen.getByText('Save'));

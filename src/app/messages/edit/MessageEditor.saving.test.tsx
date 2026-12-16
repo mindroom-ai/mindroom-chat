@@ -7,9 +7,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { useTimelineFind } from '../../timeline/find/useTimelineFind';
 import { MessageEditor } from './MessageEditor';
+import { useMessageEditDraft } from './useMessageEditDraft';
 
 const state = vi.hoisted(() => ({
-  content: {},
   markdown: false,
   editor: undefined as Editor | undefined,
   sendMessage:
@@ -30,7 +30,10 @@ vi.mock('../../editor/Editor', async (importOriginal) => {
   };
 });
 vi.mock('./useEditableContent', () => ({
-  useEditableContent: () => ({ content: state.content, failed: false }),
+  useEditableContent: (_room: Room, event: MatrixEvent) => ({
+    content: event.getOriginalContent(),
+    failed: false,
+  }),
 }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@me:example.org', sendMessage: state.sendMessage }),
@@ -60,15 +63,14 @@ afterEach(() => {
   state.sendMessage.mockReset();
 });
 
-const makeEvent = (body: string, formatted_body?: string) => {
+const makeEvent = (body: string, formatted_body?: string, eventId = '$msg') => {
   const original = {
     msgtype: 'm.text',
     body,
     ...(formatted_body ? { format: 'org.matrix.custom.html', formatted_body } : {}),
   };
-  state.content = original;
   return new MatrixEvent({
-    event_id: '$msg',
+    event_id: eventId,
     room_id: '!room:example.org',
     type: 'm.room.message',
     sender: '@me:example.org',
@@ -76,8 +78,52 @@ const makeEvent = (body: string, formatted_body?: string) => {
   });
 };
 
-it('cancels the inline edit before pane-level Escape can close Find', () => {
-  const onDone = vi.fn();
+const room = { roomId: '!room:example.org' } as Room;
+
+function EditRows({ events, hidden }: { events: MatrixEvent[]; hidden?: boolean }) {
+  const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const active = events.find((event) => event.getId() === editingEventId);
+  return (
+    <>
+      {events.map((event) => {
+        const eventId = event.getId()!;
+        return (
+          <button type="button" key={eventId} onClick={() => setEditingEventId(eventId)}>
+            Edit {eventId}
+          </button>
+        );
+      })}
+      {!hidden && active && editDraft && (
+        <MessageEditor key={editingEventId} room={room} mEvent={active} draft={editDraft} />
+      )}
+    </>
+  );
+}
+
+const openEdit = (event: MatrixEvent) =>
+  fireEvent.click(screen.getByRole('button', { name: `Edit ${event.getId()!}` }));
+// The Slate element retains its label but has no textbox role while read-only.
+const editable = () => screen.getByLabelText('Edit Message');
+const queryEditable = () => screen.queryByLabelText('Edit Message');
+const escape = () => fireEvent.keyDown(editable(), { key: 'Escape', code: 'Escape', keyCode: 27 });
+const typeEdit = (text: string) => act(async () => Transforms.insertText(state.editor!, text));
+
+const holdSend = () => {
+  let resolve!: (value: { event_id: string }) => void;
+  let reject!: (error: Error) => void;
+  state.sendMessage.mockReturnValueOnce(
+    new Promise((success, failure) => {
+      resolve = success;
+      reject = failure;
+    })
+  );
+  return {
+    succeed: () => resolve({ event_id: '$edit' }),
+    fail: () => reject(new Error('Edit refused')),
+  };
+};
+
+it('cancels the inline edit before pane-level Escape can close Find', async () => {
   const mEvent = makeEvent('Before edit');
   const mx = {} as MatrixClient;
   function Pane() {
@@ -95,88 +141,114 @@ it('cancels the inline edit before pane-level Escape can close Find', () => {
     return (
       <div ref={find.containerRef}>
         <div ref={scrollRef}>
-          <MessageEditor
-            room={{ roomId: '!room:example.org' } as Room}
-            mEvent={mEvent}
-            onDone={onDone}
-          />
+          <EditRows events={[mEvent]} />
         </div>
         {find.open && <input aria-label="Find" ref={find.bar.inputRef} />}
       </div>
     );
   }
-  const { container } = render(<Pane />);
+  render(<Pane />);
+  openEdit(mEvent);
   act(() => {
     expect(runFindTarget('open')).toBe(true);
   });
-  const editable = container.querySelector<HTMLElement>('[data-editable-name="MessageEditor"]')!;
-  editable.focus();
-  expect(fireEvent.keyDown(editable, { key: 'Escape', code: 'Escape', keyCode: 27 })).toBe(false);
-  expect(onDone).toHaveBeenCalledOnce();
+  await act(async () => {
+    editable().focus();
+    expect(escape()).toBe(false);
+  });
+  expect(queryEditable()).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Find' })).toBeDefined();
 });
 
 it('closes on Escape while editing, but ignores Escape while saving in readOnly mode', async () => {
-  // Verify Escape works while editing (sanity check that key events reach handleKeyDown).
-  const onCancelEditing = vi.fn();
-  const first = render(
-    <MessageEditor
-      room={{ roomId: '!room:example.org' } as Room}
-      mEvent={makeEvent('Before edit')}
-      onDone={onCancelEditing}
-    />
-  );
-  const firstEditable = first.container.querySelector<HTMLElement>(
-    '[data-editable-name="MessageEditor"]'
-  )!;
-  fireEvent.keyDown(firstEditable, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  expect(onCancelEditing).toHaveBeenCalledTimes(1);
-  cleanup();
+  const mEvent = makeEvent('Before edit');
+  render(<EditRows events={[mEvent]} />);
+  openEdit(mEvent);
+  await waitFor(() => expect(document.activeElement).toBe(editable()));
+  escape();
+  expect(queryEditable()).toBeNull();
 
-  // Now start saving and verify Escape does not close the editor while readOnly={saving}.
-  let resolveSend: ((value: { event_id: string }) => void) | undefined;
-  state.sendMessage.mockImplementation(
-    () =>
-      new Promise<{ event_id: string }>((resolve) => {
-        resolveSend = resolve;
+  const pending = holdSend();
+  openEdit(mEvent);
+  await typeEdit(' updated');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(editable().getAttribute('contenteditable')).toBe('false');
+  escape();
+  expect(queryEditable()).not.toBeNull();
+
+  await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
+  await act(async () => pending.succeed());
+  expect(queryEditable()).toBeNull();
+});
+
+it.each(['succeed', 'fail'] as const)(
+  'keeps B open when a late save of A would %s',
+  async (finish) => {
+    const a = makeEvent('First message', undefined, '$a');
+    const b = makeEvent('Second message', undefined, '$b');
+    const pending = holdSend();
+    render(<EditRows events={[a, b]} />);
+
+    openEdit(a);
+    await typeEdit(' updated');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      room.roomId,
+      null,
+      expect.objectContaining({
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$a' },
+        'm.new_content': expect.objectContaining({ body: 'First message updated' }),
       })
-  );
-  const onDone = vi.fn();
-  const { container } = render(
-    <MessageEditor
-      room={{ roomId: '!room:example.org' } as Room}
-      mEvent={makeEvent('Before edit')}
-      onDone={onDone}
-    />
-  );
-  await act(async () => {
-    Transforms.insertText(state.editor!, ' updated');
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByText('Save'));
-  });
+    );
 
-  const editable = container.querySelector<HTMLElement>('[data-editable-name="MessageEditor"]')!;
-  expect(editable.getAttribute('contenteditable')).toBe('false');
-  fireEvent.keyDown(editable, { key: 'Escape', code: 'Escape', keyCode: 27 });
-  expect(onDone).not.toHaveBeenCalled();
+    openEdit(b);
+    await waitFor(() => expect(document.activeElement).toBe(editable()));
+    await typeEdit(' new draft');
+    await act(async () => pending[finish]());
+    expect(editable().textContent).toBe('Second message new draft');
+    expect(editable().getAttribute('contenteditable')).toBe('true');
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(queryEditable()).toBeNull();
+    expect(state.sendMessage).toHaveBeenCalledOnce();
+  }
+);
 
-  await act(async () => {
-    resolveSend?.({ event_id: '$edit' });
-  });
-  expect(onDone).toHaveBeenCalledTimes(1);
+it('keeps the draft and pending save through row remount, then retries a failure', async () => {
+  const mEvent = makeEvent('Before edit');
+  const pending = holdSend();
+  state.sendMessage.mockResolvedValue({ event_id: '$retry' });
+  const { rerender } = render(<EditRows events={[mEvent]} />);
+  openEdit(mEvent);
+  await typeEdit(' updated');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(state.sendMessage).toHaveBeenCalledOnce());
+
+  rerender(<EditRows events={[mEvent]} hidden />);
+  expect(queryEditable()).toBeNull();
+  rerender(<EditRows events={[mEvent]} />);
+  expect(editable().textContent).toBe('Before edit updated');
+  expect(editable().getAttribute('contenteditable')).toBe('false');
+
+  await act(async () => pending.fail());
+  expect(screen.queryByRole('alert')).not.toBeNull();
+  expect(editable().getAttribute('contenteditable')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(queryEditable()).toBeNull());
+  expect(state.sendMessage).toHaveBeenCalledTimes(2);
+  expect(state.sendMessage.mock.calls[1]).toEqual(state.sendMessage.mock.calls[0]);
 });
 
 const adaLink = '<a href="https://matrix.to/#/@ada:example.org">Ada</a>';
-const room = { roomId: '!room:example.org' } as Room;
 
 it('closes an untouched Markdown edit without sending a replacement', () => {
   state.markdown = true;
   const mEvent = makeEvent('**Bold**', '<strong data-md="**">Bold</strong>');
-  const onDone = vi.fn();
-  render(<MessageEditor room={room} mEvent={mEvent} onDone={onDone} />);
-  fireEvent.click(screen.getByText('Save'));
-  expect(onDone).toHaveBeenCalledOnce();
+  render(<EditRows events={[mEvent]} />);
+  openEdit(mEvent);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(queryEditable()).toBeNull();
   expect(state.sendMessage).not.toHaveBeenCalled();
 });
 
@@ -225,13 +297,13 @@ it.each([
   state.markdown = true;
   const mEvent = makeEvent(body, html);
   state.sendMessage.mockResolvedValue({ event_id: '$edit' });
-  const onDone = vi.fn();
-  render(<MessageEditor room={room} mEvent={mEvent} onDone={onDone} />);
+  render(<EditRows events={[mEvent]} />);
+  openEdit(mEvent);
   await act(async () => {
     Transforms.insertText(state.editor!, 'Hi ', { at: { path: [0, 0], offset: 0 } });
   });
-  fireEvent.click(screen.getByText('Save'));
-  await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(queryEditable()).toBeNull());
   const edit = state.sendMessage.mock.lastCall?.[2] as {
     'm.new_content': { body: string; formatted_body: string; 'm.mentions': unknown };
   };

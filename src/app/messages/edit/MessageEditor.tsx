@@ -19,7 +19,7 @@ import { MediaMessageEditor } from './MediaMessageEditor';
 import { buildEditContent } from './longEdit';
 import { useEditEmoticons } from './useEditEmoticons';
 import { useEditableContent } from './useEditableContent';
-import type { MessageEditDraft, MessageEditStatus } from './useMessageEditDraft';
+import type { MessageEditDraft } from './useMessageEditDraft';
 import { TEXT_MSGTYPES } from '../../event-store/timeline/timelineRowTypes';
 import { keepThreadForkRef } from '../../event-store/threads/threadFork';
 
@@ -28,25 +28,24 @@ export type EditSession = {
   room: Room;
   mEvent: MatrixEvent;
   onDone: () => void;
-  draft?: MessageEditDraft;
 };
+
+type MessageEditorProps = Omit<EditSession, 'onDone'> & { draft: MessageEditDraft };
 
 /** The editor once the text it starts from is known. */
 function LoadedMessageEditor({
   room,
   mEvent,
   content,
-  onDone,
-  draft,
-}: EditSession & { content: Record<string, unknown> }) {
+  draft: { document, status, setStatus, onDone },
+}: MessageEditorProps & { content: Record<string, unknown> }) {
   const editor = useEditor();
   const isMarkdown = useSettingValue(settingsAtom, 'isMarkdown');
   const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   // Read once: later setting changes must not reset what is being typed.
-  const document = draft?.document;
   const [start] = useState(() => {
-    const saved = document?.current;
+    const saved = document.current;
     if (saved) {
       // Slate maps DOM nodes by document node identity. Don't share them with the old editor.
       return { original: saved.original, value: structuredClone(saved.value), resuming: true };
@@ -54,9 +53,6 @@ function LoadedMessageEditor({
     const original = getEditorDocument(content, isMarkdown, linkSchemes);
     return { original, value: original, resuming: false };
   });
-  const [localStatus, setLocalStatus] = useState<MessageEditStatus>('editing');
-  const status = draft?.status ?? localStatus;
-  const setStatus = draft?.setStatus ?? setLocalStatus;
   const saving = status === 'saving';
   const client = useMatrixClient();
   const composing = useComposingCheck();
@@ -67,7 +63,7 @@ function LoadedMessageEditor({
   useEffect(() => {
     // A remount while Find has focus must not steal it back.
     if (start.resuming) return;
-    if (document) document.current ??= { original: start.original, value: start.value };
+    document.current ??= { original: start.original, value: start.value };
     Transforms.select(editor, Editor.end(editor, []));
     ReactEditor.focus(editor);
   }, [document, editor, start]);
@@ -154,12 +150,9 @@ function LoadedMessageEditor({
       <CustomEditor
         editor={editor}
         initialValue={start.value}
-        onChange={
-          document &&
-          ((value) => {
-            document.current = { original: start.original, value };
-          })
-        }
+        onChange={(value) => {
+          document.current = { original: start.original, value };
+        }}
         editableName="MessageEditor"
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
@@ -185,7 +178,7 @@ function LoadedMessageEditor({
  * latest text, whole for a message sent as a long text. Standalone images and files can also
  * replace their attachment.
  */
-export function MessageEditor({ room, mEvent, onDone, draft }: EditSession) {
+export function MessageEditor({ room, mEvent, draft }: MessageEditorProps) {
   const { t } = useTranslation();
   const editable = useEditableContent(room, mEvent);
   if (editable.content) {
@@ -195,16 +188,10 @@ export function MessageEditor({ room, mEvent, onDone, draft }: EditSession) {
         mEvent={mEvent}
         content={editable.content}
         revision={editable.revision}
-        onDone={onDone}
+        onDone={draft.onDone}
       />
     ) : (
-      <LoadedMessageEditor
-        room={room}
-        mEvent={mEvent}
-        content={editable.content}
-        onDone={onDone}
-        draft={draft}
-      />
+      <LoadedMessageEditor room={room} mEvent={mEvent} content={editable.content} draft={draft} />
     );
   }
   return (
@@ -216,7 +203,7 @@ export function MessageEditor({ room, mEvent, onDone, draft }: EditSession) {
       ) : (
         <Spinner size="200" variant="Secondary" />
       )}
-      <EditorButtons busy={false} onCancel={onDone} />
+      <EditorButtons busy={false} onCancel={draft.onDone} />
     </Box>
   );
 }
