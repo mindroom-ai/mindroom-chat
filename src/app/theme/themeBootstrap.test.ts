@@ -109,6 +109,7 @@ describe('themeBootstrap', () => {
       ['/connect?code=ABCD-EFGH', '', GreenTheme.id],
       ['/mindroom/connect/', '', GreenTheme.id, '/mindroom'],
       ['/', '#/connect/', GreenTheme.id],
+      ['/', '#/connect/?code=ABCD-EFGH', GreenTheme.id, null],
       ['/', '#/pairing/connect?code=ABCD-EFGH', GreenTheme.id, '/pairing'],
       ['/connections/', '', LightTheme.id],
       ['/home/room/connect', '', LightTheme.id],
