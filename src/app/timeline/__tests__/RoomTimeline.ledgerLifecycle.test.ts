@@ -296,7 +296,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     room.getThread = (eventId: string) =>
       eventId === threadA ? a.model : eventId === threadB ? b.model : null;
     setThreadEvents(a.initialEvents);
-    const { scrollElement, createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
+    const { createNodeMock, renderThread } = makePinHarness(RoomTimeline, room);
     const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
     let renderer: ReturnType<typeof create> | undefined;
     // Hold A’s cache read until B is committed.
