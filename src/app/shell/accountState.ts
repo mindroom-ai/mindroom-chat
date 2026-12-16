@@ -82,6 +82,8 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { roomSettingsAtom } from '../navigation/roomSettingsState';
+import { pendingRoomExitAtom } from '../navigation/useRoomExit';
+import { forgetRoomIssueAtom } from '../rooms/ForgetRoomNotice';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
 import { settingsModalAtom } from '../navigation/settingsModal';
@@ -141,6 +143,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(activityShowAutomationsAtom),
   toInitial(userDirectoryCacheAtom),
   toInitial(lastExitedThreadAtom),
+  toInitial(pendingRoomExitAtom),
   toInitial(threadIgnoreUndoAtom),
   clearThreadResolveUndo,
   () => skipActiveLiveSlide(),
@@ -159,6 +162,7 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(agentCallFailureAtom),
   toInitial(detachedGrantErrorAtom),
   toInitial(detachedDictationErrorAtom),
+  toInitial(forgetRoomIssueAtom),
   toInitial(settingsModalAtom),
   toInitial(recoveryDialogAtom),
   toInitial(roomSettingsAtom),

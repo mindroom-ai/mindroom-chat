@@ -33,12 +33,12 @@ export function sectionPathOf(spaceId?: string, section?: string, roomId?: strin
   return roomId ? getHomeRoomPath(roomId) : getHomePath();
 }
 
-const pendingExit = atom<{ client: MatrixClient; key: string; preview: boolean }>();
+export const pendingRoomExitAtom = atom<{ client: MatrixClient; key: string; preview: boolean }>();
 
 export function usePendingRoomExit() {
   const client = useMatrixClient();
   const location = useContext(UNSAFE_LocationContext)?.location;
-  const pending = useAtomValue(pendingExit);
+  const pending = useAtomValue(pendingRoomExitAtom);
   return pending?.client === client && pending.key === location?.key ? pending : undefined;
 }
 
@@ -73,18 +73,17 @@ export function useRoomExit() {
     const before = store.get(roomToParentsAtom).get(roomId);
     const pending = { client, key: location.key, preview: previewAddress !== undefined };
     const clear = () => {
-      if (store.get(pendingExit) === pending) store.set(pendingExit, undefined);
+      if (store.get(pendingRoomExitAtom) === pending) store.set(pendingRoomExitAtom, undefined);
     };
-    let cancelled = false;
     const unsubscribe = router.subscribe(() => {
-      if (isHere()) return;
-      cancelled = true;
-      clear();
+      if (!isHere()) clear();
     });
-    store.set(pendingExit, pending);
+    store.set(pendingRoomExitAtom, pending);
     return (success: boolean) => {
       unsubscribe();
-      if (!success || cancelled || !isHere() || session !== getActiveSession()?.sessionId) {
+      // Navigation or account teardown may already have cleared this exit.
+      if (store.get(pendingRoomExitAtom) !== pending) return;
+      if (!success || !isHere() || session !== getActiveSession()?.sessionId) {
         clear();
         return;
       }

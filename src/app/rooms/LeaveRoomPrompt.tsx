@@ -10,6 +10,7 @@ import { CriticalSpinner } from '../ui/kit/Button.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { SettingTile } from '../ui/SettingTile';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useCallActions } from '../calls/callStore';
 import { useAlive } from '../lib/hooks/useAlive';
 import { describeKnownError } from '../lib/describeError';
@@ -66,7 +67,9 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
         if (isMounted()) onLeft();
         if (forget) {
           void client.forget(roomId).catch((error: unknown) => {
-            store.set(forgetRoomIssueAtom, { client, roomId, error });
+            if (!isClientDeactivated(client)) {
+              store.set(forgetRoomIssueAtom, { client, roomId, error });
+            }
           });
         }
       },
