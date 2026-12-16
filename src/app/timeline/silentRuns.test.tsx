@@ -393,59 +393,63 @@ function ThreadLiveHistory({ room }: { room: Room }) {
 }
 
 describe('live silent replies', () => {
-  it('opens collapsed on reload and Stops the exact original without an agent reaction', async () => {
-    const { mx, room } = fixture();
-    const parent = liveRun();
-    const checkpoint = (id: string, offset: number, body: string) =>
-      event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
-        'm.new_content': { ...parent.getContent(), body },
+  it.each(['$trigger', 'job-follow-up:0123456789abcdef:fedcba9876543210:1'])(
+    'opens collapsed and Stops the exact original for trigger %s',
+    async (trigger) => {
+      const { mx, room } = fixture();
+      const parent = liveRun();
+      parent.getOriginalContent()[RUN].trigger_event_id = trigger;
+      const checkpoint = (id: string, offset: number, body: string) =>
+        event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+          'm.new_content': { ...parent.getContent(), body },
+        });
+      let latest = checkpoint('$checkpoint', 10, 'Sample checkpoint');
+      working(room, parent);
+      const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+        chunk: id === ROOT ? [wire(parent)] : [wire(latest)],
+      }));
+      vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+      const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
+      render(<ThreadLiveHistory room={room} />);
+      const pill = await screen.findByRole('button', { name: /working/i });
+      expect(pill.getAttribute('aria-expanded')).toBe('false');
+      expect(screen.queryByText('Sample checkpoint')).toBeNull();
+      const stop = screen.getByRole('button', { name: 'Stop reply' });
+      fireEvent.click(pill);
+      expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
+      expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
+      latest = checkpoint('$reconnected', 20, 'Recovered progress');
+      act(() => {
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
       });
-    let latest = checkpoint('$checkpoint', 10, 'Sample checkpoint');
-    working(room, parent);
-    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
-      chunk: id === ROOT ? [wire(parent)] : [wire(latest)],
-    }));
-    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
-    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
-    render(<ThreadLiveHistory room={room} />);
-    const pill = await screen.findByRole('button', { name: /working/i });
-    expect(pill.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('Sample checkpoint')).toBeNull();
-    const stop = screen.getByRole('button', { name: 'Stop reply' });
-    fireEvent.click(pill);
-    expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
-    expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
-    latest = checkpoint('$reconnected', 20, 'Recovered progress');
-    act(() => {
-      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
-    });
-    expect(await screen.findByText('Recovered progress')).toBeTruthy();
-    expect(pill.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(stop);
-    await waitFor(() =>
-      expect(send).toHaveBeenCalledWith(
-        ROOM,
-        null,
-        'm.reaction',
-        {
-          'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
-        },
-        expect.any(String)
-      )
-    );
-    act(() => {
-      working(room, parent, false);
-      for (const offset of [30, 40]) {
-        mx.emit(
-          ClientEvent.Event,
-          run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
-        );
-      }
-    });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
-    expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
-  });
+      expect(await screen.findByText('Recovered progress')).toBeTruthy();
+      expect(pill.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(stop);
+      await waitFor(() =>
+        expect(send).toHaveBeenCalledWith(
+          ROOM,
+          null,
+          'm.reaction',
+          {
+            'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
+          },
+          expect.any(String)
+        )
+      );
+      act(() => {
+        working(room, parent, false);
+        for (const offset of [30, 40]) {
+          mx.emit(
+            ClientEvent.Event,
+            run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
+          );
+        }
+      });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
+      expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
+    }
+  );
 
   it('drops detached checkpoint text across a room timeline gap even if reload fails', async () => {
     const { mx, room } = fixture();
