@@ -452,6 +452,7 @@ export const startDetachedDictationSend = (
       status,
       elapsedMs,
       canCancel: !sendCommitted,
+      ...(modelChange && { warnBeforeUnload: true }),
       ...(errorMessage !== undefined ? { errorMessage } : {}),
       session,
       retryAndSend,

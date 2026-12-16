@@ -603,6 +603,8 @@ export type DetachedDictationSend = {
   readonly elapsedMs: number;
   /** False once the Matrix send controller owns the handoff. */
   readonly canCancel?: boolean;
+  /** The model-change handoff holds a draft and reply that the capture journal cannot restore. */
+  readonly warnBeforeUnload?: true;
   readonly errorMessage?: string;
   readonly session: DictationSession;
   readonly retryAndSend: () => void;
