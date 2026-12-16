@@ -48,7 +48,8 @@ const promptExtension = createVar();
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
 const BannerLayout = style({
   vars: { [bannerPadding]: config.space.S300, [promptExtension]: '0px' },
-  margin: `0 ${config.space.S300} calc(${THREAD_BANNER_BOTTOM_MARGIN} - ${promptExtension})`,
+  marginBlock: `0 calc(${THREAD_BANNER_BOTTOM_MARGIN} - ${promptExtension})`,
+  marginInline: config.space.S300,
   padding: bannerPadding,
   paddingBlockEnd: `calc(${bannerPadding} + ${promptExtension})`,
   borderRadius: corner.dialog,
