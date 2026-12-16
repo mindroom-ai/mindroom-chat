@@ -133,6 +133,20 @@ it('searches live-only standalone roots outside the first 80 without fetching hi
   expect(close).toHaveBeenCalledExactlyOnceWith();
 });
 
+it('distinguishes same-room picker options with identical saved titles by their root time', () => {
+  const { room, root, append, title, show } = setup();
+  append(root('$first', 1_000));
+  append(root('$second', 2_000));
+  append(new MatrixEvent({ ...root('$foreign', 3_000).event, room_id: '!other:example.org' }));
+  for (const id of ['$first', '$second']) title(id, 'Shared title');
+  title('$foreign', 'Wrong room');
+  show(<ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={vi.fn()} />);
+  const options = screen.getAllByRole('menuitemradio', { name: /Shared title/ });
+  expect(options).toHaveLength(2);
+  expect(options[0]?.textContent).not.toBe(options[1]?.textContent);
+  expect(screen.queryByRole('menuitemradio', { name: /Wrong room/ })).toBeNull();
+});
+
 it('reenables the picker when Activity reopens after aborting a pending lookup', async () => {
   const { mx, room, show } = setup();
   const pending = deferred<Partial<IEvent>>();

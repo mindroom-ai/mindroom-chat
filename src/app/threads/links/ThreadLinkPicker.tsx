@@ -106,8 +106,9 @@ export function ThreadLinkPicker({
       if (!canWriteThreadLink(mx, candidate)) return [];
       const roots = new Map<string, MatrixEvent>();
       const add = (root: MatrixEvent | undefined) => {
-        const id = root?.getId();
-        if (root && isEventId(id) && isLinkableMessage(root)) roots.set(id, root);
+        const rootId = root?.getId();
+        if (root && root.getRoomId() === id && isEventId(rootId) && isLinkableMessage(root))
+          roots.set(rootId, root);
       };
       getRoomStandaloneRoots(candidate).forEach(add);
       for (const event of candidate.getLiveTimeline().getEvents()) {
@@ -132,7 +133,7 @@ export function ThreadLinkPicker({
             ts: root.getTs(),
             label: revealDirectionControls(title ?? t('threadLinks.untitled')),
             detail: revealDirectionControls(
-              getThreadLinkDetail(candidate, i18n.language, title ? undefined : root.getTs())
+              getThreadLinkDetail(candidate, i18n.language, root.getTs())
             ),
             disabled: busy,
           },
