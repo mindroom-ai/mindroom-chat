@@ -43,12 +43,12 @@ export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilen
   return (
     <div data-silent-live-run="">
       <DashedTimelineDisclosure
-        variant="silent-live"
+        variant="silent"
         open={open}
         onToggle={() => setOpen(!open)}
         label={
           <>
-            {t('thread.workflow.working')}
+            <span className={css.SilentWorking}>{t('thread.workflow.working')}</span>
             {' · '}
             <bdi>{displayName}</bdi>
           </>

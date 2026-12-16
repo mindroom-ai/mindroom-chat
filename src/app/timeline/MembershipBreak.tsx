@@ -71,14 +71,13 @@ export function DashedTimelineDisclosure({
   suffix?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
-  variant?: 'membership' | 'silent' | 'silent-live' | 'pins';
+  variant?: 'membership' | 'silent' | 'pins';
 }) {
-  const live = variant === 'silent-live';
-  const silent = live || variant === 'silent';
+  const silent = variant === 'silent';
   const Control = onToggle ? 'button' : 'span';
   return (
     <div
-      className={variant === 'silent' ? css.SilentBreak : css.MembershipBreak}
+      className={silent ? css.SilentBreak : css.MembershipBreak}
       data-membership-break={variant === 'membership' ? true : undefined}
       data-silent-run-break={silent ? '' : undefined}
     >
@@ -86,20 +85,14 @@ export function DashedTimelineDisclosure({
       <Control
         type={onToggle ? 'button' : undefined}
         className={
-          live
-            ? css.SilentLivePill
-            : silent
-              ? css.SilentPill
-              : variant === 'pins'
-                ? css.PinBatchPill
-                : css.MembershipPill
+          silent ? css.SilentDisclosure : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
         }
         data-message-disclosure-toggle={onToggle ? '' : undefined}
         aria-expanded={onToggle ? open : undefined}
         onClick={onToggle}
       >
         {silent ? (
-          <span className={css.PillLabelText}>
+          <span className={css.SilentLabelGroup}>
             <span className={css.SilentLabel}>{label}</span>
             {suffix}
           </span>

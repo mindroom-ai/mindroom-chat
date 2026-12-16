@@ -205,7 +205,8 @@ const ROOM_ROW_UNMEASURED_PX = 0.5;
 const THREAD_ONE_LINE_ESTIMATE_PX = { compact: 28, comfortable: 30 } as const;
 /** A turn's break (`TurnBreak`): its pill and the padding around it. */
 const TURN_BREAK_ESTIMATE_PX = 42;
-const SILENT_BREAK_ESTIMATE_PX = 26 + ROOM_ROW_UNMEASURED_PX;
+const silentBreakEstimate = (coarsePointer: boolean | undefined) =>
+  (coarsePointer ? 44 : 34) + ROOM_ROW_UNMEASURED_PX;
 const estimateDayDivider = (
   event: MatrixEvent,
   above: MatrixEvent | undefined,
@@ -381,8 +382,8 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      return isDatedFold(membershipFold)
-        ? SILENT_BREAK_ESTIMATE_PX + dayPx()
+      return isSilentRunFold(membershipFold.fold)
+        ? silentBreakEstimate(o.coarsePointer) + (isDatedFold(membershipFold) ? dayPx() : 0)
         : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
     }
     if (o.hiddenIds?.has(id) || isRowlessSilentRun(event)) return 0;
@@ -450,9 +451,10 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       }
     );
     if (silentFold) {
-      return isDatedFold(silentFold)
-        ? SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above)
-        : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      return (
+        silentBreakEstimate(o.coarsePointer) +
+        (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0)
+      );
     }
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });

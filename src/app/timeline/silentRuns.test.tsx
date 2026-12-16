@@ -891,16 +891,18 @@ describe('live silent replies', () => {
     });
     expect(result.current.rows.rows).toEqual([parent]);
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
+    const estimate = () =>
+      roomTimelineRowSizing({
+        compactLayout: false,
+        roomRowsRef: { current: result.current.rows.rows },
+        membershipFoldsRef: { current: result.current.view },
+      }).estimateSize(0);
+    expect(estimate()).toBe(34.5);
     // With permission restored, the same empty lease is authoritative again.
     act(() => room.currentState.setStateEvents([state(0)]));
     expect(result.current.view.breaks.has('$live')).toBe(false);
     expect(isRowlessTimelineEvent(parent)).toBe(true);
-    const sizing = roomTimelineRowSizing({
-      compactLayout: false,
-      roomRowsRef: { current: result.current.rows.rows },
-      membershipFoldsRef: { current: result.current.view },
-    });
-    expect(sizing.estimateSize(0)).toBe(0);
+    expect(estimate()).toBe(0);
   });
 });
 
@@ -1363,7 +1365,7 @@ describe('silent scheduled audits', () => {
             membershipFoldsRef: { current: view },
             compactLayout: false,
           });
-      expect(sizing.estimateSize(1)).toBe(26.5);
+      expect(sizing.estimateSize(1)).toBe(34.5);
       const tiles = renderTimelineTiles({
         virtualItems: rows.map((event, index) => ({
           index,
@@ -1457,7 +1459,7 @@ describe('silent scheduled audits', () => {
         .getByRole('button', { name: /1 silent run/ })
         .closest('[data-room-row-index]');
       expect(date.closest('[data-room-row-index]')).toBe(auditRow);
-      expect(estimateSize(2 - start)).toBe(26.5 + DAY_DIVIDER_ESTIMATE_PX);
+      expect(estimateSize(2 - start)).toBe(34.5 + DAY_DIVIDER_ESTIMATE_PX);
     }
   );
 
@@ -1467,7 +1469,7 @@ describe('silent scheduled audits', () => {
       const audit = run('$day-fold', new Date(2026, 10, 12, 12).getTime() - now);
       const previous = (day: number) =>
         event('$previous-day', new Date(2026, 10, day, 10).getTime() - now);
-      const estimate = (day?: number, chronologicalRoom = false) => {
+      const estimate = (day?: number, chronologicalRoom = false, coarsePointer = false) => {
         const rows = day === undefined ? [audit] : [previous(day), audit];
         const view = viewMembershipFolds(
           [],
@@ -1478,11 +1480,13 @@ describe('silent scheduled audits', () => {
           surface === 'thread'
             ? threadTimelineRowSizing({
                 compactLayout: false,
+                coarsePointer,
                 threadEvents: rows,
                 silentRuns: view,
               })
             : roomTimelineRowSizing({
                 compactLayout: false,
+                coarsePointer,
                 chronologicalRoom,
                 roomRowsRef: { current: rows },
                 membershipFoldsRef: { current: view },
@@ -1490,7 +1494,8 @@ describe('silent scheduled audits', () => {
         ).estimateSize(rows.length - 1);
       };
       const sameDay = estimate(12);
-      expect(sameDay).toBe(26.5);
+      expect(sameDay).toBe(34.5);
+      expect(estimate(12, false, true)).toBe(44.5);
       expect(estimate(11)).toBe(sameDay + DAY_DIVIDER_ESTIMATE_PX);
       expect(estimate()).toBe(sameDay);
       if (surface === 'room') expect(estimate(undefined, true)).toBe(sameDay + 26);

@@ -77,8 +77,6 @@ export const PillLabel = style({
   minWidth: 0,
 });
 
-export const PillLabelText = style({ display: 'inline-flex', minWidth: 0 });
-
 export const Chevron = style({
   flexShrink: 0,
 });
@@ -88,20 +86,49 @@ export const Dots = style({
   letterSpacing: toRem(1),
 });
 
-export const SilentBreak = style([MembershipBreak, { paddingBlock: 0 }]);
-export const SilentPill = style([Pill, { minWidth: 0 }]);
-export const SilentLabel = style([PillLabel, { overflow: 'hidden', textOverflow: 'ellipsis' }]);
-export const SilentLivePill = style([
-  SilentPill,
-  { '@media': { '(pointer: coarse)': { minBlockSize: toRem(44) } } },
+export const SilentBreak = style([
+  MembershipBreak,
+  { paddingBlock: 0, containerType: 'inline-size' },
 ]);
+export const SilentDisclosure = style({
+  appearance: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: config.space.S200,
+  minInlineSize: 0,
+  minBlockSize: '34px',
+  padding: `0 ${config.space.S100}`,
+  border: 0,
+  borderRadius: config.radii.R300,
+  background: 'transparent',
+  color: `color-mix(in srgb, ${color.Surface.OnContainer} 86%, transparent)`,
+  fontSize: toRem(13),
+  fontWeight: config.fontWeight.W400,
+  lineHeight: toRem(16),
+  textAlign: 'start',
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover, &[aria-expanded="true"]': { color: color.Surface.OnContainer },
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+  },
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+  '@container': { '(max-width: 520px)': { minBlockSize: '44px' } },
+});
+export const SilentLabelGroup = style({ display: 'inline-flex', minWidth: 0 });
+export const SilentLabel = style([PillLabel, { overflow: 'hidden', textOverflow: 'ellipsis' }]);
+export const SilentWorking = style({
+  color: `color-mix(in srgb, ${color.Primary.Main} 55%, ${color.Surface.OnContainer})`,
+  fontWeight: config.fontWeight.W600,
+});
 export const SilentLiveMeta = style({
   flexShrink: 0,
-  color: color.SurfaceVariant.OnContainer,
-  paddingInlineStart: config.space.S100,
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'pre',
 });
 export const AuditMuted = style({ color: color.SurfaceVariant.OnContainer });
-export const AuditError = style([AuditMuted, { flexShrink: 0, whiteSpace: 'pre' }]);
+export const AuditError = style({ flexShrink: 0, whiteSpace: 'pre' });
 const auditBorder = `1px solid ${color.SurfaceVariant.ContainerLine}`;
 const auditPadding = `${config.space.S200} ${config.space.S300}`;
 export const AuditPanel = style({
