@@ -7,10 +7,12 @@ import { spaceJoint } from './SpaceSectionHeader.css';
 
 const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and (not (any-pointer: coarse))`;
 
-/** Room lists share horizontal spacing; only wide, non-touch desktops use the shorter pitch. */
+/** Wide desktops use a shorter pitch; coarse pointers leave more room for the wider toggle. */
 export const RoomListRowSize = style({
-  vars: { [roomRowSpacingVar]: config.space.S100 },
-  '@media': { [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } } },
+  '@media': {
+    [desktopPointer]: { vars: { [navItemMinBlockSizeVar]: toRem(32) } },
+    '(pointer: coarse)': { vars: { [roomRowSpacingVar]: config.space.S100 } },
+  },
 });
 
 /** Stack of groups; each group gives its rows their own pitch. */
