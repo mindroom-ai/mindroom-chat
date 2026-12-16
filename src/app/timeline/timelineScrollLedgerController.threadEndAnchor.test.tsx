@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { setTimeout as wait } from 'node:timers/promises';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useCallback, useLayoutEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
+import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
@@ -93,6 +95,42 @@ const noTargets: ThreadTargetCommands = {
   wakeRetry: () => undefined,
 };
 
+const deferredNewestRepair = () => {
+  const mx = createClient({ baseUrl: 'https://example.org' });
+  const room = new Room('!room:example.org', mx, '@reader:example.org');
+  const reply = new MatrixEvent({
+    type: 'm.room.message',
+    event_id: '$m-49',
+    sender: '@agent:example.org',
+    origin_server_ts: 1000,
+    content: { msgtype: 'm.text', body: 'Thinking...' },
+  });
+  const body = 'The completed reply has more to read.';
+  const edit = new MatrixEvent({
+    ...reply.event,
+    event_id: '$edit',
+    origin_server_ts: 2000,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+    },
+  });
+  const fetch = Promise.withResolvers<Awaited<ReturnType<typeof mx.relations>>>();
+  vi.spyOn(mx, 'relations').mockReturnValue(fetch.promise);
+  return {
+    mx,
+    room,
+    threadEvents: [reply],
+    async complete() {
+      fetch.resolve({ originalEvent: reply, events: [edit], nextBatch: null, prevBatch: null });
+      await wait(0);
+      expect(reply.getContent().body).toBe(body);
+    },
+  };
+};
+
 describe('thread end-anchoring delegates bottom-following to the thread pin hooks', () => {
   let dispose: (() => void) | undefined;
   const origUA = navigator.userAgent;
@@ -122,6 +160,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       | 'fade'
       | 'todo'
       | 'turn-break'
+      | 'run-error',
+    repair?: ReturnType<typeof deferredNewestRepair>
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -166,6 +206,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     let firstRows: number[] | undefined;
 
     const pendingTargets = { current: noTargets };
+    const repairSource = repair ?? deferredNewestRepair();
+    const repairThreadId = { current: defaultVisit };
+    const readerKey = repair || reader === 'run-error' ? '$m-49' : '$latest';
     function ThreadHarness({ keys, visit }: { keys: string[]; visit: string }) {
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
       const alive = useCallback(() => true, []);
@@ -187,7 +230,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         threadId: visit,
         opensAtLatest,
         threadOpeningVisit: visit,
-        editingRowKey: reader?.endsWith('editor') ? '$latest' : undefined,
+        editingRowKey: reader?.endsWith('editor') ? readerKey : undefined,
         suspendThreadHistoryAnchor: false,
         anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
@@ -256,7 +299,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         readerTookOver: () => !bottomFollow.isOpeningThread(visit),
       });
       const hideRows = coldStub === 'hidden' || hiddenByReveal;
-      useTimelineLiveEnd({
+      const followRepairedEdits = useTimelineLiveEnd({
         bottomFollow,
         surface: 'thread',
         threadOpening: {
@@ -267,17 +310,34 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
         recordReaderChoice: controller.recordReaderChoice,
+        hasThreadReaderChoice: controller.hasThreadReaderChoice,
         itemCount,
         virtualizer: controller.virtualizer,
         roomId: '!room:example.org',
         scrollElement,
         scrollToBottomRef: pins,
+        atLiveEndRef: useRef(true),
         committedView: visit,
         focusItem: undefined,
         onReaderGesture,
         openingWheelNeedsRange:
           opensAtLatest && openingThreadNeedsRows(hideRows, keys.length, empty),
         registerLiveEndPin: controller.registerLiveEndPin,
+      });
+
+      useThreadEditBackfillController({
+        ...repairSource,
+        threadId: repair ? visit : undefined,
+        threadIdRef: repairThreadId,
+        threadTailLoaded: true,
+        editResetEpoch: 0,
+        readEditResetEpoch: () => 0,
+        beginThreadCacheWrite: () => () => undefined,
+        notifyThreadEventsChanged: () => undefined,
+        onEditsApplied: () => {
+          followRepairedEdits();
+          controller.virtualizer.resizeItem(49, ROW_HEIGHT + 200);
+        },
       });
 
       return (
@@ -299,7 +359,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                 data-index={row.index}
                 data-message-id={reader === 'turn-break' ? undefined : row.key}
               >
-                {row.key === (reader === 'root-link' ? visit : '$latest') &&
+                {row.key === (reader === 'root-link' ? visit : readerKey) &&
                   (reader === 'turn-break' ? (
                     <>
                       <div
@@ -316,6 +376,16 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                       {reader === 'summary' && <summary>Show details</summary>}
                       <span>Example details</span>
                     </details>
+                  ) : reader === 'run-error' ? (
+                    <RunErrorCard
+                      error={{
+                        kind: 'runtime_error',
+                        title: 'Example error',
+                        summary: 'The run stopped.',
+                        detail: 'An example technical detail.',
+                        retryable: false,
+                      }}
+                    />
                   ) : reader === 'todo' ? (
                     <TodoPokeMarker
                       poke={{
@@ -844,6 +914,90 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollElement.scrollTop).toBe(selected ? REAL_BOTTOM : REAL_BOTTOM + 200);
       if (selected) expect(selection.toString()).toBe('Keep reading this reply');
       selection.removeAllRanges();
+    }
+  );
+
+  it.each(['edge', 'history', 'selection', 'disclosure', 'editor'] as const)(
+    'qualifies a delayed repair from the current reader position (%s)',
+    async (position) => {
+      const repair = deferredNewestRepair();
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        false,
+        undefined,
+        position === 'disclosure' ? 'run-error' : position === 'editor' ? 'editor' : undefined,
+        repair
+      );
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
+      scrollElement.scrollTop = REAL_BOTTOM - 120;
+      scrollElement.dispatchEvent(new Event('scroll'));
+      render();
+      if (position !== 'history') {
+        scrollElement.scrollTop = REAL_BOTTOM;
+        scrollElement.dispatchEvent(new Event('scroll'));
+        render();
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      const selection = document.getSelection()!;
+      if (position === 'selection') {
+        const inner = scrollElement.firstElementChild as HTMLElement;
+        const message = appendMeasuredRow(inner, 48, ROW_HEIGHT);
+        message.textContent = 'Keep this selection in view';
+        selection.selectAllChildren(message);
+      } else if (position === 'disclosure') {
+        const toggle = scrollElement.querySelector<HTMLButtonElement>(
+          '[data-message-disclosure-toggle]'
+        )!;
+        flushSync(() => toggle.click());
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      }
+      const top = scrollElement.scrollTop;
+      await repair.complete();
+      render();
+      expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+      expect(scrollElement.scrollTop).toBe(position === 'edge' ? REAL_BOTTOM + 200 : top);
+      selection.removeAllRanges();
+    }
+  );
+
+  it.each(['Enter', ' ', 'Tab'])(
+    'does not follow row growth after post-open %j in a disclosure',
+    async (key) => {
+      const { scrollElement, pins, getVirtualizer, render } = await mountThread(
+        undefined,
+        false,
+        undefined,
+        'run-error'
+      );
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
+      // Match the ordinary durable-edit request, without arming opening or own-send intent.
+      pins.current = { count: pins.current.count + 1, smooth: false, followGrowth: true };
+      render();
+      const virtualizer = getVirtualizer();
+      virtualizer.resizeItem(49, ROW_HEIGHT + 100);
+      render();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+
+      const toggle = scrollElement.querySelector<HTMLButtonElement>(
+        '[data-message-disclosure-toggle]'
+      )!;
+      const from =
+        key === 'Tab' ? document.body.appendChild(document.createElement('button')) : toggle;
+      from.focus();
+      from.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+      if (key === 'Tab') toggle.focus();
+      virtualizer.resizeItem(49, ROW_HEIGHT + 200);
+      render();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+
+      if (key !== 'Tab') {
+        // jsdom does not synthesize the button's native keyboard click.
+        flushSync(() => toggle.click());
+        expect(toggle.getAttribute('aria-expanded')).toBe('true');
+        virtualizer.resizeItem(49, ROW_HEIGHT + 300);
+        render();
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 100);
+      }
     }
   );
 

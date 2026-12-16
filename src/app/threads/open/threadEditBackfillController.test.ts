@@ -84,7 +84,7 @@ const makeProps = (harness: ReturnType<typeof makeHarness>, threadEvents: Matrix
   return {
     props: {
       eventId: undefined,
-      forceTimelineUpdate: vi.fn(),
+      onEditsApplied: vi.fn(),
       mx: harness.mx,
       beginThreadCacheWrite: vi.fn().mockReturnValue(vi.fn()),
       room: harness.room,
@@ -124,14 +124,14 @@ describe('useThreadEditBackfillController (task #129)', () => {
       await act(async () => {
         renderer = create(React.createElement(Harness, props));
       });
-      expect(props.forceTimelineUpdate).not.toHaveBeenCalled();
+      expect(props.onEditsApplied).not.toHaveBeenCalled();
       await act(async () => {
         harness.deferreds.get('$edit-after-gesture')!.resolve();
         await flush();
       });
       expect(target.getContent().body).toBe('resolved');
       expect(props.beginThreadCacheWrite).toHaveBeenCalled();
-      expect(props.forceTimelineUpdate).toHaveBeenCalledOnce();
+      expect(props.onEditsApplied).toHaveBeenCalledOnce();
       expect(props.notifyThreadEventsChanged).toHaveBeenCalledOnce();
     } finally {
       act(() => renderer.unmount());

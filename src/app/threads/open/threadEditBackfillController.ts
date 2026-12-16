@@ -22,7 +22,7 @@ const MAX_CONCURRENT_THREAD_EDIT_REPAIRS = 4;
 
 export const useThreadEditBackfillController = ({
   eventId,
-  forceTimelineUpdate,
+  onEditsApplied,
   mx,
   beginThreadCacheWrite,
   room,
@@ -35,7 +35,7 @@ export const useThreadEditBackfillController = ({
   threadTailLoaded,
 }: {
   eventId?: string;
-  forceTimelineUpdate: () => void;
+  onEditsApplied: () => void;
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
@@ -289,7 +289,7 @@ export const useThreadEditBackfillController = ({
           firstThreadTimeline?.getBackwardPaginationTokenForCache(),
           threadTailLoaded
         );
-        forceTimelineUpdate();
+        onEditsApplied();
         notifyThreadEventsChanged();
       } else {
         logEditDebug('threadBackfill:noUpdate', {
@@ -308,7 +308,7 @@ export const useThreadEditBackfillController = ({
   }, [
     approvalRepairOwned,
     eventId,
-    forceTimelineUpdate,
+    onEditsApplied,
     mx,
     beginThreadCacheWrite,
     room,

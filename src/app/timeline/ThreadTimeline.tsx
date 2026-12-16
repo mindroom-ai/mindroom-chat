@@ -1272,20 +1272,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     getLoadedEvents: getLoadedThreadEvents,
     debugTraceId: threadDebugTraceId,
   });
-  useThreadEditBackfillController({
-    eventId,
-    forceTimelineUpdate: forceDataRender,
-    mx,
-    beginThreadCacheWrite,
-    room,
-    notifyThreadEventsChanged: notifyEventsChanged,
-    editResetEpoch: session.snapshot.open.editResetEpoch,
-    readEditResetEpoch,
-    threadEvents: ownThreadEvents,
-    threadId,
-    threadIdRef,
-    threadTailLoaded,
-  });
   useThreadSummaryPublishController({
     onStoreThreadSummary,
     room,
@@ -1423,12 +1409,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
 
-  useTimelineLiveEnd({
+  const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
     surface: 'thread',
     threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
     recordReaderChoice: ledger.recordReaderChoice,
+    hasThreadReaderChoice: ledger.hasThreadReaderChoice,
     itemCount,
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
@@ -1441,6 +1428,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       (ownThreadEventIndexMapRef.current.has(id) ||
         room.findEventById(id)?.threadRootId === threadId),
     atLiveEndRef,
+  });
+
+  const onEditsApplied = useCallback(() => {
+    followRepairedEdits();
+    forceDataRender();
+  }, [followRepairedEdits]);
+  useThreadEditBackfillController({
+    eventId,
+    onEditsApplied,
+    mx,
+    beginThreadCacheWrite,
+    room,
+    notifyThreadEventsChanged: notifyEventsChanged,
+    editResetEpoch: session.snapshot.open.editResetEpoch,
+    readEditResetEpoch,
+    threadEvents: ownThreadEvents,
+    threadId,
+    threadIdRef,
+    threadTailLoaded,
   });
 
   const { parent: forkParent } = forkPrefix;

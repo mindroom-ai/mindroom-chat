@@ -160,6 +160,8 @@ export type TimelineScrollLedgerController = {
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
   recordReaderChoice: (target: EventTarget | null, viaTab?: boolean) => boolean;
+  /** Whether selection, focus, editing or a disclosure owns the thread position. */
+  hasThreadReaderChoice: () => boolean;
   heldEndSpacerRef: RefObject<HTMLDivElement | null>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReactVirtualizer<HTMLDivElement, Element>;
@@ -235,6 +237,17 @@ export const useTimelineScrollLedgerController = ({
     }
     if (!viaTab || readerChoice.current?.focus) readerChoice.current = undefined;
     return false;
+  };
+  const readReaderChoiceKey = (element: HTMLElement | null) => {
+    const choice = readerChoice.current;
+    return (
+      editingRowKey ??
+      (choice &&
+      choice.visit === threadOpeningVisit &&
+      (!choice.focus || choice.focus === element?.ownerDocument?.activeElement)
+        ? choice.key
+        : undefined)
+    );
   };
   const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
@@ -645,14 +658,7 @@ export const useTimelineScrollLedgerController = ({
         return row?.size && row.end > lookupOffset && row.start < lookupOffset + el.clientHeight;
       };
       const selected = Math.max(firstIndex, selection?.start ?? 0);
-      const choice = readerChoice.current;
-      const key =
-        editingRowKey ??
-        (choice &&
-        choice.visit === threadOpeningVisit &&
-        (!choice.focus || choice.focus === el.ownerDocument?.activeElement)
-          ? choice.key
-          : undefined);
+      const key = readReaderChoiceKey(el);
       const chosen =
         key === undefined ? -1 : prev.measurementsCache.findIndex((row) => row.key === key);
       // Mounting alone is not a reading anchor. The chosen row has to intersect the viewport.
@@ -1229,6 +1235,10 @@ export const useTimelineScrollLedgerController = ({
     getPinnedSelectionRange,
     registerLiveEndPin,
     recordReaderChoice,
+    hasThreadReaderChoice: () =>
+      readReaderChoiceKey(getScrollElement()) !== undefined ||
+      isSelectionDragging() ||
+      readSelectionRange('reading') !== undefined,
     heldEndSpacerRef,
     virtualInnerRef,
     virtualizer,

@@ -11,7 +11,11 @@ import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
-import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
+import {
+  requestBottomPin,
+  type BottomFollowOwner,
+  type ScrollToBottomState,
+} from './bottomFollowOwner';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -258,6 +262,7 @@ export interface TimelineLiveEndOptions {
     setAtBottom: (value: boolean) => void;
   };
   recordReaderChoice?: TimelineScrollLedgerController['recordReaderChoice'];
+  hasThreadReaderChoice?: TimelineScrollLedgerController['hasThreadReaderChoice'];
   itemCount?: number;
   virtualizer?: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToIndex' | 'cancelScroll'>;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
@@ -334,7 +339,7 @@ const hasPinLeftEdge = (
  * - one late passive ResizeObserver that follows live streaming growth and then clamps past-end
  *   scroll positions against unrendered list shrink.
  */
-export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
+export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
   const {
     surface,
     threadOpening,
@@ -831,11 +836,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
         const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
         const editable = isThread && target?.closest('input, textarea, [contenteditable="true"]');
+        const threadIsOpening = isThread && isOpening();
         const press = event.type === 'pointerdown' || event.type === 'touchstart';
         const touch =
           event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
         // Touch on a neutral control can still hold the native scroller until release.
-        if (press && isThread && isOpening() && (touch || !(header || editable))) {
+        if (press && threadIsOpening && (touch || !(header || editable))) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
               pointerId: (event as PointerEvent).pointerId,
@@ -854,17 +860,17 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           return;
         }
         if (press && (header || editable)) return;
-        if ((isThread || header) && event.type === 'keydown') {
+        if (event.type === 'keydown' && (editable || header || threadIsOpening)) {
           const { key } = event as KeyboardEvent;
           const button = isThread
             ? 'button, [role="button"], [role="menuitem"]'
             : 'button, [role="button"]';
           const scrolls =
             VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
-          if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
+          if (editable || !scrolls) return; // The ledger qualifies the actual destination of Tab.
         }
         const wheelNeedsRange =
-          event.type === 'wheel' && isOpening() && latestRef.current.openingWheelNeedsRange;
+          event.type === 'wheel' && threadIsOpening && latestRef.current.openingWheelNeedsRange;
         if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
       }
       release();
@@ -875,8 +881,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         ({ target }) => {
           const destination = tab && !tab.defaultPrevented ? target : null;
           tab = undefined;
-          if (latestRef.current.recordReaderChoice?.(destination, true) && isOpening())
-            release(true);
+          if (latestRef.current.recordReaderChoice?.(destination, true)) release(true);
         },
         capture
       );
@@ -894,8 +899,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             control?.matches(
               'details:not(:has(> summary)), details > summary:first-of-type, button[data-message-disclosure-toggle]'
             ) &&
-            latestRef.current.recordReaderChoice?.(control) &&
-            isOpening()
+            latestRef.current.recordReaderChoice?.(control)
           )
             release(true);
         },
@@ -965,4 +969,22 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     threadWriteSafe,
     visit,
   ]);
+
+  return useCallback(() => {
+    const cur = latestRef.current;
+    const area = cur.scrollElement;
+    const opening = cur.threadOpening;
+    // Repairs use the ordinary live pin, not the visit's opening permission.
+    if (
+      area &&
+      opening?.hasRows &&
+      cur.scrollToBottomRef &&
+      cur.atLiveEndRef?.current &&
+      !bottomFollow.isOpeningThread(opening.visit, true) &&
+      bottomFollow.isFollowing(area) &&
+      threadWriteSafe(area) &&
+      !cur.hasThreadReaderChoice?.()
+    )
+      requestBottomPin(cur.scrollToBottomRef, false, { followGrowth: true });
+  }, [bottomFollow, latestRef, threadWriteSafe]);
 };
