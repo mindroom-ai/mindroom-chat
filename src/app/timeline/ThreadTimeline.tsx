@@ -3,7 +3,7 @@ import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
-import { useSettingValue } from '../preferences/useSetting';
+import { useSettingValue } from '../preferences/useSettingValue';
 import {
   useCallback,
   useContext,
