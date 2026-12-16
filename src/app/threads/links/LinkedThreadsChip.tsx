@@ -3,8 +3,11 @@ import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { endpointKey, type ThreadEndpoint } from '../../event-store/thread-links/threadLinkIndex';
+import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient, useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -13,8 +16,9 @@ import { ownDirectionLine, revealDirectionControls } from '../../ui/directional'
 import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
-import { useThreadTitle } from '../fork/ThreadForkDivider';
+import { useObservedThreadRoot } from '../useObservedThreadRoot';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
+import { getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
@@ -32,7 +36,15 @@ function ConnectionRow({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
-  const title = useThreadTitle(room, other.threadId, undefined, undefined);
+  const sessionId = useActiveSession()?.sessionId;
+  const summaries = useThreadSummaryStateMap({ sessionId, roomId: room.roomId });
+  const ignored = useIgnoredUsers();
+  const { thread, root } = useObservedThreadRoot(room, other.threadId);
+  const sender = root?.getSender();
+  const title =
+    root && sender && !ignored.includes(sender)
+      ? getThreadLinkTitle(room, root, thread, summaries.get(other.threadId))
+      : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const unlink = async () => {
@@ -62,7 +74,7 @@ function ConnectionRow({
         >
           <span className={css.Title}>
             <Text as="span" size="T300" truncate {...ownDirectionLine}>
-              {revealDirectionControls(title)}
+              {revealDirectionControls(title ?? t('threadLinks.untitled'))}
             </Text>
             {other.roomId !== source.roomId && (
               <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>

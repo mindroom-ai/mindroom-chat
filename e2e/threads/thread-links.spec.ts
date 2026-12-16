@@ -44,7 +44,7 @@ test('pasting a reply in the picker links its thread; messages and forks do not 
   await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
   await links(page).click();
   await panel(page)
-    .getByRole('button', { name: /Review the printed trail map|Thread started/ })
+    .getByRole('button', { name: /Untitled thread/ })
     .click();
   await expect.poll(() => threadId(page), { timeout: TIMEOUT }).toBe(printing);
   expect(decodeURIComponent(new URL(page.url()).pathname)).not.toContain(route);
@@ -96,7 +96,7 @@ test('reopens a cross-room pair outside the initial sync window @webkit', async 
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
   await links(page).click();
   await panel(page)
-    .getByRole('button', { name: /Review the printed trail map|Thread started/ })
+    .getByRole('button', { name: /Untitled thread/ })
     .click();
   await expect(row(page, route)).toBeVisible({ timeout: TIMEOUT });
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });

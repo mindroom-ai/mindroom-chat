@@ -19,8 +19,8 @@ test('selects a thread, reopens an encrypted pair and jumps from the phone sheet
   const { anchor, printing, route } = await seed(page, true);
   await expect(links(page)).toHaveCount(0);
   const picker = await openLinkPicker(page);
-  await picker.getByRole('searchbox').fill('printed trail map');
-  await picker.getByRole('menuitemradio', { name: /Review the printed trail map/ }).tap();
+  await picker.getByRole('searchbox').fill('Map workshop');
+  await picker.getByRole('menuitemradio', { name: /Untitled thread Map workshop/ }).tap();
   await picker.getByRole('button', { name: 'Link thread', exact: true }).tap();
   await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
@@ -30,7 +30,7 @@ test('selects a thread, reopens an encrypted pair and jumps from the phone sheet
   await links(page).tap();
   await expect(panel(page)).toBeVisible();
   const target = panel(page).getByRole('button', {
-    name: /Review the printed trail map|Thread started/,
+    name: /Untitled thread Map workshop/,
   });
   await target.tap();
   await expect.poll(() => threadId(page), { timeout: TIMEOUT }).toBe(printing);

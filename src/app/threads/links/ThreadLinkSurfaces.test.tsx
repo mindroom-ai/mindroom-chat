@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider } from 'jotai';
+import {
+  ClientEvent,
+  createClient,
+  EventType,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+} from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import {
+  clearThreadSummarySharedState,
+  storeThreadSummaryInState,
+} from '../../event-store/threads/threadSummaryState';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { allRoomsAtom } from '../../matrix/state/roomList';
+import { LinkedThreadsChip } from './LinkedThreadsChip';
+import { ThreadLinkPicker } from './ThreadLinkPicker';
+
+const SESSION = 'thread-link-surfaces';
+const ME = '@me:example.org';
+const AUTHOR = '@author:example.org';
+const ROOM = '!room:example.org';
+const cachedRoot = vi.hoisted(() => vi.fn());
+vi.mock('../../event-store/sdk/cachedThreadRoots', () => ({ useCachedThreadRoot: cachedRoot }));
+vi.mock('../../matrix/session/useSessionStore', () => ({
+  useActiveSession: () => ({ sessionId: 'thread-link-surfaces' }),
+}));
+vi.mock('../../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({ navigateRoomThread: vi.fn() }),
+}));
+
+afterEach(() => {
+  cleanup();
+  clearThreadSummarySharedState(SESSION);
+  cachedRoot.mockReset();
+});
+
+function setup() {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  const room = new Room(ROOM, mx, ME);
+  room.updateMyMembership(KnownMembership.Join);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      event_id: '$member',
+      type: EventType.RoomMember,
+      sender: ME,
+      state_key: ME,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  mx.store.storeRoom(room);
+  const unreadNetwork = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM] });
+  const root = (id: string, ts: number, sender = ME) =>
+    new MatrixEvent({
+      event_id: id,
+      room_id: ROOM,
+      sender,
+      origin_server_ts: ts,
+      type: EventType.RoomMessage,
+      content: { msgtype: 'm.text', body: 'Raw message excerpt' },
+    });
+  const append = (event: MatrixEvent) =>
+    room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const title = (id: string, summaryText: string) =>
+    storeThreadSummaryInState(SESSION, ROOM, id, { summaryText, isManual: true, generatedTs: 1 });
+  const ignoreAuthor = () => {
+    const event = new MatrixEvent({
+      type: EventType.IgnoredUserList,
+      content: { ignored_users: { [AUTHOR]: {} } },
+    });
+    act(() => {
+      mx.store.storeAccountDataEvents([event]);
+      mx.emit(ClientEvent.AccountData, event);
+    });
+  };
+  const show = (child: ReactNode) =>
+    render(
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>{child}</MatrixClientProvider>
+      </Provider>
+    );
+  return { mx, room, unreadNetwork, root, append, title, ignoreAuthor, show };
+}
+
+it('searches live-only standalone roots outside the first 80 without fetching history', () => {
+  const { room, root, append, title, show, ignoreAuthor, unreadNetwork } = setup();
+  append(root('$old', 1, AUTHOR));
+  title('$old', 'The only exact match');
+  for (let i = 0; i < 81; i += 1) append(root(`$recent-${i}`, i + 2));
+  expect(room.getThread('$old')).toBeNull();
+  expect(room.getKnownEvent('$old')).toBeUndefined();
+  show(<ThreadLinkPicker room={room} threadId="$source" onClose={vi.fn()} />);
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(80);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'The only exact match' } });
+  expect(screen.getByRole('menuitemradio', { name: /The only exact match/ })).toBeTruthy();
+  ignoreAuthor();
+  expect(screen.queryByRole('menuitemradio', { name: /The only exact match/ })).toBeNull();
+  expect(unreadNetwork).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'uses the shared destination title and hides it when its author is ignored (cached: %s)',
+  async (cached) => {
+    const { mx, room, root, append, title, show, ignoreAuthor } = setup();
+    const target = root('$target', 1, AUTHOR);
+    if (cached)
+      cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
+    else append(target);
+    title('$target', 'Shared state title');
+    for (const threadId of ['$source', '$target']) {
+      threadLinkIndex(mx).record(
+        new MatrixEvent({
+          room_id: ROOM,
+          sender: ME,
+          event_id: `$link${threadId}`,
+          type: MINDROOM_THREAD_LINK,
+          content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
+        })
+      );
+    }
+    show(<LinkedThreadsChip room={room} threadId="$source" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
+    expect(await screen.findByRole('button', { name: 'Shared state title' })).toBeTruthy();
+    ignoreAuthor();
+    expect(screen.queryByText('Shared state title')).toBeNull();
+    expect(screen.queryByText('Raw message excerpt')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Untitled thread' })).toBeTruthy();
+  }
+);

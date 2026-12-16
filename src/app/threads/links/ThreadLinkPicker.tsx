@@ -5,18 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { RoomEvent, ThreadEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { endpointKey } from '../../event-store/thread-links/threadLinkIndex';
+import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';
 import { getRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
-import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
-import {
-  getThreadPrimarySummaryText,
-  resolveThreadPrimaryPresentation,
-} from '../../event-store/threads/threadPresentation';
 import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { isEventId } from '../../lib/matrixIds';
+import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -33,6 +30,7 @@ import {
   isLinkableMessage,
   resolvePastedThread,
 } from './threadLinkActions';
+import { getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
@@ -49,6 +47,7 @@ export function ThreadLinkPicker({
   const mx = useMatrixClient();
   const sessionId = useActiveSession()?.sessionId;
   const joinedRooms = useAtomValue(allRoomsAtom);
+  const ignored = useIgnoredUsers();
   const links = useThreadLinks(room, threadId);
   const [, refresh] = useForceUpdate();
   const [selected, select] = useState<string>();
@@ -62,11 +61,13 @@ export function ThreadLinkPicker({
       candidate?.on(ThreadEvent.New, refresh);
       candidate?.on(ThreadEvent.Update, refresh);
       candidate?.on(RoomEvent.KnownEventsChanged, refresh);
+      candidate?.on(RoomEvent.Timeline, refresh);
       const stopTitle = subscribeToThreadSummaryState(sessionId, id, refresh);
       return () => {
         candidate?.off(ThreadEvent.New, refresh);
         candidate?.off(ThreadEvent.Update, refresh);
         candidate?.off(RoomEvent.KnownEventsChanged, refresh);
+        candidate?.off(RoomEvent.Timeline, refresh);
         stopTitle();
       };
     });
@@ -86,34 +87,32 @@ export function ThreadLinkPicker({
         if (root && isEventId(id) && isLinkableMessage(root)) roots.set(id, root);
       };
       getRoomStandaloneRoots(candidate).forEach(add);
+      candidate.getLiveTimeline().getEvents().forEach((event) => {
+        if (isZeroReplyStandaloneThreadRootEvent(event, undefined, candidate)) add(event);
+      });
       candidate.getThreads().forEach(({ rootEvent }) => add(rootEvent));
       const summaries = getThreadSummaryStateSnapshot(sessionId, id);
       return [...roots].flatMap(([rootId, root]) => {
         const endpoint = { roomId: id, threadId: rootId };
         const value = endpointKey(endpoint);
-        if (omit.has(value)) return [];
-        const presentation = resolveThreadPrimaryPresentation({
-          room: candidate,
-          threadRootId: rootId,
-          thread: candidate.getThread(rootId),
-          rootEvent: root,
-          preferredSummaryInfo: summaries.get(rootId),
-        });
-        const title = getThreadPrimarySummaryText(presentation, t) ?? t('threadLinks.untitled');
+        const sender = root.getSender();
+        if (omit.has(value) || (sender && ignored.includes(sender))) return [];
+        const title =
+          getThreadLinkTitle(candidate, root, candidate.getThread(rootId), summaries.get(rootId)) ??
+          t('threadLinks.untitled');
         return [
           {
             value,
             endpoint,
             ts: root.getTs(),
-            label: revealDirectionControls(replaceMatrixUserIdsWithDisplayNames(candidate, title)),
+            label: revealDirectionControls(title),
             detail: revealDirectionControls(candidate.name),
             disabled: busy,
           },
         ];
       });
     })
-    .sort((a, b) => b.ts - a.ts)
-    .slice(0, 80);
+    .sort((a, b) => b.ts - a.ts);
   const selection = options.find(({ value }) => value === selected)?.endpoint;
 
   const submit = async () => {
@@ -170,6 +169,7 @@ export function ThreadLinkPicker({
       >
         <PickerOptions
           searchable
+          maxVisibleOptions={80}
           options={options}
           selected={(value) => selected === value}
           onChoose={(value) => {
