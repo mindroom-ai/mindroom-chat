@@ -135,7 +135,12 @@ const mountMessage = async (
     text: screen.getByText('plain reply'),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => {
-      const draft = { document: {}, status: 'editing' as const, setStatus: vi.fn(), onDone: vi.fn() };
+      const draft = {
+        document: {},
+        status: 'editing' as const,
+        setStatus: vi.fn(),
+        onDone: vi.fn(),
+      };
       rerender(message(withCanvas, draft));
     },
   };
