@@ -7,9 +7,19 @@ describe('shared v1 thread pair wire format', () => {
   it('round-trips each local half and either-endpoint unlink', () => {
     for (const { content } of [...fixture.manualHalves, fixture.unlink]) {
       const record = readLinkRecord(content);
-      expect(record).toEqual({ id: content.id, op: content.op, threadId: content['m.relates_to'].event_id });
+      expect(record).toEqual({
+        id: content.id,
+        op: content.op,
+        threadId: content['m.relates_to'].event_id,
+      });
       expect(linkRecordContent(record!)).toEqual({ ...content, [SUPPRESS_PUSH_KEY]: true });
-      expect(readLinkRecord({ ...content, [SUPPRESS_PUSH_KEY]: true, 'com.mindroom.turn_restrictions': { no_tools: true } })).toEqual(record);
+      expect(
+        readLinkRecord({
+          ...content,
+          [SUPPRESS_PUSH_KEY]: true,
+          'com.mindroom.turn_restrictions': { no_tools: true },
+        })
+      ).toEqual(record);
     }
   });
 
@@ -26,6 +36,7 @@ describe('shared v1 thread pair wire format', () => {
       { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
       { 'm.relates_to': { rel_type: 'm.reference', event_id: '!notAnEvent' } },
       { 'm.relates_to': { ...content['m.relates_to'], room_id: '!elsewhere:example.org' } },
-    ]) expect(readLinkRecord({ ...content, ...extra })).toBeUndefined();
+    ])
+      expect(readLinkRecord({ ...content, ...extra })).toBeUndefined();
   });
 });

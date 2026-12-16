@@ -1,21 +1,23 @@
-import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk';
+import { RoomEvent, ThreadEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
-import { getLocalizedLinkedThreadPreviewText } from '../../event-store/thread-links/linkedThreadPreview';
-import { endpointKey, hasManualLink } from '../../event-store/thread-links/threadLinkEvidence';
-import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { endpointKey } from '../../event-store/thread-links/threadLinkIndex';
+import { getRoomStandaloneRoots } from '../../event-store/threads/roomStandaloneRoots';
 import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/threadMessagePreview';
+import {
+  getThreadPrimarySummaryText,
+  resolveThreadPrimaryPresentation,
+} from '../../event-store/threads/threadPresentation';
 import {
   getThreadSummaryStateSnapshot,
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { isEventId } from '../../lib/matrixIds';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -25,7 +27,12 @@ import { FormSheet } from '../../ui/kit/FormSheet';
 import { PickerOptions } from '../../ui/kit/PickerOptions';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { TextField } from '../../ui/kit/TextField';
-import { addThreadLink, canWriteThreadLink, resolvePastedThread } from './threadLinkActions';
+import {
+  addThreadLink,
+  canWriteThreadLink,
+  isLinkableMessage,
+  resolvePastedThread,
+} from './threadLinkActions';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
@@ -40,90 +47,78 @@ export function ThreadLinkPicker({
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const index = threadLinkIndex(mx);
   const sessionId = useActiveSession()?.sessionId;
   const joinedRooms = useAtomValue(allRoomsAtom);
-  const { roomId } = room;
   const links = useThreadLinks(room, threadId);
-  const [revision, changed] = useForceUpdate();
+  const [, refresh] = useForceUpdate();
   const [selected, select] = useState<string>();
   const [href, setHref] = useState('');
-  const [stage, setStage] = useState<'lookup' | 'write'>();
-  const busy = stage !== undefined;
-  const [sourceChecked, setSourceChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
   useEffect(() => {
-    const unsubscribe = index.subscribeCatalogue(changed);
+    mx.on(ThreadEvent.New, refresh);
+    mx.on(ThreadEvent.Update, refresh);
+    mx.on(RoomEvent.KnownEventsChanged, refresh);
     const stopTitles = joinedRooms.map((id) =>
-      subscribeToThreadSummaryState(sessionId, id, changed)
+      subscribeToThreadSummaryState(sessionId, id, refresh)
     );
     return () => {
-      unsubscribe();
+      mx.off(ThreadEvent.New, refresh);
+      mx.off(ThreadEvent.Update, refresh);
+      mx.off(RoomEvent.KnownEventsChanged, refresh);
       stopTitles.forEach((stop) => stop());
     };
-  }, [changed, index, joinedRooms, sessionId]);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { loadExact } = createThreadLinkHistoryReader(mx, room, controller.signal);
-    void loadExact(threadId)
-      .catch(() => undefined)
-      .then(() => {
-        if (!controller.signal.aborted) setSourceChecked(true);
-      });
-    return () => {
-      controller.abort();
-      attempt.current?.abort();
-    };
-  }, [mx, room, threadId]);
-  const source = { roomId, threadId };
-  const sourceReady = !!index.root(source) && canWriteThreadLink(mx, room);
-  const options = useMemo(() => {
-    void revision;
-    const omit = new Set(links.filter(hasManualLink).map(({ other }) => endpointKey(other)));
-    omit.add(endpointKey({ roomId, threadId }));
-    return joinedRooms
-      .flatMap((id) => {
-        const candidate = mx.getRoom(id);
-        if (!canWriteThreadLink(mx, candidate)) return [];
-        const summaries = getThreadSummaryStateSnapshot(sessionId, id);
-        return [...index.roots(id)].flatMap((root) => {
-          const rootId = root.getId();
-          if (!rootId) return [];
-          const endpoint = { roomId: id, threadId: rootId };
-          const value = endpointKey(endpoint);
-          if (omit.has(value)) return [];
-          const content = index.currentContent(id, root);
-          const excerpt = getLocalizedLinkedThreadPreviewText(content, t);
-          const title =
-            summaries.get(rootId)?.summaryText ?? getThreadSummaryInfo(content)?.summaryText;
-          const label = replaceMatrixUserIdsWithDisplayNames(
-            candidate,
-            title ?? excerpt ?? t('threadLinks.untitled')
-          );
-          const detail =
-            title && excerpt && title !== excerpt
-              ? `${candidate.name} · ${excerpt}`
-              : candidate.name;
-          return [
-            {
-              value,
-              label: revealDirectionControls(label),
-              detail: revealDirectionControls(detail),
-              endpoint,
-              ts: root.getTs(),
-            },
-          ];
+  }, [joinedRooms, mx, refresh, sessionId]);
+  useEffect(() => () => attempt.current?.abort(), []);
+
+  const source = { roomId: room.roomId, threadId };
+  const omit = new Set([endpointKey(source), ...links.map(({ other }) => endpointKey(other))]);
+  const options = joinedRooms
+    .flatMap((id) => {
+      const candidate = mx.getRoom(id);
+      if (!canWriteThreadLink(mx, candidate)) return [];
+      const roots = new Map<string, MatrixEvent>();
+      const add = (root: MatrixEvent | undefined) => {
+        const id = root?.getId();
+        if (root && isEventId(id) && isLinkableMessage(root)) roots.set(id, root);
+      };
+      getRoomStandaloneRoots(candidate).forEach(add);
+      candidate.getThreads().forEach(({ rootEvent }) => add(rootEvent));
+      const summaries = getThreadSummaryStateSnapshot(sessionId, id);
+      return [...roots].flatMap(([rootId, root]) => {
+        const endpoint = { roomId: id, threadId: rootId };
+        const value = endpointKey(endpoint);
+        if (omit.has(value)) return [];
+        const presentation = resolveThreadPrimaryPresentation({
+          room: candidate,
+          threadRootId: rootId,
+          thread: candidate.getThread(rootId),
+          rootEvent: root,
+          preferredSummaryInfo: summaries.get(rootId),
         });
-      })
-      .sort((a, b) => b.ts - a.ts);
-  }, [index, joinedRooms, links, mx, revision, roomId, sessionId, threadId, t]);
+        const title = getThreadPrimarySummaryText(presentation, t) ?? t('threadLinks.untitled');
+        return [
+          {
+            value,
+            endpoint,
+            ts: root.getTs(),
+            label: revealDirectionControls(replaceMatrixUserIdsWithDisplayNames(candidate, title)),
+            detail: revealDirectionControls(candidate.name),
+            disabled: busy,
+          },
+        ];
+      });
+    })
+    .sort((a, b) => b.ts - a.ts)
+    .slice(0, 80);
   const selection = options.find(({ value }) => value === selected)?.endpoint;
+
   const submit = async () => {
-    if (!sourceReady || attempt.current) return;
+    if (attempt.current) return;
     const controller = new AbortController();
     attempt.current = controller;
-    setStage(selection ? 'write' : 'lookup');
+    setBusy(true);
     setError(undefined);
     try {
       const target =
@@ -137,31 +132,25 @@ export function ThreadLinkPicker({
         setError('invalid');
         return;
       }
-      setStage('write');
-      await addThreadLink(mx, source, target);
+      await addThreadLink(mx, source, target, controller.signal);
       if (!controller.signal.aborted) onClose();
     } catch {
       if (!controller.signal.aborted) setError('failed');
     } finally {
       attempt.current = undefined;
-      setStage(undefined);
-      controller.abort();
+      if (!controller.signal.aborted) setBusy(false);
     }
   };
   return (
     <FormSheet
       title={t('threadLinks.choose')}
       closeLabel={t('sharedUi.textViewer.close')}
-      onClose={() => {
-        attempt.current?.abort();
-        onClose();
-      }}
-      busy={stage === 'write'}
+      onClose={onClose}
       footer={
         <SheetActions>
           <KitButton
             tone="primary"
-            disabled={!sourceReady || busy || (!selection && !href.trim())}
+            disabled={busy || (!selection && !href.trim())}
             onClick={() => void submit()}
           >
             {t('threadLinks.link')}
@@ -178,9 +167,6 @@ export function ThreadLinkPicker({
       >
         <PickerOptions
           searchable
-          disabled={busy}
-          limit={60}
-          onSearchChange={() => select(undefined)}
           options={options}
           selected={(value) => selected === value}
           onChoose={(value) => {
@@ -211,7 +197,7 @@ export function ThreadLinkPicker({
           {...ownDirectionLine}
         />
       </form>
-      {(error === 'failed' || (sourceChecked && !sourceReady)) && (
+      {error === 'failed' && (
         <Text role="alert" size="T300">
           {t('threadLinks.failed')}
         </Text>

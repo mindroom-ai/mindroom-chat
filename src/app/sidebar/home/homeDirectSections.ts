@@ -1,6 +1,5 @@
 import type { Room } from 'matrix-js-sdk';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
-import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { agentNameIn, type HomeAgent } from './homeAgents';
 
 export type HomeSidebarAgent = {
@@ -42,7 +41,7 @@ export const splitHomeDirectSections = (
   for (const room of directRooms) {
     const partnerId = getOneToOneAgentPartnerId(room, mDirect);
     if (!partnerId) continue;
-    const lastActiveTs = getRoomActivityTimestamp(room);
+    const lastActiveTs = room.getLastActiveTimestamp?.() ?? 0;
     const existing = primaryAgentDmByUserId.get(partnerId);
     if (!existing || lastActiveTs > existing.lastActiveTs) {
       primaryAgentDmByUserId.set(partnerId, { room, lastActiveTs });

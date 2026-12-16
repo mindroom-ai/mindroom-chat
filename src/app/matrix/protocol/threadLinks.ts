@@ -1,46 +1,36 @@
+import { EventType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { SUPPRESS_PUSH_KEY } from './aiRun';
 
 export const MINDROOM_THREAD_LINK = 'io.mindroom.thread.link';
-export const MINDROOM_THREAD_ORIGIN = 'io.mindroom.origin';
 
-export type ThreadOrigin = { threadId: string; eventId: string } | { id: string };
-export type LinkRecord = { threadId: string; id: string } & (
-  { op: 'link' | 'unlink' } | { op: 'origin'; eventId: string }
-);
+export type LinkRecord = { threadId: string; id: string; op: 'link' | 'unlink' };
 
-const isLinkId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id);
-
-export function readThreadOrigin(content: unknown): ThreadOrigin | undefined {
-  if (!isRecord(content) || content.v !== 1) return undefined;
-  if (isLinkId(content.id) && Object.keys(content).length === 2) return { id: content.id };
-  const { thread_id: threadId, event_id: eventId } = content;
-  if (Object.keys(content).length === 3 && isEventId(threadId) && isEventId(eventId)) {
-    return { threadId, eventId };
-  }
-  return undefined;
-}
+const KEYS = new Set([
+  'v',
+  'op',
+  'id',
+  'm.relates_to',
+  SUPPRESS_PUSH_KEY,
+  'com.mindroom.turn_restrictions',
+]);
 
 export function readLinkRecord(content: unknown): LinkRecord | undefined {
-  if (!isRecord(content) || content.v !== 1 || !isLinkId(content.id)) return undefined;
+  if (!isRecord(content) || content.v !== 1 || Object.keys(content).some((key) => !KEYS.has(key)))
+    return undefined;
+  const { id, op } = content;
+  if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id) || (op !== 'link' && op !== 'unlink'))
+    return undefined;
   const relation = content['m.relates_to'];
   if (
     !isRecord(relation) ||
-    relation.rel_type !== 'm.reference' ||
+    relation.rel_type !== RelationType.Reference ||
     !isEventId(relation.event_id) ||
     Object.keys(relation).length !== 2
   )
     return undefined;
-  const local = { id: content.id, threadId: relation.event_id };
-  // Delivery may stamp suppression and provenance alongside the v1 fields.
-  if ((content.op === 'link' || content.op === 'unlink') && !('event_id' in content)) {
-    return { ...local, op: content.op };
-  }
-  if (content.op === 'origin' && isEventId(content.event_id)) {
-    return { ...local, op: content.op, eventId: content.event_id };
-  }
-  return undefined;
+  return { id, op, threadId: relation.event_id };
 }
 
 export const linkRecordContent = (record: LinkRecord): Record<string, unknown> => ({
@@ -48,6 +38,21 @@ export const linkRecordContent = (record: LinkRecord): Record<string, unknown> =
   op: record.op,
   id: record.id,
   [SUPPRESS_PUSH_KEY]: true,
-  'm.relates_to': { rel_type: 'm.reference', event_id: record.threadId },
-  ...(record.op === 'origin' ? { event_id: record.eventId } : {}),
+  'm.relates_to': { rel_type: RelationType.Reference, event_id: record.threadId },
 });
+
+/** Known marker types or the quiet encrypted reference envelope, before decryption. */
+export const isThreadLinkMarker = (event: MatrixEvent): boolean => {
+  if (event.getType() === MINDROOM_THREAD_LINK) return true;
+  if (!event.isEncrypted()) return false;
+  const wire = event.getWireContent();
+  return (
+    wire[SUPPRESS_PUSH_KEY] === true && wire['m.relates_to']?.rel_type === RelationType.Reference
+  );
+};
+
+/** A detached history read has to let the device open references before it knows their type. */
+export const isThreadLinkCandidate = (event: MatrixEvent): boolean =>
+  event.getType() === MINDROOM_THREAD_LINK ||
+  (event.getType() === EventType.RoomMessageEncrypted &&
+    event.getWireContent()['m.relates_to']?.rel_type === RelationType.Reference);

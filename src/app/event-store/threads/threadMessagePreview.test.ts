@@ -16,15 +16,6 @@ const textContent = (body: string): Record<string, unknown> => ({
   body,
 });
 
-it('keeps a literal data-mx-spoiler mention in the formatted preview', () => {
-  const content = {
-    ...textContent('Use `data-mx-spoiler` in HTML.'),
-    format: 'org.matrix.custom.html',
-    formatted_body: '<p>Use <code>data-mx-spoiler</code> in HTML.</p>',
-  };
-  expect(resolveThreadPreview(content).text).toBe('Use data-mx-spoiler in HTML.');
-});
-
 describe('resolveThreadBodyPreview', () => {
   it('counts tool calls and drops Markdown as the preview does, keeping the lines', () => {
     const body = '🔧 `shell` [1]\n🔧 `read_file` [2] ⏳\nAll **green**.\nNext: `deploy`.';

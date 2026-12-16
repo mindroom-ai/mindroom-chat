@@ -1,4 +1,11 @@
-import { ClientEvent, createClient, KnownMembership, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { discoverThreadLinks } from './threadLinkHistory';
@@ -6,7 +13,10 @@ import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import { observeThreadLinks, threadLinkIndex } from './threadLinkIndex';
 
 const [a, b] = fixture.manualHalves as [typeof fixture.unlink, typeof fixture.unlink];
-const endpoint = (raw: typeof a) => ({ roomId: raw.room_id, threadId: raw.content['m.relates_to'].event_id });
+const endpoint = (raw: typeof a) => ({
+  roomId: raw.room_id,
+  threadId: raw.content['m.relates_to'].event_id,
+});
 const source = endpoint(a);
 const other = endpoint(b);
 
@@ -34,7 +44,16 @@ describe('the thread link marker projection', () => {
     index.record(new MatrixEvent(b));
     expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
     expect(index.connections(other)).toEqual([{ other: source, ids: [a.content.id] }]);
-    index.record(new MatrixEvent({ ...b, event_id: '$extra', content: { ...b.content, 'm.relates_to': { rel_type: 'm.reference', event_id: '$different' } } }));
+    index.record(
+      new MatrixEvent({
+        ...b,
+        event_id: '$extra',
+        content: {
+          ...b.content,
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$different' },
+        },
+      })
+    );
     expect(index.connections(source)).toEqual([]);
   });
 
@@ -43,9 +62,24 @@ describe('the thread link marker projection', () => {
     const another = 'b'.repeat(64);
     for (const raw of [a, b]) {
       index.record(new MatrixEvent(raw));
-      index.record(new MatrixEvent({ ...raw, event_id: `${raw.event_id}Again`, content: { ...raw.content, id: another } }));
+      index.record(
+        new MatrixEvent({
+          ...raw,
+          event_id: `${raw.event_id}Again`,
+          content: { ...raw.content, id: another },
+        })
+      );
     }
-    index.record(new MatrixEvent({ ...fixture.unlink, event_id: '$unrelated', content: { ...fixture.unlink.content, 'm.relates_to': { rel_type: 'm.reference', event_id: '$different' } } }));
+    index.record(
+      new MatrixEvent({
+        ...fixture.unlink,
+        event_id: '$unrelated',
+        content: {
+          ...fixture.unlink.content,
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$different' },
+        },
+      })
+    );
     expect(index.connections(source)).toEqual([{ other, ids: [a.content.id, another] }]);
     index.record(new MatrixEvent(fixture.unlink));
     expect(index.connections(other)).toEqual([{ other: source, ids: [another] }]);
@@ -68,7 +102,11 @@ describe('the thread link marker projection', () => {
     ignore.mockReturnValue(false);
     mx.emit(ClientEvent.AccountData, accountData);
     expect(index.connections(source)).toHaveLength(1);
-    mx.emit(RoomEvent.Redaction, new MatrixEvent({ type: 'm.room.redaction', room_id: b.room_id, redacts: b.event_id }), notes);
+    mx.emit(
+      RoomEvent.Redaction,
+      new MatrixEvent({ type: 'm.room.redaction', room_id: b.room_id, redacts: b.event_id }),
+      notes
+    );
     emit(b); // A stale page cannot resurrect the redacted half.
     expect(index.connections(source)).toEqual([]);
     emit({ ...b, event_id: '$newHalf' });
@@ -91,11 +129,18 @@ describe('the thread link marker projection', () => {
     for (const raw of [a, b]) {
       index.record(new MatrixEvent({ ...raw, state_key: '' }));
       index.record(new MatrixEvent({ ...raw, event_id: '~pending' }));
-      index.record(new MatrixEvent({ ...raw, type: 'm.room.message', content: {
-        msgtype: 'm.text', body: `https://matrix.to/#/${other.roomId}/${other.threadId}`,
-        'io.mindroom.fork': { thread_id: other.threadId, event_id: other.threadId },
-        ...raw.content,
-      } }));
+      index.record(
+        new MatrixEvent({
+          ...raw,
+          type: 'm.room.message',
+          content: {
+            msgtype: 'm.text',
+            body: `https://matrix.to/#/${other.roomId}/${other.threadId}`,
+            'io.mindroom.fork': { thread_id: other.threadId, event_id: other.threadId },
+            ...raw.content,
+          },
+        })
+      );
     }
     expect(index.connections(source)).toEqual([]);
   });

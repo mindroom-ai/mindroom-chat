@@ -4,34 +4,11 @@
     "count": "Linked threads ({{count}})",
     "choose": "Link a thread…",
     "link": "Link thread",
-    "unlink": "Unlink manual connection",
-    "connected": "Connected",
-    "references": "References ({{count}})",
-    "backlinks": "Referenced by ({{count}})",
-    "referencedBy": "Referenced by",
-    "started": "Started here",
-    "startedFrom": "Started from",
-    "sent": "Sent to",
-    "sentFrom": "From",
-    "forked": "Forked here",
-    "forkedFrom": "Forked from",
-    "manual": "Manually linked",
-    "reference": "Reference",
-    "resolved": "Resolved",
-    "snoozed": "Snoozed",
+    "unlink": "Unlink thread",
     "untitled": "Untitled thread",
     "paste": "Or paste a thread link",
     "invalid": "Choose a different thread in a room you can use.",
-    "failed": "Could not complete the action. Try again.",
-    "start": "Start linked thread",
-    "create": "Create thread",
-    "firstMessage": "First message",
-    "marker": {
-      "started": "Started → {{title}}",
-      "startedFrom": "Started from {{title}}",
-      "sent": "Sent to {{title}}",
-      "sentFrom": "From {{title}}"
-    }
+    "failed": "Could not complete the action. Try again."
   },
   "options": {
     "themeName": {

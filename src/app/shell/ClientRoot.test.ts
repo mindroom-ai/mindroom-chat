@@ -1,16 +1,9 @@
 import { getEventListeners } from 'node:events';
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import {
-  ClientEvent,
-  MatrixEvent,
-  MemoryStore,
-  SyncState,
-  createClient,
-  type IEvent,
-} from 'matrix-js-sdk';
+import { ClientEvent, SyncState } from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { ClientRoot, hasCachedClientShell } from './ClientRoot';
@@ -27,17 +20,10 @@ import {
   removeCurrentClientSessionAndReload,
 } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
-import { markClientClosed } from '../matrix/client/closeClient';
 import { MissingCryptoStoreError } from '../matrix/client/cryptoStoreContinuity';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { matchesEnum } from '../lib/matchesEnum';
 import { claimClientStartup } from '../lib/startupTimeline';
-import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
-import linkWire from '../matrix/protocol/__fixtures__/thread-links-v1.json';
-import { deferred } from '../threads/open/test-utils/deferred';
-import { importBeforeTests } from '../../test/utils/importBeforeTests';
-
-importBeforeTests(() => import('../event-store/thread-links/threadLinkHistory'));
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
@@ -191,7 +177,6 @@ type MockClient = {
   on: ReturnType<typeof vi.fn>;
   once: ReturnType<typeof vi.fn>;
   removeListener: ReturnType<typeof vi.fn>;
-  off: ReturnType<typeof vi.fn>;
   getRooms: ReturnType<typeof vi.fn>;
   getSyncState: ReturnType<typeof vi.fn>;
   // SyncEngine (ISSUE-207 P3.1) reads these to derive its
@@ -211,7 +196,7 @@ type MockClient = {
 const createMockClient = (
   options: { cachedRooms?: number; syncToken?: string | null } = {}
 ): MockClient => {
-  const syncHandlers = new Set<SyncHandler>();
+  let syncHandler: SyncHandler | undefined;
   const cachedRooms = options.cachedRooms ?? 0;
   const syncToken = options.syncToken ?? null;
   let syncState: SyncState | null = null;
@@ -219,18 +204,16 @@ const createMockClient = (
   return {
     stopClient: vi.fn(),
     on: vi.fn((event: string, handler: SyncHandler) => {
-      if (matchesEnum(event, ClientEvent.Sync)) syncHandlers.add(handler);
+      if (matchesEnum(event, ClientEvent.Sync)) syncHandler = handler;
     }),
     once: vi.fn(),
     removeListener: vi.fn((event: string, handler: SyncHandler) => {
-      if (matchesEnum(event, ClientEvent.Sync)) syncHandlers.delete(handler);
+      if (matchesEnum(event, ClientEvent.Sync) && syncHandler === handler) {
+        syncHandler = undefined;
+      }
     }),
-    off: vi.fn(),
     getRooms: vi.fn(() =>
-      Array.from({ length: cachedRooms }, (_, index) => ({
-        roomId: `!room${index}`,
-        getMyMembership: () => 'leave',
-      }))
+      Array.from({ length: cachedRooms }, (_, index) => ({ roomId: `!room${index}` }))
     ),
     getSyncState: vi.fn(() => syncState),
     getHomeserverUrl: vi.fn(() => 'https://example.test'),
@@ -240,14 +223,14 @@ const createMockClient = (
     },
     emitSync: (current = SyncState.Syncing, previous = SyncState.Prepared, data) => {
       syncState = current;
-      syncHandlers.forEach((handle) => handle(current, previous, data));
+      syncHandler?.(current, previous, data);
     },
   };
 };
 
 const flushEffects = async () => {
   await Promise.resolve();
-  await vi.dynamicImportSettled();
+  await Promise.resolve();
 };
 
 const renderClientRoot = (children: React.ReactNode = React.createElement('div', null, 'child')) =>
@@ -616,170 +599,6 @@ describe('ClientRoot', () => {
     expect(vi.mocked(clearSecretStorageKeys)).not.toHaveBeenCalled();
   });
 
-  it('records an unplaced initial sync origin and projects the pair before the shell mounts', async () => {
-    const marker = linkWire.crossRoomMarker;
-    const destination = linkWire.crossRoomOrigin;
-    const work = { roomId: marker.room_id, threadId: marker.content['m.relates_to'].event_id };
-    const notes = {
-      roomId: destination.room_id,
-      threadId: destination.content['m.relates_to'].event_id,
-    };
-    const alice: StoredSession = {
-      sessionId: 'thread-links-alice',
-      userId: '@alice:example.org',
-      baseUrl: 'https://example.org',
-      deviceId: 'A',
-      accessToken: 'test-token',
-      lastUsedAt: 1,
-    };
-    const bob = { ...alice, sessionId: 'thread-links-bob', userId: '@bob:example.org' };
-    const message = (roomId: string, eventId: string, content = {}): Partial<IEvent> => ({
-      room_id: roomId,
-      event_id: eventId,
-      type: 'm.room.message',
-      sender: marker.sender,
-      origin_server_ts: 1,
-      content: { msgtype: 'm.text', body: eventId, ...content },
-    });
-    const heldSource = [
-      message(work.roomId, work.threadId),
-      message(work.roomId, marker.content.event_id, {
-        'm.relates_to': { rel_type: 'm.thread', event_id: work.threadId },
-      }),
-    ];
-    const coldClient = (session: StoredSession, withMarker: boolean) => {
-      const deliver = deferred<void>();
-      const applied = deferred<void>();
-      const finish = deferred<void>();
-      const store = new MemoryStore();
-      // The SDK applies the whole response before persisting it and reporting Prepared.
-      vi.spyOn(store, 'setSyncData').mockImplementation(() => {
-        applied.resolve();
-        return finish.promise;
-      });
-      onTestFinished(() => finish.resolve());
-      const joined = (events: readonly Partial<IEvent>[]) => ({
-        state: {
-          events: [
-            {
-              type: 'm.room.member',
-              state_key: session.userId,
-              sender: session.userId,
-              event_id: '$join',
-              origin_server_ts: 1,
-              content: { membership: 'join' },
-            },
-          ],
-        },
-        timeline: { events, limited: false },
-      });
-      const mx = createClient({
-        ...session,
-        store,
-        fetchFn: async (input) => {
-          const url = new URL(String(input));
-          if (url.pathname.endsWith('/versions'))
-            return Response.json({ versions: ['v1.4', 'v1.11'] });
-          if (url.pathname.endsWith('/capabilities')) return Response.json({ capabilities: {} });
-          if (url.pathname.includes('/relations/')) return Response.json({ chunk: [] });
-          if (url.pathname.includes('/pushrules')) return Response.json({ global: {} });
-          if (url.pathname.endsWith('/filter')) return Response.json({ filter_id: 'filter' });
-          if (!url.pathname.endsWith('/sync') || url.searchParams.has('since')) {
-            return Response.json({ errcode: 'M_NOT_FOUND' }, { status: 404 });
-          }
-          await deliver.promise;
-          return Response.json({
-            next_batch: 'initial',
-            rooms: {
-              join: {
-                [work.roomId]: joined(withMarker ? [{ ...marker, origin_server_ts: 1 }] : []),
-                [notes.roomId]: joined([
-                  message(notes.roomId, notes.threadId),
-                  { ...destination, origin_server_ts: 2 },
-                ]),
-              },
-            },
-          });
-        },
-      });
-      const markerDelivered = vi.fn();
-      mx.on(ClientEvent.Event, (event) => {
-        if (event.getId() === marker.event_id) markerDelivered();
-      });
-      return { mx, applied, deliver, markerDelivered };
-    };
-    const first = coldClient(alice, true);
-    const other = coldClient(bob, false);
-    const restarted = coldClient(alice, true);
-    vi.mocked(useActiveSession).mockImplementation(() => currentSession);
-    vi.mocked(initClient)
-      .mockResolvedValueOnce(first.mx)
-      .mockResolvedValueOnce(other.mx)
-      .mockResolvedValueOnce(restarted.mx);
-    vi.mocked(startClient).mockImplementation((mx) => mx.startClient({ threadSupport: true }));
-    const boot = async (session: StoredSession, client: typeof first) => {
-      currentSession = session;
-      await act(async () => {
-        if (renderer) renderer.update(renderClientRoot());
-        else renderer = create(renderClientRoot());
-      });
-      await act(async () => {
-        client.deliver.resolve();
-        await client.applied.promise;
-        // The source root was not in the response and the SDK's parent lookup missed. Supply
-        // the exact root and reply now, without replaying the sideband marker.
-        const source = heldSource.map((raw) => new MatrixEvent(raw));
-        await client.mx.getRoom(work.roomId)!.addLiveEvents(source, { addToState: false });
-      });
-      expect(hasRenderedText(renderer, 'child')).toBe(false);
-      expect(client.mx.getRoom(work.roomId)?.findEventById(marker.event_id)).toBeUndefined();
-    };
-    const connections = (client: typeof first) => {
-      const index = threadLinkIndex(client.mx);
-      return [index.connections(work), index.connections(notes)];
-    };
-    const evidence = (outgoing: boolean) => ({
-      kind: 'sent',
-      here: outgoing ? marker.content.event_id : destination.event_id,
-      there: outgoing ? destination.event_id : marker.content.event_id,
-      outgoing,
-    });
-    const pair = [
-      [{ other: notes, evidence: [evidence(true)] }],
-      [{ other: work, evidence: [evidence(false)] }],
-    ];
-
-    await boot(alice, first);
-    expect(first.markerDelivered).toHaveBeenCalledOnce();
-    expect(connections(first), 'reciprocal evidence before the shell mounts').toEqual(pair);
-
-    await boot(bob, other);
-    expect(threadLinkIndex(other.mx).root(work)?.getId()).toBe(work.threadId);
-    expect(threadLinkIndex(other.mx).root(notes)?.getId()).toBe(notes.threadId);
-    expect(connections(other)).toEqual([[], []]);
-    expect(connections(first)).toEqual([[], []]);
-    // Even a complete stale delivery on the retired client cannot repopulate its index.
-    for (const raw of [...heldSource, message(notes.roomId, notes.threadId), destination, marker]) {
-      first.mx.emit(ClientEvent.Event, new MatrixEvent({ origin_server_ts: 2, ...raw }));
-    }
-    await flushEffects();
-    expect(threadLinkIndex(first.mx).root(work)).toBeUndefined();
-    expect(connections(first)).toEqual([[], []]);
-
-    await boot(alice, restarted);
-    expect(restarted.markerDelivered).toHaveBeenCalledOnce();
-    expect(connections(restarted)).toEqual(pair);
-    expect(connections(other)).toEqual([[], []]);
-
-    // Explicit account exit closes the client before React unmounts the session.
-    act(() => {
-      markClientClosed(restarted.mx);
-      expect(connections(restarted)).toEqual([[], []]);
-      restarted.mx.emit(ClientEvent.Event, new MatrixEvent(message(work.roomId, work.threadId)));
-      expect(threadLinkIndex(restarted.mx).root(work)).toBeUndefined();
-    });
-  });
-
   it('does not initialize a client when there is no active session', async () => {
     vi.mocked(useActiveSession).mockReturnValue(undefined);
 
@@ -1001,7 +820,6 @@ describe('ClientRoot', () => {
       }),
       once: vi.fn(),
       removeListener: vi.fn(),
-      off: vi.fn(),
       // Needed by SyncEngine (ISSUE-207 P3.1) to derive its
       // session id when ClientRoot's engine effect creates it.
       getHomeserverUrl: vi.fn(() => 'https://example.com'),

@@ -74,7 +74,10 @@ describe('getRoomUnreadInfo', () => {
         event_id: '$link',
         sender: '@writer:x',
         type,
-        content: { 'm.relates_to': { rel_type: 'm.reference', event_id: '$read' } },
+        content: {
+          'io.mindroom.suppress_push': true,
+          'm.relates_to': { rel_type: 'm.reference', event_id: '$read' },
+        },
       });
       expect(getRoomUnreadInfo(makeRoom(['$read'], '$read', [], marker), true)).toBeUndefined();
     }

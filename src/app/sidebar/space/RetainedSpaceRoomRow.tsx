@@ -5,7 +5,7 @@ import {
   useRoomsNotificationPreferencesContext,
 } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
-import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
+import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
 import type { RenderedSpaceRoomSection } from './spaceSectionHelpers';
 

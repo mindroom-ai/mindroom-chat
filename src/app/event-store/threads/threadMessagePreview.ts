@@ -13,8 +13,6 @@ import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { isRecord } from '../../lib/isRecord';
 import { revealDirectionControls } from '../../ui/directional';
 import { stripPreviewMath } from './previewMath';
-import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
-import { getFormattedMessageBody, parseHtmlToDom } from '../../rich-text/parseHtml';
 
 export const VOICE_MESSAGE_PREVIEW_TEXT = 'Voice message';
 export const ENCRYPTED_MESSAGE_PREVIEW: ThreadPreview = {
@@ -205,7 +203,7 @@ export const stripPreviewMarkdown = (value: string): string =>
     .replace(/`([^`\n]+)`/g, '$1');
 
 export type ThreadPreviewLocalization =
-  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' | 'thinking' | 'spoiler' }
+  | { kind: 'voice' | 'audio' | 'image' | 'video' | 'file' | 'encrypted' | 'thinking' }
   | { kind: 'tools'; count: number; prose: string };
 
 /** Preview text and, for generated copy such as the tool badge, where it came from. */
@@ -343,22 +341,11 @@ const getMediaFallbackPreview = (content: Record<string, unknown>): ThreadPrevie
   }
 };
 
-const hasFormattedSpoiler = (html: string | undefined): boolean => {
-  if (!html || !/data-mx-spoiler/i.test(html)) return false;
-  try {
-    return containsSpoiler(parseHtmlToDom(html));
-  } catch {
-    // If detection fails, the plain fallback might expose hidden text.
-    return true;
-  }
-};
-
 // Resolve the preview and the origin of any generated copy together.
 const resolvePreview = (
   content: Record<string, unknown> | null | undefined,
   tidy: (text: string) => string,
-  allowPostToolAnswer: boolean,
-  discloseFormattedBody?: (html: string) => string | undefined
+  allowPostToolAnswer: boolean
 ): ThreadPreview => {
   if (!content || !isRecord(content)) return NO_PREVIEW;
 
@@ -379,33 +366,13 @@ const resolvePreview = (
   const question = readPollQuestionText(previewContent);
   if (question) return { text: tidy(question), localization: undefined };
 
-  const html = getFormattedMessageBody(previewContent);
-  // The plain fallback can repeat text hidden by the formatted body.
-  if (hasFormattedSpoiler(html))
-    return (
-      getMediaFallbackPreview(previewContent) ?? {
-        text: 'Spoiler',
-        localization: { kind: 'spoiler' },
-      }
-    );
-
-  const disclosed = html && discloseFormattedBody?.(html);
-  const body = disclosed ?? previewContent.body;
+  const { body } = previewContent;
   if (typeof body === 'string') {
     const isAgentContent = hasMindroomAgentMessageMetadata(content);
     const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
     const isLongText = hasLongTextMetadata(previewContent);
     const preferPostToolAnswer =
       allowPostToolAnswer && !isLongText && isFinishedAgentReply(content);
-    // Formatted text must preserve the tool boundaries before it can name a completed answer.
-    if (
-      disclosed !== undefined &&
-      preferPostToolAnswer &&
-      typeof previewContent.body === 'string' &&
-      extractPreviewTools(previewContent.body, false).toolCallCount !==
-        extractPreviewTools(body, false).toolCallCount
-    )
-      return NO_PREVIEW;
     const { preview, strippedRestartMarker } = analyzeBodyPreview(
       body,
       tidy,
@@ -454,8 +421,6 @@ export const localizeThreadPreview = (
       return t('sharedUi.threadPreviews.voiceMessage');
     case 'encrypted':
       return t('sharedUi.threadPreviews.encrypted');
-    case 'spoiler':
-      return t('sharedUi.toolbar.spoiler');
     case 'thinking':
       return t('mindroomUi.messages.mindroomThinkingPlaceholder.thinking');
     case 'audio':
@@ -479,10 +444,9 @@ export const localizeThreadPreview = (
 
 export const getLocalizedThreadMessagePreviewText = (
   content: Record<string, unknown> | null | undefined,
-  t?: TFunction,
-  discloseFormattedBody?: (html: string) => string | undefined
+  t?: TFunction
 ): string | undefined => {
-  const { text, localization } = resolvePreview(content, toOneLine, true, discloseFormattedBody);
+  const { text, localization } = resolveThreadPreview(content);
   return localizeThreadPreview(text, localization, t);
 };
 

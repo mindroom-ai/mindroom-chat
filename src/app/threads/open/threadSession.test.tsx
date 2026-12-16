@@ -166,10 +166,7 @@ const renderOpen = (
   function Harness({ route }: { route: ThreadRoute }) {
     session = useThreadSession(route);
     snapshots.push(session.snapshot);
-    const rowIndexes = new Map(
-      runtime.render.getEvents(route.threadId).map((row, index) => [row.getId()!, index])
-    );
-    useThreadOpenLifecycleController({ session, runtime, rowIndexes: { current: rowIndexes } });
+    useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
     return null;
   }
   act(() => {
@@ -502,45 +499,6 @@ describe('thread session opening', () => {
     expect(view.session.snapshot.open.latestPending).toBe(false);
   });
 
-  it('queues a cached root permalink once without waiting for the network', async () => {
-    const { runtime, route, context, cache, timeline } = missingContextFixture();
-    const pending = deferred<typeof timeline>();
-    context.mockReturnValue(pending.promise);
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(cache());
-    const view = renderOpen(runtime, { ...route, eventId: route.threadId });
-    await act(async () => undefined);
-    expect(context).toHaveBeenCalledOnce();
-    const target = view.session.targets.getPending();
-    expect(target).toMatchObject({ eventId: route.threadId, highlight: true });
-    act(() => view.session.targets.discard(target!.requestId));
-    await act(async () => pending.resolve(timeline));
-    expect(view.session.targets.getPending()).toBeUndefined();
-  });
-
-  it.each(['cached root', 'cache miss'] as const)(
-    'only focuses an offline root permalink when the pending cache supplies it (%s)',
-    async (mode) => {
-      const { runtime, route, context, fetchTarget, cache, rendered } = missingContextFixture();
-      context.mockRejectedValue(new Error('offline'));
-      const pending = deferred<ThreadCachedSnapshot | undefined>();
-      vi.mocked(loadThreadCachedSnapshot).mockReturnValue(pending.promise);
-      const view = renderOpen(runtime, { ...route, eventId: route.threadId });
-      await act(async () => undefined);
-      expect(view.session.snapshot.open.loadError).toBe(true);
-      expect(view.session.targets.getPending()).toBeUndefined();
-
-      await act(async () => pending.resolve(mode === 'cached root' ? cache() : undefined));
-      const target = view.session.targets.getPending();
-      if (mode === 'cached root') {
-        expect(rendered.has(route.threadId)).toBe(true);
-        expect(target).toMatchObject({ eventId: route.threadId, highlight: true });
-      } else expect(target).toBeUndefined();
-      expect(loadThreadCachedSnapshot).toHaveBeenCalledOnce();
-      expect(context).toHaveBeenCalledOnce();
-      expect(fetchTarget).not.toHaveBeenCalled();
-    }
-  );
-
   it.each([false, true])(
     'opens at the SDK tail while backward pagination stalls and a late cache arrives (complete=%s)',
     async (complete) => {
@@ -687,7 +645,7 @@ describe('thread session opening', () => {
     let session!: ThreadSession;
     function Harness() {
       session = useThreadSession(route);
-      useThreadOpenLifecycleController({ session, runtime });
+      useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
       return null;
     }
     const view = render(

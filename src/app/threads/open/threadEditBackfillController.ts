@@ -7,7 +7,6 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
@@ -212,7 +211,6 @@ export const useThreadEditBackfillController = ({
           try {
             const currentReplacement = mEvent.replacingEvent() ?? undefined;
             const relationEvents = relData?.events ?? [];
-            threadLinkIndex(mx).recordFetchedReplacement(mEvent, relationEvents);
             if (relationEvents.length === 0 && !currentReplacement) {
               logEditDebug('threadBackfill:noRelations', { threadId, eventId: targetEventId });
               continue;
@@ -229,6 +227,18 @@ export const useThreadEditBackfillController = ({
                 eventId: targetEventId,
                 editEventId: currentReplacement?.getId(),
                 relationCount: relationEvents.length,
+              });
+              continue;
+            }
+
+            // Keep sender guard aligned with edit auth semantics.
+            if (latestEdit.getSender() !== mEvent.getSender()) {
+              logEditDebug('threadBackfill:senderMismatch', {
+                threadId,
+                eventId: targetEventId,
+                editEventId: latestEdit.getId(),
+                editSender: latestEdit.getSender(),
+                targetSender: mEvent.getSender(),
               });
               continue;
             }

@@ -26,7 +26,6 @@ import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
 import { useClientConfig } from '../config/useClientConfig';
-import { reloadForNewVersion } from '../config/appUpdate';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { CapabilitiesProvider } from '../matrix/hooks/useCapabilities';
@@ -39,7 +38,8 @@ import {
 } from '../event-store/useLivePrefetchConfig';
 import type { StoredSession } from '../matrix/session/sessions';
 import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
-import { closeClient, onClientClose } from '../matrix/client/closeClient';
+import { closeClient } from '../matrix/client/closeClient';
+import { observeThreadLinks } from '../event-store/thread-links/threadLinkIndex';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
 import {
@@ -82,7 +82,7 @@ export const hasCachedClientShell = (mx: MatrixClient): boolean => mx.getRooms()
 type StartupState =
   | { status: 'loading'; mx?: MatrixClient }
   | { status: 'started'; mx: MatrixClient }
-  | { status: 'error'; mx?: MatrixClient; error: unknown; reloadOnRetry?: boolean };
+  | { status: 'error'; mx?: MatrixClient; error: unknown };
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -119,7 +119,7 @@ const noteStoreRestored = (known: SyncProgress, hasRooms: boolean): SyncProgress
     ? known
     : { ...known, restoredRooms: hasRooms };
 
-type RecoveryAction = 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again' | 'reload';
+type RecoveryAction = 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again';
 
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
@@ -151,7 +151,6 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
       : t('sharedUi.clientRoot.clearCacheAndReload'),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
     clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
-    reload: () => run('reload', reloadForNewVersion),
     removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
     signInAgain: (loginHref: string) =>
       run('sign-in-again', () => logoutSessionWithoutStores(session, loginHref)),
@@ -251,7 +250,7 @@ function StartupSplash({ session, mx }: StartupScreenProps) {
   );
 }
 
-type StartupFailureProps = StartupScreenProps & { error: unknown; onRetry?: () => void };
+type StartupFailureProps = StartupScreenProps & { error: unknown; onRetry: () => void };
 
 /**
  * Why startup failed, translated: the device identity check says what to do (its own text is
@@ -360,7 +359,7 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <Button variant="Primary" disabled={busy} onClick={onRetry ?? recovery.reload}>
+            <Button variant="Primary" disabled={busy} onClick={onRetry}>
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.retry')}
               </Text>
@@ -540,38 +539,16 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
   }, [session.sessionId, attempt]);
 
-  // The engine and startup listeners subscribe before sync. The recorder also needs to
-  // see the first sync: not every event the SDK emits is kept in a replayable timeline.
+  // The effects below are declared in the order they must subscribe: the engine
+  // first, then the startup listeners, and only then the sync loop starts.
   useEffect(() => {
     if (!mx) return undefined;
+    const stopThreadLinks = observeThreadLinks(mx);
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
-    let abandoned = false;
-    let stopRecording: (() => void) | undefined;
-    const cancelRecording = () => {
-      if (abandoned) return;
-      abandoned = true;
-      stopRecording?.();
-    };
-    const unregisterClose = onClientClose(mx, cancelRecording);
-    // Keep the recorder out of the entry bundle; publishing the engine releases the sync gate.
-    let recorderLoaded = false;
-    import('../event-store/thread-links/threadLinkHistory')
-      .then(({ recordThreadLinkHistory }) => {
-        if (abandoned) return;
-        recorderLoaded = true;
-        created.start();
-        stopRecording = recordThreadLinkHistory(mx, created);
-        setEngine(created);
-      })
-      .catch((error: unknown) => {
-        if (abandoned) return;
-        created.stop();
-        // The browser can keep a failed module load for the lifetime of this page.
-        setStartup({ status: 'error', mx, error, reloadOnRetry: !recorderLoaded });
-      });
+    created.start();
+    setEngine(created);
     return () => {
-      unregisterClose();
-      cancelRecording();
+      stopThreadLinks();
       created.stop();
       setEngine((current) => (current === created ? undefined : current));
     };
@@ -612,9 +589,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   useEffect(() => observeUserInteraction(), []);
 
-  const shellEngine = mx && engine?.mx === mx ? engine : undefined;
   useEffect(() => {
-    if (!mx || !shellEngine) return undefined;
+    if (!mx) return undefined;
     let abandoned = false;
     startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
@@ -631,7 +607,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     return () => {
       abandoned = true;
     };
-  }, [mx, shellEngine]);
+  }, [mx]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -643,15 +619,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
       return <EncryptionKeysLost session={session} />;
     }
     return (
-      <StartupFailure
-        session={session}
-        mx={startup.mx}
-        error={startup.error}
-        onRetry={startup.reloadOnRetry ? undefined : retry}
-      />
+      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={retry} />
     );
   }
 
+  const shellEngine = mx && engine?.mx === mx ? engine : undefined;
   const shellReady = sync.reported || (startup.status === 'started' && sync.restoredRooms);
 
   return (

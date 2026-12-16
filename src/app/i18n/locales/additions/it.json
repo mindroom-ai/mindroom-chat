@@ -4,34 +4,11 @@
     "count": "Discussioni collegate ({{count}})",
     "choose": "Collega una discussione…",
     "link": "Collega discussione",
-    "unlink": "Rimuovi collegamento manuale",
-    "connected": "Collegate",
-    "references": "Riferimenti ({{count}})",
-    "backlinks": "Citata da ({{count}})",
-    "referencedBy": "Citata da",
-    "started": "Avviata qui",
-    "startedFrom": "Avviata da",
-    "sent": "Inviato a",
-    "sentFrom": "Da",
-    "forked": "Diramata qui",
-    "forkedFrom": "Diramata da",
-    "manual": "Collegata manualmente",
-    "reference": "Riferimento",
-    "resolved": "Risolta",
-    "snoozed": "Rimandata",
+    "unlink": "Scollega discussione",
     "untitled": "Discussione senza titolo",
     "paste": "Oppure incolla il link a una discussione",
     "invalid": "Scegli un’altra discussione in una stanza che puoi usare.",
-    "failed": "Impossibile completare l’azione. Riprova.",
-    "start": "Avvia discussione collegata",
-    "create": "Crea discussione",
-    "firstMessage": "Primo messaggio",
-    "marker": {
-      "started": "Avviata → {{title}}",
-      "startedFrom": "Avviata da {{title}}",
-      "sent": "Inviato a {{title}}",
-      "sentFrom": "Da {{title}}"
-    }
+    "failed": "Impossibile completare l’azione. Riprova."
   },
   "options": {
     "themeName": {

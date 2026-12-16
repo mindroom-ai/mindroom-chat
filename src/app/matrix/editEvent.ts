@@ -1,11 +1,4 @@
-import {
-  IEvent,
-  MatrixEvent,
-  RelationType,
-  matchesRoomEventBody,
-  THREAD_RELATION_TYPE,
-  uncheckedRoomEventBodies as uncheckedLinkBodies,
-} from 'matrix-js-sdk';
+import { IEvent, MatrixEvent, RelationType } from 'matrix-js-sdk';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
 
@@ -65,28 +58,6 @@ const getRawSerializedRelationEvent = (
   return isValidSerializedRelationEvent(relationEvent) ? relationEvent : undefined;
 };
 
-// Track wire bodies, not SDK objects: the mapper can reuse or spread a model, and both
-// a disk row and a point lookup can show a message without checking its current citation.
-export const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
-export const markUncheckedLinkEvent = <T extends Partial<IEvent>>(raw: T): T => {
-  uncheckedLinkBodies.add(wireBody(raw));
-  const edit = getSameSenderBundledEdit(raw);
-  if (edit) uncheckedLinkBodies.add(wireBody(edit));
-  const latest = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
-    { latest_event?: Partial<IEvent> } | undefined;
-  if (isRecord(latest?.latest_event) && !uncheckedLinkBodies.has(wireBody(latest.latest_event)))
-    markUncheckedLinkEvent(latest.latest_event);
-  return raw;
-};
-export const isUncheckedLinkBody = ({ event }: MatrixEvent): boolean =>
-  uncheckedLinkBodies.has(wireBody(event));
-
-/** A history response confirms the body it actually returned, never the model's merged edits. */
-export const confirmLinkHistoryBody = (raw: Partial<IEvent>, event: MatrixEvent): boolean =>
-  isUncheckedLinkBody(event) &&
-  matchesRoomEventBody(raw, event.event) &&
-  uncheckedLinkBodies.delete(wireBody(event.event));
-
 export const getSerializedRelationEvent = (
   mEvent: MatrixEvent,
   relationType: RelationType
@@ -96,15 +67,11 @@ export const getSerializedRelationEvent = (
   // Detached bundles never pass through makeReplaced, which supplies the SDK's room context.
   const raw = cloneRawEvent(relationEvent);
   raw.room_id ??= getEventTrustRoomId(mEvent);
-  if (uncheckedLinkBodies.has(wireBody(relationEvent))) markUncheckedLinkEvent(raw);
   return new MatrixEvent(raw);
 };
 
-export const getRawSerializedReplacementEvent = (mEvent: MatrixEvent) =>
-  getRawSerializedRelationEvent(mEvent, RelationType.Replace);
-
 export const getSerializedReplacementEventId = (mEvent: MatrixEvent): string | undefined =>
-  getRawSerializedReplacementEvent(mEvent)?.event_id;
+  getRawSerializedRelationEvent(mEvent, RelationType.Replace)?.event_id;
 
 export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent | undefined =>
   getSerializedRelationEvent(mEvent, RelationType.Replace);
@@ -118,21 +85,19 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent
 ): MatrixEvent | undefined => {
-  const relationEvent = getRawSerializedReplacementEvent(mEvent);
+  const relationEvent = getRawSerializedRelationEvent(mEvent, RelationType.Replace);
   if (!relationEvent) return undefined;
 
   const content = relationEvent.content ?? {};
   const newContent = content['m.new_content'];
-  const raw = {
+  return new MatrixEvent({
     ...relationEvent,
     room_id: relationEvent.room_id ?? getEventTrustRoomId(mEvent),
     content:
       newContent && typeof newContent === 'object' && !Array.isArray(newContent)
         ? { ...content, 'm.new_content': { ...newContent } }
         : content,
-  };
-  if (uncheckedLinkBodies.has(wireBody(relationEvent))) markUncheckedLinkEvent(raw);
-  return new MatrixEvent(raw);
+  });
 };
 
 export const isSameSenderEditEvent = (

@@ -31,7 +31,6 @@ import {
 } from '../cache/db/cacheStoreStandaloneRoots';
 import { subscribeCacheStoreRevocation } from '../cache/db/cacheStoreDb';
 import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
-import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
@@ -192,17 +191,16 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
   const downloading = () => Boolean(catalog.cache && offline?.isHistoryDownloadActive(room.roomId));
   const pageLimit = more ? 1 : MAX_REMOTE_PAGES;
   const hydrate = createPreferLiveHydrator(room);
-  const links = threadLinkIndex(mx);
   const add = async (raws: RawRoot[], cached = false) => {
     for (let offset = 0; offset < raws.length && current(); offset += PAGE_SIZE) {
       const events = await Promise.all(
         raws
           .slice(offset, offset + PAGE_SIZE)
           .filter((raw) => !isKnownRedactedEventId(room, raw.event_id))
-          .map(async (raw) => ({ raw, event: await hydrate(raw) }))
+          .map(hydrate)
       );
       if (!current()) return;
-      for (const { raw, event } of events) {
+      for (const event of events) {
         const id = event.getId();
         if (!id || event.isState() || event.status) continue;
         if (!event.isRedacted() && !isStandaloneRoot(room, event, id)) continue;
@@ -212,7 +210,6 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
           event.setUnsigned({ ...unsigned, 'm.relations': rest });
         remember(room, catalog, event, id);
         if (cached) catalog.cachedIds.add(id);
-        else links.recordConfirmedHistoryBody(roomId, raw, event);
       }
       if (offset + PAGE_SIZE < raws.length) await abortableDelay(0, signal);
     }
@@ -353,7 +350,6 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
           continue;
         const root = room.getKnownEvent(id);
         if (!root || root.isRedacted() || root.getSender() !== event.getSender()) continue;
-        links.recordFetchedReplacement(root, [event]);
         room.relations.aggregateChildEvent(event);
       }
       changed(room, catalog);

@@ -1,5 +1,4 @@
 import {
-  ConnectionError,
   Direction,
   type EventTimeline,
   type IEvent,
@@ -8,7 +7,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { confirmThreadLinkRoot } from '../../event-store/thread-links/threadLinkHistory';
+import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import {
   getKnownThreadReplyCount,
   getThreadRootCandidate,
@@ -51,12 +50,11 @@ type RunThreadOpenSdkBootstrapOptions = {
   hasCompleteCache?: () => boolean;
   missingKnownReplies?: () => boolean;
   mx: MatrixClient;
-  onHistoryFailure?: (error: unknown, reportMissing?: boolean) => boolean | Promise<boolean>;
+  onHistoryUnavailable?: (reportMissing: boolean) => Promise<void>;
   persistThreadEventCache: PersistThreadEventCache;
   pinThreadToBottomOnOpen: () => void;
   room: Room;
   setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
-  visitSignal?: AbortSignal;
   onBootstrap: (observation: ThreadBootstrapObservation) => void;
   shouldScrollToLatestOnOpen: boolean;
   threadId: string;
@@ -71,12 +69,11 @@ export const runThreadOpenSdkBootstrap = async ({
   hasCompleteCache = () => false,
   missingKnownReplies = () => threadSeedHasGap(room, threadId, []),
   mx,
-  onHistoryFailure,
+  onHistoryUnavailable,
   persistThreadEventCache,
   pinThreadToBottomOnOpen,
   room,
   setSupplementalThreadEvents,
-  visitSignal = mx.getBackgroundAbortSignal?.(),
   onBootstrap,
   shouldScrollToLatestOnOpen,
   threadId,
@@ -132,7 +129,9 @@ export const runThreadOpenSdkBootstrap = async ({
   const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {
     logTimelineDebug(debugTraceId, `thread-sdk-bootstrap-${phase}-error`, { threadId });
     onBootstrap({ kind: 'load-error' });
-    await onHistoryFailure?.(error, isThreadNotFoundError(error));
+    if (isThreadHistoryUnavailable(error)) {
+      await onHistoryUnavailable?.(isThreadNotFoundError(error));
+    }
     return false;
   };
   if (!threadModel) {
@@ -190,7 +189,6 @@ export const runThreadOpenSdkBootstrap = async ({
     if (!isMounted()) return false;
     if (!error) return true;
     onBootstrap({ kind: 'load-error' });
-    if (error instanceof ConnectionError) void onHistoryFailure?.(error);
     return false;
   };
   const pendingReset = flushThreadSyncGap(threadModel, isMounted);
@@ -208,7 +206,6 @@ export const runThreadOpenSdkBootstrap = async ({
     );
     if (!canContinueAfterReset(resetError)) return false;
   }
-  if (visitSignal) void confirmThreadLinkRoot(mx, room, threadModel.rootEvent, visitSignal);
   const loadedThreadTimelineSet = threadModel.getUnfilteredTimelineSet();
   // A live /sync slice isn't a first page. Start in the SDK's existing live segment, not
   // in a new context segment, so subsequent live arrivals still extend this window.
@@ -253,7 +250,7 @@ export const runThreadOpenSdkBootstrap = async ({
         onBootstrap(
           retryableCursor ? { kind: 'load-error', retryableCursor } : { kind: 'load-error' }
         );
-        await onHistoryFailure?.(err);
+        if (isThreadHistoryUnavailable(err)) await onHistoryUnavailable?.(false);
         return false;
       }
     } else {
@@ -276,7 +273,7 @@ export const runThreadOpenSdkBootstrap = async ({
       if (usableOfflineRoot()) {
         if (!publishedRootReady) onBootstrap({ kind: 'root-ready' });
       } else onBootstrap({ kind: 'load-error' });
-      await onHistoryFailure?.(relErr ?? firstPageError);
+      if (isThreadHistoryUnavailable(relErr ?? firstPageError)) await onHistoryUnavailable?.(false);
       return false;
     }
     if (relData?.chunk) {

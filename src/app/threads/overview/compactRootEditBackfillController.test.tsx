@@ -1,15 +1,13 @@
 import 'fake-indexeddb/auto';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useState } from 'react';
-import { Direction, MatrixEvent, Room, createClient } from 'matrix-js-sdk';
-import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
 import {
   getRoomStandaloneRoots,
   loadRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
-import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useCompactRootEditBackfillController } from './compactRootEditBackfillController';
 
 let renderer: ReactTestRenderer | undefined;
@@ -32,7 +30,7 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const roomId = '!room:example.org';
   const userId = '@agent:example.org';
-  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId);
   const relations = vi
     .spyOn(mx, 'relations')
@@ -80,40 +78,21 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   );
 });
 
-it.each([
-  ['remote-only', false],
-  ['remote-only', true],
-  ['cached', false],
-] as const)(
-  'repairs a %s detached streaming placeholder and its citation (bundled edit: %s)',
-  async (source, bundled) => {
+it.each(['remote-only', 'cached'])(
+  'repairs a %s detached streaming placeholder',
+  async (source) => {
     const roomId = '!room:example.org';
     const userId = '@agent:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
     const room = new Room(roomId, mx, userId);
-    mx.store.storeRoom(room);
-    room.updateMyMembership('join');
-    const body = `Thinking… https://matrix.to/#/${roomId}/$target`;
     const raw = {
       event_id: '$detached',
       room_id: roomId,
       sender: userId,
       origin_server_ts: 100,
-      unsigned: {},
       type: 'm.room.message',
-      content: { msgtype: 'm.text', body },
+      content: { msgtype: 'm.text', body: 'Thinking…' },
     };
-    await room.addLiveEvents(
-      [
-        new MatrixEvent({
-          ...raw,
-          event_id: '$target',
-          content: { msgtype: 'm.text', body: 'Target' },
-        }),
-      ],
-      { addToState: false }
-    );
-    onTestFinished(recordThreadLinkHistory(mx));
     const request = vi
       .spyOn(mx, 'createMessagesRequest')
       .mockResolvedValueOnce({ start: 'edge', chunk: [raw] });
@@ -130,27 +109,23 @@ it.each([
     const [root] = getRoomStandaloneRoots(room);
     expect(root?.getId()).toBe(raw.event_id);
     const completed = { msgtype: 'm.text', body: 'Sample completed result' };
-    const edit = {
-      ...raw,
-      event_id: '$completed',
-      origin_server_ts: 200,
-      content: {
-        ...completed,
-        'm.new_content': completed,
-        'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
-      },
-    };
-    // Exercise SDK mapping, including when /event applies a distinct model of the same edit.
-    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(
-      bundled ? { ...raw, unsigned: { 'm.relations': { 'm.replace': edit } } } : raw
-    );
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit] });
-    const index = threadLinkIndex(mx);
-    const citations = () => {
-      index.flush();
-      return index.connections({ roomId, threadId: '$target' });
-    };
-    expect(citations()).toHaveLength(source === 'cached' ? 0 : 1);
+    vi.spyOn(mx, 'relations').mockResolvedValue({
+      originalEvent: null,
+      nextBatch: null,
+      prevBatch: null,
+      events: [
+        new MatrixEvent({
+          ...raw,
+          event_id: '$completed',
+          origin_server_ts: 200,
+          content: {
+            ...completed,
+            'm.new_content': completed,
+            'm.relates_to': { rel_type: 'm.replace', event_id: raw.event_id },
+          },
+        }),
+      ],
+    });
     const persist = vi.fn();
     const options = {
       mx,
@@ -170,13 +145,11 @@ it.each([
     act(() => {
       renderer = create(<Harness />);
     });
-    expect(renderer?.root.findByType('output').children).toEqual([body]);
+    expect(renderer?.root.findByType('output').children).toEqual(['Thinking…']);
     await act(async () => {
       await vi.runAllTimersAsync();
     });
-    expect(root?.getContent().body).toBe(completed.body);
-    if (!bundled) expect(renderer?.root.findByType('output').children).toEqual([completed.body]);
-    expect(citations()).toEqual([]);
+    expect(renderer?.root.findByType('output').children).toEqual(['Sample completed result']);
     if (source === 'cached') expect(persist).toHaveBeenCalledExactlyOnceWith([root]);
     else expect(persist).not.toHaveBeenCalled();
   }

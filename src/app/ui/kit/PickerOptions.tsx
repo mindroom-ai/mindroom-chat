@@ -47,9 +47,6 @@ export function focusPickerOption(
 export function PickerOptions({
   options,
   searchable,
-  disabled,
-  limit,
-  onSearchChange,
   selected,
   onChoose,
   multiple,
@@ -57,9 +54,6 @@ export function PickerOptions({
 }: {
   options: readonly SelectOption[];
   searchable?: boolean;
-  disabled?: boolean;
-  limit?: number;
-  onSearchChange?: () => void;
   selected: (value: string) => boolean;
   onChoose: (value: string) => void;
   multiple?: boolean;
@@ -68,11 +62,9 @@ export function PickerOptions({
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const needle = searchable ? query.trim().toLocaleLowerCase(i18n.language) : '';
-  const matches = options
-    .filter(({ label, detail }) =>
-      `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
-    )
-    .slice(0, limit);
+  const matches = options.filter(({ label, detail }) =>
+    `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
+  );
   const rowsRef = useRef<HTMLDivElement>(null);
   const rowCount = Math.max(1, matches.length) + Number(!!onClear);
   useVerticalScrollFade(rowsRef, rowCount, needle);
@@ -82,14 +74,10 @@ export function PickerOptions({
         <div className={css.Search}>
           <TextField
             type="search"
-            disabled={disabled}
             ariaLabel={t('sharedUi.kit.search')}
             placeholder={t('sharedUi.kit.search')}
             value={query}
-            onChange={(event) => {
-              setQuery(event.currentTarget.value);
-              onSearchChange?.();
-            }}
+            onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
               if (
@@ -107,7 +95,7 @@ export function PickerOptions({
         </div>
       )}
       <div ref={rowsRef} className={classNames(ScrollableMenuRows, css.Rows)}>
-        {matches.map(({ value, label, icon, detail, badge, critical, disabled: unavailable }) => {
+        {matches.map(({ value, label, icon, detail, badge, critical, disabled }) => {
           const checked = selected(value);
           return (
             <MenuItem
@@ -123,7 +111,7 @@ export function PickerOptions({
               className={css.Option}
               before={icon}
               after={checked ? <Icon src={Icons.Check} size="50" aria-hidden /> : undefined}
-              disabled={disabled || unavailable}
+              disabled={disabled}
               onClick={() => onChoose(value)}
             >
               <span className={css.OptionText}>
@@ -146,14 +134,7 @@ export function PickerOptions({
           </Text>
         )}
         {onClear && (
-          <MenuItem
-            type="button"
-            size="300"
-            radii="300"
-            className={css.Option}
-            disabled={disabled}
-            onClick={onClear}
-          >
+          <MenuItem type="button" size="300" radii="300" className={css.Option} onClick={onClear}>
             {t('sharedUi.kit.clear')}
           </MenuItem>
         )}

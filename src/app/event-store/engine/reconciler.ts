@@ -63,7 +63,6 @@ import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import type { BackfillScheduler } from './backfillScheduler';
 import { captureCacheStoreWriteLease } from '../cache/db';
 import type { HydratedThreadCachePage } from '../threads/types';
-import { publishReconciledHistory } from './reconciledHistory';
 import {
   collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
@@ -461,10 +460,6 @@ const runThreadReconcilePass = async ({
   if (scan.aborted) {
     return { repaired: false, fetchedCount, iterations, aborted: true };
   }
-
-  // Matching disk rows can still be new evidence. Hand the wire copies to the recorder
-  // before repair can reuse SDK models whose replacements were hydrated from disk.
-  if (allRaw.length) publishReconciledHistory(mx, room, allRaw, signal);
 
   // No relation events or verified redactions to reconcile.
   if (allMapped.length === 0) {

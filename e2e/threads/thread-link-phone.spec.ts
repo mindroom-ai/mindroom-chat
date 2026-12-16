@@ -1,10 +1,21 @@
 import { expect, test } from '@playwright/test';
-import { TIMEOUT, links, openLinkPicker, panel, row, seed, setupThreadLinkTest, threadId } from './threadLinkTestHelpers';
+import {
+  TIMEOUT,
+  links,
+  openLinkPicker,
+  panel,
+  row,
+  seed,
+  setupThreadLinkTest,
+  threadId,
+} from './threadLinkTestHelpers';
 
 setupThreadLinkTest();
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-test('selects a thread, reopens an encrypted pair and jumps from the phone sheet @webkit', async ({ page }) => {
+test('selects a thread, reopens an encrypted pair and jumps from the phone sheet @webkit', async ({
+  page,
+}) => {
   const { anchor, printing, route } = await seed(page, true);
   await expect(links(page)).toHaveCount(0);
   const picker = await openLinkPicker(page);
@@ -18,7 +29,9 @@ test('selects a thread, reopens an encrypted pair and jumps from the phone sheet
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
   await links(page).tap();
   await expect(panel(page)).toBeVisible();
-  const target = panel(page).getByRole('button', { name: /Review the printed trail map|Untitled thread/ });
+  const target = panel(page).getByRole('button', {
+    name: /Review the printed trail map|Thread started/,
+  });
   await target.tap();
   await expect.poll(() => threadId(page), { timeout: TIMEOUT }).toBe(printing);
   await expect(row(page, route)).toBeVisible({ timeout: TIMEOUT });

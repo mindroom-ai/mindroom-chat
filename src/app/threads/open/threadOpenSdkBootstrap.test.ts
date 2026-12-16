@@ -515,29 +515,32 @@ describe('runThreadOpenSdkBootstrap', () => {
       const success = outcome === 'reply page';
       const unavailable = outcome === 'missing chunk';
       const offline = new Error('Offline');
-      const firstPageFailure = unavailable
-        ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
-        : offline;
       const mx = {
-        paginateEventTimeline: vi.fn().mockRejectedValue(firstPageFailure),
+        paginateEventTimeline: vi
+          .fn()
+          .mockRejectedValue(
+            unavailable ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403) : offline
+          ),
         fetchRelations:
           success || unavailable
             ? vi.fn().mockResolvedValue(success ? { chunk: [reply.event] } : {})
             : vi.fn().mockRejectedValue(offline),
         getEventMapper: () => () => reply,
       };
-      const onHistoryFailure = vi.fn();
+      const onHistoryUnavailable = vi.fn();
       const onBootstrap = vi.fn();
 
       expect(
-        await runThreadOpenSdkBootstrap(makeOptions(mx, room, { onBootstrap, onHistoryFailure }))
+        await runThreadOpenSdkBootstrap(
+          makeOptions(mx, room, { onBootstrap, onHistoryUnavailable })
+        )
       ).toBe(success);
       expect(mx.fetchRelations).toHaveBeenCalledOnce();
       expect((room as unknown as Room).getThread('$root')?.events).toEqual(success ? [reply] : []);
       if (success) expect(onBootstrap).not.toHaveBeenCalledWith({ kind: 'load-error' });
       else expect(onBootstrap).toHaveBeenCalledExactlyOnceWith({ kind: 'load-error' });
-      if (success) expect(onHistoryFailure).not.toHaveBeenCalled();
-      else expect(onHistoryFailure).toHaveBeenCalledExactlyOnceWith(firstPageFailure);
+      if (unavailable) expect(onHistoryUnavailable).toHaveBeenCalledExactlyOnceWith(false);
+      else expect(onHistoryUnavailable).not.toHaveBeenCalled();
     }
   );
 

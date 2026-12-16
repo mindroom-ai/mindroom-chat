@@ -6,7 +6,6 @@ import {
   type MatrixEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import { getLinkedTimelines } from './linkedTimelines';
 import { isRenderableEvent } from './roomTimelineEvents';
 
@@ -43,8 +42,7 @@ export const findHistoryReply = (timelines: readonly EventTimeline[], eventId: s
 export const keepHistoryReplies = (
   room: Room,
   timeline: EventTimeline,
-  threadedEvents: MatrixEvent[],
-  source: 'server' | 'cache' = 'cache'
+  threadedEvents: MatrixEvent[]
 ): MatrixEvent[] => {
   const known = new Set(
     getHistoryReplies(getLinkedTimelines(timeline)).map((event) => event.getId())
@@ -61,15 +59,6 @@ export const keepHistoryReplies = (
   replies.forEach((reply) => room.relations.aggregateParentEvent(reply));
   if (replies.length > 0) {
     repliesByTimeline.set(timeline, [...(repliesByTimeline.get(timeline) ?? []), ...replies]);
-  }
-  // Like supplemental thread pages, these replies and edits are outside the SDK timeline.
-  if (room.client && threadedEvents.length > 0) {
-    const links = threadLinkIndex(room.client);
-    // A server page can independently observe a reply already rendered from disk.
-    (source === 'server' ? threadedEvents.filter(isThreadReply) : replies).forEach(links.record);
-    threadedEvents.forEach((event) => {
-      if (event.isRelation(RelationType.Replace)) links.record(event);
-    });
   }
   return replies;
 };

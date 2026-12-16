@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
 import { Icon, Text } from 'folds';
 import {
   MatrixEventEvent,
@@ -51,15 +50,13 @@ export const useForkParentRoom = (
 /**
  * A thread's title as its card names it: its AI summary, else the start of its first message.
  * The root comes from the room, else from `root` (a fork's prefix holds its parent's), else from
- * the event cache. A caller that has resolved the root's revision independently can supply
- * its own preview instead of using the SDK's content.
+ * the event cache.
  */
 export const useThreadTitle = (
   room: Room,
   threadId: string,
   root: MatrixEvent | undefined,
-  summaryInfo: ThreadSummaryInfo | undefined,
-  rootFallback?: (t: TFunction) => string | undefined
+  summaryInfo: ThreadSummaryInfo | undefined
 ): string => {
   const { t } = useTranslation();
   const thread = room.getThread(threadId);
@@ -93,13 +90,9 @@ export const useThreadTitle = (
     preferredSummaryInfo: summaryInfo,
   });
   const title =
-    rootFallback && presentation.summaryText === undefined
-      ? rootFallback(t)
-      : getThreadPrimarySummaryText(presentation, t);
-  return replaceMatrixUserIdsWithDisplayNames(
-    room,
-    title ?? t('mindroomUi.threads.compactThreadCardViewModel.threadStarted')
-  );
+    getThreadPrimarySummaryText(presentation, t) ??
+    t('mindroomUi.threads.compactThreadCardViewModel.threadStarted');
+  return replaceMatrixUserIdsWithDisplayNames(room, title);
 };
 
 function JoinedThreadForkDivider({

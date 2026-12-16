@@ -8,7 +8,7 @@ import {
 } from '../cachedThreadSummary';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
-import { getSameSenderBundledEdit, markUncheckedLinkEvent } from '../../../matrix/editEvent';
+import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
@@ -574,19 +574,18 @@ export type CachedThreadEventPage = {
   tailLoaded?: boolean;
 };
 
-// Mark IDB observations before any consumer can merge them into SDK-owned models.
-const readCachedRawEvent = (
+const toRawEventInternal = (
   raw: Partial<IEvent> | undefined
 ): (Partial<IEvent> & { event_id: string; origin_server_ts: number }) | undefined => {
   if (!raw || typeof raw.event_id !== 'string' || raw.event_id.length === 0) return undefined;
-  return markUncheckedLinkEvent({
+  return {
     ...raw,
     event_id: raw.event_id,
     origin_server_ts:
       typeof raw.origin_server_ts === 'number' && Number.isFinite(raw.origin_server_ts)
         ? raw.origin_server_ts
         : 0,
-  });
+  };
 };
 
 type ScopedCursorOptions = {
@@ -632,7 +631,7 @@ export const runScopedCursor = async (
     const beforeMillisecond: typeof events = [];
     let hasMoreBefore = false;
     const take = (record: CachedEventRecord) => {
-      const normalized = readCachedRawEvent(record.rawEvent);
+      const normalized = toRawEventInternal(record.rawEvent);
       return normalized &&
         !isOtherRoomEvent(normalized, options.roomId) &&
         !options.shouldSkip(record, normalized)
@@ -781,7 +780,7 @@ export const loadCachedRoomEvent = async (
 
     transaction.oncomplete = () => {
       const record = eventRequest.result as CachedEventRecord | undefined;
-      const normalized = record ? readCachedRawEvent(record.rawEvent) : undefined;
+      const normalized = record ? toRawEventInternal(record.rawEvent) : undefined;
       if (!normalized) {
         resolve(undefined);
         return;
@@ -866,7 +865,7 @@ const readEventsAcrossRoomScopesChunk = (
           if (row.scope === ROOM_SCOPE) roomScopeIds?.add(id);
           merged = mergeRawEventRevisions(merged, row.rawEvent);
         }
-        if (merged) loaded.set(id, markUncheckedLinkEvent(merged));
+        if (merged) loaded.set(id, merged);
       }
       resolve();
     };
@@ -924,10 +923,7 @@ export const loadRoomOfflineEventBatch = async (
         return;
       }
       if (row.scope === ROOM_SCOPE) roomScopeIds.add(row.eventId);
-      events.set(
-        row.eventId,
-        markUncheckedLinkEvent(mergeRawEventRevisions(events.get(row.eventId), row.rawEvent))
-      );
+      events.set(row.eventId, mergeRawEventRevisions(events.get(row.eventId), row.rawEvent));
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
@@ -1267,7 +1263,7 @@ const readThreadRootCopies = (
       if (!isOtherRoomEvent(row.rawEvent, roomId))
         root = mergeRawEventRevisions(root, row.rawEvent);
     });
-    if (root?.event_id === scope) onRoot({ rootEvent: markUncheckedLinkEvent(root) });
+    if (root?.event_id === scope) onRoot({ rootEvent: root });
   };
 };
 
@@ -1296,20 +1292,19 @@ const readNewestRootReplies = (
       return;
     }
     if (!cursor || !event || (summaryLatest && isOlderThanSummary(event, summaryLatest))) {
-      if (summaryLatest)
-        entry.rootEvent = markUncheckedLinkEvent(withNewestCachedReplies(rootEvent, newerReplies));
+      if (summaryLatest) entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
       return;
     }
     // A plain root needs actual thread reply evidence, not standalone edits or reactions.
     const relation = event.content?.['m.relates_to'];
     if (relation?.rel_type === 'm.thread' && relation.event_id === scope) {
       if (!summaryLatest) {
-        entry.latestReply = markUncheckedLinkEvent(event);
+        entry.latestReply = event;
         return;
       }
       newerReplies.push(event);
       if (event.event_id === summaryLatest.event_id) {
-        entry.rootEvent = markUncheckedLinkEvent(withNewestCachedReplies(rootEvent, newerReplies));
+        entry.rootEvent = withNewestCachedReplies(rootEvent, newerReplies);
         return;
       }
     }
@@ -1436,7 +1431,7 @@ const buildThreadEventPage = (
   isOtherRoomEvent(meta?.rootEvent, roomId)
     ? buildThreadEventPage(undefined, [], false, roomId)
     : {
-        rootEvent: meta?.rootEvent && markUncheckedLinkEvent(meta.rootEvent),
+        rootEvent: meta?.rootEvent,
         events: orderedEvents,
         hasMoreBefore,
         beforeToken: getCachedPaginationToken(meta?.beforeTokens, orderedEvents[0]?.event_id),
@@ -1521,7 +1516,7 @@ const runLatestCachedThreadEventsChunk = async (
         const cursor = cursorRequest.result;
         if (cursor) {
           const record = cursor.value as CachedEventRecord;
-          const normalized = readCachedRawEvent(record.rawEvent);
+          const normalized = toRawEventInternal(record.rawEvent);
           if (!normalized || record.eventId === threadId || isOtherRoomEvent(normalized, roomId))
             return cursor.continue();
           if (events.length < limit) {
@@ -1602,7 +1597,7 @@ export const loadCachedThreadEvent = async (
       const own =
         record && !isOtherRoomEvent(record.rawEvent, roomId) ? record.rawEvent : undefined;
       const raw = own ?? (eventId === threadId ? meta?.rootEvent : undefined);
-      resolve(isOtherRoomEvent(meta?.rootEvent, roomId) ? undefined : readCachedRawEvent(raw));
+      resolve(isOtherRoomEvent(meta?.rootEvent, roomId) ? undefined : toRawEventInternal(raw));
     };
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () => reject(transaction.error);

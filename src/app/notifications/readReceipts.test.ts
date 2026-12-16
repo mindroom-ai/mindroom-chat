@@ -1,11 +1,4 @@
-import {
-  Direction,
-  EventStatus,
-  EventType,
-  MatrixEvent,
-  RelationType,
-  ReceiptType,
-} from 'matrix-js-sdk';
+import { Direction, EventStatus, MatrixEvent, RelationType, ReceiptType } from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -327,76 +320,6 @@ describe('markRoomAndThreadsAsRead', () => {
         true
       );
       expect((mx.sendReadReceipt.mock.calls[0]?.[0] as MatrixEvent).getId()).toBe(server.getId());
-    }
-  );
-
-  it.each([
-    ['live', false],
-    ['live', true],
-    ['server', false],
-    ['server', true],
-  ] as const)(
-    'covers the actual %s head with an unthreaded receipt (private: %s)',
-    async (head, privateReceipt) => {
-      const local = makeMessageEvent('$main', 1);
-      const marker = new MatrixEvent({
-        ...makeMessageEvent('$marker', 3).event,
-        type: head === 'live' ? 'io.mindroom.thread.link' : EventType.RoomMessageEncrypted,
-        content: {
-          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$main' },
-          ...(head === 'server' ? { ciphertext: 'opaque', 'io.mindroom.suppress_push': true } : {}),
-        },
-      });
-      const mx = {
-        ...makeClient(makeRoom(head === 'live' ? [local, marker] : [])),
-        createMessagesRequest: vi.fn().mockResolvedValue({ chunk: [marker.event], end: 'older' }),
-      };
-
-      await markRoomAndThreadsAsRead(mx as never, ROOM_ID, privateReceipt);
-
-      if (head === 'live') expect(mx.createMessagesRequest).not.toHaveBeenCalled();
-      else
-        expect(mx.createMessagesRequest).toHaveBeenCalledExactlyOnceWith(
-          ROOM_ID,
-          null,
-          1,
-          Direction.Backward
-        );
-      expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(
-        marker,
-        privateReceipt ? ReceiptType.ReadPrivate : ReceiptType.Read,
-        true
-      );
-    }
-  );
-
-  it.each(['live', 'server'] as const)(
-    'reads a notifying RTC reference at the %s head',
-    async (head) => {
-      const latest = makeMessageEvent('$main', 1);
-      const ring = new MatrixEvent({
-        ...makeMessageEvent('$ring', 2).event,
-        type: head === 'live' ? EventType.RTCNotification : EventType.RoomMessageEncrypted,
-        content: {
-          'm.relates_to': { rel_type: RelationType.Reference, event_id: latest.getId() },
-          ...(head === 'live'
-            ? { notification_type: 'ring' }
-            : {
-                ciphertext: 'opaque',
-                'io.mindroom.rtc.notification': { notification_type: 'ring' },
-              }),
-        },
-      });
-      const room = makeRoom(head === 'live' ? [latest, ring] : []);
-      const mx = {
-        ...makeClient(room),
-        createMessagesRequest: vi.fn().mockResolvedValue({ chunk: [ring.event] }),
-      };
-
-      await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
-
-      expect(mx.createMessagesRequest).toHaveBeenCalledTimes(head === 'live' ? 0 : 1);
-      expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(ring, ReceiptType.Read, true);
     }
   );
 

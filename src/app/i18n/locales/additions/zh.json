@@ -4,34 +4,11 @@
     "count": "关联话题（{{count}}）",
     "choose": "关联话题…",
     "link": "关联",
-    "unlink": "取消手动关联",
-    "connected": "已关联",
-    "references": "引用（{{count}}）",
-    "backlinks": "引用此话题（{{count}}）",
-    "referencedBy": "引用此话题",
-    "started": "从此处开始",
-    "startedFrom": "开始于",
-    "sent": "发送至",
-    "sentFrom": "来自",
-    "forked": "从此处分支",
-    "forkedFrom": "分支自",
-    "manual": "手动关联",
-    "reference": "引用",
-    "resolved": "已解决",
-    "snoozed": "已暂缓",
+    "unlink": "取消会话关联",
     "untitled": "无标题话题",
     "paste": "或粘贴话题链接",
     "invalid": "请选择可用房间中的其他话题。",
-    "failed": "未能完成操作，请重试。",
-    "start": "发起关联话题",
-    "create": "创建话题",
-    "firstMessage": "首条消息",
-    "marker": {
-      "started": "发起 → {{title}}",
-      "startedFrom": "开始于 {{title}}",
-      "sent": "发送至 {{title}}",
-      "sentFrom": "来自 {{title}}"
-    }
+    "failed": "未能完成操作，请重试。"
   },
   "options": {
     "themeName": {

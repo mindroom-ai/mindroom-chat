@@ -24,7 +24,6 @@ describe('useRoomEventOpenController thread jumps', () => {
     const scrollEl = document.createElement('div');
     if (mountedTarget) scrollEl.appendChild(mountedTarget);
     const setFocusItem = vi.fn();
-    const queueTarget = vi.fn();
     const scroll = {
       scrollToElement: vi.fn(() => true),
       scrollThreadEventIntoView: vi.fn(() => true),
@@ -50,7 +49,6 @@ describe('useRoomEventOpenController thread jumps', () => {
         threadEventIndexMapRef: { current: new Map([['$m1', 1]]) },
         threadFilteredEvents: [],
         threadId,
-        threadTargets: { queue: queueTarget },
       } as unknown as ControllerOptions);
       useRoomEventRouteOpenController({
         effectiveViewMode: 'compact',
@@ -68,25 +66,8 @@ describe('useRoomEventOpenController thread jumps', () => {
     });
     const updateRoute = (eventId?: string) =>
       act(() => renderer?.update(createElement(Probe, { eventId })));
-    return { updateRoute, controller, scrollEl, setFocusItem, queueTarget, ...scroll };
+    return { updateRoute, controller, scrollEl, setFocusItem, ...scroll };
   };
-
-  it('leaves a cold root permalink to the opener but still queues an in-thread jump', async () => {
-    const { controller, queueTarget } = mount(null);
-    await act(async () => {
-      await controller.openRoomEventRoute('$root', () => true, false);
-    });
-    expect(queueTarget).not.toHaveBeenCalled();
-    await act(async () => {
-      await controller.handleOpenEvent('$root');
-    });
-    expect(queueTarget).toHaveBeenCalledExactlyOnceWith({
-      threadId: '$root',
-      eventId: '$root',
-      highlight: true,
-      onScroll: undefined,
-    });
-  });
 
   it('applies instant, stopInView: false, and updateFocus: false for mounted and virtualized thread targets', async () => {
     const mounted = document.createElement('div');

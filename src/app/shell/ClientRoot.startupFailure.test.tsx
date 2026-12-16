@@ -1,12 +1,11 @@
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixError } from 'matrix-js-sdk';
+import { MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
-import * as appUpdate from '../config/appUpdate';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import type { StoredSession } from '../matrix/session/sessions';
 import {
@@ -14,11 +13,6 @@ import {
   MissingCryptoStoreError,
 } from '../matrix/client/cryptoStoreContinuity';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
-import { createSyncEngine } from '../event-store/engine';
-import { createSyncEngine as createRealSyncEngine } from '../event-store/engine/syncEngine';
-import { startClient } from '../matrix/client/clientSyncPolicy';
-import { markClientClosed } from '../matrix/client/closeClient';
-import { deferred } from '../threads/open/test-utils/deferred';
 
 // The screen shown when an account cannot start says why in the app's language.
 
@@ -114,7 +108,9 @@ describe('ClientRoot when an account cannot start', () => {
     vi.clearAllMocks();
   });
 
-  const renderAccount = async () => {
+  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
+  const failWith = async (error: unknown) => {
+    vi.mocked(initClient).mockRejectedValue(error);
     await act(async () => {
       renderer = create(
         <Provider store={createStore()}>
@@ -128,12 +124,6 @@ describe('ClientRoot when an account cannot start', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-  };
-
-  /** Starts the account with `initClient` failing, and returns the alert's text parts. */
-  const failWith = async (error: unknown) => {
-    vi.mocked(initClient).mockRejectedValue(error);
-    await renderAccount();
     const alert = renderer?.root.findByProps({ role: 'alert' });
     const parts = (alert?.children ?? []).map((child) =>
       typeof child === 'string' ? child : child.findAllByType('bdi')[0]?.children.join('')
@@ -144,79 +134,6 @@ describe('ClientRoot when an account cannot start', () => {
   /** The text of a rendered node, interpolated values included. */
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map(textOf).join('');
-
-  it('does not start the recorder when the client closes during its import', async () => {
-    const mx = createClient({ baseUrl: SESSION.baseUrl, userId: SESSION.userId });
-    const loaded = deferred<void>();
-    const record = vi.fn(() => () => undefined);
-    vi.mocked(initClient).mockResolvedValue(mx);
-    vi.mocked(createSyncEngine).mockReturnValue(createRealSyncEngine({ mx }));
-    vi.mocked(startClient).mockResolvedValue(undefined);
-    vi.doMock('../event-store/thread-links/threadLinkHistory', async () => {
-      await loaded.promise;
-      return { recordThreadLinkHistory: record };
-    });
-    onTestFinished(() => {
-      loaded.resolve();
-      vi.doUnmock('../event-store/thread-links/threadLinkHistory');
-    });
-
-    await renderAccount();
-    expect(createSyncEngine).toHaveBeenCalledOnce();
-    act(() => markClientClosed(mx));
-    await act(async () => {
-      loaded.resolve();
-      await vi.dynamicImportSettled();
-    });
-    expect(record).not.toHaveBeenCalled();
-    expect(startClient).not.toHaveBeenCalled();
-  });
-
-  it.each(['import', 'setup'] as const)(
-    'stops the engine and offers recovery on recorder %s failure',
-    async (failure) => {
-      const mx = createClient({ baseUrl: SESSION.baseUrl, userId: SESSION.userId });
-      const engine = createRealSyncEngine({ mx });
-      const reload = vi.spyOn(appUpdate, 'reloadForNewVersion').mockResolvedValue(undefined);
-      const start = vi.spyOn(engine, 'start');
-      const stop = vi.spyOn(engine, 'stop');
-      const record = vi.fn(() => {
-        throw new Error('Recorder setup failed');
-      });
-      vi.mocked(initClient).mockResolvedValue(mx);
-      vi.mocked(createSyncEngine).mockReturnValue(engine);
-      vi.doMock('../event-store/thread-links/threadLinkHistory', () => {
-        if (failure === 'import') throw new Error('Recorder import failed');
-        return { recordThreadLinkHistory: record };
-      });
-      onTestFinished(() => {
-        reload.mockRestore();
-        vi.doUnmock('../event-store/thread-links/threadLinkHistory');
-      });
-
-      await renderAccount();
-      await act(async () => vi.dynamicImportSettled());
-
-      expect(renderer?.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
-      expect(startClient).not.toHaveBeenCalled();
-      expect(engine.isStarted()).toBe(false);
-      if (failure === 'import') expect(start).not.toHaveBeenCalled();
-      else {
-        expect(start).toHaveBeenCalledBefore(record);
-        expect(record).toHaveBeenCalledBefore(stop);
-      }
-
-      const retry = renderer!.root
-        .findAllByType('button')
-        .find((node) => textOf(node) === 'Retry')!;
-      vi.mocked(initClient).mockRejectedValue(new Error('Still unavailable'));
-      await act(async () => {
-        retry.props.onClick();
-      });
-      expect(reload).toHaveBeenCalledTimes(failure === 'import' ? 1 : 0);
-      expect(initClient).toHaveBeenCalledTimes(failure === 'import' ? 1 : 2);
-    }
-  );
 
   it.each([
     { others: [], login: '/login/https%3A%2F%2Fexample.org' },

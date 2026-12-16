@@ -1,4 +1,5 @@
 import { isSilentScheduledEvent } from './protocol/silentScheduleRun';
+import { isThreadLinkMarker } from './protocol/threadLinks';
 import {
   Direction,
   EventTimeline,
@@ -12,7 +13,6 @@ import {
   type Room,
   type RoomMember,
 } from 'matrix-js-sdk';
-import { readsNothingForSender } from 'matrix-js-sdk/lib/models/read-receipt';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import { removeHiddenChars } from 'matrix-js-sdk/lib/utils';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
@@ -35,7 +35,6 @@ import {
   AI_RUN_METADATA_KEY,
   hasOwnTerminalStreamMetadata,
   STREAM_STATUS_KEY,
-  SUPPRESS_PUSH_KEY,
 } from './protocol/aiRun';
 import { COMPACTIONS_CONTENT_KEY } from './protocol/compactions';
 import { isRecord } from '../lib/isRecord';
@@ -811,20 +810,17 @@ export const getSuppressedMainUnreadCounts = (
   const saturated = () =>
     loadedUnread.total >= roomTotal && loadedUnread.highlight >= roomHighlight;
   const affectsMainUnread = (event: MatrixEvent) =>
+    !isThreadLinkMarker(event) &&
     event.getStateKey() === undefined &&
     !event.isRedacted() &&
     !matchesEnum(event.getType(), EventType.RoomRedaction) &&
     relationType(event) !== RelationType.Thread &&
     !reactionOrEditEvent(event);
 
-  const readsForSender = (event: MatrixEvent) =>
-    !readsNothingForSender(event) && !isSilentScheduledEvent(event, room);
-
   // Also reports an own message that ends the live-timeline walk.
   const classify = (event: MatrixEvent): boolean => {
     if (!affectsMainUnread(event)) return false;
-    if (event.getSender() === selfId) return readsForSender(event);
-    if (event.getWireContent()[SUPPRESS_PUSH_KEY] === true) return false;
+    if (event.getSender() === selfId) return !isSilentScheduledEvent(event, room);
     // encryptedRoomCounts already excludes silent scheduled events from local encrypted counts
     // and keeps sync-gap fallback counts conservative.
     if (
@@ -876,7 +872,11 @@ export const getSuppressedMainUnreadCounts = (
     // Thread-list order follows reply activity, not the roots' timestamps.
     let offWindowReadTs = readTs;
     for (const { rootEvent: root } of threads) {
-      if (root?.getSender() === selfId && affectsMainUnread(root) && readsForSender(root)) {
+      if (
+        root?.getSender() === selfId &&
+        affectsMainUnread(root) &&
+        !isSilentScheduledEvent(root, room)
+      ) {
         offWindowReadTs = Math.max(offWindowReadTs, root.getTs());
       }
     }
@@ -999,8 +999,7 @@ export const trimReplyFromBody = (body: string): string => {
   while (lineStart < body.length) {
     const lineEnd = body.indexOf('\n', lineStart);
     if (lineEnd < 0) return body;
-    if (lineEnd === lineStart || (lineEnd === lineStart + 1 && body[lineStart] === '\r'))
-      return body.slice(lineEnd + 1);
+    if (lineEnd === lineStart) return body.slice(lineEnd + 1);
     if (body[lineStart] !== '>') return body;
     lineStart = lineEnd + 1;
   }

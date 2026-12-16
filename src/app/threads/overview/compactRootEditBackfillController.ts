@@ -11,7 +11,6 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import type { PersistRoomEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { isRoomStandaloneRootCached } from '../../event-store/threads/roomStandaloneRoots';
 import { markThreadEditBackfillAttempted } from '../../event-store/threads/threadEditBackfill';
 import { getCompactRootEventsNeedingBackfill } from '../open/threadBootstrap';
@@ -109,7 +108,6 @@ export const useCompactRootEditBackfillController = ({
 
           const currentReplacement = targetEvent.replacingEvent() ?? undefined;
           const relationEvents = relData?.events ?? [];
-          threadLinkIndex(mx).recordFetchedReplacement(targetEvent, relationEvents);
           if (relationEvents.length === 0 && !currentReplacement) {
             logEditDebug('compactRootBackfill:noRelations', {
               eventId,
@@ -123,6 +121,17 @@ export const useCompactRootEditBackfillController = ({
             currentReplacement ? [currentReplacement, ...relationEvents] : relationEvents
           );
           if (!latestEdit) continue;
+          if (latestEdit.getSender() !== targetEvent.getSender()) {
+            logEditDebug('compactRootBackfill:senderMismatch', {
+              eventId,
+              roomId: room.roomId,
+              editEventId: latestEdit.getId(),
+              editSender: latestEdit.getSender(),
+              targetSender: targetEvent.getSender(),
+            });
+            continue;
+          }
+
           let didUpdateEvent = false;
           events.forEach((event) => {
             if (event.replacingEvent() === latestEdit) return;

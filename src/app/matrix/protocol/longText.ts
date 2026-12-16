@@ -1,7 +1,6 @@
 import type { EventAttachmentOwner } from './eventAttachments';
 import { IEncryptedFile } from '../types/common';
 import { THREAD_FORK_KEY } from './threadFork';
-import { MINDROOM_THREAD_ORIGIN } from './threadLinks';
 import { MID_TURN_MODE_KEY } from './midTurn';
 import { SUBMISSION_CONTENT_KEY } from './submission';
 import { THREAD_MODEL_KEY } from './threadModel';
@@ -24,33 +23,28 @@ let longTextInflight = new WeakMap<
   object,
   Map<string, Promise<Record<string, unknown> | undefined>>
 >();
-type HydrationListener = (source: LongTextSource, cacheHit: boolean) => void;
-const longTextHydrationListeners = new WeakMap<object, Set<HydrationListener>>();
+const longTextHydrationListeners = new WeakMap<object, Set<() => void>>();
 
-const notifyLongTextHydration = (cacheOwner: object, source: LongTextSource, cacheHit: boolean) => {
+const notifyLongTextHydration = (cacheOwner: object) => {
   const listeners = longTextHydrationListeners.get(cacheOwner);
   if (!listeners) return;
   [...listeners].forEach((listener) => {
-    if (listeners.has(listener)) listener(source, cacheHit);
+    if (listeners.has(listener)) listener();
   });
 };
 
 export const subscribeLongTextHydration = (
   cacheOwner: object,
-  listener: HydrationListener,
-  includeCacheHits = false
+  listener: () => void
 ): (() => void) => {
   let listeners = longTextHydrationListeners.get(cacheOwner);
   if (!listeners) {
     listeners = new Set();
     longTextHydrationListeners.set(cacheOwner, listeners);
   }
-  const notify: HydrationListener = (source, cacheHit) => {
-    if (!cacheHit || includeCacheHits) listener(source, cacheHit);
-  };
-  listeners.add(notify);
+  listeners.add(listener);
   return () => {
-    listeners.delete(notify);
+    listeners.delete(listener);
     if (listeners.size === 0 && longTextHydrationListeners.get(cacheOwner) === listeners) {
       longTextHydrationListeners.delete(cacheOwner);
     }
@@ -357,9 +351,6 @@ export const buildLongTextPreview = (content: Record<string, unknown>) => {
     body: `${start}${LONG_TEXT_CONTINUATION_NOTE}`,
     ...(content['m.mentions'] === undefined ? {} : { 'm.mentions': content['m.mentions'] }),
     ...(content['m.relates_to'] === undefined ? {} : { 'm.relates_to': content['m.relates_to'] }),
-    ...(content[MINDROOM_THREAD_ORIGIN] === undefined
-      ? {}
-      : { [MINDROOM_THREAD_ORIGIN]: content[MINDROOM_THREAD_ORIGIN] }),
     ...(content[THREAD_FORK_KEY] === undefined
       ? {}
       : { [THREAD_FORK_KEY]: content[THREAD_FORK_KEY] }),
@@ -394,12 +385,10 @@ export const withLongTextSidecarMetadata = (
 });
 
 export const getCachedLongTextContent = (
-  source: LongTextSource | string,
+  source: LongTextSource,
   cacheOwner: object
 ): Record<string, unknown> | undefined =>
-  getLongTextCache(cacheOwner).get(
-    typeof source === 'string' ? source : getLongTextSourceIdentity(source)
-  );
+  getLongTextCache(cacheOwner).get(getLongTextSourceIdentity(source));
 
 export const hydrateLongTextSource = async (
   source: LongTextSource,
@@ -409,10 +398,7 @@ export const hydrateLongTextSource = async (
 ): Promise<Record<string, unknown>> => {
   if (!isCurrent()) return source.previewContent;
   const cached = getCachedLongTextContent(source, cacheOwner);
-  if (cached) {
-    if (source.owner) notifyLongTextHydration(cacheOwner, source, true);
-    return cached;
-  }
+  if (cached) return cached;
 
   const identity = getLongTextSourceIdentity(source);
   const inflight = getLongTextInflight(cacheOwner);
@@ -444,6 +430,6 @@ export const hydrateLongTextSource = async (
   const cache = getLongTextCache(cacheOwner);
   const alreadyCached = cache.get(identity) === content;
   cache.set(identity, content);
-  if (!alreadyCached || source.owner) notifyLongTextHydration(cacheOwner, source, alreadyCached);
+  if (!alreadyCached) notifyLongTextHydration(cacheOwner);
   return content;
 };

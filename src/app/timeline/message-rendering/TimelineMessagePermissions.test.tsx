@@ -1,17 +1,9 @@
-import { createRef, type ComponentProps, type ReactNode } from 'react';
-import {
-  createClient,
-  EventType,
-  MatrixEvent,
-  Room,
-  RoomStateEvent,
-  type EventTimelineSet,
-} from 'matrix-js-sdk';
+import { createRef } from 'react';
+import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, makeEvent, makeRoom } from '../test-utils/RoomTimeline.test.shared';
-import type { Message } from '../../messages/Message';
 import { MessageLayout } from '../../preferences/settings';
 import type { TimelineMessageRow } from './types';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -28,7 +20,6 @@ const permissionState = vi.hoisted(() => ({
 
 // The shared timeline fixtures grant every permission. This suite checks the real rules.
 vi.doUnmock('../../matrix/hooks/useRoomPermissions');
-vi.doUnmock('../../matrix/hooks/useStateEvent');
 vi.doMock('../../matrix/hooks/usePowerLevels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/hooks/usePowerLevels')>()),
   usePowerLevelsContext: () => permissionState.powerLevels,
@@ -64,17 +55,17 @@ const emptyData = () => ({
   modelChanges: NO_MODEL_CHANGES,
 });
 
-const mountMessages = async (events: MatrixEvent[], room: Room, initialThreadId?: string) => {
+/** Renders the rows and returns the `canDelete` and `canPinEvent` props each message received. */
+const renderPermissions = async (events: MatrixEvent[]) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
+  const room = makeRoom({ liveEvents: [] }) as unknown as Room;
   const editor = createEditor();
   const scrollRef = createRef<HTMLDivElement>();
   const data = emptyData() as never;
   const rows = events.map(rowFor);
-  let startLinkedDialog: ReactNode;
-  function Harness({ threadId }: { threadId?: string }) {
+  function Harness() {
     const feature = useTimelineMessageFeature({
       room,
-      threadId,
       editor,
       scrollRef,
       showThreadRepliesInRoom: false,
@@ -82,23 +73,12 @@ const mountMessages = async (events: MatrixEvent[], room: Room, initialThreadId?
       messageSpacing: '400',
       hideActivity: false,
     });
-    startLinkedDialog = feature.startLinkedDialog;
     return feature.wrapExpansion(<>{rows.map((row) => feature.renderEvent(row, data))}</>);
   }
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(<Harness threadId={initialThreadId} />);
+    renderer = create(<Harness />);
   });
-  return {
-    renderer,
-    startLinkedDialog: () => startLinkedDialog,
-    showThread: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
-  };
-};
-
-/** The `canDelete` and `canPinEvent` props each message received. */
-const renderPermissions = async (events: MatrixEvent[]) => {
-  const { renderer } = await mountMessages(events, makeRoom({ liveEvents: [] }) as unknown as Room);
   return Object.fromEntries(
     events.map((event) => {
       const { props } = renderer.root.findByProps({ 'data-message-id': event.getId() });
@@ -157,70 +137,6 @@ describe('timeline message permissions', () => {
     permissionState.powerLevels = { events: { 'm.room.redaction': 50 }, users: { [ME]: 0 } };
     const result = await renderPermissions([message('$mine')]);
     expect(result.$mine.canDelete).toBe(false);
-  });
-
-  it('withdraws Start linked thread when the joined room is upgraded', async () => {
-    const roomId = '!room:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    const room = new Room(roomId, mx, ME);
-    room.updateMyMembership('join');
-    // Sync re-emits room state changes on the client.
-    mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
-    const root = new MatrixEvent({
-      event_id: '$root',
-      room_id: roomId,
-      sender: ME,
-      type: EventType.RoomMessage,
-      content: { msgtype: 'm.text', body: 'Thread root' },
-    });
-    const { renderer } = await mountMessages([root], room, '$root');
-    const startAction = () =>
-      renderer.root.findByProps({ 'data-message-id': '$root' }).props.onStartLinkedThread;
-    expect(startAction()).toBeTypeOf('function');
-
-    act(() => {
-      room.currentState.setStateEvents([
-        new MatrixEvent({
-          event_id: '$upgrade',
-          room_id: roomId,
-          sender: ME,
-          type: EventType.RoomTombstone,
-          state_key: '',
-          content: { replacement_room: '!replacement:example.org' },
-        }),
-      ]);
-    });
-
-    expect(startAction()).toBeUndefined();
-    act(() => renderer.unmount());
-  });
-
-  it('does not reopen the start-linked dialog when returning to a thread in the same timeline', async () => {
-    const roomId = '!room:example.org';
-    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
-    const room = new Room(roomId, mx, ME);
-    room.updateMyMembership('join');
-    const root = new MatrixEvent({
-      event_id: '$root',
-      room_id: roomId,
-      sender: ME,
-      type: EventType.RoomMessage,
-      content: { msgtype: 'm.text', body: 'Thread root' },
-    });
-    const { renderer, showThread, startLinkedDialog } = await mountMessages([root], room, '$root');
-    const start = renderer.root.findByProps({ 'data-message-id': '$root' }).props
-      .onStartLinkedThread as ComponentProps<typeof Message>['onStartLinkedThread'];
-    expect(start).toBeTypeOf('function');
-    act(() => start?.());
-    expect(startLinkedDialog()).not.toBeNull();
-
-    showThread('$root');
-    expect(startLinkedDialog()).not.toBeNull();
-    showThread('$other');
-    expect(startLinkedDialog()).toBeNull();
-    showThread('$root');
-    expect(startLinkedDialog()).toBeNull();
-    act(() => renderer.unmount());
   });
 
   it('keeps delete off for an already redacted message', async () => {

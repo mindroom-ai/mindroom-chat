@@ -20,8 +20,8 @@ import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
-import { hasOwnTerminalStreamMetadata, SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
-import { MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
+import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
+import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
 import { getThreadRootReadAction } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
@@ -29,25 +29,15 @@ import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThr
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
 
-/** Passive reads skip thread-link metadata, not notifying references such as RTC rings. */
-const isThreadLinkMarker = (event: MatrixEvent): boolean => {
-  if (event.getType() === MINDROOM_THREAD_LINK) return true;
-  if (!event.isEncrypted()) return false;
-  const wire = event.getWireContent();
-  return (
-    wire[SUPPRESS_PUSH_KEY] === true && wire['m.relates_to']?.rel_type === RelationType.Reference
-  );
-};
-
 /** Only events the server has accepted can take a receipt. */
 const isConfirmed = (event: MatrixEvent | undefined): event is MatrixEvent => {
   if (!event || !isConfirmedMatrixEventId(event.getId())) return false;
   const status = event.status;
-  return status === null || status === undefined || status === EventStatus.SENT;
+  return (
+    (status === null || status === undefined || status === EventStatus.SENT) &&
+    !isThreadLinkMarker(event)
+  );
 };
-
-const isPassiveReceiptTarget = (event: MatrixEvent | undefined): event is MatrixEvent =>
-  isConfirmed(event) && !isThreadLinkMarker(event);
 
 /** The newer of two events; on equal timestamps, `preferred`. */
 const newer = (
@@ -60,7 +50,7 @@ const newer = (
 };
 
 const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
-  isPassiveReceiptTarget(event) && isVisibleThreadReplyEvent(event, room);
+  isConfirmed(event) && isVisibleThreadReplyEvent(event, room);
 
 /**
  * The edit that finished a reply streamed in a thread. The server counts the finished reply as
@@ -68,7 +58,7 @@ const isConfirmedReply = (event: MatrixEvent, room: Room): boolean =>
  * belongs to the main timeline.
  */
 const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
-  isPassiveReceiptTarget(event) &&
+  isConfirmed(event) &&
   event.isRelation(RelationType.Replace) &&
   !!event.threadRootId &&
   !inMainTimelineForReceipt(event) &&
@@ -77,7 +67,7 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
 const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
   const edit = getFinishingEdit(reply, thread);
-  return isPassiveReceiptTarget(edit) ? edit : undefined;
+  return isConfirmed(edit) ? edit : undefined;
 };
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
@@ -172,8 +162,7 @@ const readMainTimeline = async (
     return !!relatedTo && inMainTimelineForReceipt(relatedTo);
   };
   const target = events.findLast(
-    (event) =>
-      isPassiveReceiptTarget(event) && inMainTimelineForReceipt(event) && relatesToMain(event)
+    (event) => isConfirmed(event) && inMainTimelineForReceipt(event) && relatesToMain(event)
   );
   if (!room || !target) return;
   const userId = mx.getUserId();
@@ -332,7 +321,7 @@ export const markThreadFinishAsRead = async (
   loadedTail?: readonly MatrixEvent[]
 ): Promise<void> => {
   const userId = mx.getUserId();
-  if (!userId || finish.getSender() === userId || !isPassiveReceiptTarget(finish)) return;
+  if (!userId || finish.getSender() === userId || !isConfirmed(finish)) return;
   // Let the viewport's layout/scroll update complete before emitting the local receipt echo.
   await Promise.resolve();
   if (isThreadFinishRead(thread, userId, finish)) return;
@@ -361,7 +350,7 @@ const markThreadRootAsRead = async (
 ): Promise<void> => {
   const userId = mx.getUserId();
   const root = room.findEventById(rootId) ?? room.getThread(rootId)?.rootEvent;
-  if (!userId || !isPassiveReceiptTarget(root)) return;
+  if (!userId || !isConfirmed(root)) return;
   const action = getThreadRootReadAction(mx, room, root);
   if (action === 'seen') {
     rememberSeenThreadRoot(userId, room.roomId, root, getMainTimelineReadTs(room, userId));
@@ -409,7 +398,7 @@ export const markThreadAsRead = async (
   const thread = room.getThread(rootId);
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
   const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
-  const known = newer(tail, isPassiveReceiptTarget(seen) ? seen : undefined);
+  const known = newer(tail, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
@@ -421,7 +410,7 @@ export const markThreadAsRead = async (
         .getEvents()
         .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
-  if (!target || !targetId || !isPassiveReceiptTarget(target)) return;
+  if (!target || !targetId || !isConfirmed(target)) return;
   const current = shown ? thread : room.getThread(rootId);
   const detached = target === tail && target !== sdkTail ? target : undefined;
   if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target, detached)) return;

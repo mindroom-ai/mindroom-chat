@@ -4,34 +4,11 @@
     "count": "Fils liés ({{count}})",
     "choose": "Lier un fil…",
     "link": "Lier le fil",
-    "unlink": "Supprimer le lien manuel",
-    "connected": "Connectés",
-    "references": "Références ({{count}})",
-    "backlinks": "Référencé par ({{count}})",
-    "referencedBy": "Référencé par",
-    "started": "Démarré ici",
-    "startedFrom": "Démarré depuis",
-    "sent": "Envoyé à",
-    "sentFrom": "Depuis",
-    "forked": "Branche créée ici",
-    "forkedFrom": "Branche issue de",
-    "manual": "Lié manuellement",
-    "reference": "Référence",
-    "resolved": "Résolu",
-    "snoozed": "Reporté",
+    "unlink": "Dissocier le fil",
     "untitled": "Fil sans titre",
     "paste": "Ou collez le lien d’un fil",
     "invalid": "Choisissez un autre fil dans un salon auquel vous avez accès.",
-    "failed": "Impossible de terminer l’action. Réessayez.",
-    "start": "Démarrer un fil lié",
-    "create": "Créer le fil",
-    "firstMessage": "Premier message",
-    "marker": {
-      "started": "Démarré → {{title}}",
-      "startedFrom": "Démarré depuis {{title}}",
-      "sent": "Envoyé à {{title}}",
-      "sentFrom": "Depuis {{title}}"
-    }
+    "failed": "Impossible de terminer l’action. Réessayez."
   },
   "options": {
     "themeName": {

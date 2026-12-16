@@ -1,8 +1,7 @@
 import React, { useEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixEvent, Room, createClient, type IEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useThreadEditBackfillController } from './threadEditBackfillController';
 
 let approvalScope: { roomId: string; threadId: string } | undefined;
@@ -71,7 +70,6 @@ const makeHarness = () => {
   });
   const mx = {
     relations,
-    getRoom: () => null,
     getThread: () => undefined,
   } as never;
   const room = {
@@ -134,35 +132,6 @@ describe('useThreadEditBackfillController (task #129)', () => {
       });
       expect(target.getContent().body).toBe('resolved');
       expect(props.requestBottomPinAfterEdit).toHaveBeenCalledOnce();
-    } finally {
-      act(() => renderer.unmount());
-    }
-  });
-
-  it('indexes a citation supplied by the open-thread repair response', async () => {
-    const mx = createClient({ baseUrl: 'https://example.org', userId: SENDER });
-    const room = new Room(ROOM, mx, SENDER);
-    mx.store.storeRoom(room);
-    room.updateMyMembership('join');
-    const reply = makePlaceholder('$reply');
-    reply.event.content!['m.relates_to'] = { event_id: '$thread-root', rel_type: 'm.thread' };
-    const body = `See https://matrix.to/#/${ROOM}/$target`;
-    const edit = makeEditFor('$reply', '$edit', 2000, body);
-    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(reply.event);
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
-    const index = threadLinkIndex(mx);
-    [makePlaceholder('$thread-root'), makePlaceholder('$target'), reply].forEach(index.record);
-    const { props } = makeProps(makeHarness(), [reply]);
-    let renderer!: ReactTestRenderer;
-    try {
-      await act(async () => {
-        renderer = create(React.createElement(Harness, { ...props, mx, room }));
-      });
-      expect(reply.getContent().body).toBe(body);
-      index.flush();
-      expect(index.connections({ roomId: ROOM, threadId: '$target' })).toMatchObject([
-        { evidence: [{ kind: 'reference', there: '$reply' }] },
-      ]);
     } finally {
       act(() => renderer.unmount());
     }

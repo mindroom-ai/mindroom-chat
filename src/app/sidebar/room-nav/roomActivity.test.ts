@@ -13,11 +13,11 @@ import {
   RoomEvent,
   Thread,
 } from 'matrix-js-sdk';
-import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   type ActivityTrackedSection,
+  getRoomActivityTimestamp,
   getSubRoomTreeActivityTs,
   sortRoomIdsByActivity,
   useRoomActivityListener,

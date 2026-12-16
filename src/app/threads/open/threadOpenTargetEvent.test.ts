@@ -1,6 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { event, reply, setup } from '../../timeline/test-utils/matrixSdkContextTimelineFixture';
 import {
   makeEvent,
   makeRoom,
@@ -14,7 +12,6 @@ describe('createThreadOpenTargetSession', () => {
     const threadTimeline = makeTimeline([]);
     const threadTimelineSet = {
       getLiveTimeline: () => threadTimeline,
-      isTimelineInLiveChain: () => true,
     };
     const thread = {
       id: '$root',
@@ -34,7 +31,7 @@ describe('createThreadOpenTargetSession', () => {
       isCurrentThreadOpen: () => true,
       mx: mx as never,
       room: room as never,
-      targets: { queue: pending },
+      targets: { queue: pending } as never,
       showDetachedTarget: vi.fn(),
       threadId: '$root',
     }).load();
@@ -48,68 +45,39 @@ describe('createThreadOpenTargetSession', () => {
     });
   });
 
-  it('leaves root permalinks and latest opens to the viewport lifecycle', async () => {
+  it('does not queue target scroll for latest opens or root-event opens', async () => {
     const room = makeRoom();
     const pending = vi.fn();
     const mx = { getEventTimeline: vi.fn() };
 
-    const targetSession = (eventId?: string) =>
+    await expect(
       createThreadOpenTargetSession({
-        eventId,
+        eventId: undefined,
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
         room: room as never,
-        targets: { queue: pending },
+        targets: { queue: pending } as never,
         showDetachedTarget: vi.fn(),
         threadId: '$root',
-      });
+      }).load()
+    ).resolves.toBeUndefined();
 
-    await targetSession().load();
-    await targetSession('$root').load();
+    await expect(
+      createThreadOpenTargetSession({
+        eventId: '$root',
+        notifyEventsChanged: vi.fn(),
+        isCurrentThreadOpen: () => true,
+        mx: mx as never,
+        room: room as never,
+        targets: { queue: pending } as never,
+        showDetachedTarget: vi.fn(),
+        threadId: '$root',
+      }).load()
+    ).resolves.toBeUndefined();
+
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(pending).not.toHaveBeenCalled();
-  });
-
-  it('projects an indexed reply retained outside the live chain after limited sync', async () => {
-    const { mx, room, sync } = await setup();
-    room.updateMyMembership('join');
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'back', end: 'end', chunk: [] });
-    const threadId = '$old1';
-    const eventId = '$target';
-    const root = room.findEventById(threadId)!;
-    const anchor = reply(eventId, 3);
-    const thread = room.createThread(threadId, root, [anchor], false);
-    const timelineSet = thread.getUnfilteredTimelineSet();
-    const oldLive = timelineSet.getLiveTimeline();
-    const index = threadLinkIndex(mx);
-    index.record(root);
-    index.record(anchor);
-
-    await sync([event('$afterGap', 8)], { limited: true });
-    await thread.flushPendingTimelineReset();
-    expect(timelineSet.getTimelineForEvent(eventId)).toBe(oldLive);
-    expect(timelineSet.isTimelineInLiveChain(oldLive)).toBe(false);
-    expect(timelineSet.isDetachedContextTimeline(oldLive)).toBe(false);
-    expect(index.locate(room.roomId, eventId, threadId)).toBeDefined();
-
-    const showDetachedTarget = vi.fn();
-    await createThreadOpenTargetSession({
-      eventId,
-      threadId,
-      room,
-      mx,
-      isCurrentThreadOpen: () => true,
-      notifyEventsChanged: vi.fn(),
-      showDetachedTarget,
-      targets: { queue: vi.fn() },
-    }).load();
-
-    expect(showDetachedTarget).toHaveBeenCalledExactlyOnceWith(
-      anchor,
-      expect.objectContaining({ event: anchor })
-    );
   });
 
   it('aborts without queuing scroll when the thread route changes during context load', async () => {
@@ -133,7 +101,7 @@ describe('createThreadOpenTargetSession', () => {
       isCurrentThreadOpen: () => false,
       mx: mx as never,
       room: room as never,
-      targets: { queue: pending },
+      targets: { queue: pending } as never,
       showDetachedTarget: vi.fn(),
       threadId: '$root',
     }).load();

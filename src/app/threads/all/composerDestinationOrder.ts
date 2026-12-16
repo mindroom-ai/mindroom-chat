@@ -1,7 +1,6 @@
 import { KnownMembership, type Room } from 'matrix-js-sdk';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
-import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStore';
 import { isAnchoredRoomAgent, roomBoundRoster } from '../../matrix/protocol/roomAgentTrust';
 import type { RecentRoomItem } from '../../navigation/recentRooms';
@@ -41,6 +40,9 @@ type RankOptions = {
   recentRooms?: readonly RecentRoomItem[];
 };
 
+const validTs = (ts: number | undefined): number =>
+  ts !== undefined && Number.isFinite(ts) && ts > 0 ? ts : 0;
+
 export const rankComposerDestinations = ({
   rooms,
   agentFilter,
@@ -68,7 +70,10 @@ export const rankComposerDestinations = ({
         tier: tierFor(item),
         lastPosted: Number(id !== lastPostedRoomId),
         recent: recentOrder.get(id) ?? recentRooms.length,
-        activity: Math.max(roomLatestActivityTs?.get(id) ?? 0, getRoomActivityTimestamp(room)),
+        activity: Math.max(
+          roomLatestActivityTs?.get(id) ?? 0,
+          validTs(room.getLastActiveTimestamp?.())
+        ),
       };
     })
     .sort(

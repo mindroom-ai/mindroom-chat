@@ -1,5 +1,4 @@
 import type { IEvent } from 'matrix-js-sdk';
-import { markUncheckedLinkEvent } from '../../../matrix/editEvent';
 import { openCacheStore } from './cacheStoreDb';
 import { PAGE_SIZE } from './cacheStoreEvents';
 import { yieldMacrotask } from './cacheStorePages';
@@ -81,7 +80,7 @@ const readThreadSpanPage = (
           (request.result as CachedEventRecord[]).forEach(({ rawEvent }) => {
             // An older build could save another room's events under this room's thread scopes.
             if (rawEvent.event_id !== scope && !isOtherRoomEvent(rawEvent, roomId)) {
-              events.push(markUncheckedLinkEvent(rawEvent));
+              events.push(rawEvent);
             }
           });
         };

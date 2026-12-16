@@ -56,7 +56,7 @@ import {
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
-import { getRoomActivityTimestamp } from '../event-store/timeline/roomActivity';
+import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
 import {
   planMembershipFolds,

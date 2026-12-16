@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { RoomEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../config/useClientConfig';
-import { getRoomActivityTimestamp } from '../event-store/timeline/roomActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
@@ -59,20 +58,8 @@ type HostContext = {
   navigation: ReturnType<typeof useRoomNavigate>;
 };
 
-const captureRoomActivityForAction = (room: Room): number => {
-  try {
-    return getRoomActivityTimestamp(room);
-  } catch {
-    // Room eligibility must still work when its timeline cannot be read.
-    return room.getLastActiveTimestamp();
-  }
-};
-
 /** The rooms the widget lists: the room list's rooms the client has, without spaces. */
-const readCaptureRooms = (
-  { mx, store }: HostContext,
-  activity: (room: Room) => number = getRoomActivityTimestamp
-): CaptureRoom[] => {
+const readCaptureRooms = ({ mx, store }: HostContext): CaptureRoom[] => {
   const directs = store.get(mDirectAtom);
   return buildCaptureRooms(
     store.get(navigationRoomsAtom).flatMap((id) => {
@@ -84,7 +71,7 @@ const readCaptureRooms = (
               name: room.name,
               direct: directs.has(id),
               space: room.isSpaceRoom(),
-              lastActiveTs: activity(room),
+              lastActiveTs: room.getLastActiveTimestamp(),
             },
           ]
         : [];
@@ -127,8 +114,7 @@ const openThread = (
 const runAction = async (context: HostContext, action: CaptureAction): Promise<CaptureResult> => {
   const { mx, store, roomAtom, options, hideActivity, navigation } = context;
   const room = mx.getRoom(action.roomId);
-  if (!room || !isListed(readCaptureRooms(context, captureRoomActivityForAction), room.roomId))
-    return NO_ROOM;
+  if (!room || !isListed(readCaptureRooms(context), room.roomId)) return NO_ROOM;
   switch (action.kind) {
     case 'send': {
       const { text, images, threadId: started } = action;

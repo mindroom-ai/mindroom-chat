@@ -1,12 +1,9 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
-  lazy,
-  Suspense,
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
@@ -38,7 +35,6 @@ import { usePowerLevelsContext } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
-import { useStateEvent } from '../../matrix/hooks/useStateEvent';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
@@ -75,7 +71,7 @@ import {
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
-import { MessageEvent, StateEvent } from '../../matrix/types/room';
+import { MessageEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
@@ -106,7 +102,6 @@ import { CompactionNoticeSeam } from '../../messages/agent-run/CompactionSeam';
 import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
-import { useViewScopedState } from '../roomTimelineViewScope';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
@@ -115,10 +110,6 @@ import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPre
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
-import { isJoinedRoom } from '../../navigation/routeVisibility';
-import { ThreadOriginChips, threadOriginsByEvent } from '../../threads/links/ThreadOriginChips';
-import { useThreadLinks } from '../../threads/links/useThreadLinks';
-import type { LinkedThreadSource } from '../../threads/links/threadLinkActions';
 import { useThreadForks } from '../../threads/fork/useThreadForks';
 import { displayThreadReplyCount } from '../../threads/threadBadgeViewModel';
 import { canPinRoomEvents } from '../../event-store/threads/threadPinning';
@@ -139,14 +130,6 @@ import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
-
-const StartLinkedThreadDialog = lazy(() =>
-  import('../../threads/links/StartLinkedThreadDialog').then(
-    ({ StartLinkedThreadDialog: Dialog }) => ({
-      default: Dialog,
-    })
-  )
-);
 
 const roomStateVersions = new WeakMap<RoomState, number>();
 const getRoomStateVersion = (state: RoomState | undefined) => {
@@ -354,16 +337,9 @@ const useMessagePermissions = (room: Room, userId: string | null) => {
   const creators = useRoomCreators(room);
   const levels = usePowerLevelsContext();
   const permissions = useRoomPermissions(creators, levels);
-  if (!userId)
-    return {
-      canPinEvent: false,
-      canSendRedaction: false,
-      canRedactOthers: false,
-      canSendMessage: false,
-    };
+  if (!userId) return { canPinEvent: false, canSendRedaction: false, canRedactOthers: false };
   return {
     canPinEvent: canPinRoomEvents(creators, levels, userId),
-    canSendMessage: permissions.event(MessageEvent.RoomMessage, userId),
     // A redaction needs permission to send `m.room.redaction`; redacting someone else's event also
     // needs the room's `redact` level (Matrix specification, redaction authorization rules).
     canSendRedaction: permissions.event(MessageEvent.RoomRedaction, userId),
@@ -564,10 +540,7 @@ export const useTimelineMessageFeature = ({
   );
 
   const userId = client.getUserId();
-  const { canPinEvent, canSendRedaction, canRedactOthers, canSendMessage } = useMessagePermissions(
-    room,
-    userId
-  );
+  const { canPinEvent, canSendRedaction, canRedactOthers } = useMessagePermissions(room, userId);
 
   const { toggle: toggleReaction, failedEventId: reactionFailedEventId } = useReactionToggle(
     room,
@@ -595,13 +568,6 @@ export const useTimelineMessageFeature = ({
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
   const forksAnswered = useRoomThreadMode(forkDestRoom.roomId, !!threadId) !== 'room';
   const forksByPoint = useThreadForks(room, threadId);
-  const tombstone = useStateEvent(room, StateEvent.RoomTombstone, threadId ? '' : null);
-  const canStartLinked = !!threadId && !tombstone && canSendMessage && isJoinedRoom(room);
-  const connections = useThreadLinks(room, threadId);
-  const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
-  const [startLinkedSource, setStartLinkedSource] = useViewScopedState<
-    LinkedThreadSource | undefined
-  >(`${room.roomId}|${threadId ?? ''}`, () => undefined);
   const handleReplyClick = useCallback(
     (replyEventId: string, startThread = false) => {
       const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread);
@@ -667,10 +633,8 @@ export const useTimelineMessageFeature = ({
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, rowTimelineSet);
-      const visitAnchor = data.visitAnchor?.event === event ? data.visitAnchor : undefined;
-      const revision = visitAnchor?.revision;
-      const editedEvent = revision ? revision.shown : getEditedEvent(eventId, event, timelineSet);
-      const content = revision?.content ?? getLatestMessageContent(event, editedEvent);
+      const editedEvent = getEditedEvent(eventId, event, timelineSet);
+      const content = getLatestMessageContent(event, editedEvent) as Record<string, unknown>;
       return readQuietMarker(
         eventId,
         event,
@@ -678,7 +642,7 @@ export const useTimelineMessageFeature = ({
         data,
         eventRoom,
         userId ?? undefined,
-        prefixThreadId !== undefined || visitAnchor ? undefined : onOpenTitleSettings
+        prefixThreadId !== undefined ? undefined : onOpenTitleSettings
       );
     },
     [client, room, threadId, trustVersion, userId]
@@ -709,20 +673,17 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
+      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
       const prefixThreadId = forkPrefixThreadId(event, eventId, data.forkPrefixEventIds);
       const rowThreadId = prefixThreadId ?? threadId;
-      const visitAnchor = data.visitAnchor?.event === event ? data.visitAnchor : undefined;
-      const readOnly = prefixThreadId !== undefined || !!visitAnchor;
-      const editable = kind === 'message' && !readOnly;
-      const editing = editable && editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
+      const readOnly = prefixThreadId !== undefined;
       const eventRoom = rowEventRoom(client, room, event, prefixThreadId);
       const isCrossRoomRow = eventRoom.roomId !== room.roomId;
       const timelineSet = rowEditTimelineSet(eventRoom, prefixThreadId, row.timelineSet);
-      const revision = visitAnchor?.revision;
-      const editedEvent = revision ? revision.shown : getEditedEvent(eventId, event, timelineSet);
+      const editedEvent = getEditedEvent(eventId, event, timelineSet);
       // A newer edit that could not be decrypted leaves this version shown, with a note; a row
       // that shows no readable version says so itself (P2-e2ee-F004).
       const editNotDecrypted =
@@ -735,7 +696,7 @@ export const useTimelineMessageFeature = ({
       const content = (
         kind === 'approval'
           ? getToolApprovalRenderContent(event.getOriginalContent(), editedEvent?.getContent())
-          : (revision?.content ?? getLatestMessageContent(event, editedEvent))
+          : getLatestMessageContent(event, editedEvent)
       ) as Record<string, unknown>;
       const quietMarker =
         threadId && kind === 'message'
@@ -780,7 +741,7 @@ export const useTimelineMessageFeature = ({
             marker.event,
             data,
             marker.timelineSet,
-            openTitleSettings
+            markerPrefixThreadId !== undefined ? undefined : openTitleSettings
           );
           return node ? [{ eventId: marker.eventId, node }] : [];
         });
@@ -840,6 +801,7 @@ export const useTimelineMessageFeature = ({
         eventId !== attachmentSend?.caption?.getId();
       // In Bubble layout the reader's own messages, the only ones that fail to send, sit at the end.
       const bubbles = messageLayout === MessageLayout.Bubble;
+      const editable = kind === 'message' && !readOnly;
       const msgType = typeof content.msgtype === 'string' ? content.msgtype : '';
       const inlinePastes = data.pasteAttachments?.byCaption.get(eventId);
       inlinePastes?.forEach(({ event: file }) => renderedEvents?.push(file));
@@ -1009,15 +971,12 @@ export const useTimelineMessageFeature = ({
               event
             )
           : event;
-      const messageForkTarget =
-        threadId && !visitAnchor ? forkTargetFor(forkPoint, room.roomId) : undefined;
+      const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;
       // The forks made at this message, under it in the thread they were forked from: not on the
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
-      const forks = prefixThreadId !== undefined ? undefined : forksByPoint.get(eventId);
-      const origins = prefixThreadId !== undefined ? undefined : originsByEvent.get(eventId);
-      const canStartLinkedHere = canStartLinked && !readOnly && !!forkTargetFor(event, room.roomId);
+      const forks = readOnly ? undefined : forksByPoint.get(eventId);
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
@@ -1045,11 +1004,6 @@ export const useTimelineMessageFeature = ({
 
       return (
         <React.Fragment key={eventId}>
-          {!!origins?.above.length && (
-            <MessageAside messageLayout={messageLayout} end={bubbles}>
-              <ThreadOriginChips jumps={origins.above} />
-            </MessageAside>
-          )}
           <Message
             data-message-id={!shelved || shelved.showEventId ? eventId : undefined}
             data-message-item={shelved || options?.groupTail ? undefined : row.index}
@@ -1058,9 +1012,8 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            visitOnly={!!visitAnchor}
-            edit={editing || undefined}
-            editDraft={editing ? editDraft : undefined}
+            edit={editable && editing ? true : undefined}
+            editDraft={editable && editing ? editDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
@@ -1146,11 +1099,6 @@ export const useTimelineMessageFeature = ({
                     })
                 : undefined
             }
-            onStartLinkedThread={
-              canStartLinkedHere && threadId
-                ? () => setStartLinkedSource({ roomId: room.roomId, threadId, event })
-                : undefined
-            }
             onForkClick={
               forkTarget
                 ? () =>
@@ -1201,11 +1149,6 @@ export const useTimelineMessageFeature = ({
               )}
             </div>
           </Message>
-          {!!origins?.below.length && (
-            <MessageAside messageLayout={messageLayout} end={bubbles}>
-              <ThreadOriginChips jumps={origins.below} />
-            </MessageAside>
-          )}
           {historyRecords && historyRecords.length > 0 && (
             <MessageAside messageLayout={messageLayout}>
               <ApprovalHistory records={historyRecords} />
@@ -1228,7 +1171,6 @@ export const useTimelineMessageFeature = ({
       canPinEvent,
       canRedactOthers,
       canSendRedaction,
-      canStartLinked,
       consumeLiveExpansion,
       dateFormatString,
       editDraft,
@@ -1253,7 +1195,6 @@ export const useTimelineMessageFeature = ({
       navigateRoom,
       navigateRoomThread,
       openTitleSettings,
-      originsByEvent,
       reactionFailedEventId,
       readRowQuietMarker,
       renderThreadRootQuote,
@@ -1264,7 +1205,6 @@ export const useTimelineMessageFeature = ({
       roomStateVersion,
       client,
       setEditingEventId,
-      setStartLinkedSource,
       showThreadRepliesInRoom,
       startFork,
       threadId,
@@ -1408,14 +1348,6 @@ export const useTimelineMessageFeature = ({
     joinsQuietMarkerRun,
     forksByPoint,
     forkToRoomDialog,
-    startLinkedDialog: startLinkedSource ? (
-      <Suspense fallback={null}>
-        <StartLinkedThreadDialog
-          source={startLinkedSource}
-          onClose={() => setStartLinkedSource(undefined)}
-        />
-      </Suspense>
-    ) : null,
     wrapExpansion,
     markLiveExpansionCandidate,
     isLiveExpansionCandidate: liveExpansion.has,

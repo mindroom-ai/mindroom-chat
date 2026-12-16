@@ -18,7 +18,6 @@ import {
   loadLatestCachedThreadEvents,
   saveRoomEventsToCacheCommitted,
 } from '../../event-store/cache/db';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { keepRecoveredEventsInLoadedSpan, useThreadGapRecovery } from './useThreadGapRecovery';
 import * as cacheController from './threadOpenCacheController';
@@ -337,27 +336,6 @@ describe('mounted thread gap recovery', () => {
       );
     return { release, requested };
   };
-
-  it('indexes a repaired server reply even without an SDK thread model', async () => {
-    const missed = message('$missed', `See https://matrix.to/#/${ROOM_ID}/$target`);
-    const { engine, room, recover, renderer } = setup([], undefined, [missed]);
-    room.updateMyMembership('join');
-    const index = threadLinkIndex(engine.mx);
-    for (const id of [ROOT_ID, '$target']) {
-      index.record(
-        new MatrixEvent({ ...message(id, id), content: { body: id, msgtype: 'm.text' } })
-      );
-    }
-    expect(room.getThread(ROOT_ID)).toBeNull();
-    await act(async () => recover());
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(JSON.stringify(renderer.toJSON())).toContain('$target');
-    });
-    expect(index.connections({ roomId: ROOM_ID, threadId: '$target' })).toMatchObject([
-      { other: { threadId: ROOT_ID }, evidence: [{ kind: 'reference', there: '$missed' }] },
-    ]);
-  });
 
   it('reconciles again after a thread-open pass that was already running at the reset', async () => {
     const missed = { ...message('$missed', 'Missed reply'), origin_server_ts: 30 };

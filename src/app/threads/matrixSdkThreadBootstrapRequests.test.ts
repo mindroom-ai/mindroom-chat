@@ -12,23 +12,12 @@ import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import {
-  primeThreadLinks,
-  recordThreadLinkHistory,
-} from '../event-store/thread-links/threadLinkHistory';
-import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
-import { buildThreadCacheCoverage } from '../event-store/cache/threadCacheCoverage';
-import { createBackfillScheduler } from '../event-store/engine/backfillScheduler';
-import { scheduleReconcile, type ReconcileResult } from '../event-store/engine/reconciler';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../event-store/threads/roomThreadList';
 import { adoptCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { resolveThreadPresentationSnapshot } from '../event-store/threads/threadPresentation';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
-import { markUncheckedLinkEvent } from '../matrix/editEvent';
-import { runThreadOpenCacheFirst } from './open/threadOpenCacheFirst';
-import { runThreadOpenSdkBootstrap } from './open/threadOpenSdkBootstrap';
 
 const roomId = '!room:example.org';
 const userId = '@alice:example.org';
@@ -94,8 +83,6 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
     relationsEnd?: boolean;
     rootHeld?: Promise<void>;
     rootError?: number;
-    pointRoot?: IEvent;
-    replacements?: { chunk: Partial<IEvent>[]; next_batch?: string };
   } = { relationsDown: false };
   const rootsById = new Map(roots.map((root) => [root.event_id, root]));
   const json = (body: unknown) =>
@@ -136,12 +123,10 @@ const server = ({ roots = [], store, syncs = [] }: ServerOptions = {}) => {
             status: network.rootError,
           });
         }
-        return json(network.pointRoot ?? rootsById.get(eventId) ?? message(eventId, 0));
+        return json(rootsById.get(eventId) ?? message(eventId, 0));
       }
       const relationsRoot = path.match(/\/relations\/([^/]+)/)?.[1];
       if (relationsRoot) {
-        if (path.includes('/m.replace/') && network.replacements)
-          return json(network.replacements);
         if (init?.signal) relationRequestSignals.push(init.signal);
         await network.relationsHeld;
         if (network.relationsDown) throw new TypeError('Load failed');
@@ -251,213 +236,6 @@ describe('SDK thread bootstrap requests', () => {
     expect(thread.initialEventsFetched).toBe(true);
     expect(thread.events.map((event) => event.getId())).toContain(`${rootIdAt(1)}-reply-4`);
     expect(thread.liveTimeline.getPaginationToken(Direction.Backward)).toBe('older');
-  });
-
-  it.each([true, false])(
-    'keeps a listed citation on open only if the point body matches (%s)',
-    async (sameBody) => {
-      const rootId = '$listed';
-      const targetId = '$target';
-      const body = `Read https://matrix.to/#/${roomId}/${targetId}`;
-      const listed = summarizedRoot(rootId, 2, 100);
-      listed.content.body = body;
-      const f = server({ roots: [listed] });
-      f.network.pointRoot = {
-        ...listed,
-        content: { ...listed.content, body: sameBody ? body : `${body} (different)` },
-        unsigned: {},
-      };
-      const room = roomFor(f.client);
-      room.updateMyMembership('join');
-      f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-      onTestFinished(recordThreadLinkHistory(f.client));
-      await room.addLiveEvents([new MatrixEvent(message(targetId, 1))], { addToState: false });
-
-      await loadRoomThreads(room);
-      const thread = room.getThread(rootId)!;
-      const listedModel = thread.rootEvent;
-      const links = () => threadLinkIndex(f.client).connections({ roomId, threadId: targetId });
-      expect(listedModel).toBeDefined();
-      expect(room.findEventById(rootId)).toBeUndefined();
-      expect(links()).toHaveLength(1);
-
-      await thread.initialize();
-      expect(f.rootFetches()).toBe(1);
-      expect(thread.rootEvent).not.toBe(listedModel);
-      expect(links()).toHaveLength(sameBody ? 1 : 0);
-    }
-  );
-
-  it.each(['original', 'edited', 'incomplete'] as const)(
-    'checks the %s citation of a root loaded by point on open without replay pointers',
-    async (revision) => {
-      const rootId = '$root';
-      const targetId = '$target';
-      const f = server();
-      f.network.pointRoot = message(rootId, 1, {
-        body: `Read https://matrix.to/#/${roomId}/${targetId}`,
-      });
-      f.network.relationsChunk = [reply(rootId, 1)];
-      f.network.relationsEnd = true;
-      f.network.replacements = {
-        chunk: revision === 'edited' ? [edit(rootId, 'No link', 3).event] : [],
-        ...(revision === 'incomplete' ? { next_batch: 'older' } : {}),
-      };
-      const room = roomFor(f.client);
-      room.updateMyMembership('join');
-      f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-      onTestFinished(recordThreadLinkHistory(f.client));
-      await room.addLiveEvents([new MatrixEvent(message(targetId, 0))], { addToState: false });
-      await room.addLiveEvents([new MatrixEvent(reply(rootId, 1))], {
-        addToState: false,
-        fromCache: true,
-      });
-      expect(room.getThread(rootId)).toBeDefined();
-      expect(room.getThread(rootId)?.rootEvent).toBeUndefined();
-
-      const visit = new AbortController();
-      onTestFinished(() => visit.abort());
-      primeThreadLinks(f.client, room, rootId, visit.signal);
-      await runThreadOpenSdkBootstrap({
-        debugTraceId: undefined,
-        isMounted: () => true,
-        mx: f.client,
-        room,
-        threadId: rootId,
-        visitSignal: visit.signal,
-        persistThreadEventCache: vi.fn(),
-        pinThreadToBottomOnOpen: vi.fn(),
-        setSupplementalThreadEvents: vi.fn(),
-        onBootstrap: vi.fn(),
-        shouldScrollToLatestOnOpen: true,
-      });
-      await settle();
-
-      const index = threadLinkIndex(f.client);
-      const expectedLinks = revision === 'original' ? 1 : 0;
-      expect(index.connections({ roomId, threadId: rootId })).toHaveLength(expectedLinks);
-      expect(index.connections({ roomId, threadId: targetId })).toHaveLength(expectedLinks);
-      const replacementReads = f.requests.filter((url) =>
-        decodeURIComponent(url.pathname).includes('/m.replace/')
-      );
-      expect(replacementReads).toHaveLength(1);
-      expect(f.requests.some((url) => url.pathname.includes('/context/'))).toBe(false);
-    }
-  );
-
-  const citationScenarios = ['reply', 'replacement', 'stopped recorder'] as const;
-  it.each(citationScenarios)('handles matching disk citations during reconcile (%s)', async (scenario) => {
-    const rootId = '$root';
-    const targetId = '$target';
-    const f = server();
-    const room = roomFor(f.client);
-    room.updateMyMembership('join');
-    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-    f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-    const stopRecording = recordThreadLinkHistory(f.client);
-    onTestFinished(stopRecording);
-    const stopped = scenario === 'stopped recorder';
-    let releaseRelations: (() => void) | undefined;
-    if (stopped) {
-      f.network.relationsHeld = new Promise<void>((resolve) => {
-        releaseRelations = resolve;
-      });
-    }
-    const root = message(rootId, 1);
-    const citedReply = reply(rootId, 1);
-    citedReply.content.body = `Read https://matrix.to/#/${roomId}/${targetId}`;
-    const locked = {
-      ...message('$locked', 3),
-      type: 'm.room.encrypted',
-      content: {
-        ciphertext: 'opaque',
-        'm.relates_to':
-          scenario !== 'replacement'
-            ? { rel_type: 'm.thread', event_id: rootId }
-            : { rel_type: 'm.replace', event_id: citedReply.event_id },
-      },
-    };
-    f.network.relationsChunk = [locked, citedReply];
-    f.network.relationsEnd = true;
-    await room.addLiveEvents([new MatrixEvent(root), new MatrixEvent(message(targetId, 0))], {
-      addToState: false,
-    });
-    const index = threadLinkIndex(f.client);
-    const fromDisk = [citedReply, locked].map((raw) =>
-      markUncheckedLinkEvent({ ...raw, content: { ...raw.content } })
-    );
-    const hydrated = fromDisk.map((raw) => new MatrixEvent(raw));
-    hydrated.forEach(index.record);
-    index.flush();
-    expect(index.connections({ roomId, threadId: targetId })).toHaveLength(0);
-
-    let reconciliation: Promise<ReconcileResult> | undefined;
-    const persistRepair = vi.fn<
-      NonNullable<Parameters<typeof scheduleReconcile>[0]['persistRepair']>
-    >();
-    const notifyEventsChanged = vi.fn();
-    const setSupplementalThreadEvents = vi.fn();
-    const cachedPage = {
-      cacheCoverage: buildThreadCacheCoverage({
-        eventCount: 3,
-        backwardToken: null,
-        hasMoreBackward: false,
-        relationSnapshotComplete: true,
-        snapshotComplete: true,
-        tailLoaded: true,
-      }),
-      events: fromDisk,
-      hasMoreBefore: false,
-      rootEvent: root,
-      hydratedEvents: hydrated,
-    };
-    const settledPage = await runThreadOpenCacheFirst({
-      debugTraceId: undefined,
-      room,
-      threadId: rootId,
-      isCurrentThreadOpen: () => true,
-      notifyEventsChanged,
-      setSupplementalThreadEvents,
-      pinThreadToBottomOnOpen: vi.fn(),
-      onCacheHydrated: vi.fn(),
-      shouldScrollToLatestOnOpen: true,
-      hydrateThreadFromCache: async () => cachedPage,
-      scheduleReconcile: (args) => {
-        reconciliation = scheduleReconcile({
-          ...args,
-          mx: f.client,
-          sessionId: 'thread-link-cache-first',
-          scheduler: createBackfillScheduler({ mx: f.client }),
-          persistRepair,
-        });
-        return reconciliation;
-      },
-    });
-
-    expect(settledPage).toBe(cachedPage);
-    if (stopped) {
-      await vi.waitFor(() => expect(f.relationPages()).toBe(1));
-      stopRecording();
-      releaseRelations?.();
-    }
-    expect(await reconciliation).toMatchObject({ repaired: false, fetchedCount: 2 });
-    if (stopped) expect(index.event(roomId, citedReply.event_id)).toBeUndefined();
-    const available = scenario === 'reply';
-    expect(f.relationPages()).toBe(1);
-    expect(f.rootFetches()).toBe(0);
-    expect(index.connections({ roomId, threadId: rootId })[0]?.evidence).toEqual(
-      available
-        ? [{ kind: 'reference', here: citedReply.event_id, there: targetId, outgoing: true }]
-        : undefined
-    );
-    expect(index.connections({ roomId, threadId: targetId })[0]?.evidence).toEqual(
-      available
-        ? [{ kind: 'reference', here: targetId, there: citedReply.event_id, outgoing: false }]
-        : undefined
-    );
-    expect(notifyEventsChanged).not.toHaveBeenCalled();
-    expect(setSupplementalThreadEvents).not.toHaveBeenCalled();
-    expect(persistRepair).not.toHaveBeenCalled();
   });
 
   it.each([true, false])('refreshes a disk-restored root only when opened during discovery (%s)', async (opened) => {

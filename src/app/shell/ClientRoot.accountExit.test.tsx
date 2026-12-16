@@ -98,16 +98,14 @@ type Listener = (...args: unknown[]) => void;
 
 const createClient = () => {
   const listeners = new Map<string, Set<Listener>>();
-  const removeListener = vi.fn((event: string, listener: Listener) => {
-    listeners.get(event)?.delete(listener);
-  });
   return {
     on: vi.fn((event: string, listener: Listener) => {
       if (!listeners.has(event)) listeners.set(event, new Set());
       listeners.get(event)?.add(listener);
     }),
-    removeListener,
-    off: removeListener,
+    removeListener: vi.fn((event: string, listener: Listener) => {
+      listeners.get(event)?.delete(listener);
+    }),
     emit: (event: string, ...args: unknown[]) =>
       listeners.get(event)?.forEach((listener) => listener(...args)),
     stopClient: vi.fn(),
@@ -132,7 +130,7 @@ const textOf = (node: Rendered | string): string => {
 
 const flush = async () => {
   await Promise.resolve();
-  await vi.dynamicImportSettled();
+  await Promise.resolve();
 };
 
 describe('ClientRoot when an account session ends', () => {

@@ -411,12 +411,6 @@ export const useRoomEventOpenController = (opts: {
         return;
       }
 
-      if (threadId && evtId === threadId && o.threadTargets) {
-        // A fresh root can be opened as a thread before it has an SDK Thread or replies. The
-        // session will render the root; let its existing pending-target ledger focus that row.
-        o.threadTargets.queue({ threadId, eventId: evtId, highlight, onScroll });
-        return;
-      }
       if (threadId) {
         let currentThreadTimelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
         if (!currentThreadTimelineSet) {
@@ -479,18 +473,14 @@ export const useRoomEventOpenController = (opts: {
       // including hits already in the viewport and the loader's missing-event fallback.
       let redirected = false;
       try {
-        // Thread open owns the root permalink. Do not start viewport retries while the
-        // root may still be loading from cache or the homeserver.
-        if (o.threadId !== targetEventId) {
-          await handleOpenEvent(targetEventId, true, undefined, undefined, {
-            fromRoute: true,
-            returned,
-            isCurrentRoute,
-            onRedirect: () => {
-              redirected = true;
-            },
-          });
-        }
+        await handleOpenEvent(targetEventId, true, undefined, undefined, {
+          fromRoute: true,
+          returned,
+          isCurrentRoute,
+          onRedirect: () => {
+            redirected = true;
+          },
+        });
       } finally {
         if (!redirected && o.alive() && isCurrentRoute()) {
           optsRef.current.clearPendingThreadOrigin?.(targetEventId);

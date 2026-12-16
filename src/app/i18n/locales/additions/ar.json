@@ -4,34 +4,11 @@
     "count": "المحادثات المرتبطة (⁨{{count}}⁩)",
     "choose": "ربط محادثة…",
     "link": "ربط المحادثة",
-    "unlink": "إزالة الربط اليدوي",
-    "connected": "مرتبطة",
-    "references": "الإشارات (⁨{{count}}⁩)",
-    "backlinks": "أشارت إليها (⁨{{count}}⁩)",
-    "referencedBy": "أشارت إليها",
-    "started": "بدأت هنا",
-    "startedFrom": "بدأت من",
-    "sent": "أُرسل إلى",
-    "sentFrom": "من",
-    "forked": "تفرّعت هنا",
-    "forkedFrom": "تفرّعت من",
-    "manual": "مرتبطة يدويًا",
-    "reference": "إشارة",
-    "resolved": "تم الحل",
-    "snoozed": "مؤجّلة",
+    "unlink": "إزالة ربط المحادثة",
     "untitled": "محادثة بلا عنوان",
     "paste": "أو الصق رابط محادثة",
     "invalid": "اختر محادثة أخرى في غرفة يمكنك استخدامها.",
-    "failed": "تعذّر إكمال الإجراء. حاول مجددًا.",
-    "start": "بدء محادثة مرتبطة",
-    "create": "إنشاء محادثة",
-    "firstMessage": "الرسالة الأولى",
-    "marker": {
-      "started": "بدأت ← ⁨{{title}}⁩",
-      "startedFrom": "بدأت من ⁨{{title}}⁩",
-      "sent": "أُرسل إلى ⁨{{title}}⁩",
-      "sentFrom": "من ⁨{{title}}⁩"
-    }
+    "failed": "تعذّر إكمال الإجراء. حاول مجددًا."
   },
   "options": {
     "themeName": {

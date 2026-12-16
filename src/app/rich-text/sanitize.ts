@@ -1,5 +1,4 @@
 import sanitizeHtml, { type IOptions, type Transformer } from 'sanitize-html';
-import { FOLDED_MINDROOM_TAGS } from './foldedMindRoomTags';
 
 /** Escapes text for use as HTML content or a quoted attribute value. */
 export const sanitizeText = (text: string): string =>
@@ -100,7 +99,7 @@ export const customHtmlSanitizerPolicy: {
   allowedTags: string[];
   allowedAttributes: Record<string, string[]>;
 } = {
-  allowedTags: FOLDED_MINDROOM_TAGS,
+  allowedTags: ['think', 'debug', 'system', 'plan', 'analysis', 'research'],
   allowedAttributes: {
     span: ['data-mx-maths', ...PASTE_MARKER_ATTRIBUTES],
     div: ['data-mx-maths'],

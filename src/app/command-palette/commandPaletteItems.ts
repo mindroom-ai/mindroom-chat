@@ -35,7 +35,6 @@ import { getCanonicalAliasOrRoomId, getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberAvatarMxc } from '../matrix/room';
 import { crossRoomThreadIndexAtom } from '../threads/cross-room/crossRoomThreadIndex';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
-import { getRoomActivityTimestamp } from '../event-store/timeline/roomActivity';
 import {
   buildCommandPaletteThreadItems,
   useCommandPaletteRecentThreadTitles,
@@ -165,15 +164,8 @@ export const useCommandPaletteSource = ({
       allRoomIds
         .map((roomId) => getRoom(roomId))
         .filter((room): room is Room => !!room && isRoomVisible(room.roomId, archivedRooms))
-        .map((room) => ({
-          roomId: room.roomId,
-          // Spaces have no conversation timeline; keep their existing ranking.
-          activity: room.isSpaceRoom()
-            ? room.getLastActiveTimestamp()
-            : getRoomActivityTimestamp(room),
-        }))
-        .sort((a, b) => b.activity - a.activity)
-        .map(({ roomId }) => roomId),
+        .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())
+        .map((room) => room.roomId),
     [allRoomIds, archivedRooms, getRoom]
   );
 

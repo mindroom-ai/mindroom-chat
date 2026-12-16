@@ -1,10 +1,15 @@
-import { useMemo, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { useAtomValue } from 'jotai';
-import type { Room } from 'matrix-js-sdk';
+import { RoomEvent, type Room, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
-import { sortRoomIdsByActivity, useRoomActivityListener } from '../room-nav/roomActivity';
+
+const byLatestActivity = (a: Room, b: Room): number =>
+  b.getLastActiveTimestamp() - a.getLastActiveTimestamp();
+
+const sameOrder = (a: Room[], b: Room[]): boolean =>
+  a.length === b.length && a.every((room, index) => room === b[index]);
 
 /**
  * The IDs of the joined direct rooms the user has not archived: what Direct Messages lists, and
@@ -24,40 +29,42 @@ export const useDirectRoomIds = (): string[] => {
  */
 export function useDirectRooms(): Room[] {
   const client = useMatrixClient();
+  const directIds = useAtomValue(mDirectAtom);
   const roomIds = useDirectRoomIds();
   const [orderVersion, resort] = useReducer((count: number) => count + 1, 0);
 
   const directs = useMemo(
-    () => roomIds.filter((roomId) => client.getRoom(roomId)),
+    () =>
+      roomIds.flatMap((roomId) => {
+        const room = client.getRoom(roomId);
+        return room ? [room] : [];
+      }),
     [client, roomIds]
   );
-  const trackedRoomIds = useMemo(() => new Set(directs), [directs]);
-  const shown = useRef<{ directs: string[]; ordered: string[] }>(undefined);
-  const ordered = useMemo(() => {
+  const sorted = useMemo(() => {
     void orderVersion;
-    const previous = shown.current;
-    // Live ties keep the order that is already displayed.
-    return sortRoomIdsByActivity(
-      client,
-      previous?.directs === directs ? previous.ordered : directs
-    );
-  }, [client, directs, orderVersion]);
-  shown.current = { directs, ordered };
+    return [...directs].sort(byLatestActivity);
+  }, [directs, orderVersion]);
+  const shown = useRef(sorted);
+  shown.current = sorted;
 
-  useRoomActivityListener(
-    [
-      {
-        recent: ordered.length > 1,
-        showTimes: false,
-        baseTop: ordered,
-        orderedTop: ordered,
-        trackedRoomIds,
-      },
-    ],
-    resort
-  );
-  return useMemo(
-    () => ordered.map((roomId) => client.getRoom(roomId)).filter((room) => room !== null),
-    [client, ordered]
-  );
+  useEffect(() => {
+    const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
+      _event,
+      room,
+      toStartOfTimeline,
+      _removed,
+      data
+    ) => {
+      if (!room || toStartOfTimeline || !data.liveEvent || !directIds.has(room.roomId)) return;
+      const current = shown.current;
+      if (!sameOrder(current, [...current].sort(byLatestActivity))) resort();
+    };
+    client.on(RoomEvent.Timeline, onTimeline);
+    return () => {
+      client.removeListener(RoomEvent.Timeline, onTimeline);
+    };
+  }, [client, directIds]);
+
+  return sorted;
 }

@@ -1,6 +1,5 @@
 import type { MouseEventHandler } from 'react';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
-import type { ThreadRevision } from '../../event-store/threads/threadRevision';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { useThreadApprovalTimeline } from '../../approvals/useThreadApprovalTimeline';
 import type { ThreadSummaryTimelinePlan } from '../../event-store/threads/threadSummaryTimeline';
@@ -25,8 +24,6 @@ export type TimelineMessageRow = Readonly<{
 }>;
 
 export type TimelineMessageData = {
-  /** Exact permalink row shown for this visit, not an action target owned by the timeline. */
-  visitAnchor?: { event: MatrixEvent; revision?: ThreadRevision };
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   approvalTimeline: ReturnType<typeof useThreadApprovalTimeline>;
   threadSummaryTimeline: ThreadSummaryTimelinePlan;
@@ -50,7 +47,7 @@ export type TimelineMessageData = {
 /** What reading a row as a quiet marker needs of the timeline's data. */
 export type QuietMarkerData = Pick<
   TimelineMessageData,
-  'threadSummaryTimeline' | 'modelChanges' | 'forkPrefixEventIds' | 'visitAnchor'
+  'threadSummaryTimeline' | 'modelChanges' | 'forkPrefixEventIds'
 >;
 
 export type { TimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';

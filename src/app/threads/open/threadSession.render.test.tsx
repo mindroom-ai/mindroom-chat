@@ -1,9 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import {
-  ConnectionError,
   createClient,
   Direction,
-  MatrixError,
   MatrixEvent,
   RelationType,
   Room,
@@ -14,27 +12,15 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useThreadPagination } from './useThreadPagination';
 import { useThreadSession } from './useThreadSession';
-import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import { useThreadTimelineState } from '../../timeline/useThreadTimelineState';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
-import {
-  useRoomFocusScrollController,
-  type RoomTimelineFocusItem,
-} from '../../timeline/roomFocusScrollController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
-import {
-  loadThreadCachedPaginationSnapshot,
-  loadThreadCachedSnapshot,
-} from '../../event-store/cache/eventRepository';
+import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
 import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
-import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
-import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -47,7 +33,6 @@ const rendererCleanup = createRendererCleanup();
 vi.mock('../../event-store/cache/eventRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
   loadThreadCachedSnapshot: vi.fn(() => new Promise(() => {})),
-  loadThreadCachedPaginationSnapshot: vi.fn(),
 }));
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -131,12 +116,10 @@ const useRenderedThreadSession = ({
       timeline.getThreadRenderEvents,
     ]
   );
-  useThreadOpenLifecycleController({
-    session,
-    runtime,
-    rowIndexes: timeline.threadEventIndexMapRef,
-    deferWork,
-  });
+  useLayoutEffect(
+    () => session.commands.startOpen(runtime, deferWork),
+    [session.commands, runtime, threadId, eventId, deferWork]
+  );
   return { route, session, timeline, runtime };
 };
 
@@ -278,358 +261,6 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
-
-const anchorScenarios = [
-  'offline root',
-  'offline reply',
-  'modeled reply',
-  'denied reply',
-  'other thread',
-] as const;
-it.each(anchorScenarios)('shows only the exact offline permalink anchor (%s)', async (scenario) => {
-  const { mx, room } = makeReaderRoom();
-  room.updateMyMembership('join');
-  const threadId = '$root';
-  const root = placeholderRoot(room, 1);
-  const eventId = scenario === 'offline root' ? threadId : '$olderReply';
-  const anchor =
-    eventId === threadId
-      ? root
-      : threadMessage(room.roomId, eventId, 2, {
-          body: 'Older linked reply',
-          threadId: scenario === 'other thread' ? '$elsewhere' : threadId,
-        });
-  const index = threadLinkIndex(mx);
-  for (const event of new Set([root, anchor])) {
-    markUncheckedLinkEvent(event.event);
-    index.record(event);
-  }
-  const modeled = scenario === 'modeled reply';
-  if (modeled) room.createThread(threadId, root, [], false, true);
-  expect(room.findEventById(eventId)).toBeUndefined();
-  const denied = scenario === 'denied reply';
-  const showsAnchor = !denied && scenario !== 'other thread';
-  const failure = denied
-    ? new MatrixError({ errcode: 'M_FORBIDDEN' }, 403)
-    : new ConnectionError('offline');
-  const context = vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(failure);
-  const point = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(failure);
-  const page = vi.spyOn(mx, 'paginateEventTimeline').mockRejectedValue(failure);
-  vi.spyOn(mx, 'fetchRelations').mockRejectedValue(failure);
-  const persist = vi.fn();
-  const beginCacheWrite = () => persist;
-  let session: ReturnType<typeof useRenderedThreadSession>['session'];
-  function Harness() {
-    const opened = useRenderedThreadSession({ mx, room, threadId, eventId, beginCacheWrite });
-    session = opened.session;
-    return renderBodies(opened.timeline.threadEvents);
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(<Harness />);
-  });
-  rendererCleanup.track(renderer);
-  await act(async () => undefined);
-  expect(modeled ? page : context).toHaveBeenCalled();
-  const anchorBody = anchor.getContent().body;
-  if (showsAnchor) expect(readBodies(renderer)).toContain(anchorBody);
-  else expect(readBodies(renderer)).not.toContain(anchorBody);
-  expect(session!.snapshot.history.backwardBoundaryConfirmed).toBe(false);
-  expect(room.findEventById(eventId)).toBeUndefined();
-  expect(persist).not.toHaveBeenCalled();
-  // SDK initialization refreshes a modeled root; the offline fallback makes no point read.
-  expect(point.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual(
-    modeled ? [[room.roomId, threadId]] : denied ? [[room.roomId, eventId]] : []
-  );
-  if (showsAnchor) {
-    expect(session!.targets.getPending()).toMatchObject({ eventId, highlight: true });
-    await act(async () => {
-      index.record(
-        new MatrixEvent({
-          event_id: '$redaction',
-          room_id: room.roomId,
-          type: 'm.room.redaction',
-          redacts: eventId,
-        })
-      );
-      index.flush();
-    });
-    expect(readBodies(renderer)).not.toContain(anchorBody);
-  }
-});
-
-it('never shows a superseded body on an exact offline linked jump', async () => {
-  const { mx, room } = makeReaderRoom();
-  room.updateMyMembership('join');
-  const threadId = '$root';
-  const index = threadLinkIndex(mx);
-  const original = placeholderRoot(room, 1);
-  const sender = original.getSender()!;
-  const amend = (id: string, ts: number, body: string) => ({
-    event_id: id,
-    room_id: room.roomId,
-    sender,
-    origin_server_ts: ts,
-    unsigned: {},
-    type: 'm.room.message',
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: threadId },
-      'm.new_content': {
-        msgtype: 'm.text',
-        body,
-        format: 'org.matrix.custom.html',
-        formatted_body: `<span data-mx-spoiler>${body}</span>`,
-      },
-    },
-  });
-  const verified = amend('$spoiler', 2, 'First spoiler revision');
-  const read = new AbortController();
-  const point = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(original.event);
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [verified] });
-  const finish = index.checkReplay(room.roomId, threadId, read.signal)!;
-  await createThreadLinkHistoryReader(mx, room, read.signal).checkMessage(threadId, finish);
-  read.abort();
-  index.flush();
-  point.mockRejectedValue(new ConnectionError('offline'));
-  vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(new ConnectionError('offline'));
-  const persist = vi.fn();
-  const beginCacheWrite = () => persist;
-  function Harness() {
-    const { session, timeline } = useRenderedThreadSession({
-      mx,
-      room,
-      threadId,
-      eventId: threadId,
-      beginCacheWrite,
-    });
-    const revision = session.snapshot.open.detachedRevision;
-    return timeline.threadEvents.map((event) => {
-      const content = revision?.event === event ? revision.content : event.getContent();
-      return (
-        <span key={event.getId()} data-body={content?.body}>
-          {getThreadMessagePreviewText(content)}
-        </span>
-      );
-    });
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(<Harness />);
-  });
-  rendererCleanup.track(renderer);
-  const obsolete = original.getContent().body;
-  expect(readBodies(renderer)).toEqual(['Spoiler']);
-  expect(renderer.root.findByType('span').props['data-body']).toBe('First spoiler revision');
-  await act(async () => {
-    index.record(new MatrixEvent(amend('$newer', 3, 'Updated spoiler revision')));
-    index.flush();
-  });
-  expect(readBodies(renderer)).toEqual(['Spoiler']);
-  expect(renderer.root.findByType('span').props['data-body']).toBe('Updated spoiler revision');
-  const redact = (id: string) =>
-    index.record(
-      new MatrixEvent({
-        event_id: `$redacts-${id}`,
-        room_id: room.roomId,
-        type: 'm.room.redaction',
-        redacts: id,
-      })
-    );
-  await act(async () => {
-    redact('$newer');
-    index.flush();
-  });
-  expect(readBodies(renderer)).toEqual(['Spoiler']);
-  expect(renderer.root.findByType('span').props['data-body']).toBe('First spoiler revision');
-  await act(async () => {
-    for (let i = 0; i < 1024; i++) index.record(threadMessage(room.roomId, `$filler${i}`, i));
-    // The exact anchor remains available; its detached replacement has been evicted.
-    index.record(original);
-    index.flush();
-  });
-  expect(index.event(room.roomId, threadId)).toBeDefined();
-  expect(readBodies(renderer)).not.toContain(obsolete);
-  expect(readBodies(renderer)).toEqual([]);
-  await act(async () => {
-    redact(threadId);
-    index.flush();
-  });
-  expect(readBodies(renderer)).toEqual([]);
-  expect(original.replacingEvent()).toBeNull();
-  expect(room.findEventById(threadId)).toBeUndefined();
-  expect(persist).not.toHaveBeenCalled();
-  expect(point).toHaveBeenCalledTimes(1);
-});
-
-it('highlights a listed root permalink when its first renderable row arrives', async () => {
-  vi.useFakeTimers();
-  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
-    setTimeout(() => frame(16), 16)
-  );
-  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
-  const { mx, room } = makeReaderRoom();
-  const root = placeholderRoot(room, 1);
-  const thread = room.createThread('$root', root, [], false, true);
-  expect(thread.rootEvent).toBe(root);
-  expect(thread.events).toEqual([]);
-  expect(room.findEventById('$root')).toBeUndefined();
-  const initialized = deferred<void>();
-  const initialize = vi.spyOn(thread, 'initialize').mockReturnValue(initialized.promise);
-  const cache = deferred<undefined>();
-  vi.mocked(loadThreadCachedSnapshot).mockReturnValueOnce(cache.promise);
-  const context = vi.spyOn(mx, 'getEventTimeline');
-  const scrollThreadEventIntoView = vi.fn(() => false);
-  const noop = () => {};
-  let highlight: string | undefined;
-  let bodies: MatrixEvent[];
-  function Harness() {
-    const { session, timeline } = useRenderedThreadSession({
-      mx,
-      room,
-      threadId: '$root',
-      eventId: '$root',
-    });
-    const [focusItem, setFocusItem] = useState<RoomTimelineFocusItem>();
-    useRoomFocusScrollController({
-      alive: () => true,
-      roomId: room.roomId,
-      threadId: '$root',
-      atBottomAnchorRef: useRef(null),
-      scrollRef: useRef(null),
-      scrollToBottomRef: useRef({ count: 0, smooth: false }),
-      timelineAtLiveEnd: false,
-      focusScrollResetToken: room.roomId,
-      scrollToElement: () => false,
-      scrollThreadEventIntoView,
-      setAtBottom: noop,
-      focusItem,
-      setFocusItem,
-      threadTargets: session.targets,
-      pendingThreadOpenTick: session.snapshot.targetRevision,
-      threadTimelineTick: session.snapshot.timelineRevision,
-      threadEventIndexMapRef: timeline.threadEventIndexMapRef,
-    });
-    bodies = timeline.threadEvents;
-    highlight = focusItem?.highlight ? focusItem.eventId : undefined;
-    return null;
-  }
-
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(<Harness />);
-  });
-  rendererCleanup.track(renderer);
-  expect(initialize).toHaveBeenCalledOnce();
-  expect(loadThreadCachedSnapshot).toHaveBeenCalledOnce();
-  expect(bodies!).toEqual([]);
-  for (let i = 0; i < 5; i += 1) {
-    // Flush the viewport commit between frames so its next retry can run.
-    // eslint-disable-next-line no-await-in-loop
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(16);
-    });
-  }
-  expect(highlight).toBeUndefined();
-  expect(scrollThreadEventIntoView).not.toHaveBeenCalled();
-
-  await act(async () => cache.resolve(undefined));
-  expect(bodies!).toEqual([root]);
-  expect(highlight).toBe('$root');
-  expect(context).not.toHaveBeenCalled();
-
-  await act(async () => {
-    thread.initialEventsFetched = true;
-    thread.replayEvents = null;
-    thread.timelineSet.addEventsToTimeline(
-      [threadMessage(room.roomId, '$reply', 2, { threadId: '$root' })],
-      true,
-      false,
-      thread.liveTimeline,
-      null
-    );
-    initialized.resolve();
-  });
-});
-
-it('renders a permalink from a backward cache page without indexing it as a citation', async () => {
-  const { mx, room } = makeReaderRoom();
-  room.updateMyMembership('join');
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
-  const paginate = vi.spyOn(mx, 'paginateEventTimeline');
-  const root = placeholderRoot(room, 0);
-  const thread = room.createThread('$root', root, [], false);
-  thread.initialEventsFetched = true;
-  thread.replayEvents = null;
-  thread.liveTimeline.setPaginationToken(null, Direction.Backward);
-  vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(undefined);
-  const index = threadLinkIndex(mx);
-  index.record(root);
-  index.record(threadMessage(room.roomId, '$other', 50));
-  const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
-  const older = threadMessage(room.roomId, '$older', 40, { body: permalink, threadId: '$root' });
-  markUncheckedLinkEvent(older.event);
-  vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
-    status: 'cache-hit',
-    events: [older],
-    cachedPage: {
-      events: [{ ...older.event, event_id: '$older', origin_server_ts: 40 }],
-      hasMoreBefore: false,
-    },
-  });
-  const endpoint = { roomId: room.roomId, threadId: '$other' };
-  const view = await mountThreadSession({ mx, room });
-  try {
-    expect(view.bodies()).not.toContain(permalink);
-    expect(index.connections(endpoint)).toEqual([]);
-    await act(async () => view.paginateBack());
-    expect(paginate).not.toHaveBeenCalled();
-    expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledTimes(1);
-    expect(view.bodies()).toContain(permalink);
-    expect(room.findEventById('$older')).toBeUndefined();
-    expect(index.event(room.roomId, '$older')).toBe(older);
-    expect(index.connections(endpoint)).toEqual([]);
-  } finally {
-    view.unmount();
-  }
-});
-
-it('keeps a citation first seen in a supplemental server page during a replay check', async () => {
-  const { mx, room } = makeReaderRoom();
-  room.updateMyMembership('join');
-  const root = threadMessage(room.roomId, '$root', 1, { msgtype: 'm.notice' });
-  vi.spyOn(room, 'findEventById').mockImplementation((id) => (id === '$root' ? root : undefined));
-  vi.spyOn(mx, 'getEventTimeline').mockResolvedValue(room.getLiveTimeline());
-  vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
-  const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
-  const citation = threadMessage(room.roomId, '$citation', 2, {
-    body: permalink,
-    threadId: '$root',
-  });
-  vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, rel) =>
-    id === '$root' && rel !== RelationType.Reference
-      ? { chunk: [citation.event as IEvent] }
-      : { chunk: [] }
-  );
-  const index = threadLinkIndex(mx);
-  index.record(root);
-  index.record(threadMessage(room.roomId, '$other', 3));
-  const endpoint = { roomId: room.roomId, threadId: '$other' };
-  const expected = [{ evidence: [{ kind: 'reference', there: '$citation' }] }];
-  const view = await mountThreadSession({ mx, room });
-  try {
-    expect(view.bodies()).toContain(permalink);
-    expect(room.getThread('$root')).toBeNull();
-    expect(room.findEventById('$citation')).toBeUndefined();
-    expect(index.connections(endpoint)).toMatchObject(expected);
-    expect(index.checkReplay(room.roomId, '$citation', new AbortController().signal)).toBeTypeOf(
-      'function'
-    );
-    index.flush();
-    expect(index.connections(endpoint)).toMatchObject(expected);
-  } finally {
-    view.unmount();
-  }
-});
 
 const mockCursorConversion = (mx: ReturnType<typeof createClient>, held = true) => {
   const { promise, resolve } = deferred<void>();

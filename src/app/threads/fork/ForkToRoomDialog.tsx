@@ -13,7 +13,6 @@ import { Icon, Icons, Text } from 'folds';
 import { EventTimeline, KnownMembership, type Room, type RoomMember } from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { RoomIcon } from '../../avatars/RoomAvatar';
-import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isComposingKey } from '../../lib/keyboard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -85,7 +84,6 @@ type EligibleCandidateRoom = {
   room: Room;
   name: string;
   alias: string;
-  activity: number;
 };
 
 type CandidateRoom = EligibleCandidateRoom & {
@@ -145,7 +143,6 @@ export function ForkToRoomDialog({
         room,
         name: room.name || room.roomId,
         alias: room.getCanonicalAlias?.() ?? '',
-        activity: getRoomActivityTimestamp(room),
       });
     }
 
@@ -155,7 +152,9 @@ export function ForkToRoomDialog({
       if (leftRecent !== undefined && rightRecent !== undefined) return leftRecent - rightRecent;
       if (leftRecent !== undefined) return -1;
       if (rightRecent !== undefined) return 1;
-      return right.activity - left.activity || left.name.localeCompare(right.name);
+      const tsDiff =
+        (right.room.getLastActiveTimestamp?.() ?? 0) - (left.room.getLastActiveTimestamp?.() ?? 0);
+      return tsDiff !== 0 ? tsDiff : left.name.localeCompare(right.name);
     });
     return eligible;
   }, [mx, myUserId, navRoomIds, recentRooms, sourceRoom]);

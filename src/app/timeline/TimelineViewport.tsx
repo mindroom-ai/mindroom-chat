@@ -569,7 +569,6 @@ export type TimelineViewportProps = {
     | 'joinsQuietMarkerRun'
     | 'wrapExpansion'
     | 'forkToRoomDialog'
-    | 'startLinkedDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
   runErrorReceiptEvents: readonly MatrixEvent[];
@@ -850,7 +849,6 @@ export function TimelineViewport(p: TimelineViewportProps) {
         />
       )}
       {feature.forkToRoomDialog}
-      {feature.startLinkedDialog}
     </Box>
   );
 }

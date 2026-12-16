@@ -1,6 +1,5 @@
 import {
   Direction,
-  RelationType,
   THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixClient,
@@ -8,8 +7,6 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
-import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
-import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 
@@ -70,8 +67,7 @@ export const paginateRoomHistory = (
           .getState(dir)
           ?.setUnknownStateEvents(response.state.filter(noUnsafeEventProps).map(mapper));
       }
-      const chunk = response.chunk.filter(noUnsafeEventProps);
-      const events = chunk.map(mapper);
+      const events = response.chunk.filter(noUnsafeEventProps).map(mapper);
       let pageEvents = events;
       let hitLiveBarrier = false;
       // Cut the page before partitioning: Classic's thread events bypass the room timeline.
@@ -85,7 +81,6 @@ export const paginateRoomHistory = (
           hitLiveBarrier = true;
         }
       }
-      const links = threadLinkIndex(mx);
       const [roomEvents, threadedEvents, unknownRelations] =
         room.partitionThreadedEvents(pageEvents);
       const [placed, relations] = splitTimelinePage(room, roomEvents);
@@ -108,19 +103,8 @@ export const paginateRoomHistory = (
         roomEvents.filter((event) => event.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)),
         false
       );
-      for (const event of [...unknownRelations, ...relations]) {
-        room.relations.aggregateChildEvent(event);
-        // These sidebands never emit Timeline; a later page may bring their target.
-        if (
-          event.getType() === MINDROOM_THREAD_LINK ||
-          event.isRelation(RelationType.Replace) ||
-          (event.isEncrypted() && event.isRelation(RelationType.Reference))
-        )
-          links.record(event);
-      }
-      // A wire row past the pagination barrier can confirm a reused SDK model.
-      pageEvents.forEach((event, i) =>
-        links.recordConfirmedHistoryBody(room.roomId, chunk[i]!, event)
+      [...unknownRelations, ...relations].forEach((event) =>
+        room.relations.aggregateChildEvent(event)
       );
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
@@ -133,7 +117,7 @@ export const paginateRoomHistory = (
           );
           if (!edge.canApplyPagination(dir, appliedToken)) return false;
         }
-        const kept = keepHistoryReplies(room, edge, threadedEvents, 'server');
+        const kept = keepHistoryReplies(room, edge, threadedEvents);
         holdPageThreadEvents(room, edge, threadedEvents, kept);
       }
       return complete && !atEnd;

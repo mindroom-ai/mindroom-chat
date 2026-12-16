@@ -1,6 +1,5 @@
 import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
-import type { ThreadRevision } from '../../event-store/threads/threadRevision';
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
 
@@ -25,7 +24,6 @@ export type ThreadSessionSnapshot = Readonly<{
     editResetEpoch: number;
     /** A verified permalink row, not evidence of loaded thread history. */
     detachedTarget?: MatrixEvent;
-    detachedRevision?: ThreadRevision;
   }>;
   history: Readonly<{
     hasMoreCachedBack: boolean;

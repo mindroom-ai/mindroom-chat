@@ -12,16 +12,12 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
-import { readsNothingForSender } from 'matrix-js-sdk/lib/models/read-receipt';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import {
-  getStreamStatusFromContent,
-  SUPPRESS_PUSH_KEY,
-  TERMINAL_STREAM_STATUSES,
-} from '../protocol/aiRun';
+import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
 import { contextReceiptReadTs, receiptReadTs } from '../receiptReadTs';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
+import { isThreadLinkMarker } from '../protocol/threadLinks';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
 import { isClientClosed } from './closeClient';
 import { getFinishingEdit } from './syncedEdits';
@@ -100,9 +96,13 @@ const isStreamedReply = (event: MatrixEvent): boolean => {
 
 /** Whether the server counts `event` as a message of its own. */
 const isCountedEvent = (event: MatrixEvent, userId: string): boolean => {
-  if (event.getSender() === userId || event.isRedacted() || event.isState()) return false;
-  // The homeserver suppresses marked events before consulting even an All Messages rule.
-  if (event.getWireContent()[SUPPRESS_PUSH_KEY] === true) return false;
+  if (
+    event.getSender() === userId ||
+    event.isRedacted() ||
+    event.isState() ||
+    isThreadLinkMarker(event)
+  )
+    return false;
   const relationType = relationOf(event)?.rel_type;
   return !(typeof relationType === 'string' && UNCOUNTED_RELATIONS.has(relationType));
 };
@@ -249,8 +249,8 @@ const ownLastTsIn = (
     if (
       event?.getSender() === userId &&
       !isSilentScheduledEvent(event, room) &&
+      !isThreadLinkMarker(event) &&
       !event.isState() &&
-      !readsNothingForSender(event) &&
       event.getId() !== threadId
     ) {
       return event.getTs();

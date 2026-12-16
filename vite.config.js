@@ -120,19 +120,16 @@ const LOCALE_ADDITIONS = `${path.posix.dirname('src/app/i18n/locales/additions/e
 
 // The precache holds what a signed-in start needs before it shows a room: the entry chunk and the
 // chunks of these modules with their static imports, style sheets, fonts, images and the crypto
-// wasm, plus the shell pages (scripts/precache-plan.mjs). Sync waits for the link recorder.
-// Every room header shows the call buttons, and the thread actions menu opens from the first
-// room's cards and banner (lazily, in code that
+// wasm, plus the shell pages (scripts/precache-plan.mjs). Every room header shows the call buttons, and the
+// thread actions menu opens from the first room's cards and banner (lazily, in code that
 // has no fallback for a missing chunk), so both come with the start. Everything else under assets/
 // is kept by the worker on first use (src/sw/swRuntimeAssets.ts).
 const startup = startupPrecache({
   startupModules: [
-    'src/app/event-store/thread-links/threadLinkHistory.ts',
     'src/app/shell/clientPages.tsx',
     'src/app/room/Room.tsx',
     'src/app/calls/HeaderCallButtons.tsx',
     'src/app/threads/ThreadActionsMenu.tsx',
-    'src/app/threads/links/StartLinkedThreadDialog.tsx', // First open must work offline.
     'matrix-js-sdk/lib/rust-crypto/index.js',
   ],
   // The thinking marks (1.37 MB raw) show only while an agent thinks, so the worker keeps them the
