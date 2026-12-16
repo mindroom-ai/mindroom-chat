@@ -85,37 +85,45 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
       acknowledged.push(decodeURIComponent(id));
   });
   if (receipt === 'recent') {
-    await page.addInitScript(([first, last]) => {
-      const sample = () => {
-        const rows = document.querySelector('[data-thread-count]');
-        const scroller = rows?.closest<HTMLElement>('[data-thread-header-scroller]');
-        if (
-          !scroller ||
-          !rows?.querySelector('[data-message-id]') ||
-          getComputedStyle(rows).visibility === 'hidden'
-        ) {
-          requestAnimationFrame(sample);
-          return;
-        }
-        const band = scroller.getBoundingClientRect();
-        const style = getComputedStyle(scroller);
-        const top = band.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
-        const bottom = band.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
-        const fits = (selector: string) => {
-          const rect = rows.querySelector(selector)?.getBoundingClientRect();
-          return !!rect && rect.top >= top - 2 && rect.bottom <= bottom + 2;
+    await page.addInitScript(
+      ([first, last]) => {
+        const sample = () => {
+          const rows = document.querySelector('[data-thread-count]');
+          const scroller = rows?.closest<HTMLElement>('[data-thread-header-scroller]');
+          if (
+            !scroller ||
+            !rows?.querySelector('[data-message-id]') ||
+            getComputedStyle(rows).visibility === 'hidden'
+          ) {
+            requestAnimationFrame(sample);
+            return;
+          }
+          const band = scroller.getBoundingClientRect();
+          const style = getComputedStyle(scroller);
+          const top = band.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
+          const bottom = band.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
+          const bounds = (selector: string) => rows.querySelector(selector)?.getBoundingClientRect();
+          const firstRow = bounds(`[data-message-id=${JSON.stringify(first)}]`);
+          const lastRow = bounds(`[data-message-id=${JSON.stringify(last)}]`);
+          const divider = bounds('[role="separator"][aria-label="New Messages"]');
+          const startsInView = (row: DOMRect | undefined) =>
+            !!row && row.top >= top - 2 && row.top < bottom;
+          Object.assign(window, {
+            firstUnreadFrame: {
+              atEdge: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4,
+              divider: startsInView(divider),
+              first: startsInView(firstRow),
+              last: startsInView(lastRow) && lastRow!.bottom <= bottom + 2,
+              firstBounds: firstRow?.toJSON() as unknown,
+              top,
+              bottom,
+            },
+          });
         };
-        Object.assign(window, {
-          firstUnreadFrame: {
-            atEdge: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4,
-            divider: fits('[role="separator"][aria-label="New Messages"]'),
-            first: fits(`[data-message-id=${JSON.stringify(first)}]`),
-            last: fits(`[data-message-id=${JSON.stringify(last)}]`),
-          },
-        });
-      };
-      requestAnimationFrame(sample);
-    }, [replies.at(-2)!, replies.at(-1)!]);
+        requestAnimationFrame(sample);
+      },
+      [replies.at(-2)!, replies.at(-1)!]
+    );
   }
   const rows = page.locator('[data-thread-count]');
   const row = (id: string) => rows.locator(`[data-message-id=${JSON.stringify(id)}]`);
