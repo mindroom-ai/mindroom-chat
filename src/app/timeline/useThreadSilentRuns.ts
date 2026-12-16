@@ -38,8 +38,8 @@ const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>()
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
   const mx = room.client;
-  const { runs: leases } = useRoomActiveRuns(room);
-  const trustVersion = useAgentTrustVersion(room.roomId);
+  const { runs: leases } = useRoomActiveRuns(mx?.fetchRelations ? room : null);
+  const trustVersion = useAgentTrustVersion(room.roomId, mx);
   const [snapshot, setSnapshot] = useState<{
     room: Room;
     threadId: string;

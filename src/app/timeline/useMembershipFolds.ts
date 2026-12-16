@@ -87,9 +87,9 @@ export const useMembershipFolds = ({
     };
   }, [enabled, isSkippedRef, mx, roomId]);
 
-  const room = enabled ? mx.getRoom(roomId) : null;
+  const room = enabled ? (mx.getRoom?.(roomId) ?? null) : null;
   const { runs: leases } = useRoomActiveRuns(room);
-  const trustVersion = useAgentTrustVersion(roomId);
+  const trustVersion = useAgentTrustVersion(roomId, mx);
   const live = useMemo(() => {
     void decryptions;
     void trustVersion;
