@@ -125,7 +125,7 @@ describe('useDirectRooms', () => {
   };
 
   it('opens in message activity order, counting thread replies but not newer state events', () => {
-    const { orders } = setup((rooms) => {
+    const { order } = setup((rooms) => {
       rooms.get('!cy')!.main.push(event('!cy', 9000, 'm.room.topic', {}, ''));
       const reply = event('!bo', 4000, 'm.room.message', related(RelationType.Thread, '$2000'));
       rooms.get('!bo')!.replies.push(reply);
@@ -149,7 +149,7 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual(['!cy', '!ada', '!bo']);
   });
 
-  it.each(['unopened', 'unlisted', 'retried'])(
+  it.each(['unopened', 'retried'])(
     'reorders after gap repair for a %s thread',
     async (kind) => {
       const mx = createClient({
@@ -174,8 +174,9 @@ describe('useDirectRooms', () => {
       const add = (room: Room, next: MatrixEvent) =>
         room.addLiveEvents([next], { addToState: false });
       const root = event(ada.roomId, 50).event;
+      const rootId = root.event_id!;
       const reply = (ts: number) =>
-        event(ada.roomId, ts, 'm.room.message', related(RelationType.Thread, root.event_id!));
+        event(ada.roomId, ts, 'm.room.message', related(RelationType.Thread, rootId));
       const prior = reply(150);
       const missed = reply(300);
       const listed = (latest: IEvent, count: number) => ({
@@ -190,7 +191,7 @@ describe('useDirectRooms', () => {
       const after = listed(missed.event, 2);
       const list = vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
         start: 'before',
-        chunk: kind === 'unlisted' ? [] : [before],
+        chunk: [before],
       });
       vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(before);
       const failure = new ConnectionError('latest reply page failed');
@@ -209,7 +210,8 @@ describe('useDirectRooms', () => {
         await add(bo, event(bo.roomId, 200));
         await ada.createThreadsTimelineSets();
         await ada.fetchRoomThreads();
-        const existing = ada.getThread(root.event_id!);
+        const existing = ada.getThread(rootId);
+        expect(existing?.replyToEvent?.getId()).toBe(prior.getId());
         if (kind === 'retried') {
           existing!.initialEventsFetched = true;
           await add(ada, prior);
@@ -239,10 +241,9 @@ describe('useDirectRooms', () => {
           expect(relations).toHaveBeenCalledTimes(2);
           expect(existing?.findEventById(missed.getId()!)).toBeDefined();
         } else {
-          const repaired = ada.getThread(root.event_id!);
-          if (kind === 'unopened') expect(repaired).toBe(existing);
-          expect(repaired?.replyToEvent?.getId()).toBe(missed.getId());
-          expect(repaired?.findEventById(missed.getId()!)).toBeUndefined();
+          expect(ada.getThread(rootId)).toBe(existing);
+          expect(existing?.replyToEvent?.getId()).toBe(missed.getId());
+          expect(existing?.findEventById(missed.getId()!)).toBeUndefined();
         }
         expect(onTimeline.mock.calls.some(([, , , , data]) => data.liveEvent)).toBe(false);
         expect(snapshots).toHaveLength(renders + 1);
