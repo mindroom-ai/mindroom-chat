@@ -234,11 +234,19 @@ for (const phone of [false, true]) {
         const touch = await fingersOn(page);
         const startX = x + width / 2;
         const startY = y + height / 2;
+        const panDistance = 60;
+        await scroll.evaluate((el) => {
+          el.addEventListener('click', () => el.setAttribute('data-pan-clicked', ''), {
+            capture: true,
+            once: true,
+          });
+        });
         const beforePan = await offset();
         await touch('touchStart', [[0, startX, startY]]);
-        await touch('touchMove', [[0, startX, startY + 30]]);
-        await touch('touchMove', [[0, startX, startY + 60]]);
+        await touch('touchMove', [[0, startX, startY + panDistance / 2]]);
+        await touch('touchMove', [[0, startX, startY + panDistance]]);
         await expect.poll(offset).toBeLessThan(beforePan - 10);
+        expect(await offset()).toBeGreaterThanOrEqual(beforePan - panDistance - 2);
         // A tap during momentum can stop the pan instead of activating the pill.
         await scroll.evaluate((el) => {
           el.addEventListener('scrollend', () => el.setAttribute('data-pan-ended', ''), {
@@ -247,6 +255,9 @@ for (const phone of [false, true]) {
         });
         await touch('touchEnd', []);
         await expect(scroll).toHaveAttribute('data-pan-ended', '');
+        await expect(scroll).not.toHaveAttribute('data-pan-clicked', '');
+        // Momentum can leave a different answer at the readable edge. Reset for the separate tap.
+        await atReadableTop(midAnswer, 0);
         await expect(preview).toHaveText(`You ${SECOND}`);
       }
       const beforeFocus = await offset();

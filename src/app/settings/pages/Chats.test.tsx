@@ -149,7 +149,7 @@ describe('Chats settings page', () => {
     const ids = messages
       .findAll((node) => typeof node.props['data-focus-id'] === 'string')
       .map((node) => node.props['data-focus-id']);
-    expect(ids.slice(-2)).toEqual(['urlPreview', 'threadLayout']);
+    expect(ids.slice(-3)).toEqual(['urlPreview', 'threadLayout', 'stickyThreadPrompt']);
     const tile = messages.findByProps({ 'data-focus-id': 'threadLayout' });
     const toggle = tile.findByProps({
       role: 'switch',
