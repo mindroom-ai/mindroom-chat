@@ -15,7 +15,7 @@ import {
   getCallWindowTranscriptAtom,
   useCallViewFloats,
 } from '../window/callWindowState';
-import { callTranscriptionAtom } from './transcriptionState';
+import { useCanShowCallTranscript } from './transcriptionState';
 
 type Store = ReturnType<typeof useStore>;
 type CallSlot = boolean | ActiveCall['call'];
@@ -122,8 +122,7 @@ export const useCallTranscript = (roomId: string) => {
   const active = useActiveCall();
   const live = useInCall();
   const floats = useCallViewFloats();
-  const transcription = useAtomValue(callTranscriptionAtom);
-  const transcribed = transcription?.roomId === roomId && transcription.status !== 'joining';
+  const transcribed = useCanShowCallTranscript(roomId);
   const inWindow = floats && live && transcribed && active?.call.room.roomId === roomId;
   const shown = useAtomValue(getCallWindowTranscriptAtom(userId));
   const open = useCallback(

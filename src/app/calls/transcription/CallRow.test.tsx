@@ -635,6 +635,19 @@ describe('CallRow', () => {
     }
   );
 
+  it('routes a native row beside the window when the first transcription join is unavailable', () => {
+    const store = inCall();
+    store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' });
+    renderBesideWindow(store, { width: 400, height: 480 });
+    inView(true);
+
+    press(button('Transcript'));
+    expect(store.get(transcriptPanelAtom)).toEqual({ roomId: ROOM_ID, replacedCall: false });
+    expect(store.get(settings()).transcript).toBeUndefined();
+    expect(store.get(focusHandOffAtom)).toBeUndefined();
+    expect(state.polls).toHaveLength(0);
+  });
+
   it.each([
     ["another room's call", '!other:example.org', 'floating', 'Desktop'],
     ['a docked call view', ROOM_ID, 'docked', 'Desktop'],

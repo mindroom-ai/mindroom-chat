@@ -37,10 +37,18 @@ export type LiveUpdate =
 
 export const liveTranscriptAtom = atom<LiveTranscript | undefined>(undefined);
 
-export const useHasCallTranscript = (roomId: string): boolean => {
-  const live = useAtomValue(liveTranscriptAtom);
-  return live?.roomId === roomId && !!live.call?.id && live.call.source !== 'external';
-};
+const windowTranscriptRoomAtom = atom((get) => {
+  const transcription = get(callTranscriptionAtom);
+  if (transcription?.status === 'transcribing') return transcription.roomId;
+  if (transcription?.status !== 'unavailable') return undefined;
+  const live = get(liveTranscriptAtom);
+  return live?.roomId === transcription.roomId && live.call?.id && live.call.source !== 'external'
+    ? live.roomId
+    : undefined;
+});
+
+export const useCanShowCallTranscript = (roomId: string) =>
+  useAtomValue(windowTranscriptRoomAtom) === roomId;
 
 /**
  * `added` among `lines` in the order they were said, each in place of an earlier copy of it, and

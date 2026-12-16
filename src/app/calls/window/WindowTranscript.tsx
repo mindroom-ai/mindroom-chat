@@ -10,7 +10,7 @@ import { textDirection } from '../../ui/directional';
 import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
-import { callTranscriptionAtom, useHasCallTranscript } from '../transcription/transcriptionState';
+import { useCanShowCallTranscript } from '../transcription/transcriptionState';
 import {
   dismissCallTranscriptPanel,
   transcriptRoomId,
@@ -59,13 +59,8 @@ const useFocusHandleOnLeave = (ref: RefObject<HTMLElement | null>) =>
 const useTranscriptLayout = (room: Room): TranscriptLayout | undefined => {
   const userId = useMatrixClient().getSafeUserId();
   const shown = useAtomValue(getCallWindowTranscriptAtom(userId));
-  const transcription = useAtomValue(callTranscriptionAtom);
   const size = useCallWindowSize();
-  const hasCall = useHasCallTranscript(room.roomId);
-  const answered =
-    transcription?.roomId === room.roomId &&
-    (transcription.status === 'transcribing' ||
-      (transcription.status === 'unavailable' && hasCall));
+  const answered = useCanShowCallTranscript(room.roomId);
   return shown && answered && size ? transcriptLayout(size) : undefined;
 };
 
