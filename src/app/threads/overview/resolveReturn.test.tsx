@@ -496,9 +496,9 @@ it.each([
     const board = boardIn(page.container);
     expect(board.scrollLeft).toBe(180);
     const cue = page.container.querySelector<HTMLElement>(DEPARTURE);
-    expect(cue?.style.clipPath).toBe(
-      `inset(${top}px ${direction === 'ltr' ? inline : 0}px ${bottom}px ${direction === 'rtl' ? inline : 0}px)`
-    );
+    const clip = document.createElement('div').style;
+    clip.clipPath = `inset(${top}px ${direction === 'ltr' ? inline : 0}px ${bottom}px ${direction === 'rtl' ? inline : 0}px)`;
+    expect(cue?.style.clipPath).toBe(clip.clipPath);
     expect(cue?.style.getPropertyValue('--resolve-return-check-center')).toBe(center);
     expect(cue?.style.getPropertyValue('--resolve-return-check-gutter')).toBe(gutter);
     // jsdom does not queue the native scroll notification for the board's layout-effect write.
