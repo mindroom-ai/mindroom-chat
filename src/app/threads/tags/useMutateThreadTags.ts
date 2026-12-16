@@ -39,7 +39,8 @@ import {
   type ThreadResolveUndoItem,
 } from './threadResolveUndo';
 
-export type ResolveWriteObserver = (written: boolean) => void;
+type ResolveWriteObserver = (written: boolean) => void;
+export type PrepareResolveWrite = () => ResolveWriteObserver | undefined;
 
 export type UseMutateThreadTagsResult = {
   addTag: (threadRootId: string, tagName: string) => Promise<void>;
@@ -47,7 +48,7 @@ export type UseMutateThreadTagsResult = {
   setResolved: (
     threadRootId: string,
     resolved: boolean,
-    onWritten?: ResolveWriteObserver
+    prepareResolve?: PrepareResolveWrite
   ) => Promise<void>;
   /**
    * Snoozes the thread until a later time and resolves whether the snooze was written; a past
@@ -372,10 +373,11 @@ export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   );
 
   const setResolved = useCallback(
-    async (threadRootId: string, resolved: boolean, onWritten?: ResolveWriteObserver) => {
-      await runPending(threadRootId, () =>
-        setThreadResolved(mx, room, threadRootId, resolved, store, onWritten)
-      );
+    async (threadRootId: string, resolved: boolean, prepareResolve?: PrepareResolveWrite) => {
+      await runPending(threadRootId, () => {
+        const onWritten = resolved ? prepareResolve?.() : undefined;
+        return setThreadResolved(mx, room, threadRootId, resolved, store, onWritten);
+      });
     },
     [mx, room, runPending, store]
   );

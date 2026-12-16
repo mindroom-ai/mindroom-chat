@@ -493,9 +493,7 @@ export function ThreadContextBanner({
   }, [fillsPage, location, mutableThreadRootId, onClose, room]);
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
-    const onWritten = headerModel.isResolved ? undefined : prepareResolve();
-    if (onWritten) void setResolved(mutableThreadRootId, true, onWritten);
-    else void setResolved(mutableThreadRootId, !headerModel.isResolved);
+    void setResolved(mutableThreadRootId, !headerModel.isResolved, prepareResolve);
   }, [headerModel.isResolved, isPinned, mutableThreadRootId, prepareResolve, setResolved]);
   const handleUnsnooze = useCallback(() => {
     if (!mutableThreadRootId) return;

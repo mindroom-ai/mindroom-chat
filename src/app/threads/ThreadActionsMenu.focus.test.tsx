@@ -34,7 +34,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
-    tags: { triage: {} },
+    tags: { triage: { set_by: '@me:test', set_at: '2026-01-01T00:00:00Z' } },
     displayTags: ['triage'],
     availableTags: ['urgent'],
     canEdit: true,

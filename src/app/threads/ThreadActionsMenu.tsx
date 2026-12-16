@@ -30,7 +30,7 @@ import { ThreadTagOptions } from './tags/ThreadTagPicker';
 import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
-import { useMutateThreadTags, type ResolveWriteObserver } from './tags/useMutateThreadTags';
+import { useMutateThreadTags, type PrepareResolveWrite } from './tags/useMutateThreadTags';
 import { useThreadTags } from './tags/useThreadTags';
 import {
   hasActiveRoomMindroomAgent,
@@ -78,7 +78,7 @@ import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
-  prepareResolve?: () => ResolveWriteObserver | undefined;
+  prepareResolve?: PrepareResolveWrite;
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -673,8 +673,7 @@ export function ThreadActionsMenu({
     onEditSummary: () => openDialog('editSummary'),
     onRegenerate: () => openDialog('regenerate'),
     onResolve: () => {
-      const onWritten = tags.isResolved ? undefined : prepareResolve?.();
-      if (onWritten) void mutations.setResolved(rootId, true, onWritten);
+      if (prepareResolve) void mutations.setResolved(rootId, !tags.isResolved, prepareResolve);
       else void mutations.setResolved(rootId, !tags.isResolved);
     },
     onSnooze: () => {
