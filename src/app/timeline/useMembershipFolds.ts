@@ -90,7 +90,9 @@ export const useMembershipFolds = ({
   const live = useMemo(
     () =>
       room
-        ? running.filter(({ event }) => !isSkipped(event)).map((run) => liveSilentRunFold(run, room))
+        ? running
+            .filter(({ event }) => !isSkipped(event))
+            .map((run) => liveSilentRunFold(run, room))
         : [],
     [isSkipped, room, running]
   );
