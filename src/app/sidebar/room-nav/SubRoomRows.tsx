@@ -24,7 +24,7 @@ import { withSearchParam } from '../../routes/pathUtils';
 import { navigationRoomToUnreadAtom } from '../../notifications/navigationUnread';
 import { getCollapsedSectionUnread } from '../../navigation/spaceRoomSections';
 import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
-import { RoomContent, RoomGlyph, RoomRow } from './RoomNavItem.css';
+import { RoomContent, RoomContentGroup, RoomGlyph, RoomRow } from './RoomNavItem.css';
 import { renderBranchAccessIcon } from './RoomNavItemAvatar';
 import { BranchUnread, SubRoomBranch, SubRoomItem } from './SubRoomRows.css';
 
@@ -199,7 +199,7 @@ function RoomToJoinRow({ roomId, viaServers, to, selected }: RoomToJoinRowProps)
           >
             <NavLink to={to}>
               <NavItemContent className={RoomContent}>
-                <Box as="span" grow="Yes" alignItems="Center" gap="200">
+                <Box as="span" grow="Yes" alignItems="Center" className={RoomContentGroup}>
                   {glyph && (
                     <Avatar
                       size="200"

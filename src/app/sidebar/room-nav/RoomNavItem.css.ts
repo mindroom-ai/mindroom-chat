@@ -4,6 +4,7 @@ import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../L
 
 export const roomNotchInset = createVar();
 export const roomLeadingInset = createVar();
+export const roomSpacing = createVar();
 export const roomGlyphSize = toRem(20);
 const disclosureWidth = createVar();
 const resting = `${ListNavigation} &`;
@@ -78,9 +79,11 @@ export const RoomContent = style({
   selectors: {
     [`${ListNavigation} &&`]: {
       paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
+      paddingInlineEnd: fallbackVar(roomSpacing, config.space.S200),
     },
   },
 });
+export const RoomContentGroup = style({ gap: fallbackVar(roomSpacing, config.space.S200) });
 export const RoomLabel = style({});
 globalStyle(
   `${ListNavigation} ${RoomRow}[data-highlight=false]:not([data-selected=true]) ${RoomLabel}`,

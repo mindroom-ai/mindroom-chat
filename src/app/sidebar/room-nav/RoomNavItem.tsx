@@ -223,7 +223,7 @@ function RoomNavLink({
   return (
     <NavLink to={to} {...pointerProps} aria-describedby={describedBy}>
       <NavItemContent className={css.RoomContent}>
-        <Box as="span" grow="Yes" alignItems="Center" gap="200">
+        <Box as="span" grow="Yes" alignItems="Center" className={css.RoomContentGroup}>
           <RoomNavItemAvatar
             room={room}
             name={name}

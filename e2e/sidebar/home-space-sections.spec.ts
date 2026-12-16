@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -358,6 +359,77 @@ test('opens a single-space all-spaced Home expanded by default with an empty Roo
   }
   expect(prototypesBox.x).toBeGreaterThan(studioBox.x);
   await captureShot(page, 'single-space');
+});
+
+test.describe('narrow touch drawer', () => {
+  test.use({ viewport: { width: 375, height: 800 }, hasTouch: true, isMobile: true });
+
+  test('an unread room branch in a Home space keeps its name and toggle at 125% zoom', async ({
+    page,
+  }) => {
+    test.slow();
+    const account = await registerDisposableUser(`hss_zoom_${RUN}`, PASSWORD);
+    const peer = await registerDisposableUser(`hss_zoom_peer_${RUN}`, PASSWORD);
+    const space = await createRoom(HOMESERVER, account.accessToken, {
+      name: 'Studio',
+      space: true,
+    });
+    const parent = await createRoom(HOMESERVER, account.accessToken, {
+      name: 'Sketchbook',
+      invite: [peer.userId],
+    });
+    const sibling = await createRoom(HOMESERVER, account.accessToken, { name: 'Palette' });
+    const child = await createRoom(HOMESERVER, account.accessToken, { name: 'Drafts' });
+    await addRoomToSpace(HOMESERVER, account.accessToken, space, parent);
+    await addRoomToSpace(HOMESERVER, account.accessToken, space, sibling);
+    await addRoomToSpace(HOMESERVER, account.accessToken, parent, child);
+    await sendStateEvent(HOMESERVER, account.accessToken, child, 'm.space.parent', parent, {
+      via: [new URL(HOMESERVER).host],
+      canonical: true,
+    });
+    await joinRoom(HOMESERVER, peer.accessToken, parent);
+
+    await seedSettings(page, { pageZoom: 125 });
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+    await page.goto('/home/');
+    await expect(page.locator('html')).toHaveCSS('font-size', '20px');
+    const row = homeNav(page).locator(`[data-room-id="${parent}"]`);
+    const link = row.getByRole('link');
+    const name = link.getByText('Sketchbook', { exact: true });
+    const peerName = homeNav(page).getByText('Palette', { exact: true });
+    const toggle = row.getByRole('button', { name: 'Toggle rooms in Sketchbook' });
+    const childLink = homeNav(page).getByRole('link', { name: 'Drafts', exact: true });
+    await expect(childLink).toBeVisible();
+    await sendRoomMessage(HOMESERVER, peer.accessToken, parent, {
+      msgtype: 'm.text',
+      body: 'Hello',
+    });
+    const badge = link.getByText('1', { exact: true });
+    await expect(badge).toBeVisible();
+
+    const title = await name.boundingBox();
+    const siblingTitle = await peerName.boundingBox();
+    const unread = await badge.boundingBox();
+    const roomLink = await link.boundingBox();
+    const disclosure = await toggle.boundingBox();
+    if (!title || !siblingTitle || !unread || !roomLink || !disclosure) {
+      throw new Error('Expected room labels, unread count, link and toggle to have boxes');
+    }
+    expect(title.width, 'room name has room for more than an ellipsis').toBeGreaterThanOrEqual(35);
+    expect(title.x).toBeCloseTo(siblingTitle.x, 0);
+    expect(title.x + title.width).toBeLessThanOrEqual(unread.x);
+    expect(unread.x + unread.width).toBeLessThanOrEqual(disclosure.x);
+    expect(roomLink.x + roomLink.width).toBeLessThanOrEqual(disclosure.x);
+    expect(disclosure.width).toBeGreaterThanOrEqual(44);
+
+    await toggle.tap();
+    await expect(childLink).toBeHidden();
+    await expect(page).toHaveURL(/\/home\/?$/);
+    await name.tap();
+    await expect
+      .poll(() => decodeURIComponent(new URL(page.url()).pathname))
+      .toBe(`/home/${parent}`);
+  });
 });
 
 test('creates a space without leaving Home and drags rooms across editable sections only', async ({

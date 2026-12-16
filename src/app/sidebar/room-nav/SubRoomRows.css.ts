@@ -6,6 +6,7 @@ import {
   roomGlyphSize,
   roomLeadingInset,
   roomNotchInset,
+  roomSpacing,
 } from './RoomNavItem.css';
 
 const joint = createVar();
@@ -39,7 +40,7 @@ export const SubRoomBranch = style({
 export const SubRoomItem = style({
   position: 'relative',
   vars: {
-    [roomLeadingInset]: config.space.S200,
+    [roomLeadingInset]: fallbackVar(roomSpacing, config.space.S200),
     [roomNotchInset]: '0px',
   },
   selectors: {

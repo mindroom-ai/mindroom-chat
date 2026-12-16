@@ -1,7 +1,9 @@
-import { style } from '@vanilla-extract/css';
+import { createContainer, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { roomLeadingInset, roomNotchInset } from '../room-nav/RoomNavItem.css';
+import { roomLeadingInset, roomNotchInset, roomSpacing } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
+
+const spaceSection = createContainer();
 
 /** Stack of groups; each group gives its rows their own pitch. */
 export const SpaceSectionStack = style({
@@ -12,6 +14,8 @@ export const SpaceSectionStack = style({
 
 /** Top-level expanded spaces breathe below while collapsed spaces stay compact. */
 export const SpaceSectionNode = style({
+  containerName: spaceSection,
+  containerType: 'inline-size',
   vars: { [spaceJoint]: toRem(13) },
   '@media': { '(pointer: coarse)': { vars: { [spaceJoint]: toRem(16) } } },
   selectors: {
@@ -37,4 +41,10 @@ export const NestedChildren = style({
   },
   display: 'flex',
   flexDirection: 'column',
+  '@container': {
+    // Leave room for the name beside a trailing toggle and status at larger page zoom.
+    [`${spaceSection} (inline-size < ${toRem(190)})`]: {
+      vars: { [roomLeadingInset]: roomSpacing, [roomSpacing]: config.space.S100 },
+    },
+  },
 });
