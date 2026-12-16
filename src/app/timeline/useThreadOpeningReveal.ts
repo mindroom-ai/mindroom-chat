@@ -1,7 +1,7 @@
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { reactionOrEditEvent } from '../matrix/room';
-import { useViewScopedState } from './roomTimelineViewScope';
+import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 /** The longest a thread's rows stay hidden while it opens, whatever holds them back. */
@@ -61,7 +61,7 @@ export const useThreadOpeningReveal = ({
     () => !opensAtLatest && !waitsForUnread
   );
   const deadlineRef = useLatestRef(onDeadline);
-  const expired = useRef<string>(undefined);
+  const expired = useViewScopedFlag(viewKey);
 
   const lastTileIndex = useMemo(
     () => (revealed ? -1 : rows.findLastIndex((row) => !reactionOrEditEvent(row))),
@@ -77,7 +77,7 @@ export const useThreadOpeningReveal = ({
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
     if (atEnd || readerTookOver()) setRevealed(true);
-    else if (expired.current === viewKey && !deadlineRef.current?.()) setRevealed(true);
+    else if (expired.current.value && !deadlineRef.current?.()) setRevealed(true);
   }, [
     viewKey,
     opensAtLatest,
@@ -95,16 +95,17 @@ export const useThreadOpeningReveal = ({
     readerTookOver,
     setRevealed,
     deadlineRef,
+    expired,
   ]);
 
   useEffect(() => {
     if (revealed) return undefined;
     const timer = setTimeout(() => {
-      expired.current = viewKey;
+      expired.current.value = true;
       if (!deadlineRef.current?.()) setRevealed(true);
     }, THREAD_REVEAL_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [deadlineRef, revealed, setRevealed, viewKey]);
+  }, [deadlineRef, expired, revealed, setRevealed]);
 
   return !revealed;
 };

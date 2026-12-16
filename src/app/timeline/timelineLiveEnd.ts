@@ -265,7 +265,11 @@ export interface TimelineLiveEndOptions {
   threadOpening?: {
     visit: string;
     hasRows: boolean;
-    unread?: { divider: RefObject<HTMLElement | null>; scrollToOffset: (top: number) => void };
+    unread?: {
+      divider: RefObject<HTMLElement | null>;
+      provisional?: boolean;
+      scrollToOffset: (top: number) => void;
+    };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
@@ -439,6 +443,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         const top = threadUnreadOpeningTop(element, divider);
         if (Math.abs(element.scrollTop - top) > 1) opening.unread?.scrollToOffset(top);
         if (Math.abs(element.scrollTop - top) > 1) return false;
+        if (opening.unread?.provisional && distanceBelowView(element) <= 1) return true;
         bottomFollow.completeUnreadPlacement(opening.visit);
         opening.setAtBottom(distanceBelowView(element) <= 1 && !destination.incomplete);
         return true;

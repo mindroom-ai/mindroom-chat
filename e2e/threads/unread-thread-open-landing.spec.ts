@@ -140,21 +140,29 @@ const recordFrames = (key: string) => {
   if (!json) return;
   const ids = JSON.parse(json) as Opening;
   const frames: Frame[] = [];
-  const readThreadFrame = (): Frame | null => {
+  const readThreadFrame = (receiptId?: string): Frame | null => {
     const inner = document.querySelector<HTMLElement>('[data-thread-count]');
     let scroller = inner?.parentElement;
     while (scroller && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY))
       scroller = scroller.parentElement;
-    if (!scroller || !inner?.querySelector('[data-message-id]') || getComputedStyle(inner).visibility === 'hidden') return null;
+    if (
+      !scroller ||
+      !inner?.querySelector('[data-message-id]') ||
+      getComputedStyle(inner).visibility === 'hidden'
+    )
+      return null;
     const rect = scroller.getBoundingClientRect();
     const banner = scroller.querySelector('[data-thread-header-banner]')?.getBoundingClientRect();
     const top = Math.max(rect.top, banner?.bottom ?? rect.top);
     const composer = document.querySelector('[contenteditable="true"]')?.getBoundingClientRect();
     const bottom = Math.min(rect.bottom, composer?.top ?? rect.bottom);
-    const row = (id: string) => inner.querySelector(`[data-message-id="${id}"]`)?.getBoundingClientRect();
+    const row = (id: string) =>
+      inner.querySelector(`[data-message-id="${id}"]`)?.getBoundingClientRect();
     const first = row(ids.firstId);
-    const newest = row(ids.newestId);
-    const divider = inner.querySelector('[role="separator"][aria-label="New Messages"]')?.getBoundingClientRect();
+    const newest = row(!receiptId || receiptId === ids.finishId ? ids.newestId : receiptId);
+    const divider = inner
+      .querySelector('[role="separator"][aria-label="New Messages"]')
+      ?.getBoundingClientRect();
     return {
       gap: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
       firstShown: !!first && first.top >= top - 2 && first.top < bottom,
@@ -171,7 +179,8 @@ const recordFrames = (key: string) => {
   requestAnimationFrame(sample);
 };
 
-const readFrames = (page: Page) => page.evaluate(() => (Reflect.get(window, 'landingFrames') ?? []) as Frame[]);
+const readFrames = (page: Page) =>
+  page.evaluate(() => (Reflect.get(window, 'landingFrames') ?? []) as Frame[]);
 
 const threadOpenLandings = async (page: Page, browserName: string) => {
   const reader = await registerDisposableUser(`utol_reader_${browserName}_${RUN}`, PASSWORD);
@@ -190,12 +199,17 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     // eslint-disable-next-line no-await-in-loop
     await createRoom(HOMESERVER, reader.accessToken, { name: `Workspace ${i + 1}` });
   }
-  await Promise.all([...people, agent].map((member) => joinRoom(HOMESERVER, member.accessToken, roomId)));
+  await Promise.all(
+    [...people, agent].map((member) => joinRoom(HOMESERVER, member.accessToken, roomId))
+  );
   const send = (sender: MatrixSession, content: Record<string, unknown>) =>
     sendRoomMessage(HOMESERVER, sender.accessToken, roomId, { msgtype: 'm.text', ...content });
   const backlog = await seedThread(roomId, 'Release checklist', people, agent, reader);
   const shortRoot = await send(reader, { body: 'Quick confirmation' });
-  const shortId = await send(people[0], { body: 'The checklist is signed.', 'm.relates_to': inThread(shortRoot, shortRoot) });
+  const shortId = await send(people[0], {
+    body: 'The checklist is signed.',
+    'm.relates_to': inThread(shortRoot, shortRoot),
+  });
   const tallRoot = await send(reader, { body: 'Walk me through the verification' });
   const answer = await send(agent, {
     body: 'Checking the evidence.',
@@ -204,8 +218,18 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   });
   const firstParagraph = 'First, inspect the entry for the release candidate.';
   const lastParagraph = 'Finally, record the decision in the handoff.';
+  const paragraphs = [
+    firstParagraph,
+    ...Array.from(
+      { length: 52 },
+      (_, i) => `Step ${i + 1}. Compare this result against the independent record before moving on.`
+    ),
+    lastParagraph,
+  ];
   const fullAnswer = {
-    body: [firstParagraph, ...Array.from({ length: 52 }, (_, i) => `Step ${i + 1}. Compare this result against the independent record before moving on.`), lastParagraph].join('\n\n'),
+    body: paragraphs.join('\n\n'),
+    format: 'org.matrix.custom.html',
+    formatted_body: paragraphs.map((text) => `<p>${text}</p>`).join(''),
     msgtype: 'm.text',
     'io.mindroom.stream_status': 'completed',
   };
@@ -217,11 +241,15 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   const tall = { rootId: tallRoot, firstId: answer, newestId: answer, finishId };
   const short = { rootId: shortRoot, firstId: shortId, newestId: shortId };
   // Use a real main-scoped receipt, which must not read any replies.
-  await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(tallRoot)}`, {
-    method: 'POST',
-    accessToken: reader.accessToken,
-    body: JSON.stringify({ thread_id: 'main' }),
-  });
+  await matrixFetch(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(tallRoot)}`,
+    {
+      method: 'POST',
+      accessToken: reader.accessToken,
+      body: JSON.stringify({ thread_id: 'main' }),
+    }
+  );
 
   await page.addInitScript(recordFrames, TARGETS_KEY);
   await page.addInitScript((themeId) => {
@@ -236,7 +264,11 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
     if (!target || request.method() !== 'POST') return;
     const { thread_id: rootId } = (request.postDataJSON() ?? {}) as { thread_id?: string };
-    receipts.push({ id: decodeURIComponent(target), ...(rootId && { rootId }), status: response.status() });
+    receipts.push({
+      id: decodeURIComponent(target),
+      ...(rootId && { rootId }),
+      status: response.status(),
+    });
   });
   // The browser's fetch probe samples geometry at dispatch, not after the server responds.
   await page.addInitScript(() => {
@@ -246,25 +278,43 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     window.fetch = (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
       const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(url)?.[1];
-      const read = Reflect.get(window, 'readThreadFrame') as (() => Frame | null) | undefined;
-      if (target) dispatched.push({ id: decodeURIComponent(target), view: read?.() ?? null });
+      const read = Reflect.get(window, 'readThreadFrame') as
+        | ((receiptId: string) => Frame | null)
+        | undefined;
+      if (target) {
+        const id = decodeURIComponent(target);
+        dispatched.push({ id, view: read?.(id) ?? null });
+      }
       return sendRequest(input, init);
     };
   });
-  const forThread = (thread: Opening) => receipts.filter((receipt) => receipt.rootId === thread.rootId);
+  const forThread = (thread: Opening) =>
+    receipts.filter((receipt) => receipt.rootId === thread.rootId);
   const open = async (thread: Opening) => {
-    await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), { key: TARGETS_KEY, thread });
-    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(thread.rootId)}`);
+    await page.evaluate(({ key, thread }) => localStorage.setItem(key, JSON.stringify(thread)), {
+      key: TARGETS_KEY,
+      thread,
+    });
+    await page.goto(
+      `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(thread.rootId)}`
+    );
   };
   const frames = async (label: string) => {
-    await expect.poll(async () => (await readFrames(page)).length, { timeout: 20_000 }).toBeGreaterThan(8);
+    await expect
+      .poll(async () => (await readFrames(page)).length, { timeout: 20_000 })
+      .toBeGreaterThan(8);
     const data = await readFrames(page);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       writeFileSync(`${SHOTS}/landing-${browserName}-${label}.json`, JSON.stringify(data));
       await page.screenshot({ path: `${SHOTS}/unread-thread-open-${browserName}-${label}.png` });
     }
-    await test.info().attach(`landing-${label}.json`, { body: JSON.stringify(data), contentType: 'application/json' });
+    await test
+      .info()
+      .attach(`landing-${label}.json`, {
+        body: JSON.stringify(data),
+        contentType: 'application/json',
+      });
     return data;
   };
   const checkStart = async (label: string) => {
@@ -281,22 +331,37 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   const waitForEndReceipt = async (thread: Opening) => {
     const id = thread.finishId ?? thread.newestId;
     await expect.poll(() => forThread(thread).map((r) => [r.id, r.status])).toEqual([[id, 200]]);
-    const dispatches = await page.evaluate(() => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>);
+    const dispatches = await page.evaluate(
+      () => Reflect.get(window, 'dispatched') as Array<{ id: string; view: Frame | null }>
+    );
     expect(dispatches.filter((r) => r.id === id).map((r) => r.view?.newestShown)).toEqual([true]);
   };
-  const scroller = page.locator('[data-thread-header-scroller]').filter({ has: page.locator('[data-thread-count]') });
-  const scrollToEnd = () => scroller.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  const scroller = page
+    .locator('[data-thread-header-scroller]')
+    .filter({ has: page.locator('[data-thread-count]') });
+  const scrollToEnd = () =>
+    scroller.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
 
   await test.step('a backlog lands on the first unread, without reading the mention at the end', async () => {
     await open(backlog);
     await checkStart('backlog');
+    const count = page.locator('[data-thread-count]');
+    const previousCount = await count.getAttribute('data-thread-count');
+    const newestId = await send(people[1], {
+      body: 'One more note arrived while you were reading.',
+      'm.relates_to': inThread(backlog.rootId, backlog.newestId),
+    });
+    await expect(count).not.toHaveAttribute('data-thread-count', previousCount ?? '');
+    await checkStart('backlog-new-arrival');
     expect(forThread(backlog)).toEqual([]);
-    await scrollToEnd();
-    await waitForEndReceipt(backlog);
+    await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+    await waitForEndReceipt({ ...backlog, newestId });
   });
   await test.step('a finished long answer stays unread on reopen until its end is reached', async () => {
     await open(tall);
-    await expect(page.getByText(firstParagraph, { exact: true })).toBeVisible();
+    await expect(page.getByText(firstParagraph, { exact: true })).toBeInViewport();
     await checkStart('long-answer');
     expect(forThread(tall)).toEqual([]);
     await page.reload();

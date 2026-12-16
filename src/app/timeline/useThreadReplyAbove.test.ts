@@ -547,4 +547,33 @@ describe('a reply above newer rows', () => {
       viewport.scroller.remove();
     }
   });
+
+  it('does not count a provisional landing or only the top of a finished opening answer', () => {
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
+    const reply = stream();
+    edit(reply, '$done', 200, 'completed');
+    const row = mountRow(viewport, '$reply', 50);
+    let mayRead = false;
+    row.getBoundingClientRect = () => new DOMRect(0, 50, 200, 900);
+    const { onVisibleFinish, rerender, unmount } = renderViewport(viewport, [reply], {
+      requiresUnreadEnd: () => true,
+      canReadFinish: () => mayRead,
+    });
+    try {
+      row.getBoundingClientRect = () => new DOMRect(0, -630, 200, 900);
+      rerender();
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      mayRead = true;
+      row.getBoundingClientRect = () => new DOMRect(0, 50, 200, 900);
+      rerender();
+      expect(onVisibleFinish).not.toHaveBeenCalled();
+      row.getBoundingClientRect = () => new DOMRect(0, -630, 200, 900);
+      rerender();
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
+    } finally {
+      unmount();
+      viewport.scroller.remove();
+    }
+  });
 });

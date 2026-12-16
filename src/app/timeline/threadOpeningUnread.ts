@@ -17,6 +17,7 @@ export const resolveThreadOpening = ({
   viewerId,
   events,
   complete,
+  tailComplete,
   visibleRow,
 }: {
   room: Room;
@@ -25,6 +26,7 @@ export const resolveThreadOpening = ({
   viewerId: string;
   events: readonly MatrixEvent[];
   complete: boolean;
+  tailComplete: boolean;
   visibleRow: (id: string, event: MatrixEvent) => string | undefined;
 }): ThreadOpeningChoice => {
   const replies = events.flatMap((event) => {
@@ -62,5 +64,10 @@ export const resolveThreadOpening = ({
       if (eventId) return { eventId, incomplete };
     }
   }
-  return incomplete ? 'gap' : 'latest';
+  // A verified receipt covering the connected tail can establish that Latest is already read
+  // even if much older replies haven't been paged into this window.
+  const tail = replies.at(-1);
+  const tailAlreadyRead =
+    tailComplete && !unresolved && tail && !isAfterThreadReceipt(evidence, tail.event, tail.finish);
+  return !incomplete || tailAlreadyRead ? 'latest' : 'gap';
 };

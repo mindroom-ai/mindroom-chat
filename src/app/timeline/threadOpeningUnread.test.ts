@@ -62,6 +62,7 @@ const open = (
     viewerId: reader,
     events,
     complete,
+    tailComplete: true,
     visibleRow,
   });
 };
@@ -109,6 +110,7 @@ describe('ordinary thread opening evidence', () => {
 
   it('distinguishes a verified gap candidate, an unknown receipt, and no receipt', () => {
     expect(open([root, first], { complete: false })).toEqual(unread('$first', true));
+    expect(open([root, first], { complete: false, threadReceipt: '$first' })).toBe('latest');
     expect(open([root, first], { complete: false, threadReceipt: '$unknown' })).toBe('gap');
     expect(open([root, own], { complete: false })).toBe('gap');
     expect(open([root, first], { threadReceipt: '$unknown' })).toBe('gap');

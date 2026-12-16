@@ -895,6 +895,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             events: ownThreadEvents,
             complete:
               history.backwardBoundaryConfirmed && timelineAtLiveEnd && !open.firstPaintHeld,
+            tailComplete: timelineAtLiveEnd && !open.firstPaintHeld,
             visibleRow: (id, event) => {
               const anchor = attachmentSends.anchorByTail.get(id);
               if (anchor && threadEventIndexMap.has(anchor)) return anchor;
@@ -1292,6 +1293,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       setAtBottom,
       unread: unreadOpening && {
         divider: unreadMarkerRef,
+        provisional: coldUnread,
         scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
       },
     },
@@ -1383,7 +1385,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     displayOnlyEvent,
     canReadFinish: canReadOpening,
-    requiresUnreadEnd: () => !!unreadOpening && !bottomFollow.allowsThreadGapRead(),
+    requiresUnreadEnd: () =>
+      (!!unreadOpening || openingDestination === 'pending') && !bottomFollow.allowsThreadGapRead(),
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
       if (thread) {
