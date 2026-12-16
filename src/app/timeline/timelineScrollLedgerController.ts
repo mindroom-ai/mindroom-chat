@@ -162,6 +162,7 @@ export type TimelineScrollLedgerController = {
   /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
+  anchorUnreadLanding: (divider: HTMLElement) => void;
   recordReaderChoice: (target: EventTarget | null, viaFocus?: boolean) => boolean;
   /** Whether selection, focus, editing or a disclosure owns the thread position. */
   hasThreadReaderChoice: () => boolean;
@@ -1282,6 +1283,14 @@ export const useTimelineScrollLedgerController = ({
     beginRowInteraction: threadOpeningVisit === undefined ? undefined : beginRowInteraction,
     getPinnedSelectionRange,
     registerLiveEndPin,
+    anchorUnreadLanding: (divider: HTMLElement) => {
+      const tile = divider.closest('[data-index]');
+      if (!tile || tile.parentElement !== virtualInnerRef.current) return;
+      const index = virtualizer.indexFromElement(tile);
+      const row = virtualizer.measurementsCache[index];
+      // Preserve the landed boundary during the same measurement handoff as a prepend.
+      if (row) survivorAnchorRef.current = { key: row.key, index };
+    },
     recordReaderChoice,
     hasThreadReaderChoice: () =>
       readReaderChoiceKey(getScrollElement()) !== undefined ||

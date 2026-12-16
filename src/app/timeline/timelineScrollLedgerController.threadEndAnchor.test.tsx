@@ -200,11 +200,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       | 'todo'
       | 'turn-break'
       | 'run-error'
+      | 'unread'
       | ReactElement,
     repair?: ReturnType<typeof deferredNewestRepair>,
     liveReplies?: LiveReplyStore
   ) => {
     const readerName = typeof reader === 'string' ? reader : undefined;
+    const unread = reader === 'unread';
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
     reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
@@ -228,6 +230,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       VIEWPORT_HEIGHT
     );
     scrollElement.scrollTop = initialScrollTop ?? 0;
+    if (unread) {
+      scrollElement.style.scrollPaddingTop = '150px';
+      scrollElement.setAttribute('data-thread-header-bottom-gap', '32');
+      scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT);
+    }
     const controlRect = (node: HTMLElement | null, start: number) => {
       if (node)
         node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
@@ -263,9 +270,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const getScrollElement = useCallback(() => scrollElement, []);
       const readerScrolledRef = useViewScopedFlag(visit);
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
+      const divider = useRef<HTMLDivElement>(null);
       useLayoutEffect(() => {
-        bottomFollow.commitThreadVisit(visit, 'latest');
-      }, [visit]);
+        bottomFollow.commitThreadVisit(visit, unread ? 'pending' : 'latest');
+        if (unread) bottomFollow.resolveThreadOpening(visit, { eventId: '$m-2', incomplete: false });
+      }, [visit, unread]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
       const itemCount = keys.length + Number(showLoadingSpinner);
@@ -360,6 +369,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           hasRows: keys.length > 0,
           scrollThreadToEnd,
           setAtBottom: () => undefined,
+          unread: unread
+            ? {
+                divider,
+                scrollToOffset: controller.virtualizer.scrollToOffset,
+                anchorMeasurements: controller.anchorUnreadLanding,
+              }
+            : undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
         recordReaderChoice: controller.recordReaderChoice,
@@ -398,6 +414,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         <div
           ref={(node) => {
             controller.virtualInnerRef.current = node;
+            if (node && unread)
+              node.getBoundingClientRect = () =>
+                domRect(HEADER_PX - scrollElement.scrollTop, renderedListHeight);
             if (node && nextRefCommit) {
               const fn = nextRefCommit;
               nextRefCommit = undefined;
@@ -413,6 +432,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                 data-index={row.index}
                 data-message-id={reader === 'turn-break' ? undefined : row.key}
               >
+                {unread && row.index === 2 && (
+                  <div
+                    ref={(node) => {
+                      divider.current = node;
+                      controlRect(node, row.start);
+                    }}
+                  />
+                )}
                 {row.key === (reader === 'root-link' ? visit : readerKey) &&
                   (typeof reader !== 'string' ? (
                     <RowInteractionScope begin={controller.beginRowInteraction} rowKey={row.key}>
@@ -2146,6 +2173,28 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render(prepended);
 
     expect(scrollElement.scrollTop).toBe(4520 + 10 * ROW_HEIGHT);
+  });
+
+  it('compensates a newly landed unread boundary for a resize in the header gap', async () => {
+    const { scrollElement, getVirtualizer, bottomFollow } = await mountThread(
+      undefined,
+      false,
+      undefined,
+      'unread'
+    );
+    const v = getVirtualizer();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(170);
+    v.itemSizeCache.set('$m-1', ROW_HEIGHT);
+    v.resizeItem(1, ROW_HEIGHT - 10);
+    v.resizeItem(3, ROW_HEIGHT - 15);
+    expect(visualTopOf(v, scrollElement, 2)).toBe(30);
+
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 5 }));
+    scrollElement.scrollTop += 5;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    v.resizeItem(1, ROW_HEIGHT - 20);
+    expect(scrollElement.scrollTop).toBe(165);
   });
 
   it('does not apply pastEndCorrection in threads when collapsing a visible penultimate reply', async () => {

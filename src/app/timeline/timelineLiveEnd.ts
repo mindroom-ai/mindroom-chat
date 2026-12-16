@@ -269,6 +269,7 @@ export interface TimelineLiveEndOptions {
       divider: RefObject<HTMLElement | null>;
       provisional?: boolean;
       scrollToOffset: (top: number) => void;
+      anchorMeasurements?: TimelineScrollLedgerController['anchorUnreadLanding'];
     };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
@@ -449,6 +450,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         }
         if (Math.abs(element.scrollTop - top) > 1) return false;
         if (fits && (opening.unread?.provisional || cur.listHeightHeld)) return true;
+        if (!fits) opening.unread?.anchorMeasurements?.(divider);
         bottomFollow.completeUnreadPlacement(opening.visit);
         opening.setAtBottom(distanceBelowView(element) <= 1);
         return true;

@@ -1341,6 +1341,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         divider: unreadMarkerRef,
         provisional: coldUnread,
         scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
+        anchorMeasurements: ledger.anchorUnreadLanding,
       },
     },
     recordReaderChoice: ledger.recordReaderChoice,
