@@ -32,12 +32,20 @@ export const PAGE_MAIN_ID = 'main-content';
  * The `main` landmark around a page of the client, which the skip link and landmark navigation
  * of assistive technology go to. The active page anchors notices within its content area.
  */
-export function PageMain({ children, active = true }: { children: ReactNode; active?: boolean }) {
+export function PageMain({
+  children,
+  active = true,
+  className,
+}: {
+  children: ReactNode;
+  active?: boolean;
+  className?: string;
+}) {
   return (
     <main
       id={active ? PAGE_MAIN_ID : undefined}
       data-page-main={active || undefined}
-      className={active ? css.PageMain : undefined}
+      className={active ? classNames(css.PageMain, className) : undefined}
       style={active ? undefined : PARKED_MAIN_STYLE}
     >
       {children}

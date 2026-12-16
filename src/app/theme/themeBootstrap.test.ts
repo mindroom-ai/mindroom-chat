@@ -97,10 +97,6 @@ describe('themeBootstrap', () => {
       expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
         GreenTheme.pageColor
       );
-      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(
-        'dark',
-        GreenTheme.pageColor
-      );
       expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty(
         'content',
         'light'
@@ -521,6 +517,30 @@ describe('themeBootstrap', () => {
       unsubscribe();
     }
   });
+
+  it.each([
+    { frame: GreenTheme, reading: LightTheme },
+    { frame: SilverTheme, reading: DarkTheme },
+  ])(
+    'uses $reading.name reading under the status bar with a $frame.name frame',
+    ({ frame, reading }) => {
+      setCachedConfig({ defaultTheme: frame.name });
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setMatchMedia(reading.kind === 'dark');
+      expectInitialTheme(reading.id, '/');
+      const { style } = document.documentElement;
+      expect(style.getPropertyValue('--app-frame-bg-color')).toBe(frame.pageColor);
+      expect(style.getPropertyValue('--app-bg-color')).toBe(reading.pageColor);
+      expect(document.querySelector('meta[name="theme-color"]')).toHaveProperty(
+        'content',
+        reading.pageColor
+      );
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(
+        reading.kind,
+        reading.pageColor
+      );
+    }
+  );
 
   it('keeps a light frame accent for the gutters while reading uses dark accents', () => {
     setCachedConfig({ defaultTheme: 'silver' });
