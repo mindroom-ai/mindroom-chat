@@ -353,9 +353,8 @@ describe('Compact order while scanning with the mouse', () => {
     setPendingThreadTag(ROOM_ID, '$a', 'resolved', null);
     const { rerender } = render(view(ids, false));
     move();
-    const echo = { tagName: 'resolved', tombstone: true };
     act(() => {
-      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} }, echo);
+      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} });
       setPendingThreadTag('!other:example.org', '$c', 'resolved', null);
     });
     rerender(view(['$c', '$b', '$a'], false));

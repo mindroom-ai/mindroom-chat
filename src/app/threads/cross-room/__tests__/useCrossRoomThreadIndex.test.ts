@@ -659,7 +659,7 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it('keeps Reopen visible to mounted readers through the earlier Resolve echo', async () => {
+  it.each(['separate', 'coalesced'])('reconciles Reopen with %s state echoes', async (delivery) => {
     const threadRootId = '$root';
     const { room } = makeRoom();
     const roomState = new RoomState(room.roomId);
@@ -671,8 +671,8 @@ describe('useCrossRoomThreadIndex', () => {
     Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
     roomState.on(RoomStateEvent.Events, (event, state, replaced) => {
-      room.emit(RoomStateEvent.Events, event, state, replaced);
       mx.emit(RoomStateEvent.Events, event, state, replaced);
+      room.emit(RoomStateEvent.Events, event, state, replaced);
     });
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
@@ -759,15 +759,20 @@ describe('useCrossRoomThreadIndex', () => {
       roomState.setStateEvents([makeEcho(SNOOZED_TAG, snooze, 290)]);
       expect(hasPendingThreadTags(room.roomId, threadRootId, SNOOZED_TAG)).toBe(false);
     });
-    await publish(makeEcho(RESOLVED_TAG, metadata, 300));
-    expectResolved(false);
     expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
 
-    await publish(makeEcho(RESOLVED_TAG, {}, 350));
-    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
-    expectResolved(false);
+    if (delivery === 'separate') {
+      await publish(makeEcho(RESOLVED_TAG, metadata, 300));
+      expectResolved(false);
+      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
+      await publish(makeEcho(RESOLVED_TAG, {}, 350));
+      expectResolved(false);
+      expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+    }
+    // With state_after, only this winner is applied; the local echoes are timeline-only.
     await publish(makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org'));
     expectResolved(true);
+    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
     await act(async () => renderer.unmount());
   });
 

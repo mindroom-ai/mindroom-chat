@@ -3,12 +3,11 @@ import type { TagMetadata, ThreadTagsContent } from '../../event-store/threads/t
 
 const PENDING_TIMEOUT_MS = 15000;
 
-/**
- * This client's tag writes that room state does not show yet, per thread: each tag's new
- * metadata, or `null` for a removal. They sit on top of the live tags, so a tag someone else
- * sets meanwhile shows at once, and each one leaves when room state shows it.
- */
-const pendingTags = new Map<string, Map<string, TagMetadata | null>>();
+type TagWriteIdentity = Pick<TagMetadata, 'set_by' | 'set_at'>;
+type PendingTagWrite = { metadata: TagMetadata | null; superseded: TagWriteIdentity | undefined };
+
+/** This client's tag writes that room state does not show yet, one per tag and thread. */
+const pendingTags = new Map<string, Map<string, PendingTagWrite>>();
 const pendingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 type PendingThreadTagsListener = (roomId: string, threadRootId: string, local: boolean) => void;
 const pendingListeners = new Set<PendingThreadTagsListener>();
@@ -63,11 +62,15 @@ export const setPendingThreadTag = (
   roomId: string,
   threadRootId: string,
   tagName: string,
-  metadata: TagMetadata | null
+  metadata: TagMetadata | null,
+  liveTagPresent = false
 ) => {
   const key = pendingKey(roomId, threadRootId);
-  const writes = pendingTags.get(key) ?? new Map<string, TagMetadata | null>();
-  writes.set(tagName, metadata);
+  const writes = pendingTags.get(key) ?? new Map<string, PendingTagWrite>();
+  // Undoing an addition over absence must mask its old echo, not a different tag write.
+  const previous = !metadata && !liveTagPresent ? writes.get(tagName)?.metadata : undefined;
+  const superseded = previous ? { set_by: previous.set_by, set_at: previous.set_at } : undefined;
+  writes.set(tagName, { metadata, superseded });
   pendingTags.set(key, writes);
   clearPendingTimeout(key);
   pendingTimeouts.set(
@@ -91,8 +94,11 @@ export const clearPendingThreadTag = (roomId: string, threadRootId: string, tagN
   emitPendingChange(roomId, threadRootId);
 };
 
-const isWriteInState = (tag: TagMetadata | undefined, write: TagMetadata) =>
+const isWriteInState = (tag: TagMetadata | undefined, write: TagWriteIdentity) =>
   !!tag && tag.set_by === write.set_by && tag.set_at === write.set_at;
+
+const isDifferentWrite = (tag: TagMetadata | undefined, superseded: TagWriteIdentity | undefined) =>
+  !!superseded && !!tag && !isWriteInState(tag, superseded);
 
 /** The thread's live tags with this client's pending writes on top; `live` itself without any. */
 export const withPendingThreadTags = (
@@ -103,9 +109,9 @@ export const withPendingThreadTags = (
   const writes = pendingTags.get(pendingKey(roomId, threadRootId));
   if (!writes) return live;
   const tags = { ...live.tags };
-  writes.forEach((write, tagName) => {
-    if (write) tags[tagName] = write;
-    else delete tags[tagName];
+  writes.forEach(({ metadata, superseded }, tagName) => {
+    if (metadata) tags[tagName] = metadata;
+    else if (!isDifferentWrite(tags[tagName], superseded)) delete tags[tagName];
   });
   return {
     tags: Object.fromEntries(
@@ -114,7 +120,7 @@ export const withPendingThreadTags = (
   };
 };
 
-/** Aggregated metadata can confirm an addition, but only a per-tag tombstone confirms removal. */
+/** An undo over absence stays pending until a new tombstone or a different addition arrives. */
 export const settlePendingThreadTags = (
   roomId: string,
   threadRootId: string,
@@ -125,10 +131,13 @@ export const settlePendingThreadTags = (
   const writes = pendingTags.get(key);
   if (!writes) return;
   const before = writes.size;
-  writes.forEach((write, tagName) => {
+  writes.forEach(({ metadata, superseded }, tagName) => {
     if (echo && tagName !== echo.tagName) return;
     const tag = live.tags[tagName];
-    if (write ? isWriteInState(tag, write) : echo?.tombstone && !tag) writes.delete(tagName);
+    const settled = metadata
+      ? isWriteInState(tag, metadata)
+      : isDifferentWrite(tag, superseded) || (!tag && (!superseded || echo?.tombstone));
+    if (settled) writes.delete(tagName);
   });
   if (writes.size === before) return;
   if (writes.size === 0) {

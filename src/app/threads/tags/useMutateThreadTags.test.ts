@@ -13,6 +13,7 @@ import {
   getPendingThreadTagRootIds,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
+  settlePendingThreadTags,
   withPendingThreadTags,
 } from './threadTagPending';
 import {
@@ -32,6 +33,7 @@ import {
   setThreadResolved,
   undoThreadResolve,
   useMutateThreadTags,
+  writeThreadTag,
 } from './useMutateThreadTags';
 
 vi.mock('../../i18n/i18n', async () => ({
@@ -811,6 +813,40 @@ describe('useMutateThreadTags', () => {
     });
 
     renderer.unmount();
+  });
+
+  it('removes an older live snooze even if a snooze update is pending', async () => {
+    const old = { set_by: '@alice:example.org', set_at: ISO_1 };
+    const room = makeRoom([makePerTagEvent('$root', 'snoozed', old)]);
+    const mx = makeClient(room);
+    await writeThreadTag(mx, room, '$root', 'snoozed', true, { set_at: ISO_2 });
+    await writeThreadTag(mx, room, '$root', 'snoozed', false);
+    expect(pendingTags(room, '$root')).toEqual({ tags: {} });
+    settlePendingThreadTags(room.roomId, '$root', { tags: {} });
+    expect(pendingTags(room, '$root')).toBeUndefined();
+  });
+
+  it.each(['rejection', 'expiry'])('rolls back a pending Reopen on %s', async (outcome) => {
+    vi.useFakeTimers();
+    const events: MatrixEvent[] = [];
+    const room = makeRoom(events);
+    const mx = makeClient(room);
+    await writeThreadTag(mx, room, '$root', 'resolved', true, { set_at: ISO_1 });
+    const reply = Promise.withResolvers<void>();
+    if (outcome === 'rejection') sendStateEvent.mockReturnValueOnce(reply.promise);
+    const reopening = setThreadResolved(mx, room, '$root', false);
+    events.push(
+      makePerTagEvent('$root', 'resolved', { set_by: '@alice:example.org', set_at: ISO_1 })
+    );
+    expect(pendingTags(room, '$root')).toEqual({ tags: {} });
+    if (outcome === 'rejection') {
+      reply.reject(new Error('Reopen failed'));
+      await expect(reopening).rejects.toThrow('Reopen failed');
+    } else {
+      await reopening;
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(pendingTags(room, '$root')).toBeUndefined();
   });
 
   it('writes resolved as a normal canonical per-tag record', async () => {
