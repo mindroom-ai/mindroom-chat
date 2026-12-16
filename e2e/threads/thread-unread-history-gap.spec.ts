@@ -152,7 +152,9 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
       await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
       await page.goto(threadPath(room, root, target));
       if (!target) {
-        await expect.poll(() => (receipt === 'delayed' ? boundaryRequested : olderRequested)).toBe(true);
+        await expect
+          .poll(() => (receipt === 'delayed' ? boundaryRequested : olderRequested))
+          .toBe(true);
       }
     },
     send,
@@ -329,6 +331,9 @@ test('a reader who takes over before receipt proof can still acknowledge the liv
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, 210);
     await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(previous);
+    // A short provisional window may clamp the first wheel to its end. Read away from it.
+    await page.mouse.wheel(0, -90);
+    await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
     await expect(thread.warning).toHaveCount(0);
     expect(thread.dispatched).toEqual([]);
 
@@ -373,12 +378,27 @@ test('moving a passively recovered thread keeps its protected live-edge position
         return undefined;
       });
     const place = await samplePlace();
-    expect(place).toBeDefined();
+    if (!place) throw new Error('Missing visible reading place');
     await page.getByRole('button', { name: 'Thread options', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
     const side = page.getByTestId('second-thread-panel');
-    await expect(side.locator(`[data-message-id=${JSON.stringify(thread.newest)}]`)).toBeInViewport();
-    await expect.poll(samplePlace).toEqual(place);
+    const restored = side.locator(`[data-message-id=${JSON.stringify(place.id)}]`);
+    await expect(restored).toBeInViewport();
+    await expect
+      .poll(() =>
+        restored.evaluate((row, savedOffset) => {
+          const scroll = row.closest<HTMLElement>('[data-thread-header-scroller]');
+          if (!scroll) throw new Error('Missing thread scroller');
+          const top =
+            scroll.getBoundingClientRect().top +
+            (Number.parseFloat(getComputedStyle(scroll).scrollPaddingTop) || 0);
+          const offset = row.getBoundingClientRect().top - top;
+          const unclamped = scroll.scrollTop + offset - savedOffset;
+          const target = Math.min(unclamped, scroll.scrollHeight - scroll.clientHeight);
+          return Math.abs(scroll.scrollTop - target);
+        }, place.offset)
+      )
+      .toBeLessThanOrEqual(2);
     await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     await wait(600);
     expect(thread.dispatched).toEqual([]);

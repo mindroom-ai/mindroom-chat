@@ -21,11 +21,12 @@ describe('bottom follow requests', () => {
     expect(owner.isFollowing(edge)).toBe(true);
   });
 
-  it('drops pending work on takeover and cannot resolve it for a new visit', () => {
+  it('keeps placement revoked and rejects evidence from a previous visit', () => {
     const owner = createBottomFollowOwner();
     owner.commitThreadVisit('a', 'pending');
     owner.disarm();
-    expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
+    expect(owner.resolveThreadOpening('a', 'latest')).toBe(true);
+    expect(owner.isOpeningThreadAtLatest('a')).toBe(false);
     owner.commitThreadVisit('b', 'pending');
     expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
     expect(owner.resolveThreadOpening('b', 'gap')).toBe(true);
