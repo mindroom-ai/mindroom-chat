@@ -231,15 +231,17 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
       let renderer: ReturnType<typeof create> | undefined;
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const expireRevealBudget = () =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+        });
       try {
         scrollToBottomMock.mockClear();
         await act(async () => {
           renderer = create(renderThread(threadA), { createNodeMock });
           await flushAsyncWork(10);
         });
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
-        });
+        await expireRevealBudget();
         if (temperature === 'cold') {
           expect(scrollToBottomMock).not.toHaveBeenCalled();
           await act(async () => {
@@ -247,6 +249,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
             renderer!.update(renderThread(threadA));
             await flushAsyncWork(5);
           });
+          // The first usable rows start the reveal budget for a cold opening.
+          await expireRevealBudget();
         }
         expect(scrollToBottomMock).toHaveBeenCalled();
 
@@ -273,9 +277,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
           renderer!.update(renderThread(threadA));
           await flushAsyncWork(5);
         });
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
-        });
+        await expireRevealBudget();
         expect(scrollToBottomMock).toHaveBeenCalled();
       } finally {
         act(() => {
