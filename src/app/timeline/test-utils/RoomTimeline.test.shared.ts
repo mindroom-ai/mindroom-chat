@@ -1440,6 +1440,7 @@ const makeEvent = (
     getLocalAge: () => Date.now() - localTimestamp,
     getTxnId: () => opts.txnId,
     getType: () => opts.type ?? 'm.room.message',
+    getWireType: () => (opts.encrypted ? 'm.room.encrypted' : (opts.type ?? 'm.room.message')),
     isEncrypted: () => opts.encrypted ?? opts.type === 'm.room.encrypted',
     getUnsigned: () => unsigned,
     setUnsigned: (next: Record<string, unknown>) => {
@@ -1611,7 +1612,8 @@ const makeRoom = ({
     }),
     createThread,
     roomId,
-    client: matrixClientMock,
+    // Suites may override individual methods on this room's SDK client double.
+    client: { ...matrixClientMock },
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
     getOldestThreadedReceiptTs: () => Infinity,
