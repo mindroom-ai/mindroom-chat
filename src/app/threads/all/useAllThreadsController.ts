@@ -98,7 +98,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
   const peeking = useIsAllThreadsPassive();
-  const armedReturn = useArmedResolveReturn(scopeKey);
+  const armedReturn = useArmedResolveReturn(scopeKey, peeking);
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
@@ -118,7 +118,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     standalonesReady,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
-    resolvePeekRoom: peeking && armedReturn?.write?.stillResolved() ? armedReturn.room : undefined,
+    resolveReturn: armedReturn?.write?.stillResolved() ? armedReturn : undefined,
   });
   const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflow(needsYouOutside, {
     enabled: outsideView,

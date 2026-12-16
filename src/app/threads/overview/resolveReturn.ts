@@ -148,6 +148,12 @@ export function useResolveReturn(
       : undefined;
   const back = !addressOwnsPlacement && returning?.write?.stillResolved() ? returning : undefined;
   const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
+  const forgetBack = useCallback((frame: ReturnFrame) => {
+    if (resolveReturnFrame() !== frame) return;
+    preparedRef.current = undefined;
+    rememberResolveReturn(undefined);
+    render();
+  }, []);
   const prepared =
     preparedRef.current?.frame === back && preparedRef.current?.peek === paused
       ? preparedRef.current
@@ -172,6 +178,7 @@ export function useResolveReturn(
       : undefined;
 
   const settle = (frame: ReturnFrame, show?: Captured) => {
+    if (!paused && !show) return forgetBack(frame);
     preparedRef.current = { frame, peek: paused, show };
     render();
   };
@@ -203,29 +210,17 @@ export function useResolveReturn(
 
   useLayoutEffect(() => {
     if (!armed || !route) return undefined;
-    const forget = () => {
-      if (resolveReturnFrame() !== armed) return;
-      rememberResolveReturn(undefined);
-      render();
-    };
     if (returning && !back) {
       // A focused address owns placement; Undo/Reopen can also invalidate the receipt.
-      forget();
+      forgetBack(armed);
       return undefined;
     }
     if (!paused && !arrivedBack && !threadForResolveReturn(armed, route.location)?.returnToOrigin) {
       // Show beside exposed the real list without returning to its route.
-      forget();
+      forgetBack(armed);
       return undefined;
     }
-    if (!back || layout === undefined || backDeparture === undefined) return undefined;
-    if (prepared) {
-      if (!paused && !prepared.show) {
-        forget();
-        preparedRef.current = undefined;
-      }
-      return undefined;
-    }
+    if (!back || layout === undefined || backDeparture === undefined || prepared) return undefined;
     const list = host.current;
     if (!list?.getBoundingClientRect().width) return undefined;
     if (!showInViewport) {
@@ -257,14 +252,9 @@ export function useResolveReturn(
   useLayoutEffect(() => {
     const frame = direct ?? back;
     const show = direct?.show ?? prepared?.show;
-    if (!frame?.write || !show || !route) return undefined;
-    const forget = () => {
-      if (direct) forgetDirect(direct);
-      else if (resolveReturnFrame() === frame) {
-        rememberResolveReturn(undefined);
-        render();
-      }
-    };
+    if (!frame?.write || !show || !route || (!direct && resolveReturnFrame() !== frame))
+      return undefined;
+    const forget = () => (direct ? forgetDirect(direct) : forgetBack(frame));
     const { write } = frame;
     const { location, navigationType } = route;
     if (
@@ -356,17 +346,12 @@ export function useResolveReturn(
       scrollWatch?.dispose();
       presentation?.finish();
     };
-    return () => {
-      if (direct) stop();
-      else {
-        dispose();
-        if (preparedRef.current?.frame === frame) preparedRef.current = undefined;
-      }
-    };
+    return stop;
   }, [
     back,
     direct,
     enabled,
+    forgetBack,
     forgetDirect,
     host,
     latest,

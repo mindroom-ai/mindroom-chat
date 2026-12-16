@@ -50,12 +50,12 @@ export const isResolveReturnOrigin = (
       (location.key === frame.openingKey || action === NavigationType.Replace);
 
 /** The scoped receipt also identifies a live phone Back underlay before its route commits. */
-export function useArmedResolveReturn(scope: string | undefined) {
+export function useArmedResolveReturn(scope: string | undefined, includeUnderlay = true) {
   const route = useContext(UNSAFE_LocationContext);
   const frame = pending;
   if (!route || !frame?.write || frame.scope !== scope) return undefined;
   return isResolveReturnOrigin(frame, route.location, route.navigationType) ||
-    (!frame.arrivalKey && threadForResolveReturn(frame, route.location))
+    (includeUnderlay && !frame.arrivalKey && threadForResolveReturn(frame, route.location))
     ? frame
     : undefined;
 }

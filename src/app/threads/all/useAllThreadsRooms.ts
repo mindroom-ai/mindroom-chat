@@ -46,6 +46,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import type { ReturnFrame } from '../overview/resolveReturnVisit';
 import { receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import {
@@ -84,14 +85,50 @@ const shouldRescanTimeline = (
   return !isNestedThreadReplyEvent(event);
 };
 
+const readStandalone = (
+  previous: ReadonlyMap<string, StandaloneRoomEntries>,
+  rooms: ReadonlyMap<string, Room>,
+  ids: Iterable<string>,
+  userId: string,
+  onRoot: (room: Room, event: MatrixEvent) => void
+) => {
+  const next = new Map(previous);
+  for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
+  for (const id of ids) {
+    const room = rooms.get(id);
+    if (!room) continue;
+    const entries = scanStandaloneThreadEntries(room, userId, (event) => onRoot(room, event));
+    const before = next.get(id);
+    if (before?.room === room) {
+      entries.entries = entries.entries.map((entry, i) => {
+        const held = before.entries[i];
+        return held && areCrossRoomThreadIndexEntriesEquivalent(held, entry) ? held : entry;
+      });
+    }
+    // Even an equivalent scan can be the only notification of mutable SDK evidence.
+    next.set(id, entries);
+  }
+  return next;
+};
+
+// Only try loaded standalone roots. The SDK owns retries when keys arrive.
+const decryptAuditRoot = (room: Room, event: MatrixEvent) => {
+  if (
+    isSilentRunAuditCandidate(event.event) &&
+    event.shouldAttemptDecryption?.() &&
+    room.client?.getCrypto?.()
+  )
+    void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
+};
+
 /** A single client subscription tracks only the rooms in this overview. */
 export const useAllThreadsRooms = (
   scope: AllThreadsScope,
   passive = false,
   {
     indexOnly = false,
-    resolvePeekRoom,
-  }: { indexOnly?: boolean; resolvePeekRoom?: Room | undefined } = {}
+    resolveReturn,
+  }: { indexOnly?: boolean; resolveReturn?: ReturnFrame | undefined } = {}
 ) => {
   const mx = useMatrixClient();
   const store = useStore();
@@ -106,27 +143,41 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [cachedStandalone, setStandalone] = useState(
-    () => new Map<string, StandaloneRoomEntries>()
-  );
-  const standaloneCache = useRef(cachedStandalone);
-  const peekStandalone = useMemo(() => {
-    if (indexOnly || !resolvePeekRoom || roomById.get(resolvePeekRoom.roomId) !== resolvePeekRoom)
-      return undefined;
-    // The parked page skipped timeline events. Read what has synced before its first reveal,
-    // without starting any decryption or waking the regular listeners during the slide.
-    const userId = mx.getSafeUserId();
-    return new Map(
-      conversationRooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
+  const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
+  const standaloneCache = useRef(standalone);
+  const [returnRead, setReturnRead] = useState<{
+    frame: ReturnFrame;
+    rooms: typeof roomById;
+    passive: boolean;
+    audits: Array<[Room, MatrixEvent]>;
+  }>();
+  const frame =
+    !indexOnly && resolveReturn && roomById.get(resolveReturn.room.roomId) === resolveReturn.room
+      ? resolveReturn
+      : undefined;
+  if (!frame && returnRead) setReturnRead(undefined);
+  if (
+    frame &&
+    (returnRead?.frame !== frame || returnRead.rooms !== roomById || returnRead.passive !== passive)
+  ) {
+    // A parked or remounted list can lack already synced standalones. Publish current local
+    // evidence before children place the saved viewport or capture the outgoing slot.
+    const audits: Array<[Room, MatrixEvent]> = [];
+    const next = readStandalone(
+      standalone,
+      roomById,
+      orderedRoomIds,
+      mx.getSafeUserId(),
+      (room, event) => {
+        if (!passive && isSilentRunAuditCandidate(event.event)) audits.push([room, event]);
+      }
     );
-  }, [conversationRooms, indexOnly, mx, resolvePeekRoom, roomById]);
-  const standalone = peekStandalone ?? cachedStandalone;
+    setStandalone(next);
+    setReturnRead({ frame, rooms: roomById, passive, audits });
+  }
   useLayoutEffect(() => {
-    if (!peekStandalone) return;
-    // Hand the same evidence to the active page; its normal listening resumes on commit.
-    standaloneCache.current = peekStandalone;
-    setStandalone(peekStandalone);
-  }, [peekStandalone]);
+    standaloneCache.current = standalone;
+  }, [standalone]);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
   const [roomReads, refreshCheckpoint] = useReducer(
@@ -166,40 +217,13 @@ export const useAllThreadsRooms = (
       conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
   }, [conversationRooms, metaVersion, rooms, trustVersion]);
-  const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
+  const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById, returnRead });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
   const refreshStandalone = useCallback(
     (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
       if (indexOnly) return;
-      const next = new Map(standaloneCache.current);
-      for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
-      for (const id of refreshIds) {
-        const room = rooms.get(id);
-        if (!room) continue;
-        const entries = scanStandaloneThreadEntries(room, userId, (event) => {
-          // Only try loaded standalone roots once. The SDK owns retries when keys arrive, and
-          // the Decrypted listener rescans without using the marker as a visibility rule.
-          if (
-            isSilentRunAuditCandidate(event.event) &&
-            event.shouldAttemptDecryption?.() &&
-            room.client?.getCrypto?.()
-          ) {
-            void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
-          }
-        });
-        const previous = next.get(id);
-        if (previous?.room === room) {
-          entries.entries = entries.entries.map((entry, i) => {
-            const before = previous.entries[i];
-            return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
-              ? before
-              : entry;
-          });
-        }
-        // Even an equivalent scan can be the only notification of mutable SDK evidence.
-        next.set(id, entries);
-      }
+      const next = readStandalone(standaloneCache.current, rooms, refreshIds, userId, decryptAuditRoot);
       standaloneCache.current = next;
       setStandalone(next);
     },
@@ -359,7 +383,8 @@ export const useAllThreadsRooms = (
     if (catalogDirtyOnReveal.current) {
       catalogDirty = true;
       metadataDirty = true;
-      if (!indexOnly) latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
+      if (!indexOnly && !latest.current.returnRead)
+        latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
       flush();
     }
     catalogDirtyOnReveal.current = false;
@@ -402,6 +427,12 @@ export const useAllThreadsRooms = (
       }
     };
   }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
+
+  useEffect(() => {
+    if (!passive && returnRead) {
+      for (const [room, event] of returnRead.audits) decryptAuditRoot(room, event);
+    }
+  }, [passive, returnRead]);
 
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
   useEffect(() => {
