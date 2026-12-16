@@ -441,9 +441,13 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         const divider = opening.unread?.divider.current;
         if (!divider || !element.contains(divider)) return false;
         const top = threadUnreadOpeningTop(element, divider);
-        if (Math.abs(element.scrollTop - top) > 1) opening.unread?.scrollToOffset(top);
+        const fits = top >= element.scrollHeight - element.clientHeight - 1;
+        if (Math.abs(element.scrollTop - top) > 1) {
+          if (fits) opening.scrollThreadToEnd();
+          else opening.unread?.scrollToOffset(top);
+        }
         if (Math.abs(element.scrollTop - top) > 1) return false;
-        if (opening.unread?.provisional && distanceBelowView(element) <= 1) return true;
+        if (fits && (opening.unread?.provisional || cur.listHeightHeld)) return true;
         bottomFollow.completeUnreadPlacement(opening.visit);
         opening.setAtBottom(distanceBelowView(element) <= 1);
         return true;

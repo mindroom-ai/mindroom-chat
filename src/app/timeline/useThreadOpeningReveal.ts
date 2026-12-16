@@ -69,7 +69,7 @@ export const useThreadOpeningReveal = ({
   const revealAfterDeadline = useLatestRef(() => {
     // With no usable rows, only the loading UI is visible. Keep placement available for the
     // first useful history, using the already-expired budget rather than starting a new timer.
-    if (lastTileIndex >= 0 && !onDeadline?.()) setRevealed(true);
+    if (!onDeadline || (lastTileIndex >= 0 && !onDeadline())) setRevealed(true);
   });
   useLayoutEffect(() => {
     if (revealed) return;

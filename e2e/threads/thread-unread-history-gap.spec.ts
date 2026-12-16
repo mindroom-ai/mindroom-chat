@@ -43,7 +43,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
       'm.relates_to': { rel_type: 'm.thread', event_id: root },
     });
   const replies: string[] = [];
-  for (let i = 0; i < 72; i += 1) {
+  for (let i = 0; i < 242; i += 1) {
     // Keep the boundary replies in send order even on a fast local homeserver.
     // eslint-disable-next-line no-await-in-loop
     await wait(4);
@@ -51,11 +51,15 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     replies.push(await send(`Release note ${i + 1}`));
   }
   const read = receipt === 'recent' ? replies.at(-3)! : replies[1]!;
-  await matrixFetch(homeserver, `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`, {
-    method: 'POST',
-    accessToken: reader.accessToken,
-    body: JSON.stringify({ thread_id: root }),
-  });
+  await matrixFetch(
+    homeserver,
+    `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`,
+    {
+      method: 'POST',
+      accessToken: reader.accessToken,
+      body: JSON.stringify({ thread_id: root }),
+    }
+  );
   // Older history must come from the thread's relations pagination, not a room context fetch.
   await page.route(withheldEventPaths, withholdEvents(new Set(replies.slice(0, -30))));
   const { promise: olderPages, resolve: releaseOlder } = deferred<void>();
@@ -108,6 +112,10 @@ const gapBelow = (page: Page) =>
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+});
+
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('a receipt in the live page lands two unread replies at the edge before older history arrives', async ({

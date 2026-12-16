@@ -260,6 +260,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const threadStateRef = useLatestRef(threadState);
   const {
     threadEvents,
+    thread,
     silentRuns,
     ownThreadEvents,
     ownThreadRows,
@@ -901,7 +902,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       return undefined;
     const tailComplete = timelineAtLiveEnd && !open.firstPaintHeld;
     const complete = history.backwardBoundaryConfirmed && tailComplete;
-    const { thread } = threadState;
     return {
       room,
       thread,
@@ -921,7 +921,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room,
     threadEvents.length,
     threadId,
-    threadState.thread,
+    thread,
     threadTailLoaded,
     timelineAtLiveEnd,
     viewerId,
@@ -1440,10 +1440,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     displayOnlyEvent,
     canReadFinish: canReadOpening,
-    requiresUnreadEnd: () =>
-      (!!unreadOpening || openingDestination === 'pending') && !bottomFollow.allowsThreadGapRead(),
+    requiresUnreadEnd: () => mayHaveOpeningUnread && !bottomFollow.allowsThreadGapRead(),
     onVisibleFinish: (finish) => {
-      const { thread } = threadState;
       if (thread) {
         void markThreadFinishAsRead(
           mx,
