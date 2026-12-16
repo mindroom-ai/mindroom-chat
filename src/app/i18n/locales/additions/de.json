@@ -234,7 +234,8 @@
       "close": "Schließen",
       "previous": "Vorheriges Bild",
       "next": "Nächstes Bild",
-      "wheelZoomHint": "{{key}} + Scrollen zum Zoomen"
+      "controls": "Bildsteuerung",
+      "fit": "Bild einpassen"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} wurde eingeladen.",
@@ -632,6 +633,7 @@
       },
       "sidebar": {
         "title": "Seitenleiste",
+        "tabUnavailable": "Derzeit nicht verfügbar.",
         "navigation": "Navigation",
         "direct": "Direktnachrichten in der Seitenleiste anzeigen",
         "directDescription": "Direktnachrichten als eigener Reiter in der Seitenleiste. Ausgeblendet öffnest du sie auf der Startseite oder über das ⋮-Menü auf der Startseite.",
@@ -2988,6 +2990,10 @@
     "close": "Thread schließen",
     "resizeSecond": "Breite des zweiten Threads ändern",
     "second": "Zweiter Thread",
+    "keepOnSide": "An der Seite behalten",
+    "swapSides": "Seiten tauschen",
+    "expandSide": "Vergrößern",
+    "restoreSide": "Seitlichen Thread öffnen: {{name}}",
     "dropSecond": "Ablegen, um in zweiter Spalte zu öffnen",
     "newUnknown": "Neu",
     "newAndReplies": "{{news}} · {{replies}}",

@@ -234,7 +234,8 @@
       "close": "Sluiten",
       "previous": "Vorige afbeelding",
       "next": "Volgende afbeelding",
-      "wheelZoomHint": "{{key}} + scrollen om te zoomen"
+      "controls": "Afbeeldingsbediening",
+      "fit": "Afbeelding passend maken"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} is uitgenodigd.",
@@ -632,6 +633,7 @@
       },
       "sidebar": {
         "title": "Zijbalk",
+        "tabUnavailable": "Momenteel niet beschikbaar.",
         "navigation": "Navigatie",
         "direct": "Directe berichten in de zijbalk tonen",
         "directDescription": "Directe berichten in een eigen tab in de zijbalk. Verborgen open je ze vanuit Home of via het ⋮-menu in Home.",
@@ -2988,6 +2990,10 @@
     "close": "Thread sluiten",
     "resizeSecond": "Breedte van de tweede thread wijzigen",
     "second": "Tweede thread",
+    "keepOnSide": "Aan de zijkant houden",
+    "swapSides": "Van kant wisselen",
+    "expandSide": "Uitvouwen",
+    "restoreSide": "Discussie aan de zijkant openen: {{name}}",
     "dropSecond": "Loslaten om in tweede kolom te openen",
     "newUnknown": "Nieuw",
     "newAndReplies": "{{news}} · {{replies}}",

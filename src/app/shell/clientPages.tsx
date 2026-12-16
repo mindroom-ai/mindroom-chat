@@ -35,6 +35,7 @@ export { HomeSearchPage, SpaceSearchPage } from '../search/MessageSearchPage';
 export { PageMain } from '../ui/page/Page';
 export { ConnectionsRoute } from '../connections/ConnectionsRoute';
 import { AllThreadsView } from '../threads/all/AllThreadsView';
+import { SecondThreadOverviewHost } from '../room/SecondThreadOverviewHost';
 import { ALL_THREADS_SCOPE } from '../threads/all/roomCatalog';
 
 export { WelcomePage } from './WelcomePage';
@@ -58,7 +59,11 @@ export { PluginPageRoute } from '../plugins/PluginPageRoute';
 export { InvitePage } from '../invites/InvitePage';
 
 export function AllThreadsPage() {
-  return <AllThreadsView scope={ALL_THREADS_SCOPE} />;
+  return (
+    <SecondThreadOverviewHost scope={ALL_THREADS_SCOPE}>
+      <AllThreadsView scope={ALL_THREADS_SCOPE} />
+    </SecondThreadOverviewHost>
+  );
 }
 
 /**

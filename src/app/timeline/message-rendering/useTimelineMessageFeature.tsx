@@ -2,7 +2,6 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
   useCallback,
-  useContext,
   useEffect,
   useReducer,
   useRef,
@@ -61,7 +60,7 @@ import { useSettingValue } from '../../preferences/useSettingValue';
 import { useHour24Clock } from '../../preferences/useHour24Clock';
 import { MessageLayout, settingsAtom, type Settings } from '../../preferences/settings';
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
-import { ConversationViewContext } from '../../navigation/conversationView';
+import { useConversationDraftView } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { canEditMessageEvent } from '../../messages/edit/canEditMessageEvent';
 import {
@@ -156,6 +155,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   forkTargetRoom?: Room;
   editor: Editor;
   threadId?: string;
+  onOpenThread?: (threadId: string) => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   showThreadRepliesInRoom: boolean;
   getReaderScrollWait?: GetReaderScrollWait;
@@ -467,6 +467,7 @@ export const useTimelineMessageFeature = ({
   forkTargetRoom,
   editor,
   threadId,
+  onOpenThread,
   scrollRef,
   showThreadRepliesInRoom,
   getReaderScrollWait,
@@ -556,9 +557,16 @@ export const useTimelineMessageFeature = ({
     encUrlPreview,
   });
 
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const setReplyDraft = useSetAtom(composerReplyDraftAtom(room.roomId, view));
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const openThread = useCallback(
+    (rootId: string) => {
+      if (onOpenThread) onOpenThread(rootId);
+      else navigateRoomThread(room.roomId, rootId);
+    },
+    [navigateRoomThread, onOpenThread, room.roomId]
+  );
   const startFork = useStartThreadFork(room);
   const forkDestRoom = forkTargetRoom ?? room;
   const [forkToRoomTarget, setForkToRoomTarget] = useState<{
@@ -574,20 +582,20 @@ export const useTimelineMessageFeature = ({
       if (!reply) return;
       setReplyDraft(reply.draft);
       if (startThread && threadIdRef.current !== reply.threadRootId) {
-        navigateRoomThread(room.roomId, reply.threadRootId);
+        openThread(reply.threadRootId);
       }
       // The composer of this timeline, which shares its editor.
       ReactEditor.focus(editor);
     },
-    [editor, navigateRoomThread, room, setReplyDraft]
+    [editor, openThread, room, setReplyDraft]
   );
   // A thread badge under a room row opens its thread.
   const handleOpenThread = useCallback(
     (evt: React.MouseEvent) => {
       const rootId = (evt.currentTarget as HTMLElement).getAttribute('data-thread-root-id');
-      if (rootId) navigateRoomThread(room.roomId, rootId);
+      if (rootId) openThread(rootId);
     },
-    [navigateRoomThread, room.roomId]
+    [openThread]
   );
   // Classic view shows thread replies in the room. The quote opens the thread, and a
   // plugin group of replies from the same thread needs it only once.
@@ -607,11 +615,11 @@ export const useTimelineMessageFeature = ({
           room={room}
           replyEventId={rootId}
           timelineSet={timelineSet}
-          onClick={() => navigateRoomThread(room.roomId, rootId)}
+          onClick={() => openThread(rootId)}
         />
       );
     },
-    [navigateRoomThread, room, showThreadRepliesInRoom, threadId]
+    [openThread, room, showThreadRepliesInRoom, threadId]
   );
 
   /**

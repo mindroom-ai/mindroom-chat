@@ -380,7 +380,7 @@ const resolveAxisGeometry = (
   return { isPhysicalLeftEdge, axisSign };
 };
 
-const isInEdgeBand = (x: number, isPhysicalLeftEdge: boolean): boolean => {
+export const isInEdgeBand = (x: number, isPhysicalLeftEdge: boolean): boolean => {
   if (isPhysicalLeftEdge) return x <= EDGE_START_MAX_X;
   const viewportWidth =
     typeof window !== 'undefined' && typeof window.innerWidth === 'number' ? window.innerWidth : 0;

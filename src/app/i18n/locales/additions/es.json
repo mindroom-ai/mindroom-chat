@@ -239,7 +239,8 @@
       "close": "Cerrar",
       "previous": "Imagen anterior",
       "next": "Imagen siguiente",
-      "wheelZoomHint": "{{key}} + desplazar para hacer zoom"
+      "controls": "Controles de imagen",
+      "fit": "Ajustar imagen"
     },
     "inviteUserPrompt": {
       "invited": "Se invitó a {{user}}.",
@@ -647,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barra lateral",
+        "tabUnavailable": "No disponible por el momento.",
         "navigation": "Navegación",
         "direct": "Mostrar Mensajes directos en la barra lateral",
         "directDescription": "Los mensajes directos en su propia pestaña lateral. Si lo ocultas, ábrelos desde Inicio o desde el menú ⋮ de Inicio.",
@@ -3085,6 +3087,10 @@
     "close": "Cerrar el hilo",
     "resizeSecond": "Cambiar el tamaño del segundo hilo",
     "second": "Segundo hilo",
+    "keepOnSide": "Mantener al lado",
+    "swapSides": "Intercambiar lados",
+    "expandSide": "Expandir",
+    "restoreSide": "Abrir hilo lateral: {{name}}",
     "dropSecond": "Suelta para abrir en la segunda columna",
     "newUnknown": "Nuevo",
     "newAndReplies": "{{news}} · {{replies}}",

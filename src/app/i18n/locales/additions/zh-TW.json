@@ -229,7 +229,8 @@
       "close": "關閉",
       "previous": "上一張圖片",
       "next": "下一張圖片",
-      "wheelZoomHint": "{{key}} + 捲動以縮放"
+      "controls": "圖片控制項",
+      "fit": "符合畫面大小"
     },
     "inviteUserPrompt": {
       "invited": "已邀請 {{user}}。",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",
@@ -2891,6 +2893,10 @@
     "close": "關閉討論串",
     "resizeSecond": "調整第二個討論串大小",
     "second": "第二個討論串",
+    "keepOnSide": "保留在側邊",
+    "swapSides": "交換位置",
+    "expandSide": "展開",
+    "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",
     "newAndReplies": "{{news}} · {{replies}}",

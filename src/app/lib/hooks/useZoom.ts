@@ -16,6 +16,7 @@ export const touchDistance = (touches: TouchList): number => {
 
 /** A point as its offset from the zoomed element's centre, where its scale is anchored. */
 export type ZoomOffset = { x: number; y: number };
+type ZoomValue = number | ((current: number) => number);
 
 /**
  * A wheel or pinch zoom from `from` to `to`: the content at `before` should end up at `at`. They
@@ -30,17 +31,23 @@ const offsetFromCentre = (element: Element, clientX: number, clientY: number): Z
 };
 
 /**
- * Zoom for a media viewer: buttons step it by `step`, a two-finger pinch on the element passed
- * to `zoomTargetRef` scales it, and ctrl or cmd with the wheel steps it. Zoom stays within
- * `min` and `max`. A wheel or pinch zoom aims at the cursor or the fingers: `onZoomAround`
- * hears where, so the owner can move the content to keep that point still.
+ * Zoom for a media viewer, within `min` and `max`. Buttons and ctrl or cmd with the wheel step
+ * it by `step`, and a two-finger pinch scales it. `zoomTargetRef` anchors the zoom. Optional
+ * touch and wheel targets receive gestures that can start outside that element. `onZoomAround`
+ * tells the owner where the cursor or fingers are so it can keep that point still.
  */
 export const useZoom = (
   step: number,
   min = ZOOM_MIN,
   max = ZOOM_MAX,
   onZoomAround?: ZoomAround,
-  touchTarget?: HTMLElement | RefObject<HTMLElement | null> | null
+  {
+    touchTarget,
+    wheelTarget,
+  }: {
+    touchTarget?: RefObject<HTMLElement | null>;
+    wheelTarget?: RefObject<HTMLElement | null>;
+  } = {}
 ) => {
   const [zoom, setZoomState] = useState(1);
   const [isZooming, setIsZooming] = useState(false);
@@ -54,7 +61,7 @@ export const useZoom = (
   zoomAroundRef.current = onZoomAround;
 
   const setZoom = useCallback(
-    (next: number | ((current: number) => number), at?: ZoomOffset, before = at) => {
+    (next: ZoomValue, at?: ZoomOffset, before = at) => {
       const from = zoomRef.current;
       const wanted = clampZoom(typeof next === 'function' ? next(from) : next, min, max);
       // Rounded, so steps back from 2 land on exactly 1 (fit), not 1.0000000000000002.
@@ -72,13 +79,20 @@ export const useZoom = (
 
   const zoomIn = useCallback(() => setZoom((current) => current + step), [setZoom, step]);
   const zoomOut = useCallback(() => setZoom((current) => current - step), [setZoom, step]);
+  const zoomAtPoint = useCallback(
+    (next: ZoomValue, clientX: number, clientY: number) =>
+      setZoom(next, target ? offsetFromCentre(target, clientX, clientY) : undefined),
+    [setZoom, target]
+  );
 
-  const zoomTargetRef = useCallback((element: HTMLElement | null) => setTarget(element), []);
+  const zoomTargetRef = useCallback((element: HTMLElement | null) => {
+    setTarget(element);
+    if (!element) setIsZooming(false);
+  }, []);
 
   useEffect(() => {
     if (!target) return undefined;
-    const touchListenerTarget =
-      (touchTarget && 'current' in touchTarget ? touchTarget.current : touchTarget) ?? target;
+    const touchListenerTarget = touchTarget?.current ?? target;
     let pinch: { distance: number; zoom: number; centre: ZoomOffset } | undefined;
     const touchCentre = (touches: TouchList): ZoomOffset => {
       const [first, second] = [touches[0]!, touches[1]!];
@@ -111,28 +125,35 @@ export const useZoom = (
       pinch = undefined;
       setIsZooming(false);
     };
-    const handleWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      setZoom(
-        (current) => (event.deltaY < 0 ? current + step : current - step),
-        offsetFromCentre(target, event.clientX, event.clientY)
-      );
-    };
-
     touchListenerTarget.addEventListener('touchstart', handleTouchStart, { passive: true });
     touchListenerTarget.addEventListener('touchmove', handleTouchMove, { passive: false });
     touchListenerTarget.addEventListener('touchend', handleTouchEnd);
     touchListenerTarget.addEventListener('touchcancel', handleTouchEnd);
-    target.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
       touchListenerTarget.removeEventListener('touchstart', handleTouchStart);
       touchListenerTarget.removeEventListener('touchmove', handleTouchMove);
       touchListenerTarget.removeEventListener('touchend', handleTouchEnd);
       touchListenerTarget.removeEventListener('touchcancel', handleTouchEnd);
-      target.removeEventListener('wheel', handleWheel);
     };
-  }, [target, touchTarget, setZoom, step]);
+  }, [target, touchTarget, setZoom]);
 
-  return { zoom, zoomIn, zoomOut, setZoom, zoomTargetRef, isZooming, aimed };
+  useEffect(() => {
+    const wheelListenerTarget = wheelTarget?.current ?? target;
+    if (!wheelListenerTarget) return undefined;
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      // Don't let the browser zoom the page, even while the picture isn't available.
+      event.preventDefault();
+      if (!target) return;
+      zoomAtPoint(
+        (current) => (event.deltaY < 0 ? current + step : current - step),
+        event.clientX,
+        event.clientY
+      );
+    };
+    wheelListenerTarget.addEventListener('wheel', handleWheel, { passive: false });
+    return () => wheelListenerTarget.removeEventListener('wheel', handleWheel);
+  }, [target, wheelTarget, zoomAtPoint, step]);
+
+  return { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed };
 };

@@ -78,15 +78,21 @@ export function UnreadBadge({ highlight, count, dm }: UnreadBadgeProps) {
   );
 }
 
-/** Keeps a badge centered in a fixed-width slot, so rows with and without one line up. */
-export function UnreadBadgeCenter({ children }: { children?: ReactNode }) {
+/** Centers a badge, optionally reserving the standard status width to align it with other rows. */
+export function UnreadBadgeCenter({
+  children,
+  reserveSpace = true,
+}: {
+  children?: ReactNode;
+  reserveSpace?: boolean;
+}) {
   return (
     <Box
       as="span"
       shrink="No"
       alignItems="Center"
       justifyContent="Center"
-      style={{ minWidth: toRem(24) }}
+      style={reserveSpace ? { minInlineSize: toRem(24) } : undefined}
     >
       {children}
     </Box>

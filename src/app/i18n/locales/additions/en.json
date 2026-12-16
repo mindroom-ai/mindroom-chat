@@ -234,7 +234,8 @@
       "close": "Close",
       "previous": "Previous image",
       "next": "Next image",
-      "wheelZoomHint": "{{key}} + scroll to zoom"
+      "controls": "Image controls",
+      "fit": "Fit image"
     },
     "inviteUserPrompt": {
       "invited": "Invited {{user}}.",
@@ -632,6 +633,7 @@
       },
       "sidebar": {
         "title": "Sidebar",
+        "tabUnavailable": "Currently unavailable.",
         "navigation": "Navigation",
         "direct": "Show Direct Messages in the sidebar",
         "directDescription": "Direct messages in their own rail tab. When hidden, open them from Home or the ⋮ menu in Home.",
@@ -2988,6 +2990,10 @@
     "close": "Close thread",
     "resizeSecond": "Resize second thread",
     "second": "Second thread",
+    "keepOnSide": "Keep on the side",
+    "swapSides": "Swap sides",
+    "expandSide": "Expand",
+    "restoreSide": "Open side thread: {{name}}",
     "dropSecond": "Drop to open in second column",
     "newUnknown": "New",
     "newAndReplies": "{{news}} · {{replies}}",

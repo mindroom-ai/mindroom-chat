@@ -10,20 +10,14 @@ import {
 } from '../helpers/matrix';
 import { openThreadCardMenu as openCardMenu, threadCard as card } from '../helpers/threadCardMenu';
 
-// Open in second column: a thread card's menu keeps the open thread (A) and shows the card's thread
-// (B) in a second column, a side panel of the room with its own banner, timeline and composer. On
-// a wide page the room's messages stay beside A while B shows (three columns), whatever layout is
-// stored; narrower, A fills the page beside B. B survives a reload, Close removes it and takes the
-// focus back to A's composer, the stored layout holding again. A card dragged to the room's end
-// edge opens there too, and a phone does not offer it.
-
+// Full remains Full with a second thread; a deliberately chosen Beside can use three columns.
 const column = (page: Page): Locator => page.getByTestId('thread-column');
 const second = (page: Page): Locator => page.getByTestId('second-thread-panel');
 const composerIn = (scope: Locator): Locator => scope.locator('[data-editable-name="RoomInput"]');
 
 test('Open in second column shows a second thread in its own column at each width', async ({
   page,
-}, testInfo) => {
+}) => {
   test.skip(!hasPrimaryCredentials(), 'Local Matrix accounts required');
   test.slow();
   const homeserver = getHomeserver();
@@ -91,15 +85,14 @@ test('Open in second column shows a second thread in its own column at each widt
   });
   await expect(column(page).getByText('Example message beta', { exact: true })).toHaveCount(0);
 
-  // Opening A keeps the messages beside it while B shows: messages | A | B.
+  // Opening A leaves the stored Full layout alone: A | B.
   await card(page, alpha).click();
   await expect(column(page).getByText('Example thread alpha reply')).toBeVisible({
     timeout: 30_000,
   });
-  await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
-  await expect(card(page, alpha)).toBeVisible();
+  await expect(column(page)).toHaveAttribute('data-filled', 'true');
+  await expect(card(page, alpha)).toHaveCount(0);
   await expect(second(page)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('open-beside-1920.png') });
 
   // B survives a reload.
   await page.reload();
@@ -115,7 +108,6 @@ test('Open in second column shows a second thread in its own column at each widt
   await expect(second(page)).toBeVisible();
   const [a, b] = await Promise.all([column(page).boundingBox(), second(page).boundingBox()]);
   expect(a && b && a.x + a.width <= b.x + 1).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('open-beside-1280.png') });
 
   // Close takes the focus to A's composer.
   await composerIn(second(page)).click();
@@ -185,6 +177,29 @@ test('Open in second column shows a second thread in its own column at each widt
     timeout: 30_000,
   });
   await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
+
+  // The narrow strip's Close returns focus to the addressed conversation too.
+  await page.setViewportSize({ width: 790, height: 840 });
+  const recovery = page.getByTestId('second-thread-recovery');
+  await recovery.getByRole('button', { name: 'Open side thread: Example thread gamma' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(recovery).toHaveCount(0);
+  await expect(composerIn(column(page))).toBeFocused();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+
+  // From a direct room route the Keep command returns to that room, not an overview.
+  await column(page).getByRole('button', { name: 'Thread options' }).press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  const roomPath = `/home/${encodeURIComponent(roomId)}`;
+  await expect(page).toHaveURL(
+    (url) =>
+      (url.pathname === roomPath || url.pathname.startsWith(`${roomPath}/`)) &&
+      !url.searchParams.has('threadId')
+  );
+  await expect(second(page).getByText('Example thread beta reply')).toBeVisible();
+  await expect(column(page)).toHaveCount(0);
 
   // A phone does not offer it.
   await page.setViewportSize({ width: 390, height: 844 });

@@ -8,7 +8,7 @@ import { settingsModalAtom } from '../../navigation/settingsModal';
 import { SettingsPages } from '../../navigation/settingsPages';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
-import { usePluginRailTabs } from '../../plugins/railTabs';
+import { type RegisteredRailTab, usePluginRailTabs } from '../../plugins/railTabs';
 import { registeredPlugins } from '../../plugins/registry';
 import {
   RAIL_BUTTON_ORDER,
@@ -17,6 +17,7 @@ import {
   usePluginRailTabToggle,
   useRailButtonToggle,
 } from '../../settings/railButtons';
+import { PluginRailTabAvailability } from '../../settings/PluginRailTabAvailability';
 import { MenuEntry, MenuGroup, MenuSwitchEntry } from '../../ui/MenuEntry';
 import { useDirectRoomIds } from '../direct/useDirectRooms';
 import { SidebarContextMenu } from './SidebarContextMenu';
@@ -85,8 +86,13 @@ function RailVisibilitySwitch({ button, label }: { button: RailButton; label: st
   return <VisibilitySwitchRow label={label} toggle={useRailButtonToggle(button)} />;
 }
 
-function PluginRailVisibilitySwitch({ tabKey, label }: { tabKey: string; label: string }) {
-  return <VisibilitySwitchRow label={label} toggle={usePluginRailTabToggle(tabKey)} />;
+function PluginRailVisibilitySwitch({ tab }: { tab: RegisteredRailTab }) {
+  const toggle = usePluginRailTabToggle(tab.key);
+  return (
+    <PluginRailTabAvailability tab={tab}>
+      {(available) => available && <VisibilitySwitchRow label={tab.label} toggle={toggle} />}
+    </PluginRailTabAvailability>
+  );
 }
 
 /** Menu body mounted only while open so closed-rail renders add no store subscriptions. */
@@ -125,9 +131,7 @@ function RailVisibilityMenuContent({
           <Fragment key={button}>
             <RailVisibilitySwitch button={button} label={t(RAIL_BUTTON_LABEL_KEY[button])} />
             {button === 'usage' &&
-              pluginTabs.map(({ key, label }) => (
-                <PluginRailVisibilitySwitch key={key} tabKey={key} label={label} />
-              ))}
+              pluginTabs.map((tab) => <PluginRailVisibilitySwitch key={tab.key} tab={tab} />)}
           </Fragment>
         ))}
       </MenuGroup>

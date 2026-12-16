@@ -127,10 +127,11 @@ vi.mock('../navigation/useRoomRouteParams', () => ({
   useRoomRouteParams: () => ({}),
 }));
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router-dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router-dom')>()),
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
-  useLocation: () => ({}),
+  useLocation: () => ({ pathname: '/room/!room:example.org', search: '', key: 'default' }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams(state.threadId ? { threadId: state.threadId } : {})],
 }));

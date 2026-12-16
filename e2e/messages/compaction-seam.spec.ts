@@ -551,6 +551,7 @@ test('each compaction is a seam at its spot in the reply, in each of its states'
       await expectContrast(icon, 3);
       await expectContrast(card.locator('svg').first(), 3);
       await page.mouse.move(0, 0);
+      await expect(card).toHaveCount(0);
     }
   }
 

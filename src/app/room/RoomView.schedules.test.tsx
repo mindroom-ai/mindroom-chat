@@ -31,8 +31,8 @@ vi.mock('../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined
 vi.mock('../event-store/engine/engineContext', () => ({
   useSyncEngine: () => ({ noteRoomFocused: () => undefined, clearRoomFocus: () => undefined }),
 }));
-vi.mock('./threadLayout', () => ({
-  THREAD_COLUMN_WIDTH_KEY: 'thread-col-width',
+vi.mock(import('./threadLayout'), async (original) => ({
+  ...(await original()),
   useThreadLayout: () => ({
     layout: threadLayoutState.layout,
     roomy: threadLayoutState.roomy,

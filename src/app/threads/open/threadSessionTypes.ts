@@ -3,13 +3,18 @@ import type { PersistThreadEventCache } from '../../event-store/engine/enginePer
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import type { ScheduleReconcileFn } from './threadOpenCacheFirst';
 
-export type ThreadRoute = Readonly<{ roomId: string; threadId: string; eventId?: string }>;
+export type ThreadRoute = Readonly<{
+  roomId: string;
+  threadId: string;
+  eventId?: string;
+}>;
 export type ThreadOpenLease = Readonly<{ roomId: string; threadId: string; generation: number }>;
 export type PendingThreadTarget = Readonly<{
   requestId: number;
   threadId: string;
   eventId: string;
   highlight: boolean;
+  restoreOffset?: number;
   attempts: number;
 }>;
 export type ThreadSessionSnapshot = Readonly<{
@@ -46,6 +51,7 @@ export type ThreadTargetCommands = {
     threadId: string;
     eventId: string;
     highlight: boolean;
+    restoreOffset?: number;
     onScroll?: (success: boolean) => void;
   }): void;
   complete(requestId: number, success: boolean): void;
@@ -63,6 +69,7 @@ export type ThreadOpenViewportPort = {
   resetForOpen(): void;
   requestLatestPin(): void;
 };
+export type InitialThreadPlace = { eventId: string; offset: number; finish: () => void };
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;
@@ -74,6 +81,8 @@ export type ThreadOpenRuntime = {
   debugTraceId?: string;
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
+  onThreadHistoryUnavailable?: () => void;
+  readInitialPlace?: () => InitialThreadPlace | undefined;
 };
 export type ThreadPageCommit =
   | {

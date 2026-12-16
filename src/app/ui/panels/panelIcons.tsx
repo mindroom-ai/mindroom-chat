@@ -20,3 +20,23 @@ export const ShrinkIcon: IconSrc = () => (
     strokeLinejoin="round"
   />
 );
+
+export const SplitIcon: IconSrc = () => (
+  <path
+    d="M3 5h18v14H3zM14 5v14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinejoin="round"
+  />
+);
+export const SwapIcon: IconSrc = () => (
+  <path
+    d="M3 8h17l-4-4m5 12H4l4 4"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  />
+);

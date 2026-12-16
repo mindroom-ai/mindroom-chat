@@ -229,7 +229,8 @@
       "close": "Tutup",
       "previous": "Gambar sebelumnya",
       "next": "Gambar berikutnya",
-      "wheelZoomHint": "{{key}} + gulir untuk memperbesar"
+      "controls": "Kontrol gambar",
+      "fit": "Sesuaikan gambar"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} telah diundang.",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "Bilah sisi",
+        "tabUnavailable": "Saat ini tidak tersedia.",
         "navigation": "Navigasi",
         "direct": "Tampilkan Pesan langsung di bilah sisi",
         "directDescription": "Pesan langsung di tab bilah sisinya sendiri. Saat disembunyikan, buka dari Beranda atau menu ⋮ di Beranda.",
@@ -2891,6 +2893,10 @@
     "close": "Tutup utas",
     "resizeSecond": "Ubah ukuran utas kedua",
     "second": "Utas kedua",
+    "keepOnSide": "Pertahankan di samping",
+    "swapSides": "Tukar posisi",
+    "expandSide": "Perluas",
+    "restoreSide": "Buka utas samping: {{name}}",
     "dropSecond": "Lepas untuk membuka di kolom kedua",
     "newUnknown": "Baru",
     "newAndReplies": "{{news}} · {{replies}}",

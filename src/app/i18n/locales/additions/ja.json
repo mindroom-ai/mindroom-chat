@@ -229,7 +229,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",
@@ -617,6 +618,7 @@
       },
       "sidebar": {
         "title": "サイドバー",
+        "tabUnavailable": "現在利用できません。",
         "navigation": "ナビゲーション",
         "direct": "サイドバーにダイレクトメッセージを表示する",
         "directDescription": "ダイレクトメッセージを専用のサイドバータブに表示します。非表示にした場合は、ホームまたはホームの ⋮ メニューから開けます。",
@@ -2891,6 +2893,10 @@
     "close": "スレッドを閉じる",
     "resizeSecond": "2つ目のスレッドのサイズを変更",
     "second": "2つ目のスレッド",
+    "keepOnSide": "横に残す",
+    "swapSides": "左右を入れ替える",
+    "expandSide": "拡大",
+    "restoreSide": "横のスレッドを開く: {{name}}",
     "dropSecond": "ドロップして2列目で開く",
     "newUnknown": "新着",
     "newAndReplies": "{{news}} · {{replies}}",
