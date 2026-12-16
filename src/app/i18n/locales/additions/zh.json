@@ -2688,6 +2688,7 @@
       "settingDescription": "长按发送可为单条消息另选方式。"
     },
     "replyInThread": "在讨论串中回复…",
+    "newThread": "新话题…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
     "newThreadWith": "与 {{name}} 新建讨论串…",
     "aiEdit": {

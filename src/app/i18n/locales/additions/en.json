@@ -2781,6 +2781,7 @@
       "settingDescription": "Hold Send to choose for one message."
     },
     "replyInThread": "Reply in thread…",
+    "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
     "newThreadWith": "New thread with {{name}}…",
     "aiEdit": {

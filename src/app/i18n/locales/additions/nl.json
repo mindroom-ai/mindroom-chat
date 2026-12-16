@@ -2781,6 +2781,7 @@
       "settingDescription": "Houd Verzenden ingedrukt om per bericht te kiezen."
     },
     "replyInThread": "Antwoorden in thread…",
+    "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
     "aiEdit": {

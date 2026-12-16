@@ -2781,6 +2781,7 @@
       "settingDescription": "किसी एक संदेश के लिए चुनने को भेजें दबाकर रखें।"
     },
     "replyInThread": "थ्रेड में जवाब दें…",
+    "newThread": "नया थ्रेड…",
     "newThreadIn": "{{room}} में नया थ्रेड…",
     "newThreadWith": "{{name}} के साथ नया थ्रेड…",
     "aiEdit": {

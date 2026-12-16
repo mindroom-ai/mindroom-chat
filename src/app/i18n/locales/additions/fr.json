@@ -2874,6 +2874,7 @@
       "settingDescription": "Maintenez Envoyer pour choisir pour un seul message."
     },
     "replyInThread": "Répondre dans le fil…",
+    "newThread": "Nouveau fil…",
     "newThreadIn": "Nouveau fil dans {{room}}…",
     "newThreadWith": "Nouveau fil avec {{name}}…",
     "aiEdit": {

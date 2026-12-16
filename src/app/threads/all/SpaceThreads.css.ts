@@ -195,6 +195,8 @@ export const ComposerTargetBar = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300, columnGap: config.space.S200 } },
 });
 
+const phoneViewport = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
+const editorHeader = '[data-composer-header]';
 const destinationFrame = createContainer();
 const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
 const shortcutTouchSize = '44px';
@@ -203,7 +205,8 @@ const pickerAndGaps = '7rem';
 // Show both captions only when each has a 3rem budget after the picker and shortcuts.
 const tightDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + ${pickerAndGaps} + 6rem))`;
 // When even the clock would squeeze the selected name, including at high Page Zoom, hide it.
-const tightestDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + 9rem))`;
+const clockBudget = `calc(${shortcutRow} + 9rem)`;
+const tightestDestinations = `${destinationFrame} (max-width: ${clockBudget})`;
 // With captions and clock gone: 1rem for row padding and gaps, 2.25rem for the picker avatar
 // and chevron, 1.5rem for 2em of B300 text, and four spaces capped at 4px in the picker.
 const crowdedDestinations = `${narrowDestinations} and (width < calc(${shortcutRow} + 4.75rem + min(16px, 1rem)))`;
@@ -278,6 +281,7 @@ export const RecentDestinations = style({
       flexShrink: 0,
       columnGap: toRem(2),
       marginInlineStart: 'auto',
+      '@media': { [phoneViewport]: { selectors: { [`${editorHeader} &`]: { columnGap: 0 } } } },
     },
     // Shortcuts yield to the editor on short layouts and to the picker on narrow ones.
     [shortRoomArea]: { display: 'none' },
@@ -285,9 +289,9 @@ export const RecentDestinations = style({
   },
 });
 // The visible tiles already have an inset inside the 44px row. Only the editor uses it.
-globalStyle(`[data-composer-header] > ${ComposerDestinationFrame} > ${ComposerDestinations}`, {
+globalStyle(`${editorHeader} > ${ComposerDestinationFrame} > ${ComposerDestinations}`, {
   '@media': {
-    [`(max-width: ${MOBILE_MAX_WIDTH}px)`]: {
+    [phoneViewport]: {
       '@container': {
         [narrowDestinations]: { paddingBlockStart: 0 },
         [shortRoomArea]: { paddingBlockStart: config.space.S200 },
@@ -295,6 +299,16 @@ globalStyle(`[data-composer-header] > ${ComposerDestinationFrame} > ${ComposerDe
       },
     },
   },
+});
+// Match selectable destinations even without a recent row (and therefore no container).
+globalStyle(
+  `${editorHeader} ${ComposerDestination}:has(> ${DestinationPicker}) > ${DestinationLabel}`,
+  {
+    '@media': { [phoneViewport]: { display: 'none' } },
+  }
+);
+globalStyle(`${editorHeader} ${RecentDestinations} > ${DestinationLabel}`, {
+  '@media': { [phoneViewport]: { '@container': { [narrowDestinations]: { display: 'none' } } } },
 });
 export const RecentDestination = style({
   minInlineSize: 0,
@@ -319,6 +333,15 @@ export const RecentDestinationClock = style({
   '@container': {
     [tightDestinations]: { display: 'inline-flex' },
     [tightestDestinations]: { display: 'none' },
+    [`${narrowDestinations} and (width > ${clockBudget})`]: {
+      '@media': {
+        [phoneViewport]: {
+          selectors: {
+            [`${editorHeader} &`]: { display: 'inline-flex', marginInlineEnd: config.space.S100 },
+          },
+        },
+      },
+    },
   },
 });
 export const RecentDestinationAvatar = style({
@@ -328,6 +351,16 @@ export const RecentDestinationAvatar = style({
       minBlockSize: `min(${toRem(24)}, 100%)`,
       maxInlineSize: '100%',
       maxBlockSize: '100%',
+      '@media': {
+        [phoneViewport]: {
+          selectors: {
+            [`${editorHeader} &`]: {
+              minInlineSize: `min(${toRem(28)}, 100%)`,
+              minBlockSize: `min(${toRem(28)}, 100%)`,
+            },
+          },
+        },
+      },
     },
   },
 });
