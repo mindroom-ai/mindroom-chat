@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
-import { cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { resetPendingThreadTagsForTests } from '../tags/threadTagPending';
+import { setThreadResolved } from '../tags/useMutateThreadTags';
+import { makeFakeListClient, makeFakeListRoom } from '../all/test-utils/fakeListRoom';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from './CompactRoomView';
 
@@ -31,14 +34,6 @@ vi.mock('./compactThreadCardViewModel', () => ({
   useCompactThreadCardViewModels: ({ threadRootIds }: { threadRootIds: string[] }) =>
     threadRootIds.map(viewModel),
 }));
-vi.mock('../tags/useRoomThreadTags', () => ({
-  useToggleThreadResolution: () => ({
-    canToggle: false,
-    setResolved: vi.fn(),
-    updatingThreadRootIds: new Set(),
-    error: undefined,
-  }),
-}));
 vi.mock('../../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => ({
     canPin: true,
@@ -61,16 +56,20 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID } as unknown as Room;
+const room = makeFakeListRoom(ROOM_ID, 'Compact', { knownRootIds: ['$a', '$b', '$c'] });
+const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
+const mx = makeFakeListClient([room], sendStateEvent);
 const list = (threadRootIds: string[], filterBarShown = false) => (
-  <CompactRoomView
-    room={room}
-    filterBarShown={filterBarShown}
-    threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
-    onThreadClick={vi.fn()}
-    compactRoomScrollStateRef={{ current: new Map() }}
-  />
+  <MatrixClientProvider value={mx}>
+    <CompactRoomView
+      room={room}
+      filterBarShown={filterBarShown}
+      threadRootIds={threadRootIds}
+      threadRecordMap={new Map()}
+      onThreadClick={vi.fn()}
+      compactRoomScrollStateRef={{ current: new Map() }}
+    />
+  </MatrixClientProvider>
 );
 
 let motion: ReturnType<typeof standInForListMotion>;
@@ -87,12 +86,15 @@ const glided = () =>
 
 beforeEach(() => {
   state.pinned = [];
+  sendStateEvent.mockClear();
   motion = standInForListMotion();
 });
 
 afterEach(() => {
   cleanup();
   motion.restore();
+  resetPendingThreadTagsForTests();
+  vi.useRealTimers();
 });
 
 describe('the compact thread list in motion', () => {
@@ -139,5 +141,35 @@ describe('the compact thread list in motion', () => {
     rerender(list(['$a', '$b', '$c']));
 
     expect(glided().sort()).toEqual(['$a', '$b', '$c']);
+  });
+});
+
+
+describe('local resolve in Compact', () => {
+  it('sends immediately, marks the live card and folds an inert copy while its neighbor glides', async () => {
+    vi.useFakeTimers();
+    const { container, rerender } = render(list(['$a', '$b']));
+    const resolve = container.querySelector('[data-compact-thread-resolve]')!;
+    await act(async () => {
+      fireEvent.click(resolve);
+      expect(sendStateEvent).toHaveBeenCalledOnce();
+      expect(resolve.closest('[data-motion-row]')?.hasAttribute('data-motion-fold')).toBe(true);
+      rerender(list(['$b']));
+    });
+
+    expect(container.querySelector('[data-scroll-anchor="$a"]')).toBeNull();
+    expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
+    expect(motion.left()[0]?.textContent).toContain('$a');
+    expect(glided()).toEqual(['$b']);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(motion.left()).toEqual([]);
+  });
+
+  it('does not replay a resolve that happened before this overview mounted', async () => {
+    await setThreadResolved(mx, room, '$a', true);
+    const { container, rerender } = render(list(['$a', '$b']));
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+    rerender(list(['$b']));
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
   });
 });

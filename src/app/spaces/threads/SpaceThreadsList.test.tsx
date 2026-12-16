@@ -28,6 +28,7 @@ import {
   hasPendingThreadTags,
   resetPendingThreadTagsForTests,
 } from '../../threads/tags/threadTagPending';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -105,7 +106,10 @@ const renderScenario = ({
   entries: ReturnType<typeof makeSpaceThreadEntry>[];
   sendStateEvent?: Parameters<typeof makeFakeListClient>[1];
 } & Partial<
-  Pick<AllThreadsListProps, 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'>
+  Pick<
+    AllThreadsListProps,
+    'columns' | 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'
+  >
 >) => {
   const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
   return renderAllThreadsList({
@@ -392,6 +396,43 @@ describe('AllThreadsList in a Space', () => {
     expect(screen.getByTestId('mock-thread-actions-menu')).toBeTruthy();
     rerenderProps({ roomsById: new Map([[ROOM_A, roomsById.get(ROOM_A)!]]) });
     expect(screen.queryByTestId('mock-thread-actions-menu')).toBeNull();
+  });
+
+  it('marks only the resolved room’s card on a swipe and folds it out of its column', async () => {
+    const layout = standInForListMotion();
+    const a = entry(ROOM_A, '$shared', 'Alpha');
+    const b = entry(ROOM_B, '$shared', 'Beta');
+    const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$sent' });
+    const { shellOf, rerenderProps } = renderScenario({
+      rooms: [
+        makeRoom(ROOM_A, 'Engineering', { knownRootIds: ['$shared'] }),
+        makeRoom(ROOM_B, 'Design', { knownRootIds: ['$shared'] }),
+      ],
+      entries: [a, b],
+      sections: [{ id: 'needsYou', rootIds: [a.key, b.key] }],
+      columns: true,
+      sendStateEvent,
+    });
+    const alpha = shellOf(ROOM_A, '$shared');
+    stubVisibleCompactCard(alpha.querySelector('[data-thread-root-id]')!);
+
+    await act(async () => {
+      swipeCard(alpha);
+      expect(sendStateEvent).toHaveBeenCalledWith(
+        ROOM_A,
+        MINDROOM_THREAD_TAGS_EVENT,
+        expect.objectContaining({ set_by: ME }),
+        buildPerTagStateKey('$shared', 'resolved')
+      );
+      expect(alpha.querySelector('[data-motion-fold]')).not.toBeNull();
+      expect(shellOf(ROOM_B, '$shared').querySelector('[data-motion-fold]')).toBeNull();
+      rerenderProps({ entryKeys: [b.key], sections: [{ id: 'needsYou', rootIds: [b.key] }] });
+    });
+
+    const [copy] = layout.left();
+    expect(copy?.hasAttribute('data-motion-fold-copy')).toBe(true);
+    expect(copy?.textContent).toContain('Alpha');
+    expect(layout.glided()).toEqual([b.key]);
   });
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
