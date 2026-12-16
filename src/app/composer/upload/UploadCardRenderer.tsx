@@ -63,10 +63,7 @@ type UploadErrorLineProps = {
   fileSize: number;
   maxUploadSize?: number;
   onCompressToZip?: () => void;
-  compressToZipLabel?: string;
   onRetry?: () => void;
-  /** Text of the retry action. */
-  retryLabel?: string;
 };
 
 /** Errors and recovery actions under a staged file. */
@@ -75,10 +72,9 @@ function UploadErrorLine({
   fileSize,
   maxUploadSize,
   onCompressToZip,
-  compressToZipLabel,
   onRetry,
-  retryLabel,
 }: UploadErrorLineProps) {
+  const { t } = useTranslation();
   const message = getMatrixUploadErrorMessage(error, undefined, { fileSize, maxUploadSize });
   const tooLarge = isTooLargeError(error);
   return (
@@ -86,13 +82,13 @@ function UploadErrorLine({
       <UploadCardError>{message}</UploadCardError>
       {tooLarge && onCompressToZip ? (
         <KitButton size="sm" onClick={onCompressToZip}>
-          {compressToZipLabel}
+          {t('sharedUi.uploadCardRenderer.compressToZip')}
         </KitButton>
       ) : (
         !tooLarge &&
         onRetry && (
           <KitButton size="sm" tone="critical" onClick={onRetry}>
-            {retryLabel}
+            {t('sharedUi.uploadCardRenderer.retry')}
           </KitButton>
         )
       )}
@@ -284,11 +280,9 @@ export const UploadCardRenderer = ({
               fileSize={upload.file.size}
               maxUploadSize={maxUploadSize}
               onCompressToZip={canCompressToZip ? () => onCompressToZip(fileItem) : undefined}
-              compressToZipLabel={t('sharedUi.uploadCardRenderer.compressToZip')}
               onRetry={
                 autoUpload ? (!blocked ? () => void startUpload() : undefined) : onDeferredRetry
               }
-              retryLabel={t('sharedUi.uploadCardRenderer.retry')}
             />
           )
         )
