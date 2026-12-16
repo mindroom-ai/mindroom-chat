@@ -2479,7 +2479,8 @@
         "removedRoomTopic": "أزال <sender>⁨{{sender}}⁩</sender> موضوع الغرفة"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "عرض الرسالة كاملة"
+        "showFullMessage": "عرض الرسالة كاملة",
+        "earlierUnread": "قد تكون هناك رسائل سابقة غير مقروءة"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "لا توجد مهام معلّقة",

@@ -2263,7 +2263,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> heeft het onderwerp verwijderd"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Volledig bericht tonen"
+        "showFullMessage": "Volledig bericht tonen",
+        "earlierUnread": "Er zijn mogelijk eerdere ongelezen berichten"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Helemaal bij",

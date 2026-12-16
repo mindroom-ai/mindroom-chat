@@ -2209,7 +2209,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> がトピックを削除しました"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "メッセージ全体を表示"
+        "showFullMessage": "メッセージ全体を表示",
+        "earlierUnread": "これより前に未読のメッセージがあるかもしれません"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "すべて完了しました",

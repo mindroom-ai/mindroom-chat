@@ -2790,7 +2790,6 @@
       },
       "mindroomRoomTimeline": {
         "newMessages": "New Messages",
-        "earlierUnread": "There may be earlier unread messages",
         "jumpToUnread": "Jump to Unread",
         "markAsRead": "Mark as Read",
         "failedToLoadThisThread": "Failed to load this thread.",

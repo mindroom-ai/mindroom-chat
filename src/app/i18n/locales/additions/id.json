@@ -2209,7 +2209,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> menghapus topik"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Tampilkan pesan lengkap"
+        "showFullMessage": "Tampilkan pesan lengkap",
+        "earlierUnread": "Mungkin ada pesan sebelumnya yang belum dibaca"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Semua sudah beres",

@@ -2263,7 +2263,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> konuyu kaldırdı"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Mesajın tamamını göster"
+        "showFullMessage": "Mesajın tamamını göster",
+        "earlierUnread": "Daha eski okunmamış mesajlar olabilir"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Her şey tamam",

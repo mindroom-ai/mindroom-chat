@@ -2263,7 +2263,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> hat das Thema entfernt"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Ganze Nachricht anzeigen"
+        "showFullMessage": "Ganze Nachricht anzeigen",
+        "earlierUnread": "Es gibt möglicherweise ältere ungelesene Nachrichten"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Alles erledigt",

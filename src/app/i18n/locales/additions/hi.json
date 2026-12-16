@@ -2263,7 +2263,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> ने विषय हटाया"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "पूरा संदेश दिखाएँ"
+        "showFullMessage": "पूरा संदेश दिखाएँ",
+        "earlierUnread": "कुछ पुराने संदेश अपठित हो सकते हैं"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "सब कुछ पूरा हो गया",

@@ -2317,7 +2317,8 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> ha rimosso l’argomento"
       },
       "mindroomRoomTimeline": {
-        "showFullMessage": "Mostra messaggio completo"
+        "showFullMessage": "Mostra messaggio completo",
+        "earlierUnread": "Potrebbero esserci messaggi precedenti non letti"
       },
       "compactRoomEmptyState": {
         "allCaughtUp": "Tutto in ordine",
