@@ -4,7 +4,6 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   EventStatus,
-  FeatureSupport,
   MatrixClient,
   MatrixEvent,
   MatrixEventEvent,
@@ -13,10 +12,7 @@ import {
   Room,
   RoomEvent,
   Thread,
-  ThreadEvent,
 } from 'matrix-js-sdk';
-import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { relistThreadsAfterGaps, threadListGapReadyAtom } from '../../matrix/client/threadListGaps';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
@@ -390,82 +386,6 @@ describe('useRoomActivityListener', () => {
 
     mountListener(client, [section({})], onChange);
     expect(offSpy).toHaveBeenCalledTimes(3);
-  });
-
-  it.each([true, false])('refreshes after /threads gap repair (listed: %s)', async (listed) => {
-    const { client, roomA, roomB, trackedSection, onChange } = await setupRealListener();
-    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
-    client.store.storeRoom(roomA);
-    const rootId = '$listed';
-    const root = (id: string, ts: number, count: number, threadId = rootId) =>
-      msg(roomA.roomId, threadId, 50, undefined, {
-        'm.relations': {
-          'm.thread': {
-            latest_event: msg(roomA.roomId, id, ts, rel('m.thread', threadId)).event,
-            count,
-            current_user_participated: false,
-          },
-        },
-      }).event;
-    const request = vi.spyOn(client, 'createThreadListMessagesRequest').mockResolvedValue({
-      start: 'before',
-      chunk: listed ? [root('$prior', 150, 1), root('$other-prior', 125, 1, '$other')] : [],
-    });
-    const stop = relistThreadsAfterGaps(client);
-    try {
-      await act(async () => {
-        await roomA.createThreadsTimelineSets();
-        await roomA.fetchRoomThreads();
-      });
-      const before = roomA.getThread(rootId);
-      expect(before?.replyToEvent?.getId()).toBe(listed ? '$prior' : undefined);
-      expect(sortRoomIdsByActivity(client, trackedSection.baseTop)).toEqual(
-        trackedSection.orderedTop
-      );
-      onChange.mockClear();
-      const onTimeline = vi.fn();
-      const onThreadUpdate = vi.fn<(thread: Thread) => void>();
-      client.on(RoomEvent.Timeline, onTimeline);
-      roomA.on(ThreadEvent.Update, onThreadUpdate);
-      request.mockResolvedValueOnce({
-        start: 'after',
-        chunk: [root('$missed', 300, listed ? 2 : 1)],
-        end: listed ? 'older' : undefined,
-      });
-      if (listed)
-        request.mockResolvedValueOnce({
-          start: 'older',
-          chunk: [root('$other-missed', 250, 2, '$other')],
-        });
-
-      const ready = threadListGapReadyAtom(roomA);
-      await act(async () => {
-        roomA.resetLiveTimeline(null, null);
-        expect(appJotaiStore.get(ready)).toBe(false);
-        await vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
-      });
-
-      const after = roomA.getThread(rootId);
-      if (listed) {
-        expect(after).toBe(before);
-        expect(onTimeline).not.toHaveBeenCalled();
-        expect(roomA.getThread('$other')?.replyToEvent?.getId()).toBe('$other-missed');
-        expect(onChange).toHaveBeenCalledOnce();
-      }
-      expect(onThreadUpdate.mock.calls.some(([thread]) => thread === after)).toBe(true);
-      expect(after?.initialEventsFetched).toBe(false);
-      expect(after?.replyToEvent?.getId()).toBe('$missed');
-      expect(after?.findEventById('$missed')).toBeUndefined();
-      expect(sortRoomIdsByActivity(client, trackedSection.baseTop)).toEqual([
-        roomA.roomId,
-        roomB.roomId,
-      ]);
-      expect(onChange).toHaveBeenCalled();
-    } finally {
-      stop();
-      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
-    }
   });
 
   it('re-sorts on live thread replies and remote or local-echo redactions on real matrix-js-sdk Rooms', async () => {

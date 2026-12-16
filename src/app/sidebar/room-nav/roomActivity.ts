@@ -9,7 +9,7 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
-import { subscribeThreadGapSummaries } from '../../matrix/client/threadListGaps';
+import { subscribeThreadListGapRepair } from '../../matrix/client/threadListGaps';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -139,7 +139,7 @@ export type ActivityTrackedSection = {
  * re-emits on the client as `RoomEvent.Timeline`), `RoomEvent.Redaction` (covering both remote
  * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
  * changes while at least one tracked section uses Recent sorting or shows activity times. Also
- * refreshes after gap repair changes an existing thread summary without delivering a live event.
+ * refreshes after gap repair, which can recover replies without delivering a live event.
  * Ignores backfill and non-message events (state events, reactions, edits, hidden references).
  */
 export const useRoomActivityListener = (
@@ -211,10 +211,10 @@ export const useRoomActivityListener = (
     client.on(RoomEvent.Redaction, onRedaction);
     client.on(MatrixEventEvent.Decrypted, onDecrypted);
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
-    const stopGapSummaries = subscribeThreadGapSummaries(client, refreshTrackedSections);
+    const stopGapRepair = subscribeThreadListGapRepair(client, refreshTrackedSections);
     return () => {
       stopTrust();
-      stopGapSummaries();
+      stopGapRepair();
       client.off(RoomEvent.Timeline, onTimeline);
       client.off(RoomEvent.Redaction, onRedaction);
       client.off(MatrixEventEvent.Decrypted, onDecrypted);

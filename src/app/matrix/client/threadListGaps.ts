@@ -146,14 +146,14 @@ export const threadListGapReadyAtom = (room: Room) => {
 export const useThreadListGapReady = (room: Room): boolean =>
   useAtomValue(threadListGapReadyAtom(room), { store: appJotaiStore });
 
-type GapSummaryListener = (roomId: string) => void;
-const gapSummaryListeners = new WeakMap<MatrixClient, Set<GapSummaryListener>>();
+type GapRepairListener = (roomId: string) => void;
+const gapRepairListeners = new WeakMap<MatrixClient, Set<GapRepairListener>>();
 
-/** Existing thread-list roots can get new summaries without delivering a room timeline event. */
-export const subscribeThreadGapSummaries = (mx: MatrixClient, listener: GapSummaryListener) => {
-  const listeners = gapSummaryListeners.get(mx) ?? new Set<GapSummaryListener>();
+/** Notifies once when a room finishes gap repair, even if it needed retries. */
+export const subscribeThreadListGapRepair = (mx: MatrixClient, listener: GapRepairListener) => {
+  const listeners = gapRepairListeners.get(mx) ?? new Set<GapRepairListener>();
   listeners.add(listener);
-  gapSummaryListeners.set(mx, listeners);
+  gapRepairListeners.set(mx, listeners);
   return () => {
     listeners.delete(listener);
   };
@@ -211,8 +211,7 @@ const relistSince = async (
   since: number,
   gaps: WeakMap<Thread, GapState>,
   getGapSeq: () => number,
-  isStopped: () => boolean,
-  onSummaryUpdate: () => void
+  isStopped: () => boolean
 ): Promise<number> => {
   const mapper = mx.getEventMapper();
   const listingGap = getGapSeq();
@@ -282,10 +281,8 @@ const relistSince = async (
     const existing = news.flatMap((entry) => entry.existing ?? []);
     for (const { thread, previous } of existing) {
       if (isStopped()) break;
-      if (summaryChanged(previous, thread.serverThreadSummary)) {
-        onSummaryUpdate();
+      if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
-      }
     }
     if (isStopped()) break;
     // eslint-disable-next-line no-await-in-loop
@@ -332,7 +329,6 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
-        let updatedSummaries = false;
         while (!stopped && pendingTs !== undefined) {
           const since = pendingTs;
           pendingTs = undefined;
@@ -344,10 +340,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
               since,
               gaps,
               () => gapSeq,
-              () => stopped,
-              () => {
-                updatedSummaries = true;
-              }
+              () => stopped
             );
             if (!stopped) lastListedTs = Math.max(lastListedTs, listedTs);
           } catch (error) {
@@ -372,10 +365,10 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           }
         }
         reading = false;
-        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
-        // Re-sort at most once for the repair, not for each root or page.
-        if (!stopped && updatedSummaries)
-          gapSummaryListeners.get(mx)?.forEach((notify) => notify(room.roomId));
+        if (!stopped && pendingTs === undefined) {
+          appJotaiStore.set(ready, true);
+          gapRepairListeners.get(mx)?.forEach((notify) => notify(room.roomId));
+        }
       };
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
         if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {
