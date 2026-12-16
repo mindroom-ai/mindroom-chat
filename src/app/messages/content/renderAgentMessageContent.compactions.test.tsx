@@ -15,6 +15,7 @@ import type { HTMLReactParserOptions } from 'html-react-parser';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { getDefaultStore } from 'jotai';
 import { ClientConfigProvider } from '../../config/useClientConfig';
+import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
 import { getSettings, settingsAtom } from '../../preferences/settings';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
 import {
@@ -50,10 +51,10 @@ vi.mock('../../matrix/protocol/longText', async (importOriginal) => {
 });
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
-  hydrateCachedLongText: async (
-    _mx: unknown,
-    source: { mxcUri: string; previewContent: Record<string, unknown> }
-  ) => sidecars.get(source.mxcUri) ?? source.previewContent,
+  hydrateCachedLongText: vi.fn(
+    async (_mx: unknown, source: { mxcUri: string; previewContent: Record<string, unknown> }) =>
+      sidecars.get(source.mxcUri) ?? source.previewContent
+  ),
 }));
 
 vi.mock('./BrokenContent', async () => ({ BrokenContent: () => null }));
@@ -679,6 +680,43 @@ describe('compaction seams in finished and live replies', () => {
     expect(screen.getAllByText(ANSWER)).toHaveLength(1);
     expect(hasWorkedRow()).toBe(false);
   });
+
+  it.each([true, false])(
+    'folds a finished sidecar on hydration only if the preview was untouched (opened: %s)',
+    async (opened) => {
+      let finishDownload!: (content: Record<string, unknown>) => void;
+      vi.mocked(hydrateCachedLongText).mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishDownload = resolve;
+        })
+      );
+      const preview = reply('Preview.', compactions, {
+        ...completed,
+        url: 'mxc://example.org/finished-preview',
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      });
+      const { container } = renderDom(replyTree(preview));
+      const seam = container.querySelector('[data-compaction-seam][data-state="success"] button')!;
+      expect(hasWorkedRow()).toBe(false);
+      if (opened) fireEvent.click(seam, { detail: 1 });
+      const card = screen.queryByRole('tooltip');
+      expect(card !== null).toBe(opened);
+
+      await domAct(async () => {
+        finishDownload({
+          msgtype: 'm.text',
+          ...completed,
+          body: ANSWER,
+          format: 'org.matrix.custom.html',
+          formatted_body: `<p>${ANSWER}</p>`,
+        });
+      });
+
+      expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+      expect(screen.queryByRole('tooltip')).toBe(card);
+      expect(hasWorkedRow()).toBe(!opened);
+    }
+  );
 
   it.each([true, false])('folds repeated seams without narration (tools shown: %s)', (shown) => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });

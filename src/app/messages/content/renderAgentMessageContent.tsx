@@ -490,19 +490,20 @@ function AgentTextMessage({
     readCachedOnly: options.passive,
   });
   const trackInteraction = fromMindroomAgent && !options.passive && !options.highlightRegex;
-  const finished = trackInteraction && isFinishedAgentReply(outerContent);
+  const readyToFoldCompactions =
+    trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
   const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
   const bodyRef = useRef<HTMLDivElement>(null);
   const interacted = useRef(false);
-  const [foldCompactions, setFoldCompactions] = useState(finished);
+  const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
   useLayoutEffect(() => {
     if (!ended) interacted.current = false; // A regenerated run starts fresh.
-    if (!finished) setFoldCompactions(false);
-    // Inspect the still-mounted body for a selection that had no input event.
+    if (!readyToFoldCompactions) setFoldCompactions(false);
+    // Check the still-mounted body when folding first becomes possible, including hydration.
     else if (!interacted.current && !hasActiveReading(bodyRef.current)) setFoldCompactions(true);
-  }, [ended, finished]);
+  }, [ended, readyToFoldCompactions]);
   const markInteraction = () => {
-    if (!finished) interacted.current = true;
+    if (!readyToFoldCompactions) interacted.current = true;
   };
 
   const isThinkingPlaceholder =
