@@ -7,7 +7,12 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { matchesEnum } from '../lib/matchesEnum';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
+import { getLongTextMxcUri } from '../matrix/protocol/longText';
+import { MINDROOM_PASTE_MARKER_START } from '../matrix/protocol/pasteAttachmentMarker';
+import { getThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { isTranscribingPlaceholder } from '../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../matrix/room';
+import { readCanvasResponse } from '../messages/canvas/canvasMessages';
 import { revealDirectionControls } from '../ui/directional';
 import {
   readableScrollBounds,
@@ -23,19 +28,26 @@ import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 const disclosureTag = /<details(?=[\s/>]|$)/i;
 
-export const stickyPromptBody = ({
-  msgtype,
-  body,
-  formatted_body: html,
-}: Record<string, unknown>) => {
-  if (msgtype !== MsgType.Text || typeof body !== 'string') return undefined;
+export const stickyPromptBody = (content: Record<string, unknown>) => {
+  const { msgtype, body, formatted_body: html } = content;
+  // Only ordinary text: these rows can replace the wire body, even for the viewer's own sends.
+  if (
+    msgtype !== MsgType.Text ||
+    typeof body !== 'string' ||
+    readCanvasResponse(content) ||
+    isTranscribingPlaceholder(content) ||
+    getThreadSummaryInfo(content) ||
+    getLongTextMxcUri(content)
+  )
+    return undefined;
   const text = trimReplyFromBody(body.replace(/\r\n/g, '\n'));
   // Drop a complete leading Markdown quote, but never treat a broken Matrix fallback as one.
   const prose = text.replace(/^(?!>[ \t]*<)(?:>[^\n]*\n)+[ \t]*\n/, '');
-  // The fallback can contain quoted, spoiled or disclosed text that the original row hides.
+  // The row hides quoted, spoiled or disclosed text and replaces serialized paste markers.
   if (
     !prose.trim() ||
     /^\s*>/.test(prose) ||
+    prose.includes(MINDROOM_PASTE_MARKER_START) ||
     text.indexOf('||') !== text.lastIndexOf('||') ||
     disclosureTag.test(text) ||
     (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))

@@ -1,7 +1,12 @@
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import {
+  createPasteMarker,
+  formatPasteMarkerTextAsHtml,
+} from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
 import { attachmentSendRows } from './attachmentSendRows';
 import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
 
@@ -200,6 +205,37 @@ it('reads the prose after a Markdown quote but does not preview the quote itself
 it('keeps a single literal || in a coding question', () => {
   const body = 'Why does `a || b` return `b` here?';
   expect(stickyPromptBody({ msgtype: 'm.text', body })).toBe(body);
+});
+
+it('does not preview the fallback of a canvas response receipt', () => {
+  const content = buildCanvasResponseContent(
+    {
+      eventId: '$canvas',
+      revisionEventId: '$edit',
+      agentUserId: AGENT,
+      agentName: 'Ops',
+      threadId: '$root',
+    },
+    { label: 'Submitted', data: { email: 'sam@example.org' } }
+  );
+  expect(stickyPromptBody(content)).toBeUndefined();
+});
+
+it('does not preview serialized paste attachment markers in captions', () => {
+  const marker = createPasteMarker({
+    id: 'paste-a3f19c',
+    chars: 42,
+    fileName: 'mindroom-paste-a3f19c.txt',
+  });
+  const body = `${marker}\n\nWhy did the export fail?`;
+  expect(
+    stickyPromptBody({
+      msgtype: 'm.text',
+      body,
+      format: 'org.matrix.custom.html',
+      formatted_body: formatPasteMarkerTextAsHtml(body),
+    })
+  ).toBeUndefined();
 });
 
 it.each([
