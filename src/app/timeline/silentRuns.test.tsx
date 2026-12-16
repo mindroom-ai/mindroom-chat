@@ -513,7 +513,9 @@ describe('live silent replies', () => {
       expect(screen.getByText('Checking sample sensor')).toBeTruthy();
 
       const newEdit = checkpoint('$new-checkpoint', 20, 'Post-gap sample');
-      act(() => mx.emit(ClientEvent.Event, newEdit));
+      act(() => {
+        mx.emit(ClientEvent.Event, newEdit);
+      });
       expect(screen.getByText('Post-gap sample')).toBeTruthy();
       await act(async () => refreshed.resolve({ chunk: [] }));
       expect(screen.getByText('Post-gap sample')).toBeTruthy();
@@ -662,13 +664,17 @@ describe('live silent replies', () => {
       mx.emit(ClientEvent.Sync, SyncState.Error, SyncState.Prepared);
     });
     expect(result.current.view.breaks.has('$live')).toBe(false);
-    act(() => mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Error));
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Error);
+    });
     expect(result.current.view.breaks.has('$live')).toBe(false);
     act(() => {
       mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting, { catchingUp: true });
     });
     expect(result.current.view.breaks.has('$live')).toBe(false);
-    act(() => mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing));
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing);
+    });
     expect(result.current.rows.rows).toEqual([parent]);
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
     // With permission restored, the same empty lease is authoritative again.
