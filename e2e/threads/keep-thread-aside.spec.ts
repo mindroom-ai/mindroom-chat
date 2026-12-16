@@ -244,8 +244,12 @@ for (const scope of ['global', 'space'] as const) {
 
     await card(page, a.root).click();
     await expect(main(page)).toHaveAttribute('data-filled', 'true');
-    const keep = banner(main(page)).getByRole('button', { name: 'Keep on the side' });
-    await expect(keep).toBeVisible();
+    const header = banner(main(page));
+    const options = header.getByRole('button', { name: 'Thread options' });
+    const keep = header.getByRole('button', { name: 'Keep on the side' });
+    const swap = header.getByRole('button', { name: 'Swap sides' });
+    await expect(options).toBeVisible();
+    await expect(keep.or(swap)).toHaveCount(0);
     if (scope === 'global') {
       const rootTitle = banner(main(page)).locator('[data-thread-context-root-title]');
       await expect(rootTitle).toHaveAttribute('data-thread-title-edit', '');
@@ -271,15 +275,14 @@ for (const scope of ['global', 'space'] as const) {
       await page.mouse.wheel(0, -700);
       await expect.poll(scrollTop).toBeLessThan(beforeWheel);
 
-      await banner(main(page)).getByRole('button', { name: 'Thread options' }).press('Shift+Tab');
-      await expect(keep).toBeFocused();
+      await options.focus();
       const readingAt = await readingPlace(main(page));
       if (!readingAt) throw new Error('No readable message after scrolling up');
       const expectedPlace = { id: readingAt.id, offset: expect.closeTo(readingAt.offset, 0) };
 
       await drag(page, banner(main(page)), { header: true, cancel: true });
       expect(await readingPlace(main(page)), 'after cancelling the drag').toEqual(expectedPlace);
-      await expect(keep).toBeVisible();
+      await expect(keep.or(swap)).toHaveCount(0);
       await expect(side(page)).toHaveCount(0);
       await drag(page, banner(main(page)), {
         header: true,
@@ -304,7 +307,7 @@ for (const scope of ['global', 'space'] as const) {
       await page.mouse.wheel(0, -700);
       await expect(jump).toBeVisible();
     } else {
-      await banner(main(page)).getByRole('button', { name: 'Thread options' }).click();
+      await options.click();
       await page.getByRole('menuitem', { name: 'Keep on the side' }).click();
     }
     await expect(page).toHaveURL(listUrl);
@@ -350,7 +353,8 @@ for (const scope of ['global', 'space'] as const) {
       await composer(main(page)).fill('B separate ink draft');
     }
 
-    await side(page).getByRole('button', { name: 'Swap sides' }).click();
+    if (scope === 'global') await swap.click();
+    else await side(page).getByRole('button', { name: 'Swap sides' }).click();
     await expect(page).toHaveURL(new RegExp(encodeURIComponent(a.root).replaceAll('$', '\\$')));
     await expect(row(side(page), b.ids[1]!)).toBeVisible();
     if (scope === 'global') {

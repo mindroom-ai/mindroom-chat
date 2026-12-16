@@ -189,8 +189,9 @@ test('Open in second column shows a second thread in its own column at each widt
   await expect(composerIn(column(page))).toBeFocused();
   await page.setViewportSize({ width: 1920, height: 1080 });
 
-  // From a direct room route the quiet Keep control returns to that room, not an overview.
-  await column(page).getByRole('button', { name: 'Keep on the side' }).click();
+  // From a direct room route the Keep command returns to that room, not an overview.
+  await column(page).getByRole('button', { name: 'Thread options' }).press('Shift+F10');
+  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
   const roomPath = `/home/${encodeURIComponent(roomId)}`;
   await expect(page).toHaveURL(
     (url) =>

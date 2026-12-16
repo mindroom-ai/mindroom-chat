@@ -560,7 +560,7 @@ export function ThreadContextBanner({
     />
   );
 
-  const moveActions = <ThreadBannerMoveActions {...{ onKeepOnSide, onSwap, onExpand }} />;
+  const moveActions = <ThreadBannerMoveActions {...{ onSwap, onExpand }} />;
   return (
     <>
       <div
