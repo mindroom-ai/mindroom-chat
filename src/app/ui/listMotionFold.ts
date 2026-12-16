@@ -19,8 +19,9 @@ export const cueListFold = (row: HTMLElement, onClear: () => void): (() => void)
   return clear;
 };
 
-const overlaps = (a: DOMRect, b: DOMRect) =>
-  a.top < b.bottom && b.top < a.bottom && a.left < b.right && b.left < a.right;
+const overlapsOnScreen = (a: DOMRect, b: DOMRect) =>
+  Math.max(0, a.top, b.top) < Math.min(window.innerHeight, a.bottom, b.bottom) &&
+  Math.max(0, a.left, b.left) < Math.min(window.innerWidth, a.right, b.right);
 
 /** A fold is optional: hold the old positions only if they still fit the new layout. */
 export const findListFold = (
@@ -43,10 +44,12 @@ export const findListFold = (
   )
     return undefined;
 
-  // An entering row (such as Done's new toggle) doesn't wait for the fold.
+  // A visible entering row (such as Done's new toggle) doesn't wait for the fold.
+  // Ignore overlaps outside the screen, including rows entering only the measurement range.
   if (
     entering.some(
-      ({ rect }) => overlaps(rect, place.rect) || moving.some(({ from }) => overlaps(rect, from))
+      ({ rect }) =>
+        overlapsOnScreen(rect, place.rect) || moving.some(({ from }) => overlapsOnScreen(rect, from))
     )
   )
     return undefined;
