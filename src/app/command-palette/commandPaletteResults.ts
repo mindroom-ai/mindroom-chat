@@ -106,10 +106,12 @@ const matchSection = (
  * it at word starts or as initials, then a field that holds it or a typo of it, then one it only
  * abbreviates. A section without rows comes last.
  */
-const gradeOf = (matches: readonly CommandPaletteMatch<unknown>[]): number => {
-  const score = matches[0]?.score;
-  if (score === undefined) return -1;
-  if (score >= MATCH_SCORE.exact) return 3;
+const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteItem>[]): number => {
+  const first = matches[0];
+  if (!first) return -1;
+  const { item, score } = first;
+  // The localized All threads command takes precedence over a room or thread of that name.
+  if (score >= MATCH_SCORE.exact) return item.id === 'go-threads' ? 4 : 3;
   if (score >= MATCH_SCORE.strong) return 2;
   return score >= MATCH_SCORE.close ? 1 : 0;
 };
@@ -117,9 +119,9 @@ const gradeOf = (matches: readonly CommandPaletteMatch<unknown>[]): number => {
 /**
  * The sections of `tab` that the client fills from what it holds, for `searchText` (trimmed), in
  * the order shown. On All, typed text puts the section whose first row matches best first;
- * sections that match alike keep the order threads, rooms, people, actions. Only local rows
- * decide the order, so a section never moves when the server answers. A section without rows is
- * left out, except People for typed text, which the server's user directory may still fill.
+ * except for the exact All threads command, ties keep the order threads, rooms, people, actions.
+ * Only local rows decide the order, so a section never moves when the server answers. Empty
+ * sections are left out, except People for typed text, which the server's directory may still fill.
  */
 export const getCommandPaletteLocalSections = (options: Options): CommandPaletteLocalSection[] => {
   const { tab, searchText } = options;

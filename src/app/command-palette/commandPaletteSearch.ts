@@ -39,7 +39,7 @@ export type CommandPaletteSearchField<T> = {
   context?: boolean;
   /**
    * A field matched only by its start, of at least this many letters or all of it: "spa" is
-   * Space, "sp" and "pace" are not.
+   * Space, "sp" and "pace" are not. Infinity allows only the complete field.
    */
   shortest?: number;
 };
@@ -100,6 +100,23 @@ export const commandPaletteSearchConfig = {
       },
       { key: 'keywords', get: (item) => item.keywords, weight: 0.7 },
       { key: 'spaceName', get: (item) => item.spaceName, weight: 1, name: true, context: true },
+      // Exact command phrases beat a partial space name, without adding new fuzzy matches.
+      // Keep them below an exact ordinary name (in particular the global All threads action).
+      {
+        key: 'spaceCommand',
+        get: ({ spaceName, title, keywords }) =>
+          spaceName
+            ? [
+                title,
+                ...(keywords ?? []).flatMap((keyword) => [
+                  `${keyword} ${spaceName}`,
+                  `${spaceName} ${keyword}`,
+                ]),
+              ]
+            : undefined,
+        weight: 0.95,
+        shortest: Number.POSITIVE_INFINITY,
+      },
       // Words like "in" are useful in the full label, but never find a destination on their own.
       {
         key: 'title',

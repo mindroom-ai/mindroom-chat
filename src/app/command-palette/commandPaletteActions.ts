@@ -282,23 +282,23 @@ export const getCommandPaletteSpaceCommands = (
     [
       'threads',
       'featureUi.spaceNav.allThreadsIn',
-      'home.recent.allThreads',
+      ['home.recent.allThreads', 'commandPalette.sections.threads'],
       Icons.Thread,
       getSpaceThreadsPath,
     ],
     [
       'overview',
       'featureUi.spaceNav.overviewOf',
-      'featureUi.spaceNav.overview',
+      ['featureUi.spaceNav.overview'],
       Icons.Category,
       getSpaceLobbyPath,
     ],
   ] as const;
-  return destinations.map(([id, label, shortLabel, icon, path]) => ({
+  return destinations.map(([id, label, keywords, icon, path]) => ({
     id: `space-${id}:${space.roomId}`,
     kind: 'action',
     title: t(label, { name }),
-    keywords: [t(shortLabel)],
+    keywords: keywords.map((keyword) => t(keyword)),
     spaceName,
     boost: space.current ? 1 : 0,
     icon,

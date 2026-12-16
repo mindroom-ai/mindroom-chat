@@ -117,7 +117,11 @@ it.each(['all', 'actions'] as const)(
       lng: 'de',
       resources: { de: { translation: mergeLocaleTrees(de, deAdditions) } },
     });
-    const source = renderSource(i18n);
+    const source = renderSource(i18n, { msgtype: 'm.text', body: 'Alle Threads' });
+    if (tab === 'all') {
+      const [partial] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle' });
+      expect(partial?.items[0]).toMatchObject({ kind: 'thread', summaryText: 'Alle Threads' });
+    }
     const [first] = getCommandPaletteLocalSections({ source, tab, searchText: 'Alle Threads' });
     const item = first?.items[0];
     expect(item).toMatchObject({ kind: 'action', title: 'Alle Threads' });
@@ -126,16 +130,42 @@ it.each(['all', 'actions'] as const)(
   }
 );
 
+const makeSpace = (id: string, name: string, alias?: string) => {
+  const room = new Room(`!${id}:example.org`, client, client.getSafeUserId());
+  room.updateMyMembership(id === 'invited' ? 'invite' : 'join');
+  room.name = name;
+  vi.spyOn(room, 'isSpaceRoom').mockReturnValue(true);
+  if (alias) vi.spyOn(room, 'getCanonicalAlias').mockReturnValue(alias);
+  client.store.storeRoom(room);
+  return room;
+};
+
+it.each([
+  ['threads Product Design', getSpaceThreadsPath],
+  ['Product Design threads', getSpaceThreadsPath],
+  ['All threads in Product Design', getSpaceThreadsPath],
+  ['overview Product Design', getSpaceLobbyPath],
+])('opens the exact named space for "%s" ahead of the longer current name', (searchText, path) => {
+  const current = makeSpace('a-ops', 'Product Design Ops');
+  const exact = makeSpace('z-design', 'Product Design');
+  const roomIds = [current.roomId, exact.roomId];
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
+  try {
+    const source = renderSource(i18next, undefined, {
+      store,
+      initialPath: getSpaceLobbyPath(current.roomId),
+    });
+    const [first] = getCommandPaletteLocalSections({ source, tab: 'all', searchText });
+    act(() => first?.items[0]?.onSelect?.());
+    expect(source.getPath()).toBe(path(exact.roomId));
+  } finally {
+    cleanup();
+    roomIds.forEach((roomId) => client.store.removeRoom(roomId));
+  }
+});
+
 it('finds named space list and overview shortcuts without replacing ordinary space results', () => {
-  const makeSpace = (id: string, name: string, alias?: string) => {
-    const room = new Room(`!${id}:example.org`, client, client.getSafeUserId());
-    room.updateMyMembership(id === 'invited' ? 'invite' : 'join');
-    room.name = name;
-    vi.spyOn(room, 'isSpaceRoom').mockReturnValue(true);
-    if (alias) vi.spyOn(room, 'getCanonicalAlias').mockReturnValue(alias);
-    client.store.storeRoom(room);
-    return room;
-  };
   const alias = '#cedar-lab:example.org';
   const parent = makeSpace('a-parent', 'Cedar Lab');
   const subspace = makeSpace('z-subspace', 'Cedar Lab', alias);
