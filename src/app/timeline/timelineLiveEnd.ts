@@ -756,10 +756,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
               const explicitPin = bottomFollow.isArmed() || hasLivePin();
               const stayedAtEdge =
                 atObservedEdge && (!isThread || scrollElement.scrollTop === lastTop);
-              const framed =
-                (explicitPin ||
-                  ((pinned || stayedAtEdge) && !latestRef.current.hasThreadReaderChoice?.())) &&
-                hasNewFrame();
+              const framed = (explicitPin || pinned || stayedAtEdge) && hasNewFrame();
               if (explicitPin || framed) {
                 scrollElement.scrollTo({
                   top: latestRef.current.latestAtTop ? 0 : listEnd(),

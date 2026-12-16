@@ -27,6 +27,11 @@ import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import {
+  useTimelineNavReceipts,
+  useTimelineScrollSetup,
+  type TimelineEnvironment,
+} from './TimelineViewport';
 import { CollapsibleMessage } from './CollapsibleMessage';
 import { TurnBreak } from './TurnBreak';
 import {
@@ -193,13 +198,17 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       prepend?: ReturnType<typeof useThreadPrependViewport>;
     } = {};
     let renderedListHeight = 0;
+    let extraContentHeight = 0;
     let nextRefCommit: (() => void) | undefined;
 
     const {
       element: scrollElement,
       scrollTo,
       writes,
-    } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
+    } = scrollGeometry(
+      () => HEADER_PX + renderedListHeight + COMPOSER_PX + extraContentHeight,
+      VIEWPORT_HEIGHT
+    );
     scrollElement.scrollTop = initialScrollTop ?? 0;
     const controlRect = (node: HTMLElement | null, start: number) => {
       if (node)
@@ -471,6 +480,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       initialKeys,
       firstRows,
       render,
+      growContent: (px: number) => {
+        extraContentHeight += px;
+      },
       acceptPage: () => mounted.prepend?.onAccepted(),
       target: (eventId: string) => {
         pendingTargets.current = {
@@ -1373,6 +1385,85 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       stream.clear();
     }
   );
+
+  it('follows successive matching frames after Jump to Latest supersedes an inline disclosure', async () => {
+    const ro = stubResizeObserver();
+    const stream = new LiveReplyStore();
+    const { bottomFollow, scrollElement, getVirtualizer, pins, render, growContent } =
+      await mountThread(undefined, false, undefined, 'run-error', undefined, stream);
+    const { mx, room } = deferredNewestRepair();
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const scrollRef = { current: scrollElement };
+    function Jump() {
+      const scroll = useTimelineScrollSetup({
+        threadViewport: true,
+        scrollRef,
+        scrollToBottomRef: pins,
+      });
+      const { handleJumpToLatestTap } = useTimelineNavReceipts(
+        {
+          mx,
+          filters: {},
+          settings: { hideActivity: false },
+          navigateRoomThread: vi.fn(),
+        } as unknown as TimelineEnvironment,
+        room,
+        { ...scroll, bottomFollow },
+        () => undefined,
+        {
+          atBottom: false,
+          atBottomRef: { current: false },
+          atLiveEndRef: { current: true },
+          threadId: '$thread-1',
+          clearHoldOffset: () => undefined,
+          handleOpenEvent: () => undefined,
+          setAtBottom: () => render(),
+          timelineAtLiveEnd: true,
+        }
+      );
+      return (
+        <button type="button" onClick={handleJumpToLatestTap}>
+          Jump to Latest
+        </button>
+      );
+    }
+    const content = scrollElement.firstElementChild as HTMLElement;
+    const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
+    const grow = (seq: number) => {
+      ingestLiveFrame(stream, room.roomId, seq, '$m-49');
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 120 * (seq + 1));
+      render();
+      report();
+    };
+    try {
+      report();
+      const toggle = content.querySelector<HTMLButtonElement>('[data-message-disclosure-toggle]')!;
+      flushSync(() => toggle.click());
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      grow(0);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+
+      flushSync(() => root.render(<Jump />));
+      flushSync(() => host.querySelector('button')!.click());
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 120);
+      grow(1);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 240);
+      expect(bottomFollow.isArmed()).toBe(false);
+      for (const seq of [2, 3, 4]) {
+        // A content ResizeObserver report need not coincide with a virtualizer row adjustment.
+        ingestLiveFrame(stream, room.roomId, seq, '$m-49');
+        const end = REAL_BOTTOM + 120 * (seq + 1);
+        growContent(120);
+        report();
+        expect(scrollElement.scrollTop).toBe(end);
+        scrollElement.dispatchEvent(new Event('scroll'));
+      }
+    } finally {
+      flushSync(() => root.unmount());
+      stream.clear();
+    }
+  });
 
   it('keeps the visibly selected reply, not the shared root, when a short preview gains older rows', async () => {
     const { scrollElement, bottomFollow, render, getVirtualizer } = await mountThread(
