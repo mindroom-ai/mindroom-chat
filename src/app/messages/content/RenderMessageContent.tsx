@@ -95,7 +95,7 @@ type RenderMessageContentProps = BodyOptions & {
   /** Sent time, which link previews are requested for. */
   ts: number;
   edited?: boolean;
-  workflowCardUpdatedAt?: number;
+  contentRevisionTs?: number;
   pendingSend?: boolean;
   failedSend?: boolean;
   /** Load images and videos without a click. */
@@ -115,6 +115,8 @@ type RenderMessageContentProps = BodyOptions & {
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  /** A timeline row can route the recommended-answer shortcut. */
+  recommendationShortcut?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
@@ -150,7 +152,7 @@ function CoreMessageContent({
   displayName,
   ts,
   edited,
-  workflowCardUpdatedAt,
+  contentRevisionTs,
   content,
   mediaAutoLoad,
   autoPreview,
@@ -169,6 +171,7 @@ function CoreMessageContent({
   failedSend,
   hydrateLongText,
   readOnly,
+  recommendationShortcut,
   passive,
   passiveApprovals,
   disableRunErrorUi,
@@ -260,7 +263,7 @@ function CoreMessageContent({
     msgType,
     ts,
     edited: showEdited,
-    workflowCardUpdatedAt,
+    contentRevisionTs,
     content,
     pluginFormattedBody,
     pendingSend,
@@ -272,6 +275,7 @@ function CoreMessageContent({
     wrapTextBody,
     hydrateLongText,
     readOnly,
+    recommendationShortcut,
     passive,
     disableRunErrorUi,
   });

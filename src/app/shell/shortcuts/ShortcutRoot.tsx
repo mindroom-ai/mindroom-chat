@@ -1,8 +1,23 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import {
+  EventType,
+  MsgType,
+  RelationType,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
+import { getPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
+import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
+import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { desktopBridge } from '../../lib/nativeShell';
+import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
+import { answerVisibleRecommendation } from '../../shortcuts/answerVisibleRecommendation';
 import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { settingsAtom } from '../../preferences/settings';
@@ -13,9 +28,42 @@ import { ShortcutHelpDialog } from './ShortcutHelpDialog';
 import { ShortcutHints, useShortcutHintHold } from './ShortcutHints';
 import { openOverlay } from '../../shortcuts/shortcutDom';
 import { shortcutHelpOpenAtom } from '../../navigation/shortcutHelpState';
-import { SHORTCUTS, findShortcut, usesCommandKey } from '../../shortcuts/shortcuts';
+import {
+  SHORTCUTS,
+  findShortcut,
+  matchesShortcut,
+  usesCommandKey,
+} from '../../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut, useShortcut } from '../../shortcuts/useShortcut';
+import { instructionMicAtom, liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
+
+const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): boolean => {
+  const room = mx?.getRoom(card.getAttribute('data-question-room') ?? '');
+  const eventId = card.getAttribute('data-question-answerable');
+  const source = eventId && room?.findEventById(eventId);
+  if (!room || !eventId || !source) return false;
+  const linked = getLinkedQuestionSource(room, source, eventId);
+  if (!linked) return false;
+  const pages = linked.sets.flatMap((set) => getLinkedTimelines(set.getLiveTimeline()));
+  const askedAt = Number(card.getAttribute('data-question-asked-at'));
+  const possibleAnswer = (event: MatrixEvent) => {
+    const { msgtype, body } = event.getOriginalContent<Record<string, unknown>>();
+    return (
+      (event.status != null || event.getTs() >= askedAt) &&
+      matchesEnum(event.getType(), EventType.RoomMessage) &&
+      msgtype === MsgType.Text &&
+      typeof body === 'string' &&
+      /^\d$/.test(body.trim()) &&
+      !event.isRelation(RelationType.Replace) &&
+      !isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room)
+    );
+  };
+  return (
+    !getPendingThreadEvents(room, linked.answerThreadId).some(possibleAnswer) &&
+    !pages.some((page) => page.getEvents().some(possibleAnswer))
+  );
+};
 
 /**
  * The one window listener for the app's keyboard shortcuts, after every focused widget has had
@@ -23,7 +71,9 @@ import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
  * key, ⌃⇧Space (Ctrl+Shift+Space).
  */
 export function ShortcutRoot() {
+  const mx = useOptionalMatrixClient();
   const composing = useComposingCheck();
+  const store = useStore();
   const [helpOpen, setHelpOpen] = useAtom(shortcutHelpOpenAtom);
   const openPalette = useSetAtom(commandPaletteOpenAtom);
   const hintsEnabled = useSettingValue(settingsAtom, 'shortcutHints');
@@ -55,26 +105,56 @@ export function ShortcutRoot() {
     []
   );
 
+  const lastInteraction = useRef<Element>(null);
+  useEffect(() => {
+    // WebKit can leave focus on body after a click. Remember where it actually landed.
+    const remember = ({ target }: Event) => {
+      if (target instanceof Element) lastInteraction.current = target;
+    };
+    document.addEventListener('pointerdown', remember, true);
+    document.addEventListener('focusin', remember, true);
+    return () => {
+      document.removeEventListener('pointerdown', remember, true);
+      document.removeEventListener('focusin', remember, true);
+    };
+  }, []);
+
   useKeyDown(
     window,
     useCallback(
       (event: KeyboardEvent) => {
-        const id = findShortcut(event, {
+        const context = {
           apple: usesCommandKey(),
           composing: composing(event),
           computer: computerOwnsKeyboardEvent(event) || computerOwnsKeyboardFocus(),
           overlay: openOverlay(),
           registered: hasShortcutHandler,
-        });
-        if (!id || (id === 'find' && !hasFindTarget())) return;
+        };
+        const id = findShortcut(event, context);
+        if (id === 'find' && !hasFindTarget()) return;
         // Holding a toggle's keys acts once; the browser keeps none of them either.
-        if (event.repeat && !SHORTCUTS[id].repeats) {
+        if (id && ((event.repeat && !SHORTCUTS[id].repeats) || runShortcut(id, event))) {
           event.preventDefault();
           return;
         }
-        if (runShortcut(id, event)) event.preventDefault();
+        // The focused control and Compact's Open beside have first refusal on this chord.
+        if (
+          !event.repeat &&
+          matchesShortcut(event, 'answerRecommendedQuestion', context.apple) &&
+          findShortcut(event, {
+            ...context,
+            registered: (candidate) => candidate === 'answerRecommendedQuestion',
+          }) &&
+          !hasOpenOverlay() &&
+          !store.get(liveCaptureAtom) &&
+          !store.get(instructionMicAtom) &&
+          answerVisibleRecommendation(lastInteraction.current, (card) =>
+            isCurrentRecommendation(mx, card)
+          )
+        )
+          event.preventDefault();
       },
-      [composing]
+      [composing, mx, store]
     )
   );
 

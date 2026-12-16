@@ -164,6 +164,7 @@ const question = {
   eventId: '$q',
   senderId: '@mindroom_mind:x',
   text: 'Which deck should I polish?',
+  recommendedKey: '📄',
   options: [
     { key: '✅', label: 'v3 final' },
     { key: '📄', label: 'v4 draft' },
@@ -561,7 +562,10 @@ describe('ActivityList', () => {
   it('answers a question with the option picked', async () => {
     mocks.answerQuestion.mockResolvedValue(undefined);
     renderList({ rows: ROWS, hiddenAutomations: 0 });
-    const option = within(rowByTitle('Thread q')).getByRole('button', { name: 'v3 final' });
+    const row = within(rowByTitle('Thread q'));
+    const suggestion = row.getByRole('button', { name: 'v4 draft · Recommended' });
+    expect(suggestion.hasAttribute('aria-keyshortcuts')).toBe(false);
+    const option = row.getByRole('button', { name: 'v3 final' });
     // A long option wraps, and its button grows instead of spilling over its neighbours.
     expect(option.className).toContain(css.ActionButton);
     await act(async () => fireEvent.click(option));

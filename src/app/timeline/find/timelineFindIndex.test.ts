@@ -7,10 +7,8 @@ import {
 } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
-import {
-  INTERACTIVE_INSTRUCTION_TEXT,
-  INTERACTIVE_QUESTION_KEY,
-} from '../../matrix/protocol/interactiveQuestion';
+import { INTERACTIVE_INSTRUCTION_TEXT } from '../../matrix/protocol/interactiveQuestion';
+import { INTERACTIVE_QUESTION_KEY } from '../../matrix/protocol/metadata';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { timelineFindEntries } from './timelineFindEntries';
@@ -380,7 +378,10 @@ it('indexes sender names visible in the layout or after an inserted notice', () 
       'alice'
     ).map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
-  const withNotice = { ...options, hasContentAfter: (event: MatrixEvent) => event.getId() === '$a' };
+  const withNotice = {
+    ...options,
+    hasContentAfter: (event: MatrixEvent) => event.getId() === '$a',
+  };
   expect(
     buildTimelineFindIndex(timelineFindEntries(withNotice), 'alice').map((m) => m.eventId)
   ).toEqual(['$a', '$b']);

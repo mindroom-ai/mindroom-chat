@@ -234,6 +234,8 @@ export type ConversationLayoutProps = {
   canCancelJobs: boolean;
   /** A fork draft: the thread's approvals and jobs show without acting on the thread. */
   readOnly?: boolean;
+  /** False when the conversation is mounted but does not own keyboard actions. */
+  keyboardActive?: boolean;
   /** True while mounted passively during an uncommitted swipe preview. */
   passive?: boolean;
   /** Only the primary conversation hosts bottom notices. */
@@ -332,6 +334,7 @@ export function ConversationLayout({
   canCancelJobs,
   readOnly = false,
   passive = false,
+  keyboardActive = true,
   bottomNotice = false,
   notice,
   composer,
@@ -431,7 +434,13 @@ export function ConversationLayout({
             </div>
           )}
           {/* The element stays as the conversation goes: a plugin's cover keeps holding it. */}
-          <div ref={conversationRef} style={CONVERSATION_STYLE}>
+          <div
+            ref={conversationRef}
+            style={CONVERSATION_STYLE}
+            data-conversation-pane={
+              keyboardActive && !paneCollapsed && !panePassive ? 'active' : 'inactive'
+            }
+          >
             <Activity mode={collapsed && keepAliveOnCollapse ? 'hidden' : 'visible'}>
               {keepTimelineMounted && (
                 <LoadedThreadRowsContext.Provider value={loadedRows}>

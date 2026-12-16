@@ -648,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barra lateral",
+        "tabUnavailable": "Indisponível de momento.",
         "navigation": "Navegação",
         "direct": "Mostrar Mensagens diretas na barra lateral",
         "directDescription": "As mensagens diretas no seu próprio separador lateral. Se as ocultar, abra-as no Início ou no menu ⋮ do Início.",
@@ -2073,6 +2074,7 @@
         "profileChanges_other": "{{count}} alterações de perfil"
       },
       "questionCard": {
+        "recommended": "Recomendada",
         "title": "Pergunta",
         "waiting": "À sua espera",
         "answered": "Respondido",
@@ -3022,6 +3024,7 @@
       "nextThread": "Focar o tópico seguinte",
       "openThread": "Ir para os tópicos e depois abrir o que está em foco",
       "openThreadBeside": "Abrir o tópico em foco em uma segunda coluna",
+      "answerRecommendedQuestion": "Escolher a resposta recomendada",
       "leaveThread": "Sair do tópico aberto e depois dos tópicos",
       "resolveThread": "Resolver ou reabrir o tópico aberto ou em foco",
       "undoResolve": "Desfazer a resolução do tópico",
