@@ -5,6 +5,7 @@ import {
   RelationType,
   RoomEvent,
   type EventTimeline,
+  type EventTimelineSet,
   type MatrixEvent,
   type Room,
   type RoomEventHandlerMap,
@@ -13,6 +14,7 @@ import { fetchDetachedRoomEvent } from '../event-store/cache/useRoomEvent';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isEventId } from '../lib/matrixIds';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
+import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
   isSilentRunAuditCandidate,
   isSilentRunCheckpoint,
@@ -21,10 +23,14 @@ import {
 const EMPTY: readonly MatrixEvent[] = [];
 type Lookup = { edit: MatrixEvent; parent?: MatrixEvent };
 
+const isLiveLinked = (set: EventTimelineSet, id: string) => {
+  const timeline = set.getTimelineForEvent(id);
+  return !!timeline && set.isTimelineInLiveChain(timeline);
+};
+
 export const liveLinkedRoomEvent = (room: Room, id: string): MatrixEvent | undefined => {
   const set = room.getUnfilteredTimelineSet();
-  const timeline = set.getTimelineForEvent(id);
-  return timeline && set.isTimelineInLiveChain(timeline) ? set.findEventById(id) : undefined;
+  return isLiveLinked(set, id) ? set.findEventById(id) : undefined;
 };
 
 /** The raw live segment can have a checkpoint but not the parent. Never insert the read into history. */
@@ -68,12 +74,18 @@ export function useRecoveredRoomSilentRuns(
         publish();
       } else if (
         previous ||
-        liveLinkedRoomEvent(room, id) ||
-        !set.getLiveTimeline().getEvents().includes(edit)
+        set.getTimelineForEvent(edit.getId() ?? '') !== set.getLiveTimeline() ||
+        isLiveLinked(set, id)
       )
         return;
       if (!eligibility.current(edit.getSender() ?? '')) return;
-      if (byId.size >= STARTUP_SYNC_TIMELINE_LIMIT) forget(byId.keys().next().value!);
+      if (byId.size >= STARTUP_SYNC_TIMELINE_LIMIT) {
+        const [oldestId, oldest] = [...byId].reduce((a, b) =>
+          isEventOrderedAfter(a[1].edit, b[1].edit) ? b : a
+        );
+        if (!isEventOrderedAfter(edit, oldest.edit)) return;
+        forget(oldestId);
+      }
       const lookup: Lookup = { edit };
       byId.set(id, lookup);
       // The server adjudicates an off-timeline redaction. Reuse neither the SDK's copy nor its edits.
@@ -107,13 +119,14 @@ export function useRecoveredRoomSilentRuns(
       publish();
     };
     publish();
-    rescan.current = () =>
-      set
-        .getLiveTimeline()
-        .getEvents()
-        .slice(-STARTUP_SYNC_TIMELINE_LIMIT)
-        .filter((event) => event.isRelation(RelationType.Replace))
-        .forEach(observe);
+    rescan.current = () => {
+      const events = set.getLiveTimeline().getEvents();
+      // Bound detached reads, not the raw events already in memory.
+      for (let i = events.length - 1; i >= 0 && byId.size < STARTUP_SYNC_TIMELINE_LIMIT; i -= 1) {
+        const edit = events[i]!;
+        if (edit.isRelation(RelationType.Replace) && !edit.isRedaction()) observe(edit);
+      }
+    };
     mx.on(ClientEvent.Event, observe);
     room.on(RoomEvent.TimelineReset, onReset);
     return () => {

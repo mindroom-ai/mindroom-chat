@@ -13,6 +13,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
+import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { LIVE_FRAME_EVENT_TYPE } from '../matrix/protocol/liveFrame';
@@ -113,8 +114,11 @@ it.each([false, true])(
       10
     );
     const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
-    await room.addLiveEvents([edit], { addToState: false });
-    expect(room.getLiveTimeline().getEvents()).toContain(edit);
+    const messages = Array.from({ length: STARTUP_SYNC_TIMELINE_LIMIT - 1 }, (_, i) =>
+      event('m.room.message', `$message-${i}`, { msgtype: 'm.text', body: 'Regular message' })
+    );
+    await room.addLiveEvents([edit, ...messages], { addToState: false });
+    expect(room.getLiveTimeline().getEvents()[0]).toBe(edit);
     expect(room.findTimelineEventById('$parent')).toBe(disconnected ? parent : undefined);
     fetchEvent.mockClear();
     room.getUnfilteredTimelineSet().addLiveEvent(
@@ -147,6 +151,21 @@ it.each([false, true])(
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   }
 );
+
+it('reads at most the newest distinct eligible missing parents', async () => {
+  const { mx, room, event, renderCards } = fixture();
+  const cap = STARTUP_SYNC_TIMELINE_LIMIT;
+  const ids = Array.from({ length: cap + 1 }, (_, i) => `$missing-${i}`);
+  const checkpoint = (target: string, id: string) =>
+    event(RUN, id, { 'm.relates_to': { rel_type: 'm.replace', event_id: target } });
+  await room.addLiveEvents(
+    [...ids.map((id) => checkpoint(id, `${id}-edit`)), checkpoint(ids[cap]!, '$duplicate')],
+    { addToState: false }
+  );
+  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Missing'));
+  renderCards();
+  expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(ids.slice(1).reverse());
+});
 
 it('withholds a detached checkpoint when a redaction cannot be revalidated', async () => {
   const { mx, room, event, parent, renderCards } = fixture();
