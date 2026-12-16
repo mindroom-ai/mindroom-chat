@@ -20,10 +20,12 @@ const SHOTS = process.env.STICKY_PROMPT_SHOTS;
 const FIRST = 'Can you compare the two rollout plans for the nightly export?';
 const SECOND =
   'Which plan keeps the reporting dashboard current without adding another service to maintain?';
+const MID_ANSWER_PARAGRAPH =
+  'The second plan adds a separate copy of the data. It keeps the live dashboard fresh but needs a second on-call owner.';
 const REPORT = [
   'The current export holds the reporting lock for the entire batch. We can release it after claiming each page of rows instead.',
   'The first plan changes only the existing worker. The tradeoff is a brief delay while the next page queues.',
-  'The second plan adds a separate copy of the data. It keeps the live dashboard fresh but needs a second on-call owner.',
+  MID_ANSWER_PARAGRAPH,
   'On the last seven nights of traffic, neither plan came close to the gateway limit. The longer runs all share the same source table.',
   'I would deploy to one region first and compare export duration and dashboard age before moving the rest of the traffic.',
   'Roll back if the dashboard falls more than two batches behind. The existing batch can catch up without reprocessing the whole day.',
@@ -128,7 +130,7 @@ for (const phone of [false, true]) {
       const banner = scroll.locator('[data-thread-header-banner]');
       const header = scroll.locator('[data-thread-header]');
       const preview = page.getByRole('button', { name: /^Jump to your prompt:/ });
-      const midAnswer = row(secondAnswer).getByText(REPORT[2], { exact: true });
+      const midAnswer = row(secondAnswer).getByText(MID_ANSWER_PARAGRAPH, { exact: true });
       await expect(row(otherAnswer)).toBeVisible({ timeout: 45_000 });
       await atReadableTop(midAnswer, 0);
       await expect(preview).toHaveCount(0);
