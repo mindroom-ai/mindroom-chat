@@ -13,6 +13,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   stubColumnLayout,
   stubCompactLayout,
+  stubVisibleCompactCard,
   tickFrames,
 } from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
