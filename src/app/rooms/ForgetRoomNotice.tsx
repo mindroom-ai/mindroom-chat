@@ -8,7 +8,7 @@ import { AsyncStatus, useAsyncCallback } from '../lib/hooks/useAsyncCallback';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
-import { pageNoticeSlotAtom } from '../ui/noticeSlots';
+import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
 
 type ForgetIssue = { client: MatrixClient; roomId: string; error: unknown };
 export const forgetRoomIssueAtom = atom<ForgetIssue>();
@@ -18,7 +18,9 @@ export function ForgetRoomNotice() {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const [issue, setIssue] = useAtom(forgetRoomIssueAtom);
-  const slot = useAtomValue(pageNoticeSlotAtom);
+  const coverSlot = useAtomValue(coverNoticeSlotAtom);
+  const pageSlot = useAtomValue(pageNoticeSlotAtom);
+  const slot = coverSlot ?? pageSlot;
   const [retry, forget] = useAsyncCallback((roomId: string) => client.forget(roomId));
   if (!slot || issue?.client !== client) return null;
   const busy = retry.status === AsyncStatus.Loading;
@@ -27,6 +29,7 @@ export function ForgetRoomNotice() {
   return createPortal(
     <Surface
       variant="Surface"
+      data-cover-notice=""
       style={{ maxWidth: '24rem', padding: config.space.S300, pointerEvents: 'auto' }}
     >
       <Box direction="Column" gap="200">
