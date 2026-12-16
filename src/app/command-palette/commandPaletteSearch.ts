@@ -277,6 +277,14 @@ const scoreRow = <T>(
   words: readonly string[],
   phrase: string | undefined
 ): Scored<T> | undefined => {
+  const phraseMatch = (match: Found): Scored<T> => ({
+    item,
+    score: match.score,
+    detail: match.detail + PHRASE_DETAIL,
+    found: [match],
+    index,
+  });
+
   // A complete exact-only phrase is an anchor even if its localized words cannot match alone.
   if (phrase) {
     const exact = findBest(
@@ -284,15 +292,7 @@ const scoreRow = <T>(
       texts.filter(({ shortest }) => shortest === Number.POSITIVE_INFINITY),
       true
     );
-    if (exact) {
-      return {
-        item,
-        score: exact.score,
-        detail: exact.detail + PHRASE_DETAIL,
-        found: [exact],
-        index,
-      };
-    }
+    if (exact) return phraseMatch(exact);
   }
   const found: Found[] = [];
   for (const word of words) {
@@ -316,15 +316,7 @@ const scoreRow = <T>(
   if (phrase) {
     // The typed words together, in order, in one field.
     const whole = findBest(phrase, texts, true);
-    if (whole && whole.score >= score) {
-      return {
-        item,
-        score: whole.score,
-        detail: whole.detail + PHRASE_DETAIL,
-        found: [whole],
-        index,
-      };
-    }
+    if (whole && whole.score >= score) return phraseMatch(whole);
   }
   return { item, score, detail: mean((entry) => entry.detail), found, index };
 };
