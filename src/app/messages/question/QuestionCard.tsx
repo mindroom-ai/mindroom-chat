@@ -255,12 +255,12 @@ export function QuestionCard({
   );
 
   const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
-  const shortcutEligible =
+  const showShortcut =
     recommendationShortcut &&
     canAnswer &&
-    !answer &&
+    recommendation !== undefined &&
+    !pending &&
     !!getLinkedQuestionSource(room, mEvent, eventId);
-  const showShortcut = shortcutEligible && !pending;
 
   const optionsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -302,7 +302,9 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
-      data-question-answerable={shortcutEligible ? eventId : undefined}
+      data-question-answerable={
+        recommendationShortcut && canAnswer && !answer ? eventId : undefined
+      }
       data-question-room={roomId}
       data-question-asked-at={askedAt}
     >

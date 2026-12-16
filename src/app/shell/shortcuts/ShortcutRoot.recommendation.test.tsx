@@ -235,10 +235,11 @@ it.each(['cached history', 'a detached page'])(
   async (history) => {
     const root = text('$root', VIEWER, 'Pick a color', 1);
     const question = text('$question', AGENT, 'Which color?', 2, '$root');
+    const live = text(sourceId('Blue'), AGENT, 'Blue', 3, '$root');
+    const choose = vi.fn();
     const hit = mockReadingLayout();
-    const { room, container, rerender } = await render(null, undefined, [root]);
-    const thread = room.createThread('$root', root, [], false);
-    const set = thread.getUnfilteredTimelineSet();
+    const { room, container, rerender } = await render(null, undefined, [root, live]);
+    const set = room.getThread('$root')!.getUnfilteredTimelineSet();
     if (history === 'a detached page') {
       const page = set.addTimeline();
       set.addEventsToTimeline([question], true, false, page);
@@ -254,21 +255,24 @@ it.each(['cached history', 'a detached page'])(
         <ShortcutRoot />
         <Pane
           timelineChildren={
-            <QuestionCard
-              question={{
-                text: 'Which color?',
-                options: [
-                  { key: '🔴', label: 'Red' },
-                  { key: '🟢', label: 'Green' },
-                ],
-                recommendedKey: '🟢',
-              }}
-              mEvent={question}
-              roomId={ROOM}
-              threadId="$root"
-              recommendationShortcut
-              showText
-            />
+            <>
+              <QuestionCard
+                question={{
+                  text: 'Which color?',
+                  options: [
+                    { key: '🔴', label: 'Red' },
+                    { key: '🟢', label: 'Green' },
+                  ],
+                  recommendedKey: '🟢',
+                }}
+                mEvent={question}
+                roomId={ROOM}
+                threadId="$root"
+                recommendationShortcut
+                showText
+              />
+              <Suggested name="Blue" choose={choose} />
+            </>
           }
         />
       </>
@@ -277,12 +281,18 @@ it.each(['cached history', 'a detached page'])(
     expect(green.textContent).toContain('Recommended');
     expect(green.hasAttribute('aria-keyshortcuts')).toBe(false);
     expect(green.querySelector('kbd')).toBeNull();
-    expect(container.querySelector('[data-question-answerable]')).toBeNull();
-    hit.mockReturnValue(green);
+    const card = green.closest('section')!;
+    expect(card.getAttribute('data-question-answerable')).toBe('$question');
+    hit.mockReturnValue(screen.getByRole('button', { name: 'Blue' }));
     container.querySelector<HTMLElement>('[data-message-scrollport]')!.focus();
     expect(enter()).toBe(true);
+    expect(choose).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
 
+    card.hidden = true;
+    expect(enter()).toBe(false);
+    expect(choose).toHaveBeenCalledOnce();
+    card.hidden = false;
     fireEvent.click(green);
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
   }
