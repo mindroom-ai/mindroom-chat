@@ -160,8 +160,9 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     };
     const liveRow = (rows: HTMLElement[]) => rows.find((element) => element.getAttribute(ROW) === id);
     const rows = read(next, ROW);
-    // Leave the keyboard destination and its neighbors entirely to native placement and focus.
-    if (returningFocus && liveRow(rows)) return null;
+    // All Threads checks visibility before it focuses; other moves can reach the live list directly.
+    if (next.contains(next.ownerDocument.activeElement) || (returningFocus && liveRow(rows)))
+      return null;
     let parts = holdLayout(rows, viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
@@ -187,12 +188,14 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     const finish = () => {
       if (finished) return;
       finished = true;
+      next.removeEventListener('focusin', stop);
       window.clearTimeout(timer);
       window.cancelAnimationFrame(measureFrame);
       window.cancelAnimationFrame(raf);
       copy.remove();
       parts.forEach((part) => part.finish());
     };
+    next.addEventListener('focusin', stop);
     return {
       finish,
       play: () => {

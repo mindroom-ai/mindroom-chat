@@ -61,7 +61,7 @@ export function useResolveReturnVisit(sessionId: string | undefined) {
   useLayoutEffect(() => () => rememberResolveReturn(undefined), [sessionId]);
 }
 
-/** The banner (not a list mutation or sync) arms the matching thread's departure. */
+/** A foreground thread action (not a list mutation or sync) arms its departure. */
 export function prepareResolveReturn(
   location: Location | undefined,
   room: Room,
@@ -70,7 +70,8 @@ export function prepareResolveReturn(
   stillResolved: () => boolean
 ) {
   const frame = pending;
-  if (!location || !frame || frame.arrivalKey || frame.room !== room || frame.root !== root) return;
+  if (!location || document.visibilityState === 'hidden') return;
+  if (!frame || frame.arrivalKey || frame.room !== room || frame.root !== root) return;
   const target = threadForResolveReturn(frame, location);
   if (!target || (!fills && !target.returnToOrigin)) return;
   const write = { written: false, stillResolved };

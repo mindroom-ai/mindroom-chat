@@ -14,6 +14,8 @@ import {
   stubBarInset,
 } from './CompactRoomView.motion.test.shared';
 import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisit';
+import { useThreadKeys } from '../../room/useThreadKeys';
+import { runShortcut } from '../../shortcuts/useShortcut';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -133,10 +135,22 @@ function ReturningList({
   const location = useLocation();
   const navigate = useNavigate();
   const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
+  const areaRef = useRef<HTMLDivElement>(null);
   const [resolved, setResolved] = useState(false);
   const [besideShown, setBesideShown] = useState(false);
   const [agedOut, setAgedOut] = useState(false);
   const inThread = !!location.search;
+  const leave = () => void navigate(-1);
+  useThreadKeys({
+    roomId: ROOM_ID,
+    areaRef,
+    openThreadId: inThread ? '$a' : undefined,
+    viewMode: 'compact',
+    onOpenThread: vi.fn(),
+    onExitThread: leave,
+    onFocusComposer: vi.fn(),
+    onFocusThread: vi.fn(),
+  });
   const ids = [...state.working, ...(state.lastInBucket ? ['$b'] : []), ...state.done];
   const overviewList = (columnsMode: boolean | null = layout === 'columns') =>
     list(
@@ -173,13 +187,13 @@ function ReturningList({
         setResolved(!undo);
         if (!delayed) acknowledge(true);
       }}
-      leave={() => void navigate(-1)}
+      leave={leave}
       showBeside={beside ? () => setBesideShown(true) : undefined}
     />
   );
   if (!phone)
     return (
-      <>
+      <div ref={areaRef}>
         {inThread && controls}
         {(!inThread || besideShown) && overview}
         {includeDone && !inThread && (
@@ -187,7 +201,7 @@ function ReturningList({
             Advance time filter
           </button>
         )}
-      </>
+      </div>
     );
   return (
     <ScreenSizeProvider value={ScreenSize.Mobile}>
@@ -262,6 +276,19 @@ it.each([
   act(() => acknowledge(true));
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(PLAYING) !== null).toBe(later);
+});
+
+it('releases the held frame when the room keyboard shortcut focuses expanded Done', () => {
+  state.done = ['$c'];
+  const page = startReturn({ layout: 'group' });
+  click(page, 'Resolve');
+  act(() => {
+    expect(runShortcut('leaveThread', new KeyboardEvent('keydown', { altKey: true }))).toBe(true);
+  });
+  const card = page.container.querySelector('[data-thread-root-id="$a"]');
+  expect(card).not.toBeNull();
+  expect(document.activeElement).toBe(card);
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
 
 it('holds then glides the old Done card below a newly resolved card in Columns', async () => {
