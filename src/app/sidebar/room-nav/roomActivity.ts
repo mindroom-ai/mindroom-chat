@@ -12,6 +12,7 @@ import { getBundledThreadPreviews } from '../../event-store/threads/threadBundle
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { subscribeThreadListGapRepair } from '../../matrix/client/threadListGaps';
 import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -72,8 +73,10 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
       } else if (reply && isThreadSummaryEvent(reply)) {
         // A title can displace a conversational reply the SDK never put on a timeline.
+        const retained = peekRetainedThreadSummaryReply(thread);
+        const retainedId = retained?.getId();
         for (const previous of [
-          peekRetainedThreadSummaryReply(thread),
+          retainedId && isKnownRedactedEventId(room, retainedId) ? undefined : retained,
           getBundledThreadPreviews(room, thread.rootEvent).reply,
         ]) {
           if (previous && isActivityMessageEvent(previous, room))
@@ -153,7 +156,7 @@ export type ActivityTrackedSection = {
  * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
  * changes while at least one tracked section uses Recent sorting or shows activity times. Also
  * refreshes after gap repair, which can recover replies without delivering a live event.
- * Batches backward pages applied to the live room timeline. Ignores other history and non-messages.
+ * Batches backward pages and cached tail appends on the live room timeline. Ignores other history.
  */
 export const useRoomActivityListener = (
   sections: readonly ActivityTrackedSection[],
@@ -199,25 +202,27 @@ export const useRoomActivityListener = (
       event,
       room,
       toStartOfTimeline,
-      _removed,
+      removed,
       data
     ) => {
-      if (!room || (!toStartOfTimeline && !data.liveEvent)) return;
+      if (!room) return;
+      const live = !toStartOfTimeline && data.liveEvent;
+      if (!live && (removed || !data.timeline || data.timeline !== room.getLiveTimeline())) return;
       if (!isActivityMessageEvent(event, room)) return;
       const { roomId } = room;
-      if (!toStartOfTimeline) {
+      if (live) {
         refreshTrackedSections(roomId);
-      } else if (data.timeline && data.timeline === room.getLiveTimeline()) {
-        if (!isTrackedRoom(roomId)) return;
-        const previous = pendingHistory.get(roomId);
-        pendingHistory.set(roomId, Math.max(previous ?? 0, validTs(event.getTs())));
-        if (previous !== undefined) return;
-        queueMicrotask(() => {
-          const latest = pendingHistory.get(roomId);
-          pendingHistory.delete(roomId);
-          if (latest && latest >= getRoomActivityTimestamp(room)) refreshTrackedSections(roomId);
-        });
+        return;
       }
+      if (!isTrackedRoom(roomId)) return;
+      const previous = pendingHistory.get(roomId);
+      pendingHistory.set(roomId, Math.max(previous ?? 0, validTs(event.getTs())));
+      if (previous !== undefined) return;
+      queueMicrotask(() => {
+        const latest = pendingHistory.get(roomId);
+        pendingHistory.delete(roomId);
+        if (latest && latest >= getRoomActivityTimestamp(room)) refreshTrackedSections(roomId);
+      });
     };
 
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {

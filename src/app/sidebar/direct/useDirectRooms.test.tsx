@@ -20,6 +20,10 @@ import {
 import titleLastSummary from '../../event-store/threads/fixtures/thread-summary-title-last.json';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from '../../matrix/client/threadListGaps';
+import {
+  keepUnopenedThreadEditsShown,
+  peekRetainedThreadSummaryReply,
+} from '../../matrix/client/unopenedThreadEdits';
 import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
 import { useDirectRooms } from './useDirectRooms';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -272,43 +276,65 @@ describe('useDirectRooms', () => {
 
   it('uses the bundled conversation reply, not the newer thread title or edit', async () => {
     const { mx, ada, bo } = sdkRooms();
-    const root = new MatrixEvent({ ...structuredClone(titleLastSummary), room_id: ada.roomId });
-    const summary = titleLastSummary.unsigned['m.relations']['m.thread'];
-    const replyTs = summary['io.mindroom.latest_reply'].origin_server_ts;
+    const raw = { ...structuredClone(titleLastSummary), room_id: ada.roomId };
+    const summary = raw.unsigned['m.relations']['m.thread'];
+    const reply = summary['io.mindroom.latest_reply'];
     const title = new MatrixEvent({ ...summary.latest_event, room_id: ada.roomId });
-    const thread = ada.createThread(titleLastSummary.event_id, root, [], false);
-    expect(thread.replyToEvent?.getId()).toBe(title.getId());
-    await add(bo, event(bo.roomId, replyTs + 1));
-    const { order, snapshots } = mount(mx, [ada.roomId, bo.roomId]);
-    expect(getRoomActivityTimestamp(ada)).toBe(replyTs);
-    expect(order()).toEqual([bo.roomId, ada.roomId]);
-    const renders = snapshots.length;
+    const earlier = new MatrixEvent({
+      ...raw,
+      unsigned: { 'm.relations': { 'm.thread': { ...summary, latest_event: reply } } },
+    });
+    const thread = ada.createThread(raw.event_id, earlier, [], false);
+    const stop = keepUnopenedThreadEditsShown(mx);
+    try {
+      ada.processListedThreadRoots([new MatrixEvent(raw)], false, [raw]);
+      expect(thread.replyToEvent?.getId()).toBe(title.getId());
+      await add(bo, event(bo.roomId, reply.origin_server_ts + 1));
+      const { order, snapshots } = mount(mx, [ada.roomId, bo.roomId]);
+      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+      expect(order()).toEqual([bo.roomId, ada.roomId]);
+      const renders = snapshots.length;
 
-    // A live title notice belongs to the thread timeline but still does not count as a message.
-    await act(() => add(ada, title));
-    expect(thread.events).toContain(title);
-    expect(getRoomActivityTimestamp(ada)).toBe(replyTs);
-    expect(snapshots).toHaveLength(renders);
+      await act(() => add(ada, title));
+      expect(thread.events).toContain(title);
+      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+      expect(snapshots).toHaveLength(renders);
+
+      const retained = peekRetainedThreadSummaryReply(thread);
+      expect(retained?.getId()).toBe(reply.event_id);
+      // A detached copy remains intact after the SDK records its redaction.
+      ada.redactedBundledEdits.add(reply.event_id);
+      expect(retained?.isRedacted()).toBe(false);
+      expect(getRoomActivityTimestamp(ada)).toBeLessThan(reply.origin_server_ts);
+    } finally {
+      stop();
+    }
   });
 
-  it('moves a conversation when a backfilled page reveals its newest message', async () => {
+  it.each(['backward page', 'cached tail'])('reorders on live history (%s)', async (source) => {
     const { mx, ada, bo } = sdkRooms();
     await add(bo, event(bo.roomId, 200));
     const live = ada.getLiveTimeline();
-    live.addEvent(event(ada.roomId, 400, 'm.reaction', related(RelationType.Annotation, '$300')), {
-      toStartOfTimeline: false,
-      addToState: false,
-    });
+    const cached = source === 'cached tail';
+    live.addEvent(
+      event(ada.roomId, cached ? 100 : 400, 'm.reaction', related(RelationType.Annotation, '$300')),
+      { toStartOfTimeline: false, addToState: false }
+    );
+    const page = [wireEvent(ada.roomId, 300), wireEvent(ada.roomId, 250)];
     live.setPaginationToken('history', Direction.Backward);
-    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
-      start: 'history',
-      chunk: [wireEvent(ada.roomId, 300), wireEvent(ada.roomId, 250)],
-    });
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({ start: 'history', chunk: page });
     const { order, snapshots } = mount(mx, [ada.roomId, bo.roomId]);
     expect(order()).toEqual([bo.roomId, ada.roomId]);
     const renders = snapshots.length;
     await act(async () => {
-      await mx.paginateEventTimeline(live, { backwards: true });
+      if (cached) {
+        await ada.addLiveEvents(page.toReversed().map((raw) => new MatrixEvent(raw)), {
+          addToState: false,
+          fromCache: true,
+        });
+      } else {
+        await mx.paginateEventTimeline(live, { backwards: true });
+      }
     });
     expect(order()).toEqual([ada.roomId, bo.roomId]);
     expect(snapshots).toHaveLength(renders + 1);
