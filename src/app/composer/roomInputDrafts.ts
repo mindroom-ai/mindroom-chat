@@ -622,11 +622,11 @@ export type DetachedDictationErrorTarget =
   | { kind: 'spaceThreads'; spaceId: string; spaceName?: string }
   | { kind: 'home' };
 
-/** Non-blocking shell notice when a detached dictation send fails or detects no speech elsewhere. */
+/** Non-blocking shell notice for a detached dictation send problem. */
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
-  readonly kind: 'failed' | 'noSpeech';
+  readonly kind: 'failed' | 'noSpeech' | 'modelChangeNotConfirmed';
   readonly target: DetachedDictationErrorTarget;
 };
 

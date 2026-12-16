@@ -166,7 +166,7 @@ export type StartDetachedDictationSendInput = {
   modelChange?: NonNullable<ReturnType<typeof getPendingThreadModelChange>> & {
     threadId: string | undefined;
     pendingMessage: string;
-    onUnconfirmed: () => void;
+    onUnconfirmed: () => boolean;
   };
   docSnapshot: Descendant[];
   savedSelection: BaseRange | null;
@@ -485,6 +485,10 @@ export const startDetachedDictationSend = (
     });
   };
 
+  const reportUnconfirmedModelChange = () => {
+    if (modelChange && !modelChange.onUnconfirmed()) showError('modelChangeNotConfirmed');
+  };
+
   const markFailed = (errorMessage?: string) => {
     setEntryStatus('failed', errorMessage);
     if (!getMountedOwner(store, ownerKey)) showError('failed');
@@ -714,7 +718,7 @@ export const startDetachedDictationSend = (
       if (!modelChange.isApplied()) {
         restoreDraftAndCleanup(mergedFallback);
         settleJournal();
-        modelChange.onUnconfirmed();
+        reportUnconfirmedModelChange();
         return;
       }
     }
@@ -774,7 +778,7 @@ export const startDetachedDictationSend = (
       settleJournal();
       if (restoredDraft && refusedForModel && isLive()) {
         if (replyDraft) input.restoreReplyDraft(replyDraft);
-        modelChange?.onUnconfirmed();
+        reportUnconfirmedModelChange();
       }
     };
     // After handoff the send controller, not account-switch cleanup, owns draft restoration.

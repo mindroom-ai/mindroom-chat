@@ -903,8 +903,10 @@ export function RoomInput({
             threadId: sendThreadId,
             pendingMessage: t('composer.modelChangePending'),
             onUnconfirmed: () => {
-              if (mountedRef.current && dictationHandoffRef.current.composerKey === startKey)
-                showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+              if (!mountedRef.current || dictationHandoffRef.current.composerKey !== startKey)
+                return false;
+              showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+              return true;
             },
           },
           preExistingContent: buildTextContent(mode),

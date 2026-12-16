@@ -37,7 +37,9 @@ import {
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
+  detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   roomUploadAtomFamily,
 } from './roomInputDrafts';
@@ -950,9 +952,19 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it.each(['transcript first', 'confirmation first', 'rejected', 'superseded', 'cancelled'])(
-    'finishes dictation at the press and holds only delivery (%s)',
+  it.each([
+    'transcript first',
+    'confirmation first',
+    'rejected',
+    'rejected away',
+    'rejected after remount',
+    'superseded',
+    'cancelled',
+  ])(
+    'finishes dictation at the press and waits for the picked model before delivery (%s)',
     async (order) => {
+      const rejected = order.startsWith('rejected');
+      const detached = order === 'rejected away' || order === 'rejected after remount';
       const { room, controller, send, ack } = await setupModelChange();
       vi.spyOn(state.client!, 'getRoom').mockReturnValue(room);
       const store = createStore();
@@ -1008,22 +1020,38 @@ describe('sending after a thread model pick', () => {
         finish({ status: 'completed', text: 'with examples' });
       });
       if (order === 'cancelled') await act(() => pending!.discard());
+      if (detached) {
+        act(() => renderer!.unmount());
+        renderer = undefined;
+        if (order === 'rejected after remount') await mountComposer(undefined, { room, store });
+      }
       if (order !== 'confirmation first' && order !== 'superseded') {
         expect(send).toHaveBeenCalledTimes(1);
         await act(async () => {
-          if (order === 'rejected') ack({ status: 'rejected', override: undefined });
+          if (rejected) ack({ status: 'rejected', override: undefined });
           else ack();
         });
       }
       expect(store.get(detachedDictationSendsAtom).size).toBe(0);
       const merged = `${modelFollowUp} with examples`;
-      if (order === 'rejected' || order === 'superseded' || order === 'cancelled') {
+      if (rejected || order === 'superseded' || order === 'cancelled') {
         expect(send).toHaveBeenCalledTimes(order === 'superseded' ? 2 : 1);
+        expect(store.get(replyAtom)).toEqual(reply);
+        if (detached) {
+          const draft = store.get(roomIdToMsgDraftAtomFamily(pending!.ownerKey));
+          expect(draft.map((node) => Node.string(node))).toEqual([merged]);
+          expect(store.get(detachedDictationErrorAtom)).toMatchObject({
+            ownerKey: pending!.ownerKey,
+            kind: 'modelChangeNotConfirmed',
+            target: { kind: 'room', roomId: room.roomId },
+          });
+          return;
+        }
+        expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
         expect(editor.children.map((node) => Node.string(node))).toEqual([
           order === 'cancelled' ? modelFollowUp : merged,
           laterText,
         ]);
-        expect(store.get(replyAtom)).toEqual(reply);
         if (order !== 'cancelled') {
           expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
             'wasn’t confirmed'
