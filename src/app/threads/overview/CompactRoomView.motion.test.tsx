@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
+import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisit';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
@@ -111,7 +111,12 @@ const list = (
     sectionsNow={layout === 'list' ? undefined : 1}
     columnsMode={layout === 'columns'}
     threadRootIds={threadRootIds}
-    threadRecordMap={new Map()}
+    threadRecordMap={
+      new Map([
+        // The index retains the projected record when the Time or status filter drops its key.
+        ['$a', { status: { isResolved: state.resolved } } as ThreadRecord],
+      ])
+    }
     onThreadClick={onThreadClick}
     compactRoomScrollStateRef={{ current: new Map() }}
   />
@@ -200,6 +205,7 @@ type ReturnOptions = {
   delayed?: boolean;
   phone?: boolean;
   beside?: boolean;
+  includeDone?: boolean;
 };
 
 function ResolveControls({
@@ -254,15 +260,23 @@ let acknowledge: (written: boolean) => void;
 const mx = { getSafeUserId: () => '@reader:example.org' } as MatrixClient;
 const OVERVIEW = '/threads/';
 
-function ReturningList({ layout = 'list', undo, delayed, phone, beside }: ReturnOptions) {
+function ReturningList({
+  layout = 'list',
+  undo,
+  delayed,
+  phone,
+  beside,
+  includeDone,
+}: ReturnOptions) {
   useResolveReturnVisit(undefined);
   const location = useLocation();
   const navigate = useNavigate();
   const [resolved, setResolved] = useState(false);
   const [besideShown, setBesideShown] = useState(false);
+  const [agedOut, setAgedOut] = useState(false);
   const inThread = !!location.search;
   const overview = list(
-    resolved && layout === 'list' ? ['$b'] : ['$a', '$b'],
+    agedOut || (resolved && layout === 'list' && !includeDone) ? ['$b'] : ['$a', '$b'],
     false,
     (rootId) => {
       void navigate(`${phone ? '/home/!room:example.org/' : OVERVIEW}?threadId=${rootId}`, {
@@ -293,6 +307,11 @@ function ReturningList({ layout = 'list', undo, delayed, phone, beside }: Return
       <>
         {inThread && controls}
         {(!inThread || besideShown) && overview}
+        {includeDone && !inThread && (
+          <button type="button" onClick={() => setAgedOut(true)}>
+            Advance time filter
+          </button>
+        )}
       </>
     );
   return (
@@ -470,3 +489,37 @@ it('drops a held departure when its write fails', async () => {
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
+
+it('does not fold a retained resolved card when it later ages out of the same filter', async () => {
+  vi.useFakeTimers();
+  const page = startReturn({ includeDone: true });
+  click(page, 'Resolve');
+  click(page, 'Back');
+  expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  click(page, 'Advance time filter');
+  expect(page.container.querySelector('[data-motion-row="$a"]')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
+it.each(['list', 'columns'] as const)(
+  'cancels a held %s departure when its viewport scrolls before acknowledgement',
+  async (layout) => {
+    vi.useFakeTimers();
+    const page = startReturn({ layout, delayed: true });
+    click(page, 'Resolve');
+    click(page, 'Back');
+    expect(page.container.querySelector(DEPARTURE)).not.toBeNull();
+    const selector =
+      layout === 'list' ? '[data-compact-room-view]' : '[data-compact-column-body="working"]';
+    const view = page.container.querySelector<HTMLElement>(selector)!;
+    view.scrollTop = 40;
+    fireEvent.scroll(view);
+    expect(page.container.querySelector(DEPARTURE)).toBeNull();
+    act(() => acknowledge(true));
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  }
+);

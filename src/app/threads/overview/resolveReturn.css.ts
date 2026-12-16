@@ -1,6 +1,7 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
+import { ColumnExtent } from './CompactThreadColumns.css';
 import { AlertCard, Card, TitleText } from './CompactRoomView.css';
 
 const fold = keyframes({
@@ -37,6 +38,10 @@ export const Departure = style({
   },
   '@media': { '(prefers-reduced-motion: reduce)': { display: 'none' } },
 });
+// The virtualizer still supplies the content height. Let short columns paint up to their
+// viewport edge during the hold, where a live neighbor can still occupy its old slot.
+globalStyle(`:has(> ${Departure}) .${ColumnExtent}`, { minBlockSize: '100%' });
+
 const playing = `${Departure}[data-resolve-return-playing]`;
 globalStyle(`${playing} > *`, {
   animation: `${fold} 254ms ${motion.easing.Standard} 456ms forwards`,

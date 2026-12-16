@@ -19,11 +19,12 @@ export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
   scope: string,
   passive: boolean,
-  hasLeft: (id: string) => boolean
+  // Undefined until the list has projected the resolve; false if the card stays.
+  projectedDeparture: (id: string) => boolean | undefined
 ) {
   const route = useContext(UNSAFE_LocationContext);
   const paused = usePanePaused() || passive;
-  const left = useLatestRef(hasLeft);
+  const departure = useLatestRef(projectedDeparture);
   const refreshRef = useRef<() => void>(undefined);
   const candidate = resolveReturnFrame();
   const returning =
@@ -67,7 +68,13 @@ export function useResolveReturn(
         return;
       }
       const list = host.current;
-      if (played || !list || !left.current(frame.id)) return;
+      if (played || !list) return;
+      const left = departure.current(frame.id);
+      if (left === undefined) return;
+      if (!left) {
+        stop();
+        return;
+      }
       presentation ??= frame.show(list);
       if (presentation && arrived && !paused && write.written) {
         played = true;
@@ -84,14 +91,19 @@ export function useResolveReturn(
       if (document.visibilityState === 'hidden') stop();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    // The departure paints at the old host-relative position; any scroll in the active list
+    // (including the horizontal board or a nested column) invalidates that position.
+    const scrollingHost = arrived && !paused ? host.current : null;
+    scrollingHost?.addEventListener('scroll', stop, true);
     return () => {
       frame.refresh = undefined;
       refreshRef.current = undefined;
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      scrollingHost?.removeEventListener('scroll', stop, true);
       presentation?.finish();
     };
-  }, [host, left, paused, route, scope]);
+  }, [departure, host, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => refreshRef.current?.());

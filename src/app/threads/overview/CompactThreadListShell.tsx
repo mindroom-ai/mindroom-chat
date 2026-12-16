@@ -342,9 +342,14 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     resolvedHostRef,
     JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
     passive,
-    (id) =>
-      !itemIds.includes(id) ||
-      !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
+    (id) => {
+      // Both overview owners keep records before applying Time and status filters.
+      if (!props.getRecord(id)?.status.isResolved) return undefined;
+      return (
+        !itemIds.includes(id) ||
+        !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
+      );
+    }
   );
   const rememberCard = (card?: HTMLElement) => {
     const root = card?.dataset.threadRootId;
