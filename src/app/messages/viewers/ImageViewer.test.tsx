@@ -45,6 +45,7 @@ class TestPointerEvent extends MouseEvent {
 beforeEach(() => vi.stubGlobal('PointerEvent', TestPointerEvent));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -116,6 +117,30 @@ it('handles ctrl-wheel in the lower gutter, anchored to the inset stage', () => 
   fireEvent(gestureArea, wheel);
   expect(wheel.defaultPrevented).toBe(true);
   expect(image.style.transform).toBe('translate(-10px, -40px) scale(1.2)');
+});
+
+it('zooms on a native second mouse click after the first click has already toggled chrome', () => {
+  vi.useFakeTimers();
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  const image = screen.getByRole('img');
+  const controls = imageArea();
+  const click = (detail: number) => {
+    const at = { clientX: 300, clientY: 200 };
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', button: 0 };
+    fireEvent.pointerDown(image, pointer);
+    fireEvent.pointerUp(image, pointer);
+    fireEvent.click(image, { ...at, detail });
+  };
+
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
+  click(1);
+  act(() => vi.advanceTimersByTime(400));
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+
+  click(2);
+  act(() => vi.advanceTimersByTime(400));
+  expect(image.style.transform).toContain('scale(2)');
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
 });
 
 /** A one-finger drag over the image area, from x `fromX` (300) to `toX`. */
