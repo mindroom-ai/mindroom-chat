@@ -722,17 +722,35 @@ describe('compaction seams in finished and live replies', () => {
     }
   );
 
-  it.each([true, false])('folds untouched seams on completion (tools shown: %s)', (shown) => {
+  it.each(['shown', 'hidden', 'closed Thinking'] as const)('folds seams (%s)', (scenario) => {
+    const shown = scenario !== 'hidden';
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
     const reasoning = 'Checking the sample.';
     const content = reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
       'io.mindroom.reasoning': { text: reasoning },
     });
-    const { container, rerender } = renderDom(replyTree(content));
+    const tree = (current: Record<string, unknown>) => (
+      <>
+        {replyTree(current)}
+        <textarea aria-label="Composer" />
+      </>
+    );
+    const { container, rerender } = renderDom(tree(content));
     const seamsInBody = () => container.querySelectorAll('[data-compaction-seam]');
     expect(seamsInBody()).toHaveLength(2);
+    if (scenario === 'closed Thinking') {
+      const thinking = screen.getByRole('button', { name: /^Th(ought|inking)/ });
+      domAct(() => thinking.focus());
+      fireEvent.click(thinking);
+      expect(thinking.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(thinking);
+      expect(thinking.getAttribute('aria-expanded')).toBe('false');
+      const composer = screen.getByRole('textbox', { name: 'Composer' });
+      domAct(() => composer.focus());
+      expect(document.activeElement).toBe(composer);
+    }
 
-    rerender(replyTree({ ...content, ...completed }));
+    rerender(tree({ ...content, ...completed }));
     const worked = screen.getByRole('button', { name: /^Worked for / });
     expect(worked.getAttribute('aria-expanded')).toBe('false');
     expect(seamsInBody()).toHaveLength(0);

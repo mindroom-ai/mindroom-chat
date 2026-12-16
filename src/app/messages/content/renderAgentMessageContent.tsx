@@ -6,6 +6,7 @@ import {
   useState,
   type JSX,
   type ReactNode,
+  type SyntheticEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
@@ -502,8 +503,12 @@ function AgentTextMessage({
     // Check the still-mounted body when folding first becomes possible, including hydration.
     else if (!interacted.current && !hasActiveReading(bodyRef.current)) setFoldCompactions(true);
   }, [ended, readyToFoldCompactions]);
-  const markInteraction = () => {
-    if (!readyToFoldCompactions) interacted.current = true;
+  const markInteraction = ({ target, type }: SyntheticEvent<HTMLDivElement>) => {
+    if (readyToFoldCompactions) return;
+    // Focus and disclosure toggles are checked in their current state, not remembered.
+    if (type === 'scroll' || (target instanceof Element && !target.closest('[aria-expanded]'))) {
+      interacted.current = true;
+    }
   };
 
   const isThinkingPlaceholder =
@@ -593,7 +598,6 @@ function AgentTextMessage({
     bodyProps: trackInteraction
       ? {
           ref: bodyRef,
-          onFocusCapture: markInteraction,
           onClickCapture: markInteraction,
           onAuxClickCapture: markInteraction,
           onContextMenuCapture: markInteraction,
