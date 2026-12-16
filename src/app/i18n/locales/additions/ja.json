@@ -2714,6 +2714,10 @@
     "replyInThread": "スレッドに返信…",
     "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
+    "modelChangeDraftEdited": "モデルの切り替えを待っている間に下書きが変更されました。内容を確認してから、もう一度送信してください。",
+    "modelChangePending": "送信されませんでした。モデルの切り替えが完了してから、もう一度送信してください。",
+    "modelChangeNotConfirmed": "モデルの切り替えを確認できなかったため、メッセージは送信されませんでした。",
+    "modelChangeSending": "モデルの切り替え後に送信…",
     "newThreadWith": "{{name}} との新しいスレッド…",
     "aiEdit": {
       "actions": {

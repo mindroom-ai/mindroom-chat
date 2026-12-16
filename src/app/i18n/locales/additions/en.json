@@ -2807,6 +2807,10 @@
     "replyInThread": "Reply in thread…",
     "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
+    "modelChangeDraftEdited": "The draft changed while waiting for the model. Review it and send again.",
+    "modelChangePending": "Not sent. Wait for the model change to finish, then send again.",
+    "modelChangeNotConfirmed": "Your message wasn’t sent because the model change wasn’t confirmed.",
+    "modelChangeSending": "Sending after model change…",
     "newThreadWith": "New thread with {{name}}…",
     "aiEdit": {
       "actions": {

@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next';
-import { color, Icon, Icons, Text } from 'folds';
+import { color, config, Icon, Icons, Text } from 'folds';
 import * as css from './PendingSendIndicator.css';
 
-export function PendingSendIndicator() {
+export function PendingSendIndicator({ label }: { label?: string } = {}) {
   const { t } = useTranslation();
   return (
     <Text
@@ -11,10 +11,28 @@ export function PendingSendIndicator() {
       priority="300"
       className={css.Container}
       role="status"
-      aria-label={t('mindroomUi.messages.pendingSendIndicator.messageSending')}
-      title={t('mindroomUi.messages.pendingSendIndicator.waitingForServer')}
+      aria-label={label ?? t('mindroomUi.messages.pendingSendIndicator.messageSending')}
+      title={label ?? t('mindroomUi.messages.pendingSendIndicator.waitingForServer')}
+      style={
+        label
+          ? {
+              gap: config.space.S100,
+              flex: '1 1 0',
+              minWidth: 0,
+              maxInlineSize: 'max-content',
+              overflowWrap: 'anywhere',
+            }
+          : undefined
+      }
     >
-      <Icon data-pending-send-icon="Clock" src={Icons.Clock} size="50" aria-hidden="true" />
+      <Icon
+        data-pending-send-icon="Clock"
+        src={Icons.Clock}
+        size="50"
+        aria-hidden="true"
+        style={label ? { flexShrink: 0 } : undefined}
+      />
+      {label}
     </Text>
   );
 }

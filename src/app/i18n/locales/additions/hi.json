@@ -2807,6 +2807,10 @@
     "replyInThread": "थ्रेड में जवाब दें…",
     "newThread": "नया थ्रेड…",
     "newThreadIn": "{{room}} में नया थ्रेड…",
+    "modelChangeDraftEdited": "मॉडल बदलने के इंतज़ार में ड्राफ़्ट बदल गया। उसे जाँचें और फिर से भेजें।",
+    "modelChangePending": "भेजा नहीं गया। मॉडल बदलने तक इंतज़ार करें, फिर से भेजें।",
+    "modelChangeNotConfirmed": "मॉडल बदलने की पुष्टि नहीं हुई, इसलिए आपका संदेश नहीं भेजा गया।",
+    "modelChangeSending": "मॉडल बदलने के बाद भेजा जाएगा…",
     "newThreadWith": "{{name}} के साथ नया थ्रेड…",
     "aiEdit": {
       "actions": {

@@ -2714,6 +2714,10 @@
     "replyInThread": "在討論串中回覆…",
     "newThread": "新討論串…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
+    "modelChangeDraftEdited": "等待切換模型時，草稿已變更。請確認內容後重新傳送。",
+    "modelChangePending": "訊息未傳送。請等模型切換完成後再傳送。",
+    "modelChangeNotConfirmed": "由於未能確認模型切換成功，訊息未傳送。",
+    "modelChangeSending": "模型切換後傳送…",
     "newThreadWith": "與 {{name}} 建立新討論串…",
     "aiEdit": {
       "actions": {
