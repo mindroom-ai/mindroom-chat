@@ -261,7 +261,12 @@ export function QuestionCard({
     const list = optionsRef.current;
     if (!list || recommendation === undefined || typeof ResizeObserver === 'undefined')
       return undefined;
+    const touch = typeof matchMedia === 'function' ? matchMedia(css.touchOnly) : undefined;
     const measure = () => {
+      if (touch?.matches) {
+        list.toggleAttribute('data-question-stacked', true);
+        return;
+      }
       // Always test the compact layout; measuring the stacked result would keep it stacked
       // even after the pane grows. Both writes happen before the browser paints.
       list.removeAttribute('data-question-stacked');
@@ -276,9 +281,11 @@ export function QuestionCard({
     };
     const observer = new ResizeObserver(measure);
     observer.observe(list);
+    touch?.addEventListener('change', measure);
     measure();
     return () => {
       observer.disconnect();
+      touch?.removeEventListener('change', measure);
       list.removeAttribute('data-question-stacked');
     };
   }, [question, recommendation]);

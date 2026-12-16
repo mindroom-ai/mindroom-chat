@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { seedSettings } from '../helpers/designChoices';
+import { PHONE, seedSettings } from '../helpers/designChoices';
 import {
   createPrivateRoom,
   joinRoom,
@@ -21,32 +21,29 @@ const ANSWER = '📊';
 const ANSWER_LABEL = 'Spreadsheet with a summary tab for the complete set of monthly totals';
 const CHORD = 'ControlOrMeta+Enter';
 
-const expectHintBeside = (recommended: Locator, answer: string) =>
+const expectHintBeside = (recommended: Locator, answer: string, { withKeycap = true } = {}) =>
   expect
     .poll(
       async () => {
         const [label, marker, keycap] = await Promise.all([
           recommended.getByText(answer, { exact: true }).boundingBox(),
           recommended.getByText('Recommended', { exact: true }).boundingBox(),
-          recommended.locator('kbd').boundingBox(),
+          withKeycap ? recommended.locator('kbd').boundingBox() : null,
         ]);
-        if (!label || !marker || !keycap) return false;
+        if (!label || !marker) return false;
         const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
         return (
+          marker.width > 1 &&
           marker.x >= label.x + label.width - 1 &&
-          Math.abs(center(marker) - center(keycap)) < 1 &&
-          Math.abs(center(marker) - center(label)) < 1
+          Math.abs(center(marker) - center(label)) < 1 &&
+          (!withKeycap || (!!keycap && Math.abs(center(marker) - center(keycap)) < 1))
         );
       },
-      { message: 'The recommendation and keycap sit together beside the answer' }
+      { message: 'The recommendation hint sits beside the answer' }
     )
     .toBe(true);
 
-test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
-  page,
-}) => {
-  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
-  test.setTimeout(90_000);
+const setup = async (page: Page) => {
   const [reader, agent] = await Promise.all([
     registerDisposableUser(`answer_${randomUUID().slice(0, 8)}`, 'sample-question-e2e-password'),
     registerAgentAccount(HOMESERVER, 'format_helper'),
@@ -56,7 +53,7 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
     invite: [agent.userId],
   });
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
-  const ask = (key: string) =>
+  const ask = (key: string, answerLabel = ANSWER_LABEL) =>
     sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: QUESTION,
@@ -64,16 +61,27 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
         creator_agent: 'format_helper',
         question_text: QUESTION,
         options: { '📄': 'pdf', [ANSWER]: 'spreadsheet' },
-        option_labels: { '📄': 'PDF', [ANSWER]: ANSWER_LABEL },
+        option_labels: { '📄': 'PDF', [ANSWER]: answerLabel },
         recommended_key: key,
       },
     });
-  const questionId = await ask(ANSWER);
+  const open = async () => {
+    await seedSettings(page, { enterForNewline: false, hideThreadFilterBar: true });
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  };
+  return { ask, open, reader, roomId };
+};
 
-  await seedSettings(page, { enterForNewline: false, hideThreadFilterBar: true });
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
-  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  test.setTimeout(90_000);
+  const { ask, open, reader, roomId } = await setup(page);
+  const questionId = await ask(ANSWER);
+  await open();
   const row = page.locator(`[data-message-id="${questionId}"]`);
   const card = row.locator('[data-question-card]');
   const recommended = card.getByRole('button', { name: /Spreadsheet/ });
@@ -125,4 +133,23 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
   const shortCard = page.locator(`[data-message-id="${shortQuestionId}"] [data-question-card]`);
   await expect(shortCard.locator('[data-question-stacked]')).toBeVisible();
   await expectHintBeside(shortCard.getByRole('button', { name: /PDF/ }), 'PDF');
+});
+
+test.describe('touch-only questions', () => {
+  test.use(PHONE);
+
+  test('short recommended choices use full-width rows without a keycap', async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+    test.setTimeout(90_000);
+    const { ask, open } = await setup(page);
+    const questionId = await ask(ANSWER, 'XLSX');
+    await open();
+
+    const card = page.locator(`[data-message-id="${questionId}"] [data-question-card]`);
+    await expect(card.getByRole('button')).toHaveCount(2);
+    await expect(card.locator('[data-question-stacked]')).toBeVisible();
+    const recommended = card.getByRole('button', { name: /XLSX/ });
+    await expect(recommended.locator('kbd')).toBeHidden();
+    await expectHintBeside(recommended, 'XLSX', { withKeycap: false });
+  });
 });

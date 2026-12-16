@@ -207,7 +207,7 @@ export const OptionFace = style({
   },
 });
 
-const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+export const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
 export const Keycap = style({
   paddingInline: toRem(4),
   borderRadius: toRem(4),
