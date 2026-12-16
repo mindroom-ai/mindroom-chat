@@ -274,7 +274,7 @@ Open **Connections** in the sidebar or in Home's **⋮** menu. In **Settings > M
 In the model picker, **Manage accounts** opens **Model accounts** directly. Use **Back to chat** to return to where you started.
 
 Connections opens to **Agents & tools** and shows the signed-in Matrix account and the MindRoom server it is managing. Choose the server if there is more than one.
-On a phone, tap the current section name to choose another section; on a wider screen, use the side list.
+On a phone, tap **Connections** to choose another section; on a wider screen, use the side list.
 
 - **Agents & tools:** Review the services and tools available to each agent, and connect, reconnect or remove service accounts. Search for an agent, tool or service. The list starts **By agent**; Chat remembers your choice of **By agent** or **By service** on this device for the current Matrix account and MindRoom server. A link to a specific agent opens **By agent** without changing your saved choice.
 - **Model accounts:** Manage personal model sign-ins and see plan, usage and reset details when the server provides them.
