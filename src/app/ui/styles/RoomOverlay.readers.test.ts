@@ -9,6 +9,7 @@ import { APP_ROOT, REPO_ROOT, readSource, walkProductionSources } from '../../..
 // (CompactRoomView's content box) or the room's virtual inner list (TimelineViewport's
 // `virtualInnerRef`): there it would read the constant, not the inset.
 const READERS = [
+  'src/app/composer/upload/UploadBoard.css.ts',
   'src/app/shell/layout/floatingCardsLayout.css.ts',
   'src/app/threads/all/AllThreadsList.tsx',
   'src/app/threads/all/AllThreadsView.tsx',
@@ -23,6 +24,7 @@ const READERS = [
   'src/app/timeline/roomTimelineUnread.tsx',
   'src/app/ui/FilterBarSlot.tsx',
   'src/app/ui/styles/RoomOverlay.css.ts',
+  'src/app/ui/styles/threadHeaderInset.ts',
 ];
 
 // The inset by name, and the classes built on it: RoomOverlay.css's Scroll, ScrollViewport, and

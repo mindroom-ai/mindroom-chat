@@ -5,9 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   readVisibleTopInset,
+  ROOM_AREA_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
+  THREAD_HEADER_HEIGHT,
 } from '../ui/styles/threadHeaderInset';
 import { CrossRoomForkDraftBanner } from './fork/CrossRoomForkDraftBanner';
 import { ThreadTimelineHeader } from './ThreadTimelineHeader';
@@ -98,14 +100,17 @@ describe('ThreadTimelineHeader', () => {
     expect(scroll.style.scrollPaddingTop).toBe('calc(var(--room-header-height, 0px) + 102px)');
   });
 
-  it('publishes the measured gap below the painted banner on resize and removes it on unmount', () => {
+  it('shares the measured banner height with the conversation and clears it on unmount', () => {
+    host.setAttribute(ROOM_AREA_ATTRIBUTE, '');
     const scrollRef = createRef<HTMLDivElement>();
     act(() =>
       root.render(
-        <div ref={scrollRef}>
-          <ThreadTimelineHeader scrollRef={scrollRef} onResize={vi.fn()}>
-            <div {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }} />
-          </ThreadTimelineHeader>
+        <div>
+          <div ref={scrollRef}>
+            <ThreadTimelineHeader scrollRef={scrollRef} onResize={vi.fn()}>
+              <div {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }} />
+            </ThreadTimelineHeader>
+          </div>
         </div>
       )
     );
@@ -117,9 +122,11 @@ describe('ThreadTimelineHeader', () => {
     banner.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 390, 150);
     resize();
     frame?.(0);
+    expect(host.style.getPropertyValue(THREAD_HEADER_HEIGHT)).toBe('150px');
     expect(scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe('32');
     expect(scroll.style.getPropertyValue(THREAD_HEADER_BOTTOM_GAP_VAR)).toBe('32px');
     act(() => root.render(null));
+    expect(host.style.getPropertyValue(THREAD_HEADER_HEIGHT)).toBe('');
     expect(scroll.hasAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE)).toBe(false);
     expect(scroll.style.getPropertyValue(THREAD_HEADER_BOTTOM_GAP_VAR)).toBe('');
   });

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
+import { conversationUnderThreadAtom } from '../../navigation/conversationCover';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import {
   crossRoomThreadIndexAtom,
@@ -11,6 +12,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { ThreadContextBanner } from '../ThreadContextBanner';
+import { stubVisibleCompactCard } from '../overview/compactBlocks.test.shared';
 import { ThreadBoard } from './ThreadBoard';
 
 // The board with the Compact view's real cards, so each way a card opens its thread runs as it
@@ -22,12 +24,26 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const ROOM_ID = '!room:example.org';
+const ROOT_IDS = ['$a', '$b'];
+const roots = new Map(
+  ROOT_IDS.map((id) => [
+    id,
+    new MatrixEvent({
+      type: 'm.room.message',
+      event_id: id,
+      room_id: ROOM_ID,
+      sender: '@me:example.org',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
 const room = {
   roomId: ROOM_ID,
   on: vi.fn(),
   removeListener: vi.fn(),
   getThread: () => undefined,
-  findEventById: () => undefined,
+  findEventById: (id: string) => roots.get(id),
   getMember: () => undefined,
   hasEncryptionStateEvent: () => false,
   currentState: { getStateEvents: () => [] },
@@ -188,12 +204,15 @@ const index = (rootIds: string[]) => {
 
 const renderBoard = (onOpenThread?: (threadRootId: string) => void) => {
   const store = createStore();
-  store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
-  render(
-    <Provider store={store}>
-      <ThreadBoard room={room} onOpenThread={onOpenThread} />
-    </Provider>
-  );
+  store.set(crossRoomThreadIndexAtom, index(ROOT_IDS));
+  return {
+    store,
+    ...render(
+      <Provider store={store}>
+        <ThreadBoard room={room} onOpenThread={onOpenThread} />
+      </Provider>
+    ),
+  };
 };
 
 const card = (rootId: string): HTMLElement =>
@@ -213,7 +232,10 @@ describe("ThreadBoard's onOpenThread", () => {
     mocks.setResolved.mockClear();
     mocks.bannerSetResolved.mockClear();
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('is told the root of a card that is chosen, before the board opens its thread', () => {
     const onOpenThread = vi.fn();
@@ -251,6 +273,7 @@ describe("ThreadBoard's onOpenThread", () => {
     const onOpenThread = vi.fn();
     renderBoard(onOpenThread);
     fireEvent.click(document.querySelector('[data-compact-thread-resolve]')!);
+    stubVisibleCompactCard(card('$b'));
     act(() => {
       card('$b').focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));
@@ -274,19 +297,45 @@ describe("ThreadBoard's onOpenThread", () => {
     ]);
   });
 
-  it('yields resolveThread from an open thread banner to a focused board card, not to a Space card', () => {
-    const store = createStore();
-    store.set(crossRoomThreadIndexAtom, index(['$a', '$b']));
+  it('ignores a focused card clipped horizontally by the Thread Board', () => {
+    renderBoard();
+    const focused = card('$b');
+    stubVisibleCompactCard(focused);
+    const board = screen.getByRole('group', { name: 'threadBoard.label' });
+    vi.spyOn(board, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 0, 300, 300));
+    focused.focus();
+    for (const shortcut of ['resolveThread', 'previousThread', 'nextThread'] as const) {
+      expect(runShortcut(shortcut, new KeyboardEvent('keydown'))).toBe(false);
+      expect(document.activeElement).toBe(focused);
+    }
+    expect(mocks.setResolved).not.toHaveBeenCalled();
+  });
+
+  it('resolves the focused board card beside a full-width primary thread', () => {
     // Mount the board first, then the open thread banner (matching desktop opening thread A while
     // the Thread Board side panel is open so the banner shortcut handler runs first on the stack).
-    const { rerender } = render(
-      <Provider store={store}>
-        <ThreadBoard room={room} />
-      </Provider>
-    );
+    const { store, rerender } = renderBoard();
+    store.set(conversationUnderThreadAtom, true);
     rerender(
       <Provider store={store}>
         <ThreadBoard room={room} />
+        <ThreadContextBanner room={room} threadId="$a" onExitThread={vi.fn()} />
+      </Provider>
+    );
+
+    stubVisibleCompactCard(card('$b'));
+    act(() => {
+      card('$b').focus();
+      runShortcut('resolveThread', new KeyboardEvent('keydown'));
+    });
+    expect(mocks.setResolved).toHaveBeenCalledTimes(1);
+    expect(mocks.setResolved).toHaveBeenCalledWith('$b', true);
+    expect(mocks.bannerSetResolved).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve the banner thread when a Space card owns the shortcut', () => {
+    render(
+      <Provider store={createStore()}>
         <ThreadContextBanner room={room} threadId="$a" onExitThread={vi.fn()} />
         <div data-space-threads-list="true">
           <button type="button" data-thread-root-id="$space-card">
@@ -295,26 +344,10 @@ describe("ThreadBoard's onOpenThread", () => {
         </div>
       </Provider>
     );
-
     act(() => {
-      card('$b').focus();
+      screen.getByRole('button', { name: 'Space card' }).focus();
       runShortcut('resolveThread', new KeyboardEvent('keydown'));
     });
-    expect(mocks.setResolved).toHaveBeenCalledTimes(1);
-    expect(mocks.setResolved).toHaveBeenCalledWith('$b', true);
     expect(mocks.bannerSetResolved).not.toHaveBeenCalled();
-
-    // A focused Space All-threads card must not suppress the open thread banner's shortcut.
-    mocks.setResolved.mockClear();
-    const spaceCard = document.querySelector<HTMLElement>(
-      '[data-space-threads-list] [data-thread-root-id="$space-card"]'
-    )!;
-    act(() => {
-      spaceCard.focus();
-      runShortcut('resolveThread', new KeyboardEvent('keydown'));
-    });
-    expect(mocks.bannerSetResolved).toHaveBeenCalledTimes(1);
-    expect(mocks.bannerSetResolved).toHaveBeenCalledWith('$a', true);
-    expect(mocks.setResolved).not.toHaveBeenCalled();
   });
 });

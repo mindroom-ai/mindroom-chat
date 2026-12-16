@@ -543,6 +543,7 @@ describe('SpaceThreadsPage', () => {
     fireEvent.click(container.querySelector('[data-thread-root-id="$t-eng"]')!);
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_ENG, '$t-eng', undefined, {
       returnToOrigin: true,
+      overviewCard: getCrossRoomThreadIndexKey(ROOM_ENG, '$t-eng'),
     });
   });
 
@@ -879,7 +880,7 @@ describe('SpaceThreadsPage', () => {
     const recent = () =>
       within(screen.getByRole('group', { name: 'Recent' }))
         .getAllByRole('button')
-        .map((button) => button.textContent);
+        .map((button) => button.title);
     expect(recent()).toEqual(['Notes']);
 
     fireEvent.click(picker('Atrium'));

@@ -57,7 +57,7 @@ import { useLiquidGlass } from '../ui/glass/liquid/useLiquidGlass';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
 import { unignoreThread, useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
-import { focusedCompactCard } from './overview/compactCardKeys';
+import { compactViewOf } from './overview/compactCardKeys';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import { ThreadBannerActions, ThreadBannerBackButton } from './ThreadBannerChrome';
@@ -462,9 +462,10 @@ export function ThreadContextBanner({
   const resolveShortcut = resolveDisabled || onClose ? undefined : 'resolveThread';
   // Not a thread that a side panel in the conversation's place hides.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
-  useShortcut('resolveThread', () => {
-    // On a focused card beside the thread, the keys are that card's (CompactRoomView).
-    if (focusedCompactCard()) return false;
+  useShortcut('resolveThread', (event) => {
+    // A list beside the thread owns its card keys, even on controls that don't resolve anything.
+    const focused = typeof document !== 'undefined' ? document.activeElement : null;
+    if (compactViewOf(event.target) || compactViewOf(focused)) return false;
     if (behindPanel || !resolveShortcut || !mutableThreadRootId || isPinned) return false;
     handleToggleResolve();
     return true;

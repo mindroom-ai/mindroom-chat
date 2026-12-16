@@ -1,5 +1,6 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
@@ -17,7 +18,7 @@ export const RoomRow = style({
       content: '""',
       position: 'absolute',
       insetInlineStart: fallbackVar(roomNotchInset, '0px'),
-      insetBlock: toRem(9),
+      insetBlock: `calc(${navItemMinBlockSize} / 4)`,
       inlineSize: toRem(2),
       borderRadius: config.radii.Pill,
       backgroundColor: fallbackVar(roomNotch, 'transparent'),

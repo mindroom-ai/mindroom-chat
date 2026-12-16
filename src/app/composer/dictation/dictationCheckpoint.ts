@@ -77,6 +77,7 @@ export type DictationCheckpointer = {
   pushTailFrame: (frame: Float32Array, pos: number) => void;
   flushTailBuffer: () => void;
   commitSegment: (segment: DictationSegment, pruneSegmentIndices?: readonly number[]) => void;
+  markConsumedThrough: (pos: number) => void;
   clearTailState: () => void;
   resetTailState: () => void;
   getJournalId: () => string | undefined;
@@ -197,6 +198,11 @@ export const createDictationCheckpointer = (
     }
   };
 
+  const markConsumedThrough = (pos: number) => {
+    pruneTailBufferThrough(pos);
+    lastConsumedFramePos = Math.max(lastConsumedFramePos ?? 0, pos);
+  };
+
   const flushTailBuffer = () => {
     if (!journal) return;
     const unconsumedPos = getUnconsumedFramePos?.();
@@ -247,10 +253,10 @@ export const createDictationCheckpointer = (
       if (tailFrames.length >= TAIL_CHECKPOINT_FRAMES) flushTailBuffer();
     },
     flushTailBuffer,
+    markConsumedThrough,
     commitSegment: (segment, pruneSegmentIndices) => {
-      pruneTailBufferThrough(segment.consumedThroughFramePos);
       if (segment.consumedThroughFramePos !== undefined) {
-        lastConsumedFramePos = segment.consumedThroughFramePos;
+        markConsumedThrough(segment.consumedThroughFramePos);
       }
       if (!journal || !segment.wavBuffer) return;
       const journalMeta = buildJournalMeta();

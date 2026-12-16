@@ -1,4 +1,4 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { motion } from '../styles/Motion.css';
@@ -20,6 +20,9 @@ const fillingFlex = { ...centeredFlex, flexGrow: 1, minWidth: 0 } as const;
 /** Every sidebar row, whatever its variant: the hook for rules about what sits inside it. */
 const NavItemRow = style({});
 
+export const navItemMinBlockSizeVar = createVar();
+export const navItemMinBlockSize = fallbackVar(navItemMinBlockSizeVar, toRem(36));
+
 // A sidebar row. Its action (NavButton or NavLink) fills it; NavItemOptions sit at its end.
 export const NavItem = recipe({
   base: [
@@ -28,7 +31,7 @@ export const NavItem = recipe({
     centeredFlex,
     {
       position: 'relative',
-      minBlockSize: toRem(36),
+      minBlockSize: navItemMinBlockSize,
       inlineSize: '100%',
       // Rows read at body size T300 (14 px) in medium weight, as in docs/design/reference/home.png:
       // at 500 a row's text matches the reference's width and ink to the pixel, at 400 it has
@@ -108,7 +111,7 @@ export const NavItemContent = style([
   fillingFlex,
   {
     gap: config.space.S200,
-    minBlockSize: toRem(36),
+    minBlockSize: navItemMinBlockSize,
     paddingInline: config.space.S200,
   },
 ]);
