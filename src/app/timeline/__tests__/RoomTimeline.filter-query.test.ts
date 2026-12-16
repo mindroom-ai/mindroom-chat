@@ -24,6 +24,7 @@ import {
   makeEvent,
   makeRoom,
   roomThreadOverviewType,
+  roomTimelineVirtualizerState,
   stateEventsByTypeMock,
   threadStreamingStateMock,
   wrapWithSyncEngine,
@@ -180,7 +181,7 @@ describe('RoomTimeline filter query wiring', () => {
   });
 
   it.each(['threaded', 'compact'] as const)(
-    'keeps one live room disclosure outside ordered %s rows',
+    'keeps one Working disclosure without sorting it as an ordinary %s row',
     async (viewMode) => {
       const live = makeEvent('$room-live', {
         ts: 4,
@@ -219,9 +220,21 @@ describe('RoomTimeline filter query wiring', () => {
         );
         if (!noRoots) expect(getRenderedEventIds(renderer)).toContain(streamingId);
         expect(progress()).toHaveLength(1);
+        if (!noRoots) {
+          expect(state.latestAtTop).toBe(true);
+          // Scrolling into older threads should not stack Working above their virtual window.
+          roomTimelineVirtualizerState.virtualIndexes = [1, 2];
+          await update((prev) => ({ ...prev }));
+          expect(getRenderedEventIds(renderer).length).toBeGreaterThan(0);
+          expect(progress()).toHaveLength(0);
+          roomTimelineVirtualizerState.virtualIndexes = undefined;
+          await update((prev) => ({ ...prev }));
+          expect(progress()).toHaveLength(1);
+        }
         await update((prev) => ({ ...prev, sortDirection: 'asc', streaming: 'include' }));
         expect(progress()).toHaveLength(1);
       } finally {
+        roomTimelineVirtualizerState.virtualIndexes = undefined;
         act(() => renderer.unmount());
       }
     }

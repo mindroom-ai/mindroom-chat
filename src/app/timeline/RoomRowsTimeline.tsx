@@ -671,7 +671,13 @@ export function RoomRowsTimeline({
   const showRoomIntro =
     state.liveTimelineLinked && activeTimelineRange.start === 0 && !hasOlderRoomHistory;
   const leadingPinRows = activeTimelineRange.start === 0 ? renderAfterRoomRow() : undefined;
-  const hasRoomLeadingTile = !latestAtTop && (showRoomIntro || !!leadingPinRows);
+  const overviewLiveRuns = membershipFolds.overviewLiveRuns;
+  // Variable-height leading content belongs in the measured list, not an unmeasured sibling.
+  const workingTileKey =
+    latestAtTop && overviewLiveRuns.length
+      ? `__room_working__:${JSON.stringify(overviewLiveRuns.map(({ id }) => id))}`
+      : undefined;
+  const hasRoomLeadingTile = latestAtTop ? !!workingTileKey : showRoomIntro || !!leadingPinRows;
   const roomLeadingOffset = hasRoomLeadingTile ? 1 : 0;
   const roomLeadingOffsetRef = useLatestRef(roomLeadingOffset);
   const itemCount = roomWindowRows.length + roomLeadingOffset;
@@ -721,7 +727,8 @@ export function RoomRowsTimeline({
       matchMessageLink: feature.matchMessageLink,
     });
     return {
-      ...sizing,
+      getItemKey: (index: number) =>
+        index === 0 && workingTileKey ? workingTileKey : sizing.getItemKey(index),
       estimateSize: (index?: number) => {
         const event = index === undefined ? undefined : roomWindowRows[index - roomLeadingOffset];
         return (
@@ -762,6 +769,7 @@ export function RoomRowsTimeline({
     threadIndex.threadRecordMap,
     threadRecordMapRef,
     workflowRunShelves,
+    workingTileKey,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
@@ -1131,7 +1139,7 @@ export function RoomRowsTimeline({
     },
   });
 
-  const orderedRoomRuns = membershipFolds.overviewLiveRuns.map((run) => (
+  const orderedRoomRuns = overviewLiveRuns.map((run) => (
     <SilentRunLiveCard key={run.id} room={room} run={run} />
   ));
   return (
@@ -1148,7 +1156,6 @@ export function RoomRowsTimeline({
           <UnreadActions onJumpToUnread={handleJumpToUnread} onMarkAsRead={markRoomAsRead} />
         )
       }
-      contentTop={latestAtTop && orderedRoomRuns}
       contentBottom={
         latestAtTop ? (
           <>
@@ -1175,10 +1182,14 @@ export function RoomRowsTimeline({
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{
         roomIntroNode: hasRoomLeadingTile ? (
-          <>
-            {roomIntro}
-            {leadingPinRows}
-          </>
+          latestAtTop ? (
+            orderedRoomRuns
+          ) : (
+            <>
+              {roomIntro}
+              {leadingPinRows}
+            </>
+          )
         ) : undefined,
         roomWindowRows,
         renderEvent,
