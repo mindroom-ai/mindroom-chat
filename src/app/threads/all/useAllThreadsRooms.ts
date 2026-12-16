@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -80,7 +80,10 @@ const shouldRescanTimeline = (
 export const useAllThreadsRooms = (
   scope: AllThreadsScope,
   passive = false,
-  { indexOnly = false }: { indexOnly?: boolean } = {}
+  {
+    indexOnly = false,
+    resolvePeekRoom,
+  }: { indexOnly?: boolean; resolvePeekRoom?: Room | undefined } = {}
 ) => {
   const mx = useMatrixClient();
   const store = useStore();
@@ -95,8 +98,25 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
-  const standaloneCache = useRef(standalone);
+  const [cachedStandalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
+  const standaloneCache = useRef(cachedStandalone);
+  const peekStandalone = useMemo(() => {
+    if (indexOnly || !resolvePeekRoom || roomById.get(resolvePeekRoom.roomId) !== resolvePeekRoom)
+      return undefined;
+    // The parked page skipped timeline events. Read what has synced before its first reveal,
+    // without starting any decryption or waking the regular listeners during the slide.
+    const userId = mx.getSafeUserId();
+    return new Map(
+      conversationRooms.map((room) => [room.roomId, scanStandaloneThreadEntries(room, userId)])
+    );
+  }, [conversationRooms, indexOnly, mx, resolvePeekRoom, roomById]);
+  const standalone = peekStandalone ?? cachedStandalone;
+  useLayoutEffect(() => {
+    if (!peekStandalone) return;
+    // Hand the same evidence to the active page; its normal listening resumes on commit.
+    standaloneCache.current = peekStandalone;
+    setStandalone(peekStandalone);
+  }, [peekStandalone]);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
   const [roomReads, refreshCheckpoint] = useReducer(

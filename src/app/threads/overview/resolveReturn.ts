@@ -115,6 +115,7 @@ export function useResolveReturn(
   // Undefined until the list has projected the resolve; false if the card stays.
   projectedDeparture: (id: string) => boolean | undefined,
   beforeResolve: ResolveDepartureLayout | undefined,
+  addressOwnsPlacement: boolean,
   yieldToFocus: (frame: ReturnFrame, keyboardBack: boolean) => boolean
 ) {
   const route = useContext(UNSAFE_LocationContext);
@@ -145,7 +146,8 @@ export function useResolveReturn(
     armed && (arrivedBack || paused) && getRoom(armed.room.roomId) === armed.room
       ? armed
       : undefined;
-  const back = returning?.write?.stillResolved() ? returning : undefined;
+  const back =
+    !addressOwnsPlacement && returning?.write?.stillResolved() ? returning : undefined;
   const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
   const prepared =
     preparedRef.current?.frame === back && preparedRef.current?.peek === paused
@@ -208,7 +210,7 @@ export function useResolveReturn(
       render();
     };
     if (returning && !back) {
-      // Undo/Reopen can invalidate the receipt before the list projects a departure.
+      // A focused address owns placement; Undo/Reopen can also invalidate the receipt.
       forget();
       return undefined;
     }

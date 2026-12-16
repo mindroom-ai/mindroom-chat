@@ -61,6 +61,7 @@ import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
@@ -96,6 +97,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
+  const peeking = useIsAllThreadsPassive();
+  const armedReturn = useArmedResolveReturn(scopeKey);
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
@@ -115,6 +118,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     standalonesReady,
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
+    resolvePeekRoom: peeking && armedReturn?.write?.stillResolved() ? armedReturn.room : undefined,
   });
   const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflow(needsYouOutside, {
     enabled: outsideView,
@@ -341,7 +345,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     invalidateCheckpoint?.();
   }, [invalidateCheckpoint]);
 
-  const armedReturn = useArmedResolveReturn(scopeKey);
   const beforeResolveKey =
     armedReturn && roomsById.get(armedReturn.room.roomId)?.room === armedReturn.room
       ? armedReturn.id

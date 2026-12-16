@@ -21,7 +21,7 @@ const returnTo = (memory: ScrollAnchorMemory, entryKey: string | undefined, even
 describe('a compact focus request', () => {
   it('gives the card a place in a list that saved none', () => {
     const memory: ScrollAnchorMemory = new Map();
-    takeCompactFocusRequest(memory, ROOM_ID, { eventId: CARD, entryKey: 'a' });
+    expect(takeCompactFocusRequest(memory, ROOM_ID, { eventId: CARD, entryKey: 'a' })).toBe(true);
     expect(memory.get(ROOM_ID)).toEqual(focusedPlace(CARD));
   });
 
@@ -36,6 +36,7 @@ describe('a compact focus request', () => {
     const memory: ScrollAnchorMemory = new Map();
     takeCompactFocusRequest(memory, ROOM_ID, { eventId: CARD, entryKey: 'a' });
     meetCompactFocusRequest(memory, { eventId: CARD, entryKey: 'a' });
+    expect(takeCompactFocusRequest(memory, ROOM_ID, { eventId: CARD, entryKey: 'a' })).toBe(false);
     expect(returnTo(memory, 'a')).toBe(leftAtTop);
   });
 

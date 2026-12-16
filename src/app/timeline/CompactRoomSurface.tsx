@@ -39,7 +39,7 @@ export function CompactRoomSurface({
   });
   // RoomView omits the history entry key for the Back slide's explicit preview target.
   const preview = props.uncommittedBackPeek && props.entryKey === undefined;
-  const focusRequest =
+  const addressedFocus =
     eventId && focusEventInRoom && (!paused || preview)
       ? {
           eventId,
@@ -49,9 +49,11 @@ export function CompactRoomSurface({
           preview,
         }
       : undefined;
-  if (focusRequest) {
-    takeCompactFocusRequest(compactRoomScrollStateRef.current, room.roomId, focusRequest);
-  }
+  const focusRequest =
+    addressedFocus &&
+    takeCompactFocusRequest(compactRoomScrollStateRef.current, room.roomId, addressedFocus)
+      ? addressedFocus
+      : undefined;
   return (
     <Box ref={compactHostRef} tabIndex={-1} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}

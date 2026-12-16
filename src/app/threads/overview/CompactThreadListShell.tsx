@@ -260,15 +260,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
     projectedDeparture,
     props.beforeResolve,
+    !!props.focusRequest,
     ({ id }, keyboardBack) =>
-      Boolean(props.focusRequest) ||
-      (variant === 'room' &&
-        keyboardBack &&
-        (liveSections
-          ? liveSections.some(
-              (section) => !folded.includes(section.id) && section.rootIds.includes(id)
-            )
-          : liveIds.includes(id)))
+      variant === 'room' &&
+      keyboardBack &&
+      (liveSections
+        ? liveSections.some(
+            (section) => !folded.includes(section.id) && section.rootIds.includes(id)
+          )
+        : liveIds.includes(id))
   );
   const itemIds = stage?.itemIds ?? liveIds;
   const sections = stage?.sections ?? liveSections;
