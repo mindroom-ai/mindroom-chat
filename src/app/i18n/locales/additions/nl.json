@@ -234,7 +234,8 @@
       "close": "Sluiten",
       "previous": "Vorige afbeelding",
       "next": "Volgende afbeelding",
-      "wheelZoomHint": "{{key}} + scrollen om te zoomen"
+      "controls": "Afbeeldingsbediening",
+      "fit": "Afbeelding passend maken"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} is uitgenodigd.",

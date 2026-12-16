@@ -239,7 +239,8 @@
       "close": "Chiudi",
       "previous": "Immagine precedente",
       "next": "Immagine successiva",
-      "wheelZoomHint": "{{key}} + scorri per ingrandire"
+      "controls": "Controlli immagine",
+      "fit": "Adatta immagine"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} è stato invitato.",

@@ -229,7 +229,8 @@
       "close": "닫기",
       "previous": "이전 이미지",
       "next": "다음 이미지",
-      "wheelZoomHint": "{{key}} + 스크롤로 확대/축소"
+      "controls": "이미지 컨트롤",
+      "fit": "이미지를 화면에 맞추기"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} 님을 초대했습니다.",

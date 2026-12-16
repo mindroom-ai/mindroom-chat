@@ -28,7 +28,7 @@ import { VoicePlaybackRateButton } from './voice/VoicePlaybackRateButton';
 import { VoiceVolumeButton } from './voice/VoiceVolumeButton';
 import { getAudioContentSourceIdentity, voiceAudioPlayback } from './voice/voiceAudioPlayback';
 import { FileDownloadButton } from './FileHeader';
-import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
+import { AttachmentCopyLink } from '../MessageCopyLinkItem';
 import * as css from './VoiceAudioContent.css';
 
 const validSeconds = (value: number | undefined): number | undefined =>
@@ -121,9 +121,7 @@ function VoiceDetailsMenu({
         className={css.MoreMenu}
       >
         <VoiceVolumeButton className={css.MoreMenuAction} />
-        {showAttachmentLink && (
-          <AttachmentCopyLinkButton owner={owner} name={filename ?? subject} />
-        )}
+        {showAttachmentLink && <AttachmentCopyLink owner={owner} name={filename ?? subject} />}
         <FileDownloadButton
           className={css.MoreMenuAction}
           label={t('sharedUi.voiceAudioContent.download')}

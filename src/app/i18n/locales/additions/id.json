@@ -229,7 +229,8 @@
       "close": "Tutup",
       "previous": "Gambar sebelumnya",
       "next": "Gambar berikutnya",
-      "wheelZoomHint": "{{key}} + gulir untuk memperbesar"
+      "controls": "Kontrol gambar",
+      "fit": "Sesuaikan gambar"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} telah diundang.",
