@@ -495,19 +495,30 @@ function AgentTextMessage({
     trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
   const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
   const bodyRef = useRef<HTMLDivElement>(null);
-  const interacted = useRef(false);
+  const interaction = useRef<Element | 'scroll' | null>(null);
   const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
   useLayoutEffect(() => {
-    if (!ended) interacted.current = false; // A regenerated run starts fresh.
+    if (!ended) interaction.current = null; // A regenerated run starts fresh.
     if (!readyToFoldCompactions) setFoldCompactions(false);
     // Check the still-mounted body when folding first becomes possible, including hydration.
-    else if (!interacted.current && !hasActiveReading(bodyRef.current)) setFoldCompactions(true);
+    else if (
+      interaction.current !== 'scroll' &&
+      !interaction.current?.isConnected &&
+      !hasActiveReading(bodyRef.current)
+    ) {
+      setFoldCompactions(true);
+    }
   }, [ended, readyToFoldCompactions]);
-  const markInteraction = ({ target, type }: SyntheticEvent<HTMLDivElement>) => {
-    if (readyToFoldCompactions) return;
-    // Focus and disclosure toggles are checked in their current state, not remembered.
-    if (type === 'scroll' || (target instanceof Element && !target.closest('[aria-expanded]'))) {
-      interacted.current = true;
+  const markInteraction = ({ currentTarget, target, type }: SyntheticEvent<HTMLDivElement>) => {
+    if (readyToFoldCompactions || interaction.current === 'scroll') return;
+    if (type === 'scroll') {
+      interaction.current = 'scroll';
+      return;
+    }
+    const opener = target instanceof Element ? target.closest('button, a') : null;
+    // Portal events must not replace the opener; disclosures are checked live.
+    if (opener && currentTarget.contains(opener) && !opener.hasAttribute('aria-expanded')) {
+      interaction.current = opener;
     }
   };
 

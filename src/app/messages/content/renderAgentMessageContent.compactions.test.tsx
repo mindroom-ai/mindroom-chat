@@ -722,7 +722,7 @@ describe('compaction seams in finished and live replies', () => {
     }
   );
 
-  it.each(['shown', 'hidden', 'closed Thinking'] as const)('folds seams (%s)', (scenario) => {
+  it.each(['shown', 'hidden', 'header', 'inline'] as const)('folds seams (%s)', (scenario) => {
     const shown = scenario !== 'hidden';
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
     const reasoning = 'Checking the sample.';
@@ -738,12 +738,16 @@ describe('compaction seams in finished and live replies', () => {
     const { container, rerender } = renderDom(tree(content));
     const seamsInBody = () => container.querySelectorAll('[data-compaction-seam]');
     expect(seamsInBody()).toHaveLength(2);
-    if (scenario === 'closed Thinking') {
+    if (scenario === 'header' || scenario === 'inline') {
       const thinking = screen.getByRole('button', { name: /^Th(ought|inking)/ });
       domAct(() => thinking.focus());
       fireEvent.click(thinking);
       expect(thinking.getAttribute('aria-expanded')).toBe('true');
-      fireEvent.click(thinking);
+      const close =
+        scenario === 'inline'
+          ? screen.getAllByRole('button', { name: 'Hide thinking' })[0]
+          : thinking;
+      fireEvent.click(close);
       expect(thinking.getAttribute('aria-expanded')).toBe('false');
       const composer = screen.getByRole('textbox', { name: 'Composer' });
       domAct(() => composer.focus());
