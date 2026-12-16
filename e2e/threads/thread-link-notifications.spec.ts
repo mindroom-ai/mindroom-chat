@@ -162,7 +162,7 @@ test('thread link markers leave unread counts alone @webkit', async ({
     await checkMarkers('link', 1);
 
     await page.getByRole('button', { name: 'Linked threads (1)', exact: true }).click();
-    await page.getByRole('button', { name: 'Unlink manual connection' }).click();
+    await page.getByRole('button', { name: 'Unlink thread' }).click();
     await checkMarkers('unlink', 2);
 
     await page.goto(threadPath(secure.room, secure.root));

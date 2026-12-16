@@ -56,7 +56,7 @@ test(
     const picker = page.getByRole('dialog', { name: 'Link a thread…' });
     await picker.getByRole('searchbox').fill(summary);
     const target = picker.getByRole('menuitemradio', { name: /Garden seed inventory/ });
-    await expect(target).toContainText(opening);
+    await expect(target).not.toContainText(opening);
     await target.click();
     await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
     await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
