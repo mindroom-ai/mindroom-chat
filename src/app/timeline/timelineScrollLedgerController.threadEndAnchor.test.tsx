@@ -200,6 +200,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       prepend?: ReturnType<typeof useThreadPrependViewport>;
+      clearReaderChoice?: () => void;
     } = {};
     let renderedListHeight = 0;
     let extraContentHeight = 0;
@@ -270,6 +271,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
+      mounted.clearReaderChoice = () => controller.recordReaderChoice(null);
       mounted.prepend = useThreadPrependViewport({
         scrollRef,
         bottomFollow,
@@ -484,6 +486,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       initialKeys,
       firstRows,
       render,
+      clearReaderChoice: () => mounted.clearReaderChoice?.(),
       growContent: (px: number) => {
         extraContentHeight += px;
       },
@@ -1519,12 +1522,20 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it('follows successive matching frames after Jump to Latest supersedes an inline disclosure', async () => {
+  it.each(['live frames', 'edit repair'])('follows %s after Jump to Latest', async (growth) => {
     const ro = stubResizeObserver();
     const stream = new LiveReplyStore();
-    const { bottomFollow, scrollElement, getVirtualizer, pins, render, growContent } =
-      await mountThread(undefined, false, undefined, 'run-error', undefined, stream);
-    const { mx, room } = deferredNewestRepair();
+    const repair = growth === 'edit repair' ? deferredNewestRepair() : undefined;
+    const {
+      bottomFollow,
+      scrollElement,
+      getVirtualizer,
+      pins,
+      render,
+      growContent,
+      clearReaderChoice,
+    } = await mountThread(undefined, false, undefined, 'run-error', repair, stream);
+    const { mx, room } = repair ?? deferredNewestRepair();
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
     const scrollRef = { current: scrollElement };
@@ -1550,6 +1561,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           atLiveEndRef: { current: true },
           threadId: '$thread-1',
           clearHoldOffset: () => undefined,
+          clearReaderChoice,
           handleOpenEvent: () => undefined,
           setAtBottom: () => render(),
           timelineAtLiveEnd: true,
@@ -1565,7 +1577,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const report = () => ro.resize(contentResizeEntries(content, scrollElement.scrollHeight));
     const grow = (seq: number) => {
       ingestLiveFrame(stream, room.roomId, seq, '$m-49');
-      getVirtualizer().resizeItem(49, ROW_HEIGHT + 120 * (seq + 1));
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 60 * (seq + 1));
       render();
       report();
     };
@@ -1579,15 +1591,29 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
       flushSync(() => root.render(<Jump />));
       flushSync(() => host.querySelector('button')!.click());
-      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 120);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 60);
       grow(1);
-      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 240);
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 120);
       expect(bottomFollow.isArmed()).toBe(false);
+      if (repair) {
+        scrollElement.dispatchEvent(new Event('scroll'));
+        render();
+        // The virtualizer's own scroll-to-end command can outlast the live pin.
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+        stream.clear();
+        await repair.complete();
+        render();
+        expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+        expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + 200);
+        return;
+      }
       for (const seq of [2, 3, 4]) {
         // A content ResizeObserver report need not coincide with a virtualizer row adjustment.
         ingestLiveFrame(stream, room.roomId, seq, '$m-49');
-        const end = REAL_BOTTOM + 120 * (seq + 1);
-        growContent(120);
+        const end = REAL_BOTTOM + 60 * (seq + 1);
+        growContent(60);
         report();
         expect(scrollElement.scrollTop).toBe(end);
         scrollElement.dispatchEvent(new Event('scroll'));

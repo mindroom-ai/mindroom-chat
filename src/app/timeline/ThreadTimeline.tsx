@@ -1271,6 +1271,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     setFocusItem,
     {
       clearHoldOffset,
+      clearReaderChoice: () => ledger.recordReaderChoice(null),
       eventId: forkAt ? undefined : eventId,
       atBottom,
       atBottomRef,

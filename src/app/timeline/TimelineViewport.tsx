@@ -482,6 +482,7 @@ export const useTimelineNavReceipts = (
     'atBottomAnchorRef' | 'getScrollElement' | 'hideActivity' | 'mx' | 'room' | 'threadEventsLength'
   > & {
     clearHoldOffset: () => void;
+    clearReaderChoice?: () => void;
     eventId?: string;
     prefetchDepth?: number;
     setTimeline?: Dispatch<SetStateAction<Timeline>>;
@@ -508,7 +509,7 @@ export const useTimelineNavReceipts = (
     readUptoEventId: opts.unreadInfo?.readUptoEventId,
   });
   const { widthReflowRef, bottomFollow } = scroll;
-  const { clearHoldOffset } = opts;
+  const { clearHoldOffset, clearReaderChoice } = opts;
   const handleJumpToLatest = useCallback(() => {
     widthReflowRef.current.reset?.();
     clearHoldOffset();
@@ -518,9 +519,10 @@ export const useTimelineNavReceipts = (
   const stopFlick = useFlickStop(scroll.getScrollElement);
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();
+    clearReaderChoice?.();
     bottomFollow.arm();
     handleJumpToLatest();
-  }, [bottomFollow, handleJumpToLatest, stopFlick]);
+  }, [bottomFollow, clearReaderChoice, handleJumpToLatest, stopFlick]);
   const { handleMarkAsRead } = useTimelineReadReceiptController({
     ...opts,
     room,
