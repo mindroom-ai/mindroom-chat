@@ -21,7 +21,11 @@ import type {
 } from '../../threads/overview/compactThreadSections';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
-import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
+import {
+  setThreadResolved,
+  unsnoozeThread,
+  type PrepareResolveWrite,
+} from '../tags/useMutateThreadTags';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { overviewInsetStop, Scrollbar } from '../../ui/styles/RoomOverlay.css';
 import { AllThreadCardRow } from './AllThreadCardRow';
@@ -175,7 +179,7 @@ export function AllThreadsList({
   const [pinError, setPinError] = useState(false);
 
   const runThreadTask = useCallback(
-    (roomId: string, rootId: string, resolved?: boolean) => {
+    (roomId: string, rootId: string, resolved?: boolean, prepare?: PrepareResolveWrite) => {
       const room = roomsByIdRef.current.get(roomId)?.room;
       if (!room) return;
       const action = resolved === undefined ? 'Unsnooze' : 'Resolve';
@@ -184,7 +188,7 @@ export function AllThreadsList({
         () =>
           resolved === undefined
             ? unsnoozeThread(mx, room, rootId)
-            : setThreadResolved(mx, room, rootId, resolved, store),
+            : setThreadResolved(mx, room, rootId, resolved, store, prepare),
         (err) => {
           // eslint-disable-next-line no-console
           console.error(`[SpaceThreadsList] ${action} failed:`, err);
@@ -292,11 +296,16 @@ export function AllThreadsList({
           !getResolvableThreadRootEvent(room, entry.threadRootId)
         )
           return undefined;
-        return () =>
-          runThreadTask(entry.roomId, entry.threadRootId, !entry.threadRecord.status.isResolved);
+        return (prepare: PrepareResolveWrite) =>
+          runThreadTask(
+            entry.roomId,
+            entry.threadRootId,
+            !entry.threadRecord.status.isResolved,
+            prepare
+          );
       }}
       onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}
-      renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu }) => {
+      renderCard={(key, scrollRootRef, { pinned, menuOpen, openMenu, prepareWrite }) => {
         const entry = entryByKey.get(key);
         const roomItem = entry && roomsById.get(entry.roomId);
         if (!entry || !roomItem) return null;
@@ -323,6 +332,7 @@ export function AllThreadsList({
             metaVersion={metaVersion + loadedMembersVersion}
             onOpenThread={onOpenThread}
             onSetResolved={runThreadTask}
+            prepareWrite={prepareWrite}
             onUnsnooze={runThreadTask}
             onPin={handlePin}
             onOpenMenu={openMenu}

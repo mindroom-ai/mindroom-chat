@@ -24,6 +24,7 @@ import { useLongPress } from '../../lib/hooks/useLongPress';
 import { MessageRowBoundary } from '../../messages/content/MessageRowBoundary';
 import { SecondThreadContext, setThreadDragData } from '../../navigation/secondThread';
 import { useToggleThreadIgnore } from '../ignore/useThreadIgnoreActions';
+import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { useSnoozeNow } from '../tags/useSnoozeNow';
 import { useInitializeShownThread } from '../useInitializeShownThread';
 import { CompactCardSwipe } from './CompactCardSwipe';
@@ -32,6 +33,7 @@ import type { ThreadActionsMenuState } from './CompactThreadActionsMenu';
 import { CompactThreadCard } from './CompactThreadCard';
 import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThreadCardChrome';
 import { navigationIn } from './compactCardKeys';
+import type { PrepareCardResolve } from './resolveReturn';
 import { ThreadCardBadges } from './ThreadCardBadges';
 import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
 import { useThreadRootReady } from './useThreadRootReady';
@@ -54,7 +56,8 @@ export type CompactThreadCardRowProps = {
   menuOpen: boolean;
   passive?: boolean;
   onThreadClick: (threadRootId: string) => void;
-  onSetResolved: (threadRootId: string, resolved: boolean) => void;
+  onSetResolved: (threadRootId: string, resolved: boolean, prepare?: PrepareResolveWrite) => void;
+  prepareWrite: PrepareCardResolve;
   onUnsnooze: (threadRootId: string) => void;
   onPin: (threadRootId: string, pinned: boolean) => void;
   onOpenMenu: (menu: ThreadActionsMenuState) => void;
@@ -80,6 +83,7 @@ export const CompactThreadCardRow = React.memo(
     passive = false,
     onThreadClick,
     onSetResolved,
+    prepareWrite,
     onUnsnooze,
     onPin,
     onOpenMenu,
@@ -121,6 +125,12 @@ export const CompactThreadCardRow = React.memo(
       },
       [shownRef]
     );
+    const setResolved = (resolved: boolean) =>
+      onSetResolved(rootId, resolved, () =>
+        prepareWrite(
+          shellRef.current?.querySelector<HTMLElement>('[data-thread-root-id]') ?? undefined
+        )
+      );
     const snoozeNow = useSnoozeNow([viewModel.snoozedUntilTs]);
     const snoozed = !viewModel.isResolved && isSnoozedAt(viewModel.snoozedUntilTs, snoozeNow);
     const canSnooze = swipeEnabled && !viewModel.isResolved;
@@ -249,9 +259,7 @@ export const CompactThreadCardRow = React.memo(
             snoozed={snoozed}
             snoozeLabel={canSnooze ? t(snoozed ? 'thread.unsnooze' : 'thread.snooze') : undefined}
             onIgnore={handleIgnore}
-            onSwipe={
-              swipeEnabled ? (wasResolved) => onSetResolved(rootId, !wasResolved) : undefined
-            }
+            onSwipe={swipeEnabled ? (wasResolved) => setResolved(!wasResolved) : undefined}
             onSnooze={canSnooze ? handleSnooze : undefined}
           >
             <MessageRowBoundary
@@ -278,7 +286,7 @@ export const CompactThreadCardRow = React.memo(
               showPinAction={showPinAction}
               actionsDisabled={actionsDisabled}
               menuOpen={menuOpen}
-              onResolve={() => onSetResolved(rootId, true)}
+              onResolve={() => setResolved(true)}
               onPin={() => onPin(rootId, pinned)}
               onOpenMenu={(event) =>
                 onOpenMenu({

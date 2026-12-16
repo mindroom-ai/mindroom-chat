@@ -4,6 +4,8 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { phoneLayerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { useShortcut } from '../../shortcuts/useShortcut';
+import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
+import type { PrepareCardResolve } from './resolveReturn';
 import {
   compactCardKey,
   focusCardBeside,
@@ -18,12 +20,14 @@ export function useFocusedThreadCardKeys({
   blocked,
   pins,
   prepareResolve,
+  prepareWrite,
 }: {
   hostRef: RefObject<HTMLElement | null>;
   listSelector: string;
   blocked: boolean;
   pins: ReadonlySet<string>;
-  prepareResolve: (id: string) => (() => void) | undefined;
+  prepareResolve: (id: string) => ((observe: PrepareResolveWrite) => void) | undefined;
+  prepareWrite: PrepareCardResolve;
 }): void {
   const paused = usePanePaused();
   const store = useStore();
@@ -59,7 +63,7 @@ export function useFocusedThreadCardKeys({
       if (card.ownerDocument.activeElement === card && card.closest('[data-compact-column-body]'))
         view.focus({ preventScroll: true });
     }
-    resolve();
+    resolve(() => prepareWrite(card));
     return true;
   });
 }

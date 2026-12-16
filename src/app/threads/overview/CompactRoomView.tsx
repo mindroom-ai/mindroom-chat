@@ -19,6 +19,7 @@ import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
+import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
@@ -136,8 +137,8 @@ export function CompactRoomView({
     const viewModel = viewModelByRootRef.current.get(clickedThreadRootId);
     handlersRef.current.onThreadClick(clickedThreadRootId, viewModel?.recentThreadSummaryText);
   }, []);
-  const handleSetResolved = useCallback((threadRootId: string, resolved: boolean) => {
-    void handlersRef.current.setResolved(threadRootId, resolved);
+  const handleSetResolved = useCallback((...args: Parameters<typeof setResolved>) => {
+    void handlersRef.current.setResolved(...args);
   }, []);
   const handleUnsnooze = useCallback((threadRootId: string) => {
     void handlersRef.current.unsnooze?.(threadRootId);
@@ -219,11 +220,11 @@ export function CompactRoomView({
           !getResolvableThreadRootEvent(room, id)
         )
           return undefined;
-        return () => handleSetResolved(id, !model.isResolved);
+        return (prepare: PrepareResolveWrite) => handleSetResolved(id, !model.isResolved, prepare);
       }}
       onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}
-      renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, viewModel }) =>
+      renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, prepareWrite, viewModel }) =>
         viewModel && (
           <CompactThreadCardRow
             key={rootId}
@@ -241,6 +242,7 @@ export function CompactRoomView({
             menuOpen={menuOpen}
             onThreadClick={handleCardClick}
             onSetResolved={handleSetResolved}
+            prepareWrite={prepareWrite}
             onUnsnooze={handleUnsnooze}
             onPin={handlePin}
             onOpenMenu={openMenu}

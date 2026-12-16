@@ -85,6 +85,10 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
   const snapshot = row.cloneNode(true) as HTMLElement;
   snapshot.removeAttribute(ROW);
   snapshot.style.cssText = '';
+  snapshot.querySelector('[data-compact-card-swipe="action"]')?.remove();
+  snapshot
+    .querySelector<HTMLElement>('[data-compact-card-swipe="track"]')
+    ?.style.removeProperty('transform');
   snapshot.querySelectorAll('[id], [data-thread-root-id]').forEach((node) => {
     node.removeAttribute('id');
     node.removeAttribute('data-thread-root-id');
@@ -118,18 +122,26 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       snapshot.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
   }
 
-  return (next: HTMLElement, stop: () => void, returningFocus: boolean, pendingWrite: boolean) => {
+  return (
+    next: HTMLElement,
+    stop: () => void,
+    returningFocus: boolean,
+    pendingWrite: boolean,
+    direct: boolean
+  ) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
     const board = next.querySelector<HTMLElement>(BOARD);
     const rtl = board && getComputedStyle(board).direction === 'rtl';
     const holdLayout = (rows: HTMLElement[], bounds: DOMRect) => {
+      const focused = next.ownerDocument.activeElement;
       const parts: ReturnType<typeof hold>[] = [];
       for (const { element, rect } of measure(read(next, COLUMN), bounds)) {
         const was = columnsBefore.get(element.getAttribute(COLUMN));
         if (!was) {
-          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+          if (!element.contains(focused))
+            parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
           continue;
         }
         // Let CSS keep the destination's flex footprint while the visible width interpolates.
@@ -156,9 +168,10 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       for (const { element, rect } of measure(rows, bounds)) {
         const key = element.getAttribute(ROW);
         const was = rowsBefore.get(key);
-        if (key === id)
-          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
-        else if (was) {
+        if (key === id) {
+          if (!element.contains(focused))
+            parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+        } else if (was) {
           const dx = board ? 0 : was.left - rect.left;
           const dy = was.top - rect.top;
           if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5)
@@ -178,7 +191,10 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     const liveRow = (rows: HTMLElement[]) => rows.find((element) => element.getAttribute(ROW) === id);
     const rows = read(next, ROW);
     // All Threads checks visibility before it focuses; other moves can reach the live list directly.
-    if (next.contains(next.ownerDocument.activeElement) || (returningFocus && liveRow(rows)))
+    if (
+      !direct &&
+      (next.contains(next.ownerDocument.activeElement) || (returningFocus && liveRow(rows)))
+    )
       return null;
     let parts = holdLayout(rows, viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
@@ -191,7 +207,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       const rows = read(next, ROW);
       const live = liveRow(rows);
       if (live) {
-        if (returningFocus) return stop();
+        if (!direct && returningFocus) return stop();
         // Read the real destination before holding columns at their source positions again.
         const { left, top } = relativeRect(live, bounds);
         if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return stop();

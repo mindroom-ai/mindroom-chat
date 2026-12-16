@@ -16,6 +16,7 @@ import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
+import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import {
   COMPACT_LIST_TIER_ORDER,
   compactListBlockGroups,
@@ -24,7 +25,7 @@ import {
   type CompactStaleBoundary,
 } from './compactBlockGroups';
 import { findCompactCard } from './compactCardKeys';
-import { useResolveReturn } from './resolveReturn';
+import { useResolveReturn, type PrepareCardResolve } from './resolveReturn';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -52,6 +53,7 @@ type CardInteraction = {
   menuOpen: boolean;
   viewModel?: CompactThreadCardViewModel;
   openMenu: (menu: ThreadActionsMenuState) => void;
+  prepareWrite: PrepareCardResolve;
 };
 
 type CompactThreadListShellProps = {
@@ -112,7 +114,7 @@ type CompactThreadListShellProps = {
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
-  prepareResolve: (id: string) => (() => void) | undefined;
+  prepareResolve: (id: string) => ((prepareWrite: PrepareResolveWrite) => void) | undefined;
 };
 
 function getMenuSummaryText(
@@ -181,13 +183,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
   const pins = useMemo(() => new Set(pinnedIds), [pinnedIds]);
-  useFocusedThreadCardKeys({
-    hostRef: resolvedHostRef,
-    listSelector,
-    blocked: !!(passive || menu),
-    pins,
-    prepareResolve: props.prepareResolve,
-  });
   const pinsRef = useRef(pins);
   useLayoutEffect(() => {
     pinsRef.current = pins;
@@ -216,8 +211,45 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       stopPins();
     };
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
-  // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
-  const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  const doneForcedOpen = Boolean(sections && props.expandDone);
+  const folded = useMemo(
+    () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
+    [doneForcedOpen, foldedSections]
+  );
+  const projectedDeparture = (id: string) => {
+    if (pins.has(id)) return false;
+    const record = props.getRecord(id);
+    const absent = !itemIds.includes(id);
+    // Needs you can drop the record: absence only counts once that projection has settled.
+    if (!record) return props.countsSettled && absent ? true : undefined;
+    if (!record.status.isResolved) return undefined;
+    return absent || !!sections?.find((section) => section.id === 'done')?.rootIds.includes(id);
+  };
+  const { returning, remember: rememberCard, prepare: prepareWrite, directId } = useResolveReturn(
+    resolvedHostRef,
+    // A remount can render temporary vertical sections before measuring for Columns.
+    props.columnsMode === null
+      ? undefined
+      : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
+    passive,
+    pointerPressed,
+    (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
+    projectedDeparture
+  );
+  useFocusedThreadCardKeys({
+    hostRef: resolvedHostRef,
+    listSelector,
+    blocked: !!(passive || menu),
+    pins,
+    prepareResolve: props.prepareResolve,
+    prepareWrite,
+  });
+  // The action itself can move once it has projected, even while the menu holds other cards.
+  const softBypass = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  const bypassIds =
+    !pointerPressed && directId && projectedDeparture(directId)
+      ? new Set([...(softBypass ?? []), directId])
+      : softBypass;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -241,11 +273,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     }
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
   }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
-  const doneForcedOpen = Boolean(heldSections && props.expandDone);
-  const folded = useMemo(
-    () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
-    [doneForcedOpen, foldedSections]
-  );
   const listedRows = useMemo(
     () =>
       heldSections?.flatMap(({ id, rootIds }) => [
@@ -338,32 +365,6 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       flatGroups,
     });
 
-  const { returning, remember } = useResolveReturn(
-    resolvedHostRef,
-    // A remount can render temporary vertical sections before measuring for Columns.
-    props.columnsMode === null
-      ? undefined
-      : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
-    passive,
-    pointerPressed,
-    (id) => {
-      if (pins.has(id)) return false;
-      const record = props.getRecord(id);
-      const absent = !itemIds.includes(id);
-      // Needs you elsewhere filters rows before building the record map. The caller already
-      // checks the effective receipt; a missing row only counts once this projection is settled.
-      if (!record) return props.countsSettled && absent ? true : undefined;
-      if (!record.status.isResolved) return undefined;
-      return (
-        absent || !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
-      );
-    }
-  );
-  const rememberCard = (card?: HTMLElement) => {
-    const root = card?.dataset.threadRootId;
-    const id = card?.closest<HTMLElement>('[data-room-id][data-scroll-anchor]')?.dataset.roomId;
-    if (root && id) remember(card, room ?? resolveRoom?.(id), root);
-  };
   useImperativeHandle(props.findListRef, () => (preferred) => {
     const ids = groupDescriptors
       .flatMap(({ rootIds }) => rootIds)
@@ -392,6 +393,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         pinned: pins.has(id),
         menuOpen: menuKey === id,
         openMenu,
+        prepareWrite,
         viewModel,
       }),
   };
@@ -486,6 +488,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
+          prepareResolve={() => prepareWrite(findCompactCard(resolvedHostRef.current, menuKey))}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) {

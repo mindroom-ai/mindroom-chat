@@ -5,7 +5,7 @@ import { joinPathComponent } from '../../routes/pathUtils';
 import { getLocationRoomThreadExitTarget } from '../../routes/roomNavigateState';
 import type { captureResolveDeparture } from './resolveReturnGeometry';
 
-type ReturnFrame = {
+export type ReturnFrame = {
   path: string;
   openingKey: string;
   room: Room;
@@ -74,12 +74,22 @@ export function prepareResolveReturn(
   if (!frame || frame.arrivalKey || frame.room !== room || frame.root !== root) return;
   const target = threadForResolveReturn(frame, location);
   if (!target || (!fills && !target.returnToOrigin)) return;
+  return observeResolveWrite(frame, stillResolved, () => {
+    if (pending === frame) pending = undefined;
+  });
+}
+
+export function observeResolveWrite(
+  frame: ReturnFrame,
+  stillResolved: () => boolean,
+  forget: () => void
+) {
   const write = { written: false, stillResolved };
   frame.write = write;
   return (written: boolean) => {
-    if (pending !== frame || frame.write !== write) return;
+    if (frame.write !== write) return;
     write.written = written;
-    if (!written) pending = undefined;
+    if (!written) forget();
     frame.refresh?.();
   };
 }

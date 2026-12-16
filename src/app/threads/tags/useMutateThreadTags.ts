@@ -219,10 +219,11 @@ export async function setThreadResolved(
   threadRootId: string,
   resolved: boolean,
   store?: ReturnType<typeof useStore>,
-  onWritten?: ResolveWriteObserver
+  prepareResolve?: PrepareResolveWrite
 ): Promise<void> {
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo = !!store && resolved && !hasEffectiveResolvedTag(room, threadRootId);
+  const onWritten = resolved ? prepareResolve?.() : undefined;
   const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved, { onWritten });
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
@@ -377,10 +378,9 @@ export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
 
   const setResolved = useCallback(
     async (threadRootId: string, resolved: boolean, prepareResolve?: PrepareResolveWrite) => {
-      await runPending(threadRootId, () => {
-        const onWritten = resolved ? prepareResolve?.() : undefined;
-        return setThreadResolved(mx, room, threadRootId, resolved, store, onWritten);
-      });
+      await runPending(threadRootId, () =>
+        setThreadResolved(mx, room, threadRootId, resolved, store, prepareResolve)
+      );
     },
     [mx, room, runPending, store]
   );
