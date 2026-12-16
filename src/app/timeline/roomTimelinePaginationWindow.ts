@@ -421,6 +421,7 @@ export const useThreadAutoPaginateBack = ({
   showLoadOlder: boolean;
   hasUserScrollIntent: boolean;
   readerTookOver: () => boolean;
+  openingSettled: boolean;
   leadingOffset?: number;
   paginateBack: () => Promise<unknown>;
 }) => {
@@ -431,11 +432,10 @@ export const useThreadAutoPaginateBack = ({
     const checkTop = (event: Event) => {
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
-      // The opening pin's own scroll must not page. An upward wheel can ask directly;
-      // only acceptance hands off opening to the reader.
+      // While Latest owns the viewport, only an upward wheel after opening settles can page.
       const hasUserScrollIntent = current.readerTookOver()
         ? current.hasUserScrollIntent
-        : event.type === 'wheel' && (event as WheelEvent).deltaY < 0;
+        : current.openingSettled && event.type === 'wheel' && (event as WheelEvent).deltaY < 0;
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
         firstRenderedIndex: firstThreadWindowEventIndex(virtualizerRef.current, offset),
