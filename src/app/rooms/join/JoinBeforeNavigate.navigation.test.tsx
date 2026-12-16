@@ -19,6 +19,7 @@ import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
 import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
 import { getDirectRoomPath, getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
 import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
+import { ForgetRoomNotice, forgetRoomIssueAtom } from '../ForgetRoomNotice';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
 const mocks = vi.hoisted(() => ({
@@ -193,6 +194,7 @@ const departedAlias = '#departed%2Farchive:example.org';
 const childId = '!child:example.org';
 
 it.each([
+  [HOME_ROOM_PATH, getHomeRoomPath(departedId), departedId],
   [ROOM_LINK_PATH, `/room/${encodeURIComponent(departedAlias)}/`, departedAlias],
   // SpaceRouteProvider can preview the space, not the second segment named by the leaf route.
   [SPACE_ROOM_PATH, getSpaceRoomPath(departedId, childId), departedId],
@@ -231,6 +233,15 @@ it.each([
       on: events.on.bind(events),
       removeListener: events.removeListener.bind(events),
     } as unknown as MatrixClient;
+    const issue = { client, error: new Error('Earlier optional Forget failed') };
+    const laterIssue = { client, error: new Error('Another room could not be forgotten') };
+    store.set(
+      forgetRoomIssueAtom,
+      new Map([
+        [roomId, issue],
+        [childId, laterIssue],
+      ])
+    );
     mocks.summary = { room_id: roomId, name: room.name, join_rule: JoinRule.Invite };
     const router = createMemoryRouter(
       [
@@ -254,6 +265,7 @@ it.each([
           <NavToActivePathProvider value={remembered}>
             <MatrixClientProvider value={client}>
               <RouterProvider router={router} />
+              <ForgetRoomNotice />
             </MatrixClientProvider>
           </NavToActivePathProvider>
         </Provider>
@@ -272,6 +284,7 @@ it.each([
       forgetButton?.props.onClick();
     });
     expect(client.forget).toHaveBeenCalledExactlyOnceWith(roomId);
+    expect(store.get(forgetRoomIssueAtom).get(roomId)).toBe(issue);
     act(() => {
       cached = false;
       events.emit(ClientEvent.DeleteRoom, roomId);
@@ -284,6 +297,7 @@ it.each([
     });
     expect(router.state.location.pathname).toBe('/home/');
     expect(router.state.historyAction).toBe('REPLACE');
+    expect(store.get(forgetRoomIssueAtom)).toEqual(new Map([[childId, laterIssue]]));
     expect(store.get(remembered).get('home')).toBeUndefined();
     expect(store.get(remembered).get('direct')).toBeUndefined();
     expect(store.get(remembered).get(otherSpace)).toEqual(kept);

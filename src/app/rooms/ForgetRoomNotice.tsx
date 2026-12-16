@@ -1,11 +1,19 @@
 import { createPortal } from 'react-dom';
+import { useEffect } from 'react';
 import { atom, useAtom, useAtomValue } from 'jotai';
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  KnownMembership,
+  RoomEvent,
+  type MatrixClient,
+  type RoomEventHandlerMap,
+} from 'matrix-js-sdk';
 import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { AsyncStatus, useAsyncCallback } from '../lib/hooks/useAsyncCallback';
+import { matchesEnum } from '../lib/matchesEnum';
 import { revealDirectionControls } from '../ui/directional';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { Surface } from '../ui/glass/GlassPrimitives';
@@ -25,6 +33,25 @@ export function ForgetRoomNotice() {
   const pageSlot = useAtomValue(pageNoticeSlotAtom);
   const slot = coverSlot ?? pageSlot;
   const [retry, forget] = useAsyncCallback((roomId: string) => client.forget(roomId));
+  useEffect(() => {
+    const clearIssue = (roomId: string) =>
+      setIssues((current) => {
+        if (current.get(roomId)?.client !== client || isClientDeactivated(client)) return current;
+        const updated = new Map(current);
+        updated.delete(roomId);
+        return updated;
+      });
+    const onMembership: RoomEventHandlerMap[RoomEvent.MyMembership] = (room, membership) => {
+      if (matchesEnum(membership, KnownMembership.Join)) clearIssue(room.roomId);
+    };
+    // The SDK emits DeleteRoom after any successful local Forget, not just a notice retry.
+    client.on(ClientEvent.DeleteRoom, clearIssue);
+    client.on(RoomEvent.MyMembership, onMembership);
+    return () => {
+      client.removeListener(ClientEvent.DeleteRoom, clearIssue);
+      client.removeListener(RoomEvent.MyMembership, onMembership);
+    };
+  }, [client, setIssues]);
   const entry = [...issues].find(([, issue]) => issue.client === client);
   if (!slot || !entry) return null;
   const [roomId, issue] = entry;
@@ -59,10 +86,7 @@ export function ForgetRoomNotice() {
             disabled={busy}
             onClick={() => {
               if (isClientDeactivated(client)) return;
-              void forget(roomId).then(
-                () => update(),
-                (error: unknown) => update({ ...issue, error })
-              );
+              void forget(roomId).catch((error: unknown) => update({ ...issue, error }));
             }}
           >
             {t('sharedUi.leaveRoomPrompt.retryForget')}

@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
+import { EventEmitter } from 'node:events';
 import { act, useState } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixError, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  KnownMembership,
+  MatrixError,
+  RoomEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
 import { LeaveRoomPrompt } from './LeaveRoomPrompt';
 import { ForgetRoomNotice, forgetRoomIssueAtom } from './ForgetRoomNotice';
@@ -38,7 +45,21 @@ const getRoom = (roomId: string) => ({
   name: roomNames.get(roomId),
   isSpaceRoom: () => roomId === SPACE,
 });
-const makeClient = () => ({ leave, forget, getRoom, getRooms: vi.fn(() => [getRoom('!r:test')]) });
+const makeClient = () => {
+  const events = new EventEmitter();
+  return {
+    leave,
+    forget: async (roomId: string) => {
+      await forget(roomId);
+      events.emit(ClientEvent.DeleteRoom, roomId);
+    },
+    getRoom,
+    getRooms: vi.fn(() => [getRoom('!r:test')]),
+    events,
+    on: events.on.bind(events),
+    removeListener: events.removeListener.bind(events),
+  };
+};
 let client: ReturnType<typeof makeClient>;
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 describe('LeaveRoomPrompt', () => {
@@ -337,6 +358,35 @@ describe('LeaveRoomPrompt', () => {
     expect(leave.mock.calls).toEqual([[first], [second]]);
     expect(forget.mock.calls).toEqual([[first], [second], [first], [second]]);
     expect(within(cover).queryByRole('alert')).toBeNull();
+  });
+
+  it('drops only the obsolete Forget issue when its room is rejoined', () => {
+    const store = createStore();
+    const target = getRoom('!r:test');
+    const issue = { client: client as unknown as MatrixClient, error: new Error('Forget failed') };
+    const other = '!other:test';
+    store.set(
+      forgetRoomIssueAtom,
+      new Map([
+        [target.roomId, issue],
+        [other, issue],
+      ])
+    );
+    act(() =>
+      root.render(
+        <Provider store={store}>
+          <ForgetRoomNotice />
+        </Provider>
+      )
+    );
+    act(() => {
+      client.events.emit(RoomEvent.MyMembership, target, KnownMembership.Invite);
+    });
+    expect(store.get(forgetRoomIssueAtom).has(target.roomId)).toBe(true);
+    act(() => {
+      client.events.emit(RoomEvent.MyMembership, target, KnownMembership.Join);
+    });
+    expect([...store.get(forgetRoomIssueAtom).keys()]).toEqual([other]);
   });
 
   it('does not start optional Forget if the client deactivates during Leave', async () => {
