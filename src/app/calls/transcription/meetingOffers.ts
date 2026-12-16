@@ -67,7 +67,14 @@ export function createMeetingOffers(
   const status = (snapshot: MeetingCaptureStatus) => {
     if (signal.aborted) return;
     const { supported, unsupportedReason, watcherEnabled, permissions } = snapshot;
-    update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
+    const { issue } = get();
+    const permissionRestored =
+      (issue === 'MICROPHONE_DENIED' && permissions.microphone === 'granted') ||
+      (issue === 'SYSTEM_AUDIO_DENIED' && permissions.systemAudio === 'granted');
+    update({
+      status: { supported, unsupportedReason, watcherEnabled, permissions },
+      ...(permissionRestored && { issue: undefined }),
+    });
     if (watcherEnabled) cancelRetry();
     else if (hints?.enabled && !occupied()) scheduleRetry();
   };

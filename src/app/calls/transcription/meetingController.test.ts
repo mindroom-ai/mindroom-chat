@@ -169,6 +169,32 @@ it('only reads status on mount and creates nothing when native consent is cancel
   expect(x.posts()).toEqual([]);
 });
 
+it.each([
+  ['MICROPHONE_DENIED', 'microphone'],
+  ['SYSTEM_AUDIO_DENIED', 'systemAudio'],
+  ['CAPTURE_FAILED', 'microphone'],
+] as const)('keeps %s unless the matching permission is restored', async (errorCode, kind) => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  const offerId = x.host.setWatcherConfig.mock.lastCall?.[0].offerId;
+  if (!offerId) throw new Error('No manual offer');
+  const snapshot = await x.host.getStatus();
+  const status = (permission: MeetingCaptureStatus['permissions'][typeof kind]) =>
+    x.emit({
+      type: 'status',
+      status: { ...snapshot, permissions: { ...snapshot.permissions, [kind]: permission } },
+    });
+  status('denied');
+  x.emit({ type: 'prompt-dismissed', offerId, errorCode });
+  expect(x.controller.get().issue).toBe(errorCode);
+  for (const state of ['unknown', 'not-determined', 'restricted', 'denied'] as const) {
+    status(state); // The other permission is granted throughout.
+    expect(x.controller.get().issue).toBe(errorCode);
+  }
+  status('granted');
+  expect(x.controller.get().issue).toBe(errorCode === 'CAPTURE_FAILED' ? errorCode : undefined);
+});
+
 it('has one recorder for two observers and keeps the same room through upload drain and delayed delivery', async () => {
   const x = rig();
   const first = x.controller.subscribe(vi.fn());
@@ -462,6 +488,8 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
       await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
       x.report();
       await vi.waitFor(() => expect(x.controller.get().issue).toBe('deliveryUnconfirmed'));
+      x.emit({ type: 'status', status: await x.host.getStatus() });
+      expect(x.controller.get().issue).toBe('deliveryUnconfirmed');
     }
     expect(x.controller.get().result).toBeUndefined();
     expect(x.host.notifySaved).not.toHaveBeenCalled();
