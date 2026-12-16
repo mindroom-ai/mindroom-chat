@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   ReceiptType,
@@ -24,6 +25,7 @@ import {
   readSavedReceiptEventTs,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
+import { keepSyncedEdits } from './syncedEdits';
 
 const ROOM_ID = '!saved-receipts:example.org';
 const READER = '@reader:example.org';
@@ -404,18 +406,20 @@ describe('keepEveryReceiptInSavedSync', () => {
     ).toBe(2500);
   });
 
-  it.each(['threaded only', 'also unthreaded'])(
+  it.each(['threaded only', 'also unthreaded', 'separately synced finish'])(
     'keeps live and replayed receipt proof after cached root adoption (%s)',
     async (mode) => {
       const sync = new SyncAccumulator();
       const rootId = '$cached-root';
       const targetId = '$cached-edit';
       const unthreaded = mode === 'also unthreaded';
+      const retainedFinish = mode === 'separately synced finish';
       const events = [receiptEvent(targetId, ReceiptType.Read, { ts: 5000, thread_id: rootId })];
       if (unthreaded) events.push(receiptEvent(targetId, ReceiptType.ReadPrivate, { ts: 5100 }));
       sync.accumulate(syncBatch('saved', [], events), true);
       const restore = async (saved: SyncAccumulator) => {
         const { room } = await connect(saved);
+        if (retainedFinish) onTestFinished(keepSyncedEdits(room.client));
         const tail = message('$tail', unthreaded ? 2500 : 2300, rootId);
         const thread = room.createThread(rootId, undefined, [tail], false);
         await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$tail'));
@@ -430,7 +434,17 @@ describe('keepEveryReceiptInSavedSync', () => {
       const parent = message('$cached-parent', 2200, rootId);
       const target = edit(targetId, 2400);
       target.event.content!['m.relates_to'] = { rel_type: 'm.replace', event_id: '$cached-parent' };
-      parent.event.unsigned = { 'm.relations': { 'm.replace': target.event } };
+      if (retainedFinish) {
+        target.event.content!['m.new_content'] = {
+          msgtype: 'm.text',
+          body: 'Finished',
+          'io.mindroom.stream_status': 'completed',
+        };
+        room.client.emit(ClientEvent.Event, target);
+        expect(exactThreadReceiptState(room, READER, rootId).readUpToTs).toBeUndefined();
+      } else {
+        parent.event.unsigned = { 'm.relations': { 'm.replace': target.event } };
+      }
       const root = message(rootId, 2100);
       root.event.unsigned = {
         'm.relations': { 'm.thread': { count: 2, latest_event: parent.event } },

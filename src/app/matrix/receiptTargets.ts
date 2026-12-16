@@ -34,43 +34,42 @@ export const receiptTargetThreadId = (
   return undefined;
 };
 
-/** The detached events carried with a timeline event, including edits of bundled replies. */
-export function* receiptTargetEvents(
-  raw: Record<string, unknown>
-): Generator<Record<string, unknown>> {
-  yield raw;
-  const relations = isRecord(raw.unsigned) && raw.unsigned['m.relations'];
-  if (!isRecord(relations)) return;
-  const edit = relations['m.replace'];
-  if (isRecord(edit)) yield edit;
-  const thread = relations['m.thread'];
-  if (!isRecord(thread)) return;
-  for (const reply of [thread.latest_event, ...threadSummaryPreviews(thread)]) {
-    if (!isRecord(reply)) continue;
-    yield reply;
-    const bundles = isRecord(reply.unsigned) && reply.unsigned['m.relations'];
-    if (isRecord(bundles) && isRecord(bundles['m.replace'])) yield bundles['m.replace'];
+function* receiptEdits(roomId: string, parent: MatrixEvent) {
+  const id = parent.getId();
+  if (!id) return;
+  for (const edit of [parent.replacingEvent(), getSyncedEdit(id), getFinishingEdit(parent)]) {
+    if (!edit || edit.getRoomId() !== roomId || edit.getSender() !== parent.getSender()) continue;
+    const raw = confirmedReceiptTarget(edit);
+    if (raw) yield raw;
   }
 }
 
-/** A title notice can occupy the SDK tail while the edited reply exists only in the bundle. */
-const detachedReplyEdit = (thread: Thread, reply: Record<string, unknown>, id: string) => {
-  if (
-    typeof reply.event_id !== 'string' ||
-    receiptTargetThreadId(thread.roomId, reply, () => undefined) !== thread.id
-  )
-    return undefined;
-  const latest = getSyncedEdit(reply.event_id);
-  const edit =
-    latest?.getId() === id ? latest : getFinishingEdit(new MatrixEvent({ ...reply }));
-  if (
-    edit?.getId() === id &&
-    edit.getRoomId() === thread.roomId &&
-    edit.getSender() === reply.sender
-  )
-    return confirmedReceiptTarget(edit);
-  return undefined;
-};
+/** A new event can establish ownership of a detached receipt target, including a retained edit. */
+export function* receiptTargetEvents(
+  roomId: string,
+  event: MatrixEvent | undefined
+): Generator<Record<string, unknown>> {
+  if (!event) return;
+  const raw = confirmedReceiptTarget(event);
+  if (!raw) return;
+  yield raw;
+  const relations = isRecord(raw.unsigned) && raw.unsigned['m.relations'];
+  const edit = isRecord(relations) && relations['m.replace'];
+  if (isRecord(edit)) yield edit;
+  const thread = isRecord(relations) && relations['m.thread'];
+  if (isRecord(thread)) {
+    for (const reply of [thread.latest_event, ...threadSummaryPreviews(thread)]) {
+      if (!isRecord(reply)) continue;
+      yield reply;
+      const bundles = isRecord(reply.unsigned) && reply.unsigned['m.relations'];
+      if (isRecord(bundles) && isRecord(bundles['m.replace'])) yield bundles['m.replace'];
+      // The reply's separately synced edit can predate the arrival of the bundle itself.
+      if (receiptTargetThreadId(roomId, reply, () => undefined)?.startsWith('$'))
+        yield* receiptEdits(roomId, new MatrixEvent({ ...reply }));
+    }
+  }
+  yield* receiptEdits(roomId, event);
+}
 
 /** Search only the affected thread for detached bundles and retained edits, after held events. */
 export const threadTargetLookup =
@@ -80,22 +79,9 @@ export const threadTargetLookup =
     if (held) return held;
     if (!thread) return undefined;
     for (const event of [thread.rootEvent, thread.replyToEvent, ...(thread.events ?? [])]) {
-      const raw = confirmedReceiptTarget(event);
-      if (!event || !raw) continue;
-      if (event.getId() === id) return raw;
-      for (const target of receiptTargetEvents(raw)) {
+      for (const target of receiptTargetEvents(thread.roomId, event)) {
         if (target.event_id === id) return target;
-        if (target !== raw) {
-          const edit = detachedReplyEdit(thread, target, id);
-          if (edit) return edit;
-        }
       }
-      const edit = [
-        event.replacingEvent(),
-        getSyncedEdit(event.getId() ?? ''),
-        getFinishingEdit(event),
-      ].find((target) => target?.getId() === id && confirmedReceiptTarget(target));
-      if (edit) return edit.event;
     }
     return undefined;
   };

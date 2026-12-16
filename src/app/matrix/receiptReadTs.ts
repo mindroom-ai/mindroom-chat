@@ -164,11 +164,7 @@ export const onReceiptProofHydrated = (mx: MatrixClient, notify: (roomId: string
 export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
   const kept = namedEvents.get(room);
   if (!kept?.asked.size || isClientClosed(room.client)) return;
-  const raw = confirmedReceiptTarget(event);
-  if (!raw) return;
-  const targets = [...receiptTargetEvents(raw)];
-  const replacement = confirmedReceiptTarget(event.replacingEvent());
-  if (replacement) targets.push(replacement);
+  const targets = [...receiptTargetEvents(room.roomId, event)];
   const evidence: Parameters<typeof rememberThreadReceiptTargets>[2] = [];
   for (const target of targets) {
     if (typeof target.event_id !== 'string') continue;
