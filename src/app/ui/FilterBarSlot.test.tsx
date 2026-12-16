@@ -55,9 +55,11 @@ it.each([true, false])('reports the filter slot height (in a room: %s)', (inRoom
 it('publishes the local page inset before the following list measures', () => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(66);
   const page = document.createElement('div');
-  const measureList = vi.fn();
+  const listInsets: string[] = [];
   function List() {
-    useLayoutEffect(() => measureList(page.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT)), []);
+    useLayoutEffect(() => {
+      listInsets.push(page.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT));
+    }, []);
     return null;
   }
   const { unmount } = render(
@@ -67,7 +69,7 @@ it('publishes the local page inset before the following list measures', () => {
     </>,
     { container: page }
   );
-  expect(measureList).toHaveBeenCalledExactlyOnceWith('66px');
+  expect(listInsets).toEqual(['66px']);
   unmount();
   expect(page.style.getPropertyValue(ROOM_OVERVIEW_HEIGHT)).toBe('');
 });

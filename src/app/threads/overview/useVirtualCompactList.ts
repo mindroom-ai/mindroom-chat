@@ -13,7 +13,11 @@ type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
   departingId?: string;
 };
 
-export function useVirtualCompactList({ keyScope, departingId, ...options }: VirtualListOptions) {
+export function useVirtualCompactList({
+  keyScope: scope,
+  departingId,
+  ...options
+}: VirtualListOptions) {
   const { groups, scrollRef, target, getRowId } = options;
   const ids = useMemo(
     () =>
@@ -30,7 +34,7 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
     focusTarget?: CompactCardFocusTarget;
     at: readonly [number, number];
   }>();
-  const pending = intent?.scope === keyScope && ids.includes(intent.id) ? intent : undefined;
+  const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
   const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
 
   useLayoutEffect(() => {
@@ -43,7 +47,7 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
       else {
         if (!document.activeElement || document.activeElement === document.body)
           view.focus({ preventScroll: true });
-        setIntent({ id, scope: keyScope, from: document.activeElement, focusTarget, at: at() });
+        setIntent({ id, scope, from: document.activeElement, focusTarget, at: at() });
       }
       return true;
     };
@@ -58,17 +62,7 @@ export function useVirtualCompactList({ keyScope, departingId, ...options }: Vir
       setIntent(undefined);
     }
     return () => void compactCardNavigation.delete(view);
-  }, [
-    blocks.progress,
-    blocks.targetReady,
-    idOf,
-    ids,
-    intent,
-    keyScope,
-    pending,
-    scrollRef,
-    target,
-  ]);
+  }, [blocks.progress, blocks.targetReady, idOf, ids, intent, pending, scope, scrollRef, target]);
 
   return { ids, idOf, ...blocks };
 }

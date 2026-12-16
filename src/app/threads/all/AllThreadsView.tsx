@@ -1,6 +1,6 @@
 import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -14,7 +14,7 @@ import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThr
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
-import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
+import { FilterBarSlot } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
@@ -141,7 +141,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     canPaginateBack: checkpoint.hasMore,
     paginateBack: checkpoint.loadMore,
   });
-  const [barHeight, setBarHeight] = useState<number>();
   const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({
     containerRef: pageRef,
@@ -186,13 +185,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         totalRoomCount={rooms.length}
       />
 
-      <div
-        key={scopeKey}
-        className={css.ThreadPage}
-        style={showOverview && barHeight !== undefined ? overviewInsetStyle(barHeight) : undefined}
-      >
+      <div key={scopeKey} className={css.ThreadPage}>
         {showOverview && (
-          <FilterBarSlot onHeight={setBarHeight}>
+          <FilterBarSlot>
             <RoomThreadOverview
               crossRoomDsl
               view="space"

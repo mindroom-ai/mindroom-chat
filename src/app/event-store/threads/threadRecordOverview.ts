@@ -272,10 +272,9 @@ export const resolveThreadRecordOverviewRootIds = ({
     return { filteredIds, liveOrderedIds, displayOrderedIds };
   };
   const result = order(matchingIds);
-  const id = beforeResolve?.threadRootId;
+  if (!beforeResolve) return result;
+  const id = beforeResolve.threadRootId;
   if (
-    !beforeResolve ||
-    id === undefined ||
     !threadRootIds.includes(id) ||
     !matchesThreadRecordFilterState(
       beforeResolve,

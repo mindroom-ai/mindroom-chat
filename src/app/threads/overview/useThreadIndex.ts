@@ -109,12 +109,7 @@ type ThreadResolutionLike = {
   tags: Record<string, unknown> | null;
 };
 
-type ThreadIndexOrdering = {
-  filteredIds: string[];
-  liveOrderedIds: string[];
-  displayOrderedIds: string[];
-  beforeResolveOrder?: string[];
-};
+type ThreadIndexOrdering = ReturnType<typeof resolveThreadRecordOverviewRootIds>;
 
 const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
   normalThreadRecordMap: new Map(),

@@ -12,7 +12,6 @@ const READERS = [
   'src/app/composer/upload/UploadBoard.css.ts',
   'src/app/shell/layout/floatingCardsLayout.css.ts',
   'src/app/threads/all/AllThreadsList.tsx',
-  'src/app/threads/all/AllThreadsView.tsx',
   'src/app/threads/all/SpaceThreads.css.ts',
   'src/app/threads/overview/CompactRoomView.css.ts',
   'src/app/threads/overview/CompactRoomView.tsx',

@@ -24,7 +24,7 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
-import { compactCardKey, findCompactCard, rowIdToCardId } from './compactCardKeys';
+import { compactCardKey, findCompactCard } from './compactCardKeys';
 import {
   useResolveReturn,
   type PrepareCardResolve,
@@ -51,7 +51,7 @@ import {
   type CompactThreadSectionId,
 } from './compactThreadSections';
 import { ThreadCardDetails } from './ThreadCardDetails';
-import type { CompactBodyCards } from './useCompactBodyCards';
+import { rowIdToCardId, type CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
 import { useFocusedThreadCardKeys } from './useFocusedThreadCardKeys';
 import { usePointerPressOverCards } from './useCompactScrollFallback';
