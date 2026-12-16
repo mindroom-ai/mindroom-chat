@@ -176,31 +176,22 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const pictureRef = useRef<HTMLButtonElement>(null);
     const gestureAreaRef = useRef<HTMLDivElement>(null);
     // Zoom around the cursor or fingers. Only events call this, so `panning` is set by then.
-    const {
-      zoom: scale,
-      zoomIn,
-      zoomOut,
-      setZoom,
-      zoomAtPoint,
-      zoomTargetRef,
-      isZooming,
-      aimed,
-    } = useZoom(
-      ZOOM_STEP,
-      undefined,
-      maxZoom,
-      (step) => {
-        const image = imageRef.current;
-        panning.zoomAround(
-          step,
-          image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
-        );
-      },
-      { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
-    );
+    const { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed } =
+      useZoom(
+        ZOOM_STEP,
+        undefined,
+        maxZoom,
+        (step) => {
+          const image = imageRef.current;
+          panning.zoomAround(
+            step,
+            image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
+          );
+        },
+        { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
+      );
     // Suspended through a pinch: with its second finger on the backdrop strip a close drag
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.
-    const zoom = canZoom ? scale : 1;
     const panning = usePan(zoom !== 1, isZooming);
     const { pan, cursor, isPanning } = panning;
 
@@ -212,7 +203,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       !!position && position.index + delta >= 0 && position.index + delta < position.count;
     const stepRef = useLatestRef(onStep);
 
-    const atFit = zoom === 1 && (!canZoom || !isZooming);
+    const atFit = zoom === 1 && !isZooming;
     const press = useImageViewerPress({
       pictureRef,
       src,
