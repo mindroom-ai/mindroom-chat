@@ -56,7 +56,7 @@ function ConnectionRow({
     !root || visibleRoot
       ? getThreadLinkTitle(room, visibleRoot, thread, summaries.get(other.threadId))
       : undefined;
-  const untitledTs = title ? undefined : visibleRoot?.getTs();
+  const rootTs = visibleRoot?.getTs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'failed' | 'unavailable'>();
   const key = endpointKey(other);
@@ -119,9 +119,9 @@ function ConnectionRow({
             <Text as="span" size="T300" truncate {...ownDirectionLine}>
               {revealDirectionControls(title ?? t('threadLinks.untitled'))}
             </Text>
-            {(other.roomId !== source.roomId || untitledTs !== undefined) && (
+            {(other.roomId !== source.roomId || rootTs !== undefined) && (
               <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>
-                {revealDirectionControls(getThreadLinkDetail(room, i18n.language, untitledTs))}
+                {revealDirectionControls(getThreadLinkDetail(room, i18n.language, rootTs))}
               </Text>
             )}
           </span>

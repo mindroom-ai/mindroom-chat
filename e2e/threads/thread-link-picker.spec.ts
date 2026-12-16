@@ -85,7 +85,7 @@ test(
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     await links(page).click();
     await expect(
-      panel(page).getByRole('button', { name: `${summary} Garden workshop` })
+      panel(page).getByRole('button', { name: new RegExp(`^${summary} Garden workshop · `) })
     ).toBeVisible({
       timeout: TIMEOUT,
     });

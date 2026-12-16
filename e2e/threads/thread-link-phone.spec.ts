@@ -54,7 +54,7 @@ test('selects a thread, reopens an encrypted pair and jumps from the phone sheet
   await expect(panel(page)).toHaveCount(0);
   await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
   await links(page).tap();
-  const titled = panel(page).getByRole('button', { name: `${title} Trail launch` });
+  const titled = panel(page).getByRole('button', { name: new RegExp(`^${title} Trail launch · `) });
   const unlink = panel(page).getByRole('button', { name: 'Unlink thread', exact: true });
   await expect(titled).toBeVisible({ timeout: TIMEOUT });
   await expect(unlink).toHaveText('Unlink thread');

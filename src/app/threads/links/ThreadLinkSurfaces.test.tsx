@@ -38,14 +38,14 @@ const SESSION = 'thread-link-surfaces';
 const ME = '@me:example.org';
 const AUTHOR = '@author:example.org';
 const ROOM = '!room:example.org';
-const marker = (threadId: string, roomId = ROOM): IEvent => ({
+const marker = (threadId: string, roomId = ROOM, pair = 'b'): IEvent => ({
   room_id: roomId,
   sender: ME,
-  event_id: `$link${threadId}`,
+  event_id: `$link${threadId}${pair}`,
   origin_server_ts: 1,
   unsigned: {},
   type: MINDROOM_THREAD_LINK,
-  content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
+  content: linkRecordContent({ op: 'link', id: pair.repeat(64), threadId }),
 });
 const cachedRoot = vi.hoisted(() => vi.fn());
 const navigateRoomThread = vi.hoisted(() => vi.fn());
@@ -244,10 +244,30 @@ it('omits an existing historical pair when opened from a cold overview card', as
   expect(unreadNetwork).toHaveBeenCalledTimes(1);
 });
 
+it('distinguishes same-title linked threads in one room by their visible root times', () => {
+  const { mx, room, root, append, title, show } = setup();
+  for (const [pair, ts] of [
+    ['a', 1_000],
+    ['b', 2_000],
+  ] as const) {
+    const target = `$${pair}`;
+    append(root(target, ts));
+    title(target, 'Shared title');
+    for (const threadId of ['$source', target])
+      threadLinkIndex(mx).record(new MatrixEvent(marker(threadId, ROOM, pair)));
+  }
+  show(<LinkedThreadsChip room={room} threadId="$source" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Linked threads (2)' }));
+  const rows = screen.getAllByRole('button', { name: /^Shared title/ });
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).not.toBe(rows[1]?.textContent);
+});
+
 it.each(['live', 'cached', 'unloaded'])(
   'uses a saved destination title with a %s root, but hides it for a known ignored author',
   async (initialRoot) => {
     const { mx, room, root, append, title, show, ignoreAuthor } = setup();
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({});
     const target = root('$target', 1, AUTHOR);
     if (initialRoot === 'cached')
       cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
@@ -257,9 +277,12 @@ it.each(['live', 'cached', 'unloaded'])(
       threadLinkIndex(mx).record(new MatrixEvent(marker(threadId)));
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
-    expect(await screen.findByRole('button', { name: 'Shared state title' })).toBeTruthy();
+    const label = await screen.findByRole('button', { name: /^Shared state title/ });
+    if (initialRoot === 'unloaded') expect(label.textContent).toBe('Shared state title');
+    else expect(label.textContent).toContain(' · ');
     if (initialRoot === 'unloaded') append(target);
     ignoreAuthor();
+    expect(fetch).not.toHaveBeenCalled();
     expect(screen.queryByText('Shared state title')).toBeNull();
     expect(screen.queryByText('Raw message excerpt')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Untitled thread' }));
