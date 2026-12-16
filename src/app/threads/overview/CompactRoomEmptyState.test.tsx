@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  EventType,
+  MatrixEvent,
+  PendingEventOrdering,
+  Room,
+} from 'matrix-js-sdk';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -591,7 +598,9 @@ describe('CompactRoomEmptyState', () => {
     const onSetResolved = vi.fn();
     const userId = '@alice:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
-    const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+    const room = new Room('!room:example.org', mx, userId, {
+      pendingEventOrdering: PendingEventOrdering.Detached,
+    });
 
     function Host() {
       const listRef = useRef<HTMLDivElement>(null);
@@ -660,6 +669,21 @@ describe('CompactRoomEmptyState', () => {
       room.addKnownEvent(root);
     });
     expect(reopen.disabled).toBe(false);
+
+    const redaction = new MatrixEvent({
+      type: EventType.RoomRedaction,
+      event_id: '~redaction',
+      room_id: room.roomId,
+      sender: userId,
+      redacts: '$r1',
+      content: {},
+    });
+    redaction.setStatus(EventStatus.NOT_SENT);
+    act(() => room.addPendingEvent(redaction, 'redact'));
+    expect(reopen.disabled).toBe(true);
+    act(() => room.updatePendingEvent(redaction, EventStatus.CANCELLED));
+    expect(reopen.disabled).toBe(false);
+
     reopen.focus();
     expect(document.activeElement).toBe(reopen);
 

@@ -29,7 +29,7 @@ function observeRoots(room: Room) {
   room.on(RoomEvent.KnownEventsChanged, onKnown);
   room.on(RoomEvent.LocalEchoUpdated, onLocalEcho);
   room.on(RoomEvent.Redaction, onRedaction);
-  room.on(RoomEvent.RedactionCancelled, onEvent);
+  room.on(RoomEvent.RedactionCancelled, onRedaction);
   room.on(ThreadEvent.New, onThread);
   room.on(ThreadEvent.Update, onThread);
   room.on(ThreadEvent.Delete, onThread);
@@ -41,7 +41,7 @@ function observeRoots(room: Room) {
       room.removeListener(RoomEvent.KnownEventsChanged, onKnown);
       room.removeListener(RoomEvent.LocalEchoUpdated, onLocalEcho);
       room.removeListener(RoomEvent.Redaction, onRedaction);
-      room.removeListener(RoomEvent.RedactionCancelled, onEvent);
+      room.removeListener(RoomEvent.RedactionCancelled, onRedaction);
       room.removeListener(ThreadEvent.New, onThread);
       room.removeListener(ThreadEvent.Update, onThread);
       room.removeListener(ThreadEvent.Delete, onThread);
