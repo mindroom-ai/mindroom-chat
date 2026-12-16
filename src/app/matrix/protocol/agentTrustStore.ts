@@ -151,15 +151,8 @@ export const registerTrustClient = (client: MatrixClient): (() => void) => {
     if (joined.get(member) === isJoined) return;
     joined.set(member, isJoined);
     const bound = cachedBinding(room);
-    if (bound && (bound.roster.has(member.userId) || bound.boundUserId === member.userId)) {
+    if (bound && (bound.roster.has(member.userId) || bound.boundUserId === member.userId))
       refreshRoom(room);
-    } else if (
-      isMindroomAgentUserIdForViewer(member.userId, viewer) ||
-      knownAgents.get(viewer)?.has(member.userId)
-    ) {
-      // Membership can change whether a known agent may present ongoing work without changing trust.
-      invalidate(room.roomId);
-    }
   };
   const onRedaction = (event: MatrixEvent, room: Room) => {
     const target: unknown = event.event.redacts ?? event.getWireContent().redacts;

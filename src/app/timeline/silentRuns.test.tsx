@@ -20,6 +20,7 @@ import {
   MemoryStore,
   RelationType,
   Room,
+  RoomMemberEvent,
   RoomStateEvent,
   RoomEvent,
   SyncState,
@@ -37,7 +38,7 @@ import {
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
-import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
@@ -477,7 +478,7 @@ describe('live silent replies', () => {
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   });
 
-  it('hides a fallback Working pill when its prefix-trusted sender leaves the room', async () => {
+  it('follows joins and leaves for a prefix-trusted fallback Working pill', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
     const sender = parent.getSender()!;
@@ -486,6 +487,9 @@ describe('live silent replies', () => {
         ...wire(event(`$member-${value}`, offset, 'm.room.member', { membership: value })),
         state_key: sender,
       });
+    room.on(RoomStateEvent.NewMember, (_event, _state, member) => {
+      mx.reEmitter.reEmit(member, [RoomMemberEvent.Membership]);
+    });
     room.currentState.setStateEvents([
       new MatrixEvent({
         ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
@@ -497,16 +501,12 @@ describe('live silent replies', () => {
     vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
       chunk: id === ROOT ? [wire(parent)] : [],
     }));
-    mx.reEmitter.reEmit(room, [RoomStateEvent.Members]);
-    const stopTrust = registerTrustClient(mx);
-    try {
-      render(<ThreadLiveHistory room={room} />);
-      expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
-      act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
-      expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-    } finally {
-      stopTrust();
-    }
+    render(<ThreadLiveHistory room={room} />);
+    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+    act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    act(() => room.currentState.setStateEvents([membership(KnownMembership.Join, 20)]));
+    expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
   });
 
   it('does not show an unverified pre-gap parent when reference recovery fails', async () => {

@@ -1,5 +1,12 @@
-import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { useCallback, useMemo } from 'react';
+import {
+  EventType,
+  RoomMemberEvent,
+  type MatrixEvent,
+  type Room,
+  type RoomMember,
+} from 'matrix-js-sdk';
+import { useCallback, useLayoutEffect, useMemo } from 'react';
+import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
@@ -29,13 +36,29 @@ export const useRunningSilentRuns = (
   const readiness = useClientSyncReadiness(room?.client);
   const fallback = readiness === 'live' ? levels : undefined;
   const trustVersion = useAgentTrustVersion(room?.roomId, room?.client);
+  const [membershipRevision, refreshMembership] = useForceUpdate();
+  useLayoutEffect(() => {
+    if (!room) return undefined;
+    // Fallback can change with membership even when the trust and lease snapshots stay the same.
+    const onMembership = (_event: MatrixEvent, member: RoomMember, previous?: string) => {
+      if (
+        member.roomId === room.roomId &&
+        (member.membership === 'join') !== ((previous ?? 'join') === 'join') &&
+        isTrustedMindroomAgent(member.userId, room.myUserId, room)
+      )
+        refreshMembership();
+    };
+    room.client.on(RoomMemberEvent.Membership, onMembership);
+    return () => void room.client.removeListener(RoomMemberEvent.Membership, onMembership);
+  }, [refreshMembership, room]);
   const canRecover = useCallback(
     (sender: string) => {
       void trustVersion;
+      void membershipRevision;
       void readiness;
       return !!room && isRunningSilentSender(room, sender, leases, null, fallback);
     },
-    [fallback, leases, readiness, room, trustVersion]
+    [fallback, leases, membershipRevision, readiness, room, trustVersion]
   );
   const recovered = useRecoveredRoomSilentRuns(
     threadId === null && (fallback || leases.some((lease) => lease.threadId === null))
@@ -45,6 +68,7 @@ export const useRunningSilentRuns = (
   );
   return useMemo(() => {
     void decryptions;
+    void membershipRevision;
     void trustVersion;
     // Classic can keep displaying a disconnected segment after the SDK has replaced live.
     const candidates =
@@ -59,7 +83,17 @@ export const useRunningSilentRuns = (
           ]
         : events;
     return room ? selectRunningSilentRuns(room, candidates, leases, threadId, fallback) : [];
-  }, [decryptions, events, fallback, leases, recovered, room, threadId, trustVersion]);
+  }, [
+    decryptions,
+    events,
+    fallback,
+    leases,
+    membershipRevision,
+    recovered,
+    room,
+    threadId,
+    trustVersion,
+  ]);
 };
 
 const isRunningSilentSender = (
