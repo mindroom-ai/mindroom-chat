@@ -1,6 +1,8 @@
-import { EventType, MatrixEvent, type Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
+import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { attachmentSendRows } from './attachmentSendRows';
 import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
 
 const VIEWER = '@sam:example.org';
@@ -103,6 +105,46 @@ it('uses genuine reply targets and never guesses when the target is ineligible',
   expect([...pairs]).toEqual([
     ['$explicit', { id: '$first', index: 0, text: '$first' }],
     ['$fallback', { id: '$second', index: 4, text: '$second' }],
+  ]);
+});
+
+it('pairs screenshot questions at the drawn anchor, including replies to the caption', () => {
+  const room = new Room(ROOM, createClient({ baseUrl: 'https://example.org' }), VIEWER);
+  const thread = { rel_type: 'm.thread', event_id: '$root' };
+  const part = (index: number, role: 'attachment' | 'caption') => ({
+    'm.relates_to': thread,
+    [SUBMISSION_CONTENT_KEY]: { id: 'send', version: 2, index, total: 2, role, more: index === 0 },
+  });
+  const question = 'Why did the export fail?';
+  const rows = [
+    message('$screenshot', VIEWER, {
+      ...part(0, 'attachment'),
+      msgtype: 'm.image',
+      body: 'screenshot.png',
+      url: 'mxc://example.org/screenshot',
+    }),
+    message('$caption', VIEWER, { ...part(1, 'caption'), body: question }),
+    message('$implicit', AGENT, { 'm.relates_to': thread }),
+    message('$explicit', AGENT, {
+      'm.relates_to': { ...thread, 'm.in_reply_to': { event_id: '$caption' } },
+    }),
+  ];
+  const sends = attachmentSendRows({ room, rows });
+  expect(sends.anchorByTail.get('$caption')).toBe('$screenshot');
+  const options = {
+    room,
+    viewerId: VIEWER,
+    events: rows,
+    attachmentSends: sends,
+    getContent: (event: MatrixEvent) => event.getContent(),
+    isQuietMarker: () => false,
+    isHidden: (event: MatrixEvent) => sends.hiddenEventIds.has(event.getId() ?? ''),
+    wakeBreaksBefore: () => undefined,
+  };
+  const prompt = { id: '$screenshot', index: 0, text: question };
+  expect([...indexStickyPrompts(options)]).toEqual([
+    ['$implicit', prompt],
+    ['$explicit', prompt],
   ]);
 });
 

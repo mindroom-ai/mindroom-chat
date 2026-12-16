@@ -15,6 +15,7 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
+import type { AttachmentSendRows } from './attachmentSendRows';
 import { genuineReplyEventId } from './timelineRowFold';
 import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
@@ -48,6 +49,7 @@ type TurnRows = {
   room: Room;
   viewerId?: string;
   events: readonly MatrixEvent[];
+  attachmentSends?: AttachmentSendRows;
   threadLoadOlderAt?: number;
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
@@ -60,6 +62,7 @@ export const indexStickyPrompts = ({
   room,
   viewerId,
   events,
+  attachmentSends,
   threadLoadOlderAt,
   getContent,
   isHidden,
@@ -73,9 +76,10 @@ export const indexStickyPrompts = ({
   let prompt: Prompt | undefined;
   events.forEach((event, index) => {
     const id = event.getId();
-    const roomFor = roomTrustContextFor(event.getRoomId(), room);
     // The load-older control marks a gap after the isolated root (or before row zero).
     if (threadLoadOlderAt === index - 1 || (id && wakes?.has(id))) prompt = undefined;
+    if (id && attachmentSends?.anchorByTail.has(id)) return;
+    const roomFor = roomTrustContextFor(event.getRoomId(), room);
     if (startsTurn(event, viewerId, roomFor)) {
       prompt = undefined;
       if (
@@ -88,7 +92,14 @@ export const indexStickyPrompts = ({
         isQuietMarker(event)
       )
         return;
-      const body = stickyPromptBody(getContent(event));
+      const caption = attachmentSends?.byAnchor.get(id)?.caption;
+      if (
+        caption &&
+        caption !== event &&
+        (caption.isRedacted() || isTurnWake(caption) || isQuietMarker(caption))
+      )
+        return;
+      const body = stickyPromptBody(getContent(caption ?? event));
       const text = body && getReplyPreviewText(room, { body });
       if (text) {
         prompt = { id, index, text: revealDirectionControls(text) };
@@ -108,7 +119,8 @@ export const indexStickyPrompts = ({
     ) {
       // An explicit reply to an unavailable or ineligible row isn't part of the latest turn.
       const target = genuineReplyEventId(event);
-      const answered = target ? promptsById.get(target) : prompt;
+      const anchor = target && (attachmentSends?.anchorByTail.get(target) ?? target);
+      const answered = anchor ? promptsById.get(anchor) : prompt;
       if (answered) byAnswer.set(id, answered);
     }
   });
