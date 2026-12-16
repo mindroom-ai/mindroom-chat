@@ -1,7 +1,6 @@
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
-import { LONG_TEXT_PREVIEW_ATTRIBUTE } from '../messages/content/renderableLongText';
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
@@ -24,7 +23,6 @@ import {
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
-import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -111,6 +109,7 @@ import {
   subscribeLongTextHydration,
 } from '../matrix/protocol/longText';
 import { resolveThreadOpening } from './threadOpeningUnread';
+import { hasThreadOpeningPreviewInView } from './timelineOpeningGeometry';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
@@ -333,6 +332,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
   const incompleteOpening = openingDestination === 'gap' || !!unreadOpening?.incomplete;
+  const mayHaveOpeningUnread =
+    !!unreadOpening || openingDestination === 'pending' || openingDestination === 'gap';
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, initialDestination);
@@ -1345,20 +1346,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       bottomFollow.completeUnreadPlacement(visit);
   }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
   const hasProvisionalTextInView = useCallback(() => {
-    if (unreadIndex === undefined) return false;
+    if (!mayHaveOpeningUnread) return false;
     if (coldUnread && bottomFollow.isOpeningThread(visit)) return true;
     const scroller = scrollRef.current;
-    if (!scroller) return false;
-    // Cache publication can precede committing the full body; receipts describe the DOM.
-    // Offscreen previews must not prevent a reader who has manually reached an actual end.
-    const { top, bottom } = readableScrollBounds(scroller);
-    return Array.from(scroller.querySelectorAll(`[${LONG_TEXT_PREVIEW_ATTRIBUTE}]`)).some(
-      (preview) => {
-        const box = preview.closest('[data-message-id]')?.getBoundingClientRect();
-        return !!box && box.bottom > top && box.top < bottom;
-      }
-    );
-  }, [bottomFollow, coldUnread, scrollRef, unreadIndex, visit]);
+    return !!scroller && hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex);
+  }, [
+    bottomFollow,
+    coldUnread,
+    mayHaveOpeningUnread,
+    scrollRef,
+    threadEventIndexMap,
+    unreadIndex,
+    visit,
+  ]);
   const canReadOpening = useCallback(
     () =>
       !hideOpeningThreadRows &&
