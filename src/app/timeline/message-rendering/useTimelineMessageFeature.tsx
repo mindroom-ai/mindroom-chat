@@ -671,7 +671,8 @@ export const useTimelineMessageFeature = ({
       const kind = getTimelineMessageKind(event.getType());
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
-      const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
+      const rowEditDraft =
+        editingEventId === (attachmentSend?.caption?.getId() ?? eventId) ? editDraft : undefined;
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -888,7 +889,7 @@ export const useTimelineMessageFeature = ({
           CaptionContent: Content,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
-          editDraft: editing ? editDraft : undefined,
+          editDraft: rowEditDraft,
           liveExpansionIds,
           consumeLiveExpansion,
           isAgentReply,
@@ -1011,8 +1012,7 @@ export const useTimelineMessageFeature = ({
             collapse={collapse}
             embedded={Boolean(shelved)}
             highlight={highlighted}
-            edit={editable && editing ? true : undefined}
-            editDraft={editable && editing ? editDraft : undefined}
+            editDraft={editable ? rowEditDraft : undefined}
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}

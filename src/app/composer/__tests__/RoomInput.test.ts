@@ -1099,6 +1099,7 @@ const createRoomInputTree = (
     encryptedRoom?: boolean;
     forkFrom?: ThreadForkRef;
     stagedDraftKey?: string;
+    top?: React.ReactNode;
     onRestoreDestination?: (roomId: string) => void;
     ask?: React.ComponentProps<typeof RoomInput>['ask'];
     view?: string;
@@ -1119,6 +1120,7 @@ const createRoomInputTree = (
       props?.stagedDraftKey ??
       (props?.ask ? getHomeAskDraftKey(mxState.getUserId() ?? '') : undefined),
     onRestoreDestination: props?.onRestoreDestination,
+    top: props?.top,
     ask: props?.ask,
   });
   const composer = props?.pendingPane
@@ -5065,13 +5067,26 @@ describe('RoomInput', () => {
 });
 
 describe('RoomInput placeholder', () => {
+  const spaceComposer = {
+    stagedDraftKey: getSpaceThreadsDraftKey(USER_ID, '!space'),
+    top: 'Destination',
+  };
   const placeholderFor = async (
     props?: Parameters<typeof renderRoomInput>[1],
-    setup?: (store: ReturnType<typeof createStore>) => void
+    setup?: (store: ReturnType<typeof createStore>) => void,
+    screenSize = ScreenSize.Desktop
   ) => {
     const store = createStore();
     setup?.(store);
-    await renderRoomInput(store, props);
+    await act(async () => {
+      create(
+        React.createElement(
+          ScreenSizeProvider,
+          { value: screenSize },
+          createRoomInputTree(store, props)
+        )
+      );
+    });
     return customEditorState.props?.placeholder;
   };
 
@@ -5098,6 +5113,18 @@ describe('RoomInput placeholder', () => {
     ).toBe(`New thread with ${ROOM_ID}…`);
   });
 
+  it('omits the room name only on a phone with the Space Threads destination header', async () => {
+    threadModeState.mode = 'thread';
+    expect(await placeholderFor(spaceComposer, undefined, ScreenSize.Mobile)).toBe('New thread…');
+    expect(await placeholderFor(spaceComposer)).toBe(`New thread in ${ROOM_ID}…`);
+    expect(
+      await placeholderFor({ ...spaceComposer, top: undefined }, undefined, ScreenSize.Mobile)
+    ).toBe(`New thread in ${ROOM_ID}…`);
+    expect(await placeholderFor(undefined, undefined, ScreenSize.Mobile)).toBe(
+      `New thread in ${ROOM_ID}…`
+    );
+  });
+
   it('promises no thread where the main timeline may get none', async () => {
     threadModeState.mode = 'thread';
     expect(await placeholderFor({ threadingEnabled: false })).toBe('Send a message...');
@@ -5111,6 +5138,9 @@ describe('RoomInput placeholder', () => {
     for (const mode of ['room', 'mixed', undefined] as const) {
       threadModeState.mode = mode;
       expect(await placeholderFor(), String(mode)).toBe('Send a message...');
+      expect(await placeholderFor(spaceComposer, undefined, ScreenSize.Mobile), String(mode)).toBe(
+        'Send a message...'
+      );
     }
   });
 });

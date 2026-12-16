@@ -353,7 +353,12 @@
     "leaveRoomPrompt": {
       "close": "Fechar",
       "forget": "Esquecer esta sala",
-      "forgetDescription": "Também a remove da sua conta, incluindo o histórico. Pode voltar a entrar mais tarde se a sala o permitir."
+      "forgetDescription": "Remove esta sala e seu histórico da sua conta. Isso não apaga mensagens para outras pessoas.",
+      "personalDescription": "Apenas a sua conta sai desta sala. Os outros membros permanecem nela.",
+      "listingRemains": "Se a sala estiver listada sob outra sala, continuará nessa lista.",
+      "leaveAndForget": "Sair e esquecer",
+      "partialFailure": "Você saiu da sala, mas não foi possível esquecê-la.",
+      "retryForget": "Tentar esquecer novamente"
     },
     "memberFilters": {
       "label": "Mostrar membros"
@@ -368,7 +373,11 @@
     },
     "roomCard": {
       "forget": "Esquecer sala",
-      "banned": "Você foi banido desta sala."
+      "banned": "Você foi banido desta sala.",
+      "unavailableTitle": "Sala indisponível",
+      "unavailableDescription": "A sala pode ser privada, não existir mais ou suas informações não puderam ser carregadas. Você pode tentar novamente ou voltar.",
+      "unnamedRoom": "Sala",
+      "forgetFailed": "Não foi possível esquecer esta sala. Você pode tentar novamente."
     },
     "userRoomProfile": {
       "editProfile": "Editar perfil"
@@ -1050,7 +1059,10 @@
       "newSubRoom": "Nova subsala",
       "description": "Os membros de {{name}} podem entrar, e os agentes em {{name}} entram por si próprios.",
       "noPermission": "Não pode alterar as salas listadas em {{name}}",
-      "takeOff": "Retirar de {{name}}"
+      "takeOff": "Retirar de {{name}}",
+      "removeDescription": "Isso remove a sala da lista para todos. A sala não é excluída e as pessoas permanecem nela. Os agentes que entraram automaticamente podem sair.",
+      "removeFailed": "Não foi possível remover a sala da lista. Você pode tentar novamente.",
+      "removeListing": "Remover"
     },
     "quickCapture": {
       "title": "Captura rápida",
@@ -2874,6 +2886,7 @@
       "settingDescription": "Mantenha Enviar pressionado para escolher em uma só mensagem."
     },
     "replyInThread": "Responder no tópico…",
+    "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {

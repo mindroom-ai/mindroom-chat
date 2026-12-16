@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -336,7 +337,15 @@ describe('SubRoomRows', () => {
     expect(renderer!.root.findByType('a').props.href).toBe(
       `/preview/${previewId}?viaServers=remote.org`
     );
-    for (const args of readState.mock.calls) expect(args).toEqual(['m.space.child', previewId]);
+    expect(readState).toHaveBeenCalledWith('m.space.child', previewId);
+    // The retained row reads only its listing and the two events needed for parent permissions.
+    for (const args of readState.mock.calls) {
+      expect([
+        ['m.space.child', previewId],
+        ['m.room.create', ''],
+        ['m.room.power_levels', ''],
+      ]).toContainEqual(args);
+    }
     expect(branch.listenerCount(RoomStateEvent.Events)).toBe(0);
   });
 });

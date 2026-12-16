@@ -133,6 +133,7 @@ test('a sub-room shows under its room, opens to its members and brings its agent
   await expect(roomMoreOptions(page)).toBeVisible({ timeout: 60_000 });
   await roomMoreOptions(page).click();
   await page.getByRole('menuitem', { name: `Remove from ${parentName}`, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
   await goHome(page);
   await expectAtTopLevel(page, subId, subName);
   await expectAtTopLevel(memberPage, subId, subName);

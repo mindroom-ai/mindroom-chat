@@ -284,6 +284,7 @@ test('/subroom creates a sub-room only where the room menu offers New Sub-room, 
 
     await roomMoreOptions(page).click();
     await page.getByRole('menuitem', { name: 'Remove from Garden', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     await expect
       .poll(() => listedRooms(HOMESERVER, person.accessToken, gardenId), { timeout: 30_000 })
       .toEqual([]);

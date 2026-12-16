@@ -335,7 +335,12 @@
     "leaveRoomPrompt": {
       "close": "Tutup",
       "forget": "Lupakan ruang ini",
-      "forgetDescription": "Juga menghapusnya dari akun Anda, termasuk riwayatnya. Anda bisa bergabung lagi nanti jika ruang mengizinkan."
+      "forgetDescription": "Hapus ruang dan riwayatnya dari akun Anda. Pesan untuk orang lain tidak akan dihapus.",
+      "personalDescription": "Hanya akun Anda yang keluar dari ruang ini. Anggota lainnya tetap berada di ruang ini.",
+      "listingRemains": "Jika ruang ini tercantum di bawah ruang lain, entri tersebut tetap ada.",
+      "leaveAndForget": "Keluar dan lupakan",
+      "partialFailure": "Anda telah keluar dari ruang ini, tetapi ruang tidak dapat dilupakan.",
+      "retryForget": "Coba lupakan lagi"
     },
     "memberFilters": {
       "label": "Tampilkan anggota"
@@ -350,7 +355,11 @@
     },
     "roomCard": {
       "forget": "Lupakan ruang",
-      "banned": "Anda dilarang masuk ke ruang ini."
+      "banned": "Anda dilarang masuk ke ruang ini.",
+      "unavailableTitle": "Ruang tidak tersedia",
+      "unavailableDescription": "Ruang ini mungkin bersifat privat, sudah tidak ada, atau informasinya gagal dimuat. Anda dapat mencoba lagi atau kembali.",
+      "unnamedRoom": "Ruang",
+      "forgetFailed": "Ruang ini tidak dapat dilupakan. Anda dapat mencoba lagi."
     },
     "userRoomProfile": {
       "editProfile": "Edit profil"
@@ -1010,7 +1019,10 @@
       "newSubRoom": "Subruang Baru",
       "description": "Anggota {{name}} dapat bergabung, dan agen di {{name}} bergabung dengan sendirinya.",
       "noPermission": "Anda tidak dapat mengubah ruang yang tercantum di bawah {{name}}",
-      "takeOff": "Hapus dari {{name}}"
+      "takeOff": "Hapus dari {{name}}",
+      "removeDescription": "Ini menghapus ruang dari daftar untuk semua orang. Ruang tidak dihapus, dan orang-orang tetap berada di dalamnya. Agen yang bergabung secara otomatis mungkin keluar.",
+      "removeFailed": "Ruang tidak dapat dihapus dari daftar. Anda dapat mencoba lagi.",
+      "removeListing": "Hapus"
     },
     "quickCapture": {
       "title": "Tangkapan Cepat",
@@ -2688,6 +2700,7 @@
       "settingDescription": "Tahan Kirim untuk memilih bagi satu pesan."
     },
     "replyInThread": "Balas di utas…",
+    "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
     "newThreadWith": "Utas baru dengan {{name}}…",
     "aiEdit": {

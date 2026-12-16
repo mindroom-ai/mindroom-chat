@@ -11,7 +11,8 @@ import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { useRoomUnread } from '../../matrix/state/useUnread';
-import { useRoomActionDialog } from '../../room/RoomActionsMenu';
+import { RoomActionsMenu } from '../../room/RoomActionsMenu';
+import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
@@ -25,7 +26,7 @@ import { RoomActivityTime } from './RoomActivityTime';
 import { RoomNavItemAvatar } from './RoomNavItemAvatar';
 import { RoomNavCategoryButton } from './RoomNavCategoryButton';
 import { CollapsedBranchUnread, type RoomBranchControl } from './SubRoomRows';
-import { RoomNavOptions } from './RoomNavOptions';
+import { RoomRowOptions } from './RoomRowOptions';
 import * as css from './RoomNavItem.css';
 
 type AvatarBadgeRenderer = (descriptionId: string) => React.ReactNode;
@@ -406,15 +407,21 @@ export function RoomNavItem({
         inBranch={inBranch}
       />
       {/* Mounted while hidden too, so the button can leave as smoothly as it came. */}
-      <RoomNavOptions
-        room={room}
-        spaceId={spaceId}
-        removeFromSpaceId={removeFromSpaceId}
+      <RoomRowOptions
         shown={showOptions}
         buttonAnchorRef={branch ? rowRef : undefined}
         anchor={optionsAnchor}
         onAnchorChange={setOptionsAnchor}
-        showDialog={showDialog}
+        renderMenu={(close) => (
+          <RoomActionsMenu
+            room={room}
+            spaceId={spaceId}
+            removeFromSpaceId={removeFromSpaceId}
+            submenuSide="Right"
+            close={close}
+            showDialog={showDialog}
+          />
+        )}
       />
       {branch && (
         <RoomNavCategoryButton
