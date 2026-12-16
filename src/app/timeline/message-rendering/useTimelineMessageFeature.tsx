@@ -476,8 +476,8 @@ export const useTimelineMessageFeature = ({
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
   const onEditId = useCallback(
-    (eventId?: string) => {
-      if (eventId !== undefined) onStartEdit?.();
+    (eventId: string) => {
+      onStartEdit?.();
       setEditingEventId(eventId);
     },
     [onStartEdit, setEditingEventId]
