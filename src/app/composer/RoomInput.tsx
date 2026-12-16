@@ -57,6 +57,7 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { useTypingStatusUpdater } from './useTypingStatusUpdater';
 import { useSetting } from '../preferences/useSetting';
 import {
+  detachedDictationErrorAtom,
   getRoomInputDraftKey,
   homeAskDestinationAtomFamily,
   type IReplyDraft,
@@ -493,11 +494,16 @@ export function RoomInput({
   );
   // A media-only retry can send without editing or resetting the draft.
   const clearModelSendBlocked = useCallback(
-    () =>
+    (acceptedText = false) => {
       setCommandProblem((problem) =>
         problem?.kind === 'model-send-blocked' ? undefined : problem
-      ),
-    []
+      );
+      if (!acceptedText) return;
+      const notice = store.get(detachedDictationErrorAtom);
+      if (notice?.ownerKey === textKey && notice.kind === 'modelChangeNotConfirmed')
+        store.set(detachedDictationErrorAtom, undefined);
+    },
+    [store, textKey]
   );
 
   useLayoutEffect(() => {
@@ -1030,7 +1036,7 @@ export function RoomInput({
           }
         );
         if (!pending) return release();
-        clearModelSendBlocked();
+        clearModelSendBlocked(textContent !== undefined);
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
         if (pendingFallback) {
@@ -1122,7 +1128,7 @@ export function RoomInput({
         dismissLostFiles();
         dismissLostPastes();
       }
-      if (textContent) clearModelSendBlocked();
+      if (textContent) clearModelSendBlocked(true);
       setSubmittingDraft(textKey);
       ask?.onSendingChange?.(true);
       try {

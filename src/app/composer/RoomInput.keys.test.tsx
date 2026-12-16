@@ -1045,6 +1045,13 @@ describe('sending after a thread model pick', () => {
             kind: 'modelChangeNotConfirmed',
             target: { kind: 'room', roomId: room.roomId },
           });
+          if (order === 'rejected away') {
+            await mountComposer(draft, { room, store });
+            state.plainText = merged;
+            await pressSend();
+            expect(send).toHaveBeenCalledTimes(2);
+            expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+          }
           return;
         }
         expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
