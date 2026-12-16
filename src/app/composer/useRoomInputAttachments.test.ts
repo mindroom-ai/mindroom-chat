@@ -792,6 +792,7 @@ describe('attachment staging ownership', () => {
           finish = resolve;
         });
       });
+      withInlineElements(harness.editor);
       harness.changeThread('$paste-source');
       const text = 'large paste\n'.repeat(6000);
       act(() => {
@@ -815,13 +816,25 @@ describe('attachment staging ownership', () => {
         { type: 'paragraph', children: [{ text: 'Keep this draft' }] },
       ]);
       expect(harness.feature.access.snapshot().staged).toHaveLength(0);
+      const fileName = prepared[0]!.file.name;
+      const marker = expect.objectContaining({ type: 'paste-marker', fileName });
+      const sourceDraft = roomIdToMsgDraftAtomFamily(
+        getRoomInputDraftKey('@tester:example.org', ROOM_ID, '$paste-source')
+      );
+      // Check the stored draft before Slate can normalize it when switching back.
+      expect(harness.store.get(sourceDraft)).toEqual([
+        { type: 'paragraph', children: fails ? [{ text }] : [{ text: '' }, marker, { text: '' }] },
+      ]);
       harness.changeThread('$paste-source');
       expect(harness.feature.access.snapshot().staged.map((item) => item.file)).toEqual(
         prepared.map((item) => item.file)
       );
-      expect(JSON.stringify(harness.editor.children)).toContain(
-        fails ? 'large paste' : prepared[0]!.metadata.mindroomPasteAttachment!.fileName
-      );
+      const restored = toPlainText(harness.editor.children);
+      expect(restored).toContain(fails ? text : fileName);
+      if (!fails) {
+        act(() => harness.editor.insertText('x'));
+        expect(toPlainText(harness.editor.children)).toBe(`${restored}x`);
+      }
     }
   );
 
