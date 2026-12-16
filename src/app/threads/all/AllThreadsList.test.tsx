@@ -486,7 +486,7 @@ describe('AllThreadsList', () => {
     const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
     const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);
     const c = makeEntry(ROOM_A, '$other', 'Untouched card', NOW - 2000);
-    const { container, rerenderProps, shellOf } = renderList([a, b, c], {
+    const { container, mx, rerenderProps, shellOf } = renderList([a, b, c], {
       sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }],
     });
     const cards = () => [...container.querySelectorAll('[data-scroll-anchor]')];
@@ -495,7 +495,8 @@ describe('AllThreadsList', () => {
     const leave = () => fireEvent.pointerLeave(shellOf(ROOM_A, '$shared'), pointer);
     hover();
     const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
-    act(() => setPendingThreadTag(ROOM_B, '$shared', 'resolved', resolved));
+    const roomB = mx.getRoom(ROOM_B)!;
+    act(() => setPendingThreadTag(roomB, '$shared', 'resolved', resolved));
     // The pending tag renders before the cross-room index publishes the new sections.
     expect(cards()).toEqual([
       shellOf(ROOM_A, '$shared'),
@@ -525,7 +526,10 @@ describe('AllThreadsList', () => {
     const afterRelease = ['needsYou', '$other', '$shared', 'done', '$shared'];
     expect(bandAndCardOrder(container)).toEqual(afterRelease);
     hover();
-    act(() => settlePendingThreadTags(ROOM_B, '$shared', { tags: { resolved } }));
+    act(() => settlePendingThreadTags(roomB, '$shared', { tags: { resolved } }));
+    // A late local change from an old Room with the exact same IDs is not ours.
+    const outgoing = new Room(ROOM_B, mx, ME);
+    act(() => setPendingThreadTag(outgoing, '$shared', 'resolved', null));
     // Another client reopens the same thread while a background reply raises A.
     rerenderProps({ sections: [{ id: 'needsYou', rootIds: [a.key, b.key, c.key] }] });
     expect(bandAndCardOrder(container)).toEqual(afterRelease);
@@ -540,7 +544,7 @@ describe('AllThreadsList', () => {
   it('moves a locally resolved card through Needs you to Done during the same hover', () => {
     const job = makeEntry(ROOM_A, '$job', 'Working card', NOW, { isStreaming: true });
     const other = makeEntry(ROOM_B, '$other', 'Other card', NOW - 1000);
-    const { container, rerenderProps, shellOf } = renderList([job, other], {
+    const { container, mx, rerenderProps, shellOf } = renderList([job, other], {
       sections: [
         { id: 'needsYou', rootIds: [other.key] },
         { id: 'working', rootIds: [job.key] },
@@ -553,7 +557,7 @@ describe('AllThreadsList', () => {
 
     // Resolve renders against the last published sections before the index coalesces Done.
     const resolved = { set_by: ME, set_at: new Date(NOW).toISOString() };
-    act(() => setPendingThreadTag(ROOM_A, job.threadRootId, 'resolved', resolved));
+    act(() => setPendingThreadTag(mx.getRoom(ROOM_A)!, job.threadRootId, 'resolved', resolved));
     expect(order()).toEqual(['needsYou', '$job', '$other', 'working']);
     rerenderProps({
       sections: [

@@ -807,8 +807,8 @@ describe('SDK thread titles and resolution', () => {
     ]);
     expect(getResolvedThreadIds(room)).toEqual(new Set([THREAD, '$done']));
 
-    setPendingThreadTag(ROOM, '$new', RESOLVED_TAG, metadata);
-    setPendingThreadTag(ROOM, THREAD, RESOLVED_TAG, null);
+    setPendingThreadTag(room, '$new', RESOLVED_TAG, metadata);
+    setPendingThreadTag(room, THREAD, RESOLVED_TAG, null);
     expect(getResolvedThreadIds(room)).toEqual(new Set(['$done', '$new']));
 
     vi.spyOn(mx, 'getStateEvent')
