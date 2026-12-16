@@ -210,88 +210,103 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     }
   });
 
-  it('opens a warm A at latest, targets a reply in B, and grants a fresh visit on returning to A', async () => {
-    const { RoomTimeline } = await import('../RoomTimeline');
-    const threadA = '$latch-key-a';
-    const threadB = '$latch-key-b';
-    const a = buildThread(threadA, '$ka-', 0);
-    const b = buildThread(threadB, '$kb-', 0);
-    const room = makeRoom({ liveEvents: [] });
-    room.getThread = (eventId: string) =>
-      eventId === threadA ? a.model : eventId === threadB ? b.model : null;
-    setThreadEvents(a.initialEvents);
-    const { scrollElement, innerElement } = makePinHarnessElements();
-    const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    let renderer: ReturnType<typeof create> | undefined;
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      scrollToBottomMock.mockClear();
-      await act(async () => {
-        renderer = create(
-          React.createElement(ControlledRoomTimeline, { room, threadId: threadA }),
-          {
-            createNodeMock: (element) =>
-              element.type === scrollType
-                ? scrollElement
-                : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
-                  ? innerElement
-                  : null,
-          }
-        );
-        await flushAsyncWork(10);
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
-      });
-      expect(scrollToBottomMock).toHaveBeenCalled();
+  it.each(['warm', 'cold'] as const)(
+    'opens %s A at Latest, targets a reply in B, and grants a fresh visit on returning to A',
+    async (temperature) => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const threadA = '$latch-key-a';
+      const threadB = '$latch-key-b';
+      const a = buildThread(threadA, '$ka-', 0);
+      const b = buildThread(threadB, '$kb-', 0);
+      const room = makeRoom({ liveEvents: [] });
+      room.getThread = (eventId: string) =>
+        eventId === threadA ? a.model : eventId === threadB ? b.model : null;
+      setThreadEvents(temperature === 'cold' ? [] : a.initialEvents);
+      const { scrollElement, innerElement } = makePinHarnessElements();
+      const scrollToBottomMock = roomTimelineVirtualizerState.scrollToEndMock;
+      const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
+      let renderer: ReturnType<typeof create> | undefined;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        scrollToBottomMock.mockClear();
+        await act(async () => {
+          renderer = create(
+            React.createElement(ControlledRoomTimeline, { room, threadId: threadA }),
+            {
+              createNodeMock: (element) =>
+                element.type === scrollType
+                  ? scrollElement
+                  : (element.props as Record<string, unknown>)?.['data-thread-count'] !== undefined
+                    ? innerElement
+                    : null,
+            }
+          );
+          await flushAsyncWork(10);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+        });
+        if (temperature === 'cold') {
+          expect(scrollToBottomMock).not.toHaveBeenCalled();
+          await act(async () => {
+            setThreadEvents(a.initialEvents);
+            renderer!.update(
+              React.createElement(ControlledRoomTimeline, { room, threadId: threadA })
+            );
+            await flushAsyncWork(5);
+          });
+        }
+        expect(scrollToBottomMock).toHaveBeenCalled();
 
-      scrollToBottomMock.mockClear();
-      await act(async () => {
-        setThreadEvents(b.initialEvents);
-        renderer!.update(
-          React.createElement(ControlledRoomTimeline, {
-            room,
-            threadId: threadB,
-            eventId: '$kb-150',
-          })
-        );
-        await flushAsyncWork(10);
-      });
-      // Growth in the target view still does not place the latest end.
-      await act(async () => {
-        setThreadEvents([
-          ...b.initialEvents,
-          makeEvent('$kb-band', { threadRootId: threadB, ts: 999 }),
-        ]);
-        renderer!.update(
-          React.createElement(ControlledRoomTimeline, {
-            room,
-            threadId: threadB,
-            eventId: '$kb-150',
-          })
-        );
-        await flushAsyncWork(5);
-      });
-      expect(scrollToBottomMock.mock.calls).toEqual([]);
+        scrollToBottomMock.mockClear();
+        await act(async () => {
+          setThreadEvents(b.initialEvents);
+          renderer!.update(
+            React.createElement(ControlledRoomTimeline, {
+              room,
+              threadId: threadB,
+              eventId: '$kb-150',
+            })
+          );
+          await flushAsyncWork(10);
+        });
+        // Growth in the target view still does not place the latest end.
+        await act(async () => {
+          setThreadEvents([
+            ...b.initialEvents,
+            makeEvent('$kb-band', { threadRootId: threadB, ts: 999 }),
+          ]);
+          renderer!.update(
+            React.createElement(ControlledRoomTimeline, {
+              room,
+              threadId: threadB,
+              eventId: '$kb-150',
+            })
+          );
+          await flushAsyncWork(5);
+        });
+        expect(scrollToBottomMock.mock.calls).toEqual([]);
 
-      scrollElement.setNativeScrollTop(1200);
-      await act(async () => {
-        setThreadEvents(a.initialEvents);
-        renderer!.update(React.createElement(ControlledRoomTimeline, { room, threadId: threadA }));
-        await flushAsyncWork(5);
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
-      });
-      expect(scrollToBottomMock).toHaveBeenCalled();
-    } finally {
-      act(() => {
-        renderer?.unmount();
-      });
-      vi.useRealTimers();
+        scrollElement.setNativeScrollTop(1200);
+        await act(async () => {
+          setThreadEvents(a.initialEvents);
+          renderer!.update(
+            React.createElement(ControlledRoomTimeline, { room, threadId: threadA })
+          );
+          await flushAsyncWork(5);
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(THREAD_REVEAL_AFTER_MS);
+        });
+        expect(scrollToBottomMock).toHaveBeenCalled();
+      } finally {
+        act(() => {
+          renderer?.unmount();
+        });
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it('does not place the latest end in B when an old cache read for A completes', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');

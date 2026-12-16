@@ -84,6 +84,39 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     )
       acknowledged.push(decodeURIComponent(id));
   });
+  if (receipt === 'recent') {
+    await page.addInitScript(([first, last]) => {
+      const sample = () => {
+        const rows = document.querySelector('[data-thread-count]');
+        const scroller = rows?.closest<HTMLElement>('[data-thread-header-scroller]');
+        if (
+          !scroller ||
+          !rows?.querySelector('[data-message-id]') ||
+          getComputedStyle(rows).visibility === 'hidden'
+        ) {
+          requestAnimationFrame(sample);
+          return;
+        }
+        const band = scroller.getBoundingClientRect();
+        const style = getComputedStyle(scroller);
+        const top = band.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
+        const bottom = band.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
+        const fits = (selector: string) => {
+          const rect = rows.querySelector(selector)?.getBoundingClientRect();
+          return !!rect && rect.top >= top - 2 && rect.bottom <= bottom + 2;
+        };
+        Object.assign(window, {
+          firstUnreadFrame: {
+            atEdge: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4,
+            divider: fits('[role="separator"][aria-label="New Messages"]'),
+            first: fits(`[data-message-id=${JSON.stringify(first)}]`),
+            last: fits(`[data-message-id=${JSON.stringify(last)}]`),
+          },
+        });
+      };
+      requestAnimationFrame(sample);
+    }, [replies.at(-2)!, replies.at(-1)!]);
+  }
   const rows = page.locator('[data-thread-count]');
   const row = (id: string) => rows.locator(`[data-message-id=${JSON.stringify(id)}]`);
   return {
@@ -106,7 +139,9 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
 };
 
 const scrollBox = (page: Page) =>
-  page.locator('[data-thread-header-scroller]').filter({ has: page.locator('[data-thread-count]') });
+  page
+    .locator('[data-thread-header-scroller]')
+    .filter({ has: page.locator('[data-thread-count]') });
 const gapBelow = (page: Page) =>
   scrollBox(page).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
 
@@ -130,6 +165,9 @@ test('a receipt in the live page lands two unread replies at the edge before old
     await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(4);
     expect(await scrollBox(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     await expect(thread.warning).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, 'firstUnreadFrame') as unknown))
+      .toMatchObject({ atEdge: true, divider: true, first: true, last: true });
     // The cursor remains and the actual server accepts the receipt without our barrier released.
     await expect(thread.loadOlder).toBeVisible();
     await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
@@ -154,6 +192,7 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
     await expect(thread.warning).toHaveCount(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     expect(thread.acknowledged).toEqual([]);
+    expect(await gapBelow(page)).toBeGreaterThan(4);
     const box = await scrollBox(page).boundingBox();
     if (!box) throw new Error('Missing thread scroller');
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
