@@ -225,7 +225,9 @@ test('Load Older retires the gap warning and manual reading restores acknowledge
   }
 });
 
-test('recovering history at the fallback edge does not read it for the reader', async ({ page }) => {
+test('recovering history at the fallback edge does not read it for the reader', async ({
+  page,
+}) => {
   const thread = await seed(page, 'older');
   try {
     await thread.open();
