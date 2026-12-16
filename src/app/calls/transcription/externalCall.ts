@@ -345,7 +345,8 @@ export function startExternalCall({
     return false;
   };
   const finish = async (): Promise<FinishResult> => {
-    stopStartRetry.abort();
+    // A silent Stop can skip admission backoff; queued speech keeps the remaining admission budget.
+    if (!lanes.self.queue.length && !lanes.remote.queue.length) stopStartRetry.abort();
     const timeout = new AbortController();
     // Keep renewing the admitted call while its already captured audio has one upload budget to drain.
     const drained = await Promise.race([

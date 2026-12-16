@@ -448,13 +448,32 @@ describe('external call transport', () => {
     await expect(call.finish()).resolves.toBeNull();
   });
 
+  it('finishes admission and delivers queued speech when stopped during backoff', async () => {
+    let attempts = 0;
+    const { call, request, send } = start({
+      control: (path) => {
+        if (path !== join) return Promise.resolve({});
+        return ++attempts === 1 ? Promise.reject(unavailable()) : Promise.resolve(snapshot());
+      },
+      upload: () => Promise.resolve(Response.json({ line: { kind: 'speech' } })),
+    });
+    call.push(stretch(0, 'remote'));
+    await flush(100);
+    const finished = call.finish();
+    await flush(900);
+    await expect(finished).resolves.toEqual({ callId: 'call-1', rowEventId: null });
+    expect(request.mock.calls.map(([path]) => path)).toEqual([join, join, `${callPath}/leave`]);
+    expect(ids(send)).toEqual(['remote:0']);
+    expect(send.mock.invocationCallOrder[0]).toBeLessThan(request.mock.invocationCallOrder[2]!);
+  });
+
   it.each(['finish', 'dispose'])(
     'stops an admission retry wait on %s without sending again',
     async (end) => {
       const { call, request, send, onGap, onReady, onFailure } = start({
         control: () => Promise.reject(unavailable()),
       });
-      call.push(stretch(0));
+      if (end === 'dispose') call.push(stretch(0));
       await flush(100);
       expect(request).toHaveBeenCalledOnce();
       if (end === 'dispose') call.dispose();
