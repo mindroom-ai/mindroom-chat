@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { Blob as NodeBlob } from 'node:buffer';
 import { openDB } from 'idb';
 import { createClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import {
   recoverDictationJournal,
   releaseCapture,
   TAIL_SEQ_OFFSET,
+  type DictationJournalHandle,
   type RecoveredDictationJournal,
 } from '../capture/captureJournal';
 import { ClientSessions } from '../../computer/clientSessions';
@@ -28,6 +30,7 @@ import {
   DICTATION_FRAME_MS,
   DICTATION_FRAME_SAMPLES,
   DICTATION_SAMPLE_RATE,
+  DICTATION_WAV_HEADER_BYTES,
   encodePcm16Wav,
 } from './dictationSegmenter';
 import {
@@ -51,7 +54,18 @@ const makeFrame = (amplitude: number): Float32Array => {
 };
 
 const flushMicrotasks = async (rounds = 8) => {
-  for (let i = 0; i < rounds; i += 1) await Promise.resolve();
+  // Racing each async VAD score against clear() takes an extra promise turn per frame.
+  for (let i = 0; i < rounds * 2; i += 1) await Promise.resolve();
+};
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 };
 
 const makeVad = (release = vi.fn(async () => undefined)) => ({
@@ -59,6 +73,9 @@ const makeVad = (release = vi.fn(async () => undefined)) => ({
   reset: vi.fn(),
   release,
 });
+
+const makeQuietVad = () => ({ ...makeVad(), score: vi.fn(async (_frame: Float32Array) => 0.9) });
+const quietSpeechFrame = makeFrame(0.012); // RMS ~0.0085.
 
 type FakeCaptureRig = {
   captureFactory: DictationCaptureFactory;
@@ -99,6 +116,21 @@ const createFakeCaptureRig = (): FakeCaptureRig => {
       tailFrames = frames;
     },
   };
+};
+
+const createFirstUseRig = (journal?: DictationJournalHandle) => {
+  const rig = createFakeCaptureRig();
+  const vad = makeQuietVad();
+  const load = deferred<typeof vad>();
+  const loadVad = vi.fn(() => load.promise);
+  const transcribe = vi.fn(async (_wav: Blob) => ({ text: 'Speech.', seconds: 0.3 }));
+  const session = createDictationSession({
+    client: { transcribe },
+    captureFactory: rig.captureFactory,
+    loadVad,
+    journal,
+  });
+  return { ...rig, session, vad, load, loadVad, transcribe };
 };
 
 const pushSpeechAndPause = (pushFrame: (frame: Float32Array) => void) => {
@@ -167,26 +199,23 @@ describe('createDictationSession', () => {
   it.each([
     ['INVALID_AUDIO', false],
     ['ASSET_DOWNLOAD_FAILED', true],
-  ] as const)(
-    'applies the native speech retry policy for %s',
-    async (code, retryable) => {
-      const rig = createFakeCaptureRig();
-      const transcribe = vi
-        .fn<DictationTranscriber['transcribe']>()
-        .mockRejectedValueOnce(new NativeIOSAudioError('Speech failed', code))
-        .mockResolvedValueOnce({ text: 'Recovered speech.', seconds: 1 });
-      const session = createDictationSession({
-        client: { transcribe, refine: false },
-        loadVad: async () => makeVad(),
-        captureFactory: rig.captureFactory,
-      });
-      expect(await session.start()).toBe(true);
-      pushSpeechAndPause(rig.pushFrame);
-      expect(await session.finish()).toMatchObject({ status: retryable ? 'completed' : 'failed' });
-      expect(transcribe).toHaveBeenCalledTimes(retryable ? 2 : 1);
-      session.reset();
-    }
-  );
+  ] as const)('applies the native speech retry policy for %s', async (code, retryable) => {
+    const rig = createFakeCaptureRig();
+    const transcribe = vi
+      .fn<DictationTranscriber['transcribe']>()
+      .mockRejectedValueOnce(new NativeIOSAudioError('Speech failed', code))
+      .mockResolvedValueOnce({ text: 'Recovered speech.', seconds: 1 });
+    const session = createDictationSession({
+      client: { transcribe, refine: false },
+      loadVad: async () => makeVad(),
+      captureFactory: rig.captureFactory,
+    });
+    expect(await session.start()).toBe(true);
+    pushSpeechAndPause(rig.pushFrame);
+    expect(await session.finish()).toMatchObject({ status: retryable ? 'completed' : 'failed' });
+    expect(transcribe).toHaveBeenCalledTimes(retryable ? 2 : 1);
+    session.reset();
+  });
 
   it('rechecks native mic priority on every capture, including Resume', async () => {
     vi.mocked(startNativeIOSDictationCapture)
@@ -559,35 +588,141 @@ describe('createDictationSession', () => {
     });
   });
 
-  it('pauses visibly and flushes captured speech when track.onended fires unexpectedly', async () => {
-    const transcribe = vi.fn(async () => ({ text: 'Captured before disconnect.', seconds: 0.6 }));
-    const rig = createFakeCaptureRig();
-    const session = createDictationSession({
-      client: { transcribe },
-      loadVad: async () => makeVad(),
-      captureFactory: rig.captureFactory,
-    });
+  it('keeps identical quiet speech WAVs on cold and warm Finish', async () => {
+    vi.stubGlobal('Blob', NodeBlob);
+    const record = async (cold: boolean) => {
+      const { session, vad, load, transcribe, pushFrame, setTailOnStop } = createFirstUseRig();
+      if (!cold) load.resolve(vad);
+      expect(await session.start()).toBe(true);
+      pushFrame(quietSpeechFrame);
+      pushFrame(quietSpeechFrame);
+      setTailOnStop([quietSpeechFrame]);
+      const done = vi.fn();
+      const finishing = session.finish().then(done);
+      if (cold) {
+        await flushMicrotasks();
+        expect(done).not.toHaveBeenCalled();
+        expect(transcribe).not.toHaveBeenCalled();
+        load.resolve(vad);
+      }
+      await finishing;
+      expect(done).toHaveBeenCalledExactlyOnceWith({ status: 'completed', text: 'Speech.' });
+      expect(vad.score).toHaveBeenCalledTimes(3);
+      expect(transcribe).toHaveBeenCalledOnce();
+      return transcribe.mock.calls[0]![0].arrayBuffer();
+    };
+    expect(await record(true)).toEqual(await record(false));
+  });
 
+  it.each([
+    ['digital silence', 0, 0.9, false],
+    ['below-floor noise', 0.004, 0.9, false], // RMS ~0.0028.
+    ['negative VAD score', 0.03, 0.1, false],
+    ['loud speech', 0.03, 0.9, true],
+    ['load failure, loud', 0.03, null, true],
+    ['load failure, quiet', 0.012, null, false],
+    ['score failure, loud', 0.03, -1, true],
+    ['score failure, quiet', 0.012, -1, false],
+  ] as const)('honors audio thresholds on Finish: %s', async (_label, amplitude, prob, upload) => {
+    const { session, vad, load, transcribe, pushFrame } = createFirstUseRig();
+    if (prob === -1) {
+      vad.score.mockRejectedValue(new Error('scoring failed'));
+      load.resolve(vad);
+    } else {
+      vad.score.mockResolvedValue(prob ?? 0);
+    }
     await session.start();
+    pushFrame(makeFrame(amplitude));
+    pushFrame(makeFrame(amplitude));
+    await flushMicrotasks();
+    const finishing = session.finish();
+    if (prob === null) load.reject(new Error('load failed'));
+    else load.resolve(vad);
+    await expect(finishing).resolves.toEqual({
+      status: 'completed',
+      text: upload ? 'Speech.' : '',
+    });
+    expect(transcribe).toHaveBeenCalledTimes(upload ? 1 : 0);
+    if (upload)
+      expect(transcribe.mock.calls[0]![0].size).toBe(
+        DICTATION_WAV_HEADER_BYTES + 2 * DICTATION_FRAME_SAMPLES * 2
+      );
+    if (prob === -1) expect(vad.score).toHaveBeenCalledOnce();
+  });
+
+  it('retries a transient VAD load failure on Resume and transcribes quiet speech', async () => {
+    const { session, vad, load, loadVad, transcribe, pushFrame, setTailOnStop } =
+      createFirstUseRig();
+    loadVad.mockReturnValueOnce(load.promise).mockResolvedValue(vad);
+    await session.start();
+    load.reject(new Error('load failed'));
     await flushMicrotasks();
 
-    for (let i = 0; i < 4; i += 1) rig.pushFrame(makeFrame(0.3));
-    await flushMicrotasks(10);
-    rig.triggerTrackEnded();
-    await flushMicrotasks(20);
+    setTailOnStop([quietSpeechFrame, quietSpeechFrame]);
+    await session.pause();
+    expect(loadVad).toHaveBeenCalledOnce();
+    expect(transcribe).not.toHaveBeenCalled();
 
-    expect(session.getSnapshot()).toMatchObject({
-      phase: 'paused',
-      interrupted: true,
-      completedSegments: 1,
-    });
-    expect(transcribe).toHaveBeenCalledTimes(1);
-
-    await expect(session.finish()).resolves.toEqual({
-      status: 'completed',
-      text: 'Captured before disconnect.',
-    });
+    expect(await session.resume()).toBe(true);
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await expect(session.finish()).resolves.toEqual({ status: 'completed', text: 'Speech.' });
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    expect(vad.score).toHaveBeenCalledTimes(2);
   });
+
+  it('keeps RMS fallback on Resume after an attached VAD fails to score', async () => {
+    const { session, vad, load, loadVad, transcribe, pushFrame } = createFirstUseRig();
+    vad.score.mockResolvedValueOnce(0.05).mockRejectedValueOnce(new Error('scoring failed'));
+    load.resolve(vad);
+    await session.start();
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await session.pause();
+
+    expect(await session.resume()).toBe(true);
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await session.pause();
+    expect(transcribe).not.toHaveBeenCalled();
+
+    expect(await session.resume()).toBe(true);
+    const loudFrame = makeFrame(0.03);
+    pushFrame(loudFrame);
+    pushFrame(loudFrame);
+    await expect(session.finish()).resolves.toEqual({ status: 'completed', text: 'Speech.' });
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(loadVad).toHaveBeenCalledOnce();
+    expect(vad.score).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['pause', 'park', 'track-ended', 'pause then finish'])(
+    'keeps quiet speech on %s before VAD loads',
+    async (action) => {
+      const { session, vad, load, transcribe, pushFrame, setTailOnStop, triggerTrackEnded } =
+        createFirstUseRig();
+      await session.start();
+      pushFrame(quietSpeechFrame);
+      setTailOnStop([quietSpeechFrame]);
+      if (action === 'track-ended') triggerTrackEnded();
+      else if (action === 'park') session.park();
+      else void session.pause();
+      expect(session.getSnapshot()).toMatchObject({
+        phase: 'paused',
+        interrupted: action === 'track-ended',
+      });
+      const finishing = action === 'pause then finish' ? session.finish() : undefined;
+      await flushMicrotasks();
+      expect(transcribe).not.toHaveBeenCalled();
+      load.resolve(vad);
+      await vi.waitFor(() => expect(transcribe).toHaveBeenCalledOnce());
+      await expect(finishing ?? session.finish()).resolves.toEqual({
+        status: 'completed',
+        text: 'Speech.',
+      });
+      expect(vad.reset).toHaveBeenCalledOnce();
+    }
+  );
 
   it('flushes speech on Pause so it transcribes while paused, then resumes cleanly', async () => {
     let call = 0;
@@ -1496,6 +1631,96 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     vi.restoreAllMocks();
   });
 
+  it('resets VAD and checkpoints the pause boundary before scoring resumed frames', async () => {
+    const journal = makeJournal();
+    const { session, vad, load, transcribe, pushFrame } = createFirstUseRig(journal);
+    const resumedFrame = makeFrame(0.014);
+    vad.score.mockImplementation((frame) =>
+      frame === resumedFrame ? new Promise(() => undefined) : Promise.resolve(0.1)
+    );
+    await session.start();
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    const pausing = session.pause();
+    expect(await session.resume()).toBe(true);
+    pushFrame(resumedFrame);
+    pushFrame(resumedFrame);
+    load.resolve(vad);
+    await pausing;
+
+    expect(vad.score.mock.calls).toEqual([[quietSpeechFrame], [quietSpeechFrame], [resumedFrame]]);
+    expect(vad.score.mock.invocationCallOrder[1]!).toBeLessThan(
+      vad.reset.mock.invocationCallOrder[0]!
+    );
+    expect(vad.reset.mock.invocationCallOrder[0]!).toBeLessThan(
+      vad.score.mock.invocationCallOrder[2]!
+    );
+    const { recording, chunks } = await readJournalRow(journal.id);
+    expect(recording).toMatchObject({ consumedThroughFramePos: 2 });
+    expect(chunks).toMatchObject([{ startFramePos: 2, endFramePos: 4 }]);
+    expect(transcribe).not.toHaveBeenCalled();
+    await session.discard();
+  });
+
+  it.each([
+    ['discard', 'loading'],
+    ['discard', 'scoring'],
+    ['reset', 'loading'],
+    ['reset', 'scoring'],
+    ['reset', 'stopping capture'],
+  ] as const)('%s cancels Finish while %s, before VAD settles', async (action, stage) => {
+    const journal = makeJournal();
+    const { session, vad, load, loadVad, transcribe, pushFrame } = createFirstUseRig(journal);
+    const nextLoad = deferred<typeof vad>();
+    loadVad.mockReturnValueOnce(load.promise).mockReturnValue(nextLoad.promise);
+    if (stage === 'scoring') {
+      vad.score.mockImplementation(() => new Promise(() => undefined));
+      load.resolve(vad);
+    }
+    await session.start();
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    const tailRange = [{ startFramePos: 0, endFramePos: 2 }];
+    const finishing = session.finish();
+    if (stage !== 'stopping capture') {
+      await vi.waitFor(async () => {
+        expect((await readJournalRow(journal.id)).chunks).toMatchObject(tailRange);
+      });
+    }
+    if (stage === 'scoring') expect(vad.score).toHaveBeenCalledOnce();
+    const cancelled = session[action]();
+    await expect(finishing).resolves.toEqual({ status: 'cancelled' });
+    await cancelled;
+    expect(transcribe).not.toHaveBeenCalled();
+    if (action === 'discard') expect((await readJournalRow(journal.id)).recording).toBeUndefined();
+    else {
+      const recovered = vi.fn((item: RecoveredDictationJournal) => {
+        item.journal.release();
+        return true;
+      });
+      await vi.waitFor(async () => {
+        await recoverDictationJournal(USER, recovered);
+        expect(recovered).toHaveBeenCalledOnce();
+      });
+      expect(recovered.mock.calls[0]![0].tailChunks).toMatchObject(tailRange);
+    }
+
+    if (stage === 'loading') {
+      expect(await session.start()).toBe(true);
+      load.resolve(vad); // Completion from the cancelled generation during the new load.
+      await flushMicrotasks();
+      expect(vad.release).toHaveBeenCalledOnce();
+      pushFrame(quietSpeechFrame);
+      pushFrame(quietSpeechFrame);
+      const nextFinishing = session.finish();
+      await flushMicrotasks();
+      expect(loadVad).toHaveBeenCalledTimes(2);
+      expect(vad.score).not.toHaveBeenCalled();
+      nextLoad.resolve(makeQuietVad());
+      await expect(nextFinishing).resolves.toEqual({ status: 'completed', text: 'Speech.' });
+    }
+  });
+
   it('flushes ~1 s PCM tail chunks mid-utterance and recovers audio before the first segment', async () => {
     let clock = 1_000;
     const journal = makeJournal();
@@ -1616,8 +1841,10 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
 
   it('supports text-only offline recovery with 0 remaining WAVs and returns journalId on finish without deleting', async () => {
     const journal = makeJournal();
+    const loadVad = vi.fn(async () => makeVad());
     const session = createDictationSession({
       client: undefined,
+      loadVad,
       journal,
       recovered: {
         startedAt: 1_000,
@@ -1670,6 +1897,7 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
 
     // Offline finish succeeds cleanly when 0 WAVs need transcription, returning journalId intact.
     const result = await session.finish();
+    expect(loadVad).not.toHaveBeenCalled();
     expect(result).toEqual({
       status: 'completed',
       text: 'Already transcribed.',
@@ -1677,6 +1905,39 @@ describe('createDictationSession checkpointing, recovery, and lifecycle', () => 
     });
     expect((await readJournalRow(journal.id)).recording).toBeDefined();
     await deleteCapture(journal.id);
+  });
+
+  it('loads VAD on recovered Finish when it cancels Resume after the first browser frame', async () => {
+    const vad = makeQuietVad();
+    const loadVad = vi.fn(async () => vad);
+    const firstFrame = deferred<void>();
+    const transcribe = vi.fn();
+    const session = createDictationSession({
+      client: { transcribe },
+      loadVad,
+      recovered: {
+        startedAt: 1000,
+        elapsedMs: 0,
+        groups: [],
+        records: [],
+        initialSegmentIndex: 0,
+        initialFramePos: 0,
+      },
+      captureFactory: ({ onFirstBrowserFrame, signal }) =>
+        new Promise((_resolve, reject) => {
+          onFirstBrowserFrame?.(quietSpeechFrame);
+          firstFrame.resolve();
+          signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
+        }),
+    });
+    const resuming = session.resume();
+    await firstFrame.promise;
+    expect(session.getSnapshot().phase).toBe('requesting');
+    expect(loadVad).not.toHaveBeenCalled();
+    await expect(session.finish()).resolves.toEqual({ status: 'completed', text: '' });
+    await expect(resuming).resolves.toBe(false);
+    expect(vad.score).toHaveBeenCalledOnce();
+    expect(transcribe).not.toHaveBeenCalled();
   });
 
   it('fails offline finish with actionable error when WAVs need a server, and recovers via attachClient + retryFailed or takePartialText', async () => {

@@ -1717,7 +1717,7 @@ index 47f49ab..8dba3d5 100644
  
      // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
-index 3dfd2fa39..6ed7f9ea1 100644
+index 3dfd2fa39..8cf459523 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.d.ts
 @@ -45,10 +45,13 @@ export declare class EventTimeline {
@@ -1734,7 +1734,15 @@ index 3dfd2fa39..6ed7f9ea1 100644
      private prevTimeline;
      private nextTimeline;
      paginationRequests: Record<Direction, Promise<boolean> | null>;
-@@ -164,8 +167,17 @@ export declare class EventTimeline {
+@@ -146,6 +149,7 @@ export declare class EventTimeline {
+      * @returns state at the start/end of the timeline
+      */
+     getState(direction: Direction): RoomState | undefined;
++    private peekState;
+     /**
+      * Get a pagination token
+      *
+@@ -164,8 +168,17 @@ export declare class EventTimeline {
       * @param direction -    EventTimeline.BACKWARDS to set the pagination
       *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
@@ -1754,7 +1762,7 @@ index 3dfd2fa39..6ed7f9ea1 100644
      /**
       * Get the next timeline in the series
       *
-@@ -188,6 +200,8 @@ export declare class EventTimeline {
+@@ -188,6 +201,8 @@ export declare class EventTimeline {
       * it is already set.
       */
      setNeighbouringTimeline(neighbour: EventTimeline, direction: Direction): void;
@@ -1763,7 +1771,7 @@ index 3dfd2fa39..6ed7f9ea1 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -207,6 +221,17 @@ export declare class EventTimeline {
+@@ -207,6 +222,17 @@ export declare class EventTimeline {
       * @internal
       */
      insertEvent(event: MatrixEvent, insertIndex: number, roomState: RoomState, addToState: boolean): void;
@@ -1782,10 +1790,10 @@ index 3dfd2fa39..6ed7f9ea1 100644
       * Remove an event from the timeline
       *
 diff --git a/node_modules/matrix-js-sdk/lib/models/event-timeline.js b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
-index 18c3f4590..2dcb7c9cb 100644
+index 18c3f4590..3c1428fb1 100644
 --- a/node_modules/matrix-js-sdk/lib/models/event-timeline.js
 +++ b/node_modules/matrix-js-sdk/lib/models/event-timeline.js
-@@ -57,12 +57,15 @@ export class EventTimeline {
+@@ -57,12 +57,14 @@ export class EventTimeline {
      _defineProperty(this, "name", void 0);
      _defineProperty(this, "events", []);
      _defineProperty(this, "baseIndex", 0);
@@ -1793,30 +1801,93 @@ index 18c3f4590..2dcb7c9cb 100644
 +    _defineProperty(this, "newestEventTs", void 0);
      _defineProperty(this, "startState", void 0);
      _defineProperty(this, "endState", void 0);
-     // If we have a roomId then we delegate pagination token storage to the room state objects `startState` and
-     // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
+-    // If we have a roomId then we delegate pagination token storage to the room state objects `startState` and
+-    // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
++    // Keep tokens here until the corresponding RoomState exists (or always for roomless timelines).
      _defineProperty(this, "startToken", null);
      _defineProperty(this, "endToken", null);
 +    _defineProperty(this, "backwardPaginationTokenUnanchored", false);
      _defineProperty(this, "prevTimeline", null);
      _defineProperty(this, "nextTimeline", null);
      _defineProperty(this, "paginationRequests", {
-@@ -242,8 +245,13 @@ export class EventTimeline {
+@@ -71,7 +73,7 @@ export class EventTimeline {
+     });
+     this.eventTimelineSet = eventTimelineSet;
+     this.roomId = eventTimelineSet.room?.roomId ?? null;
+-    if (this.roomId) {
++    if (this.roomId && !eventTimelineSet.thread) {
+       this.startState = new RoomState(this.roomId);
+       this.endState = new RoomState(this.roomId);
+     }
+@@ -99,10 +101,10 @@ export class EventTimeline {
+     if (this.events.length > 0) {
+       throw new Error("Cannot initialise state after events are added");
+     }
+-    this.startState?.setStateEvents(stateEvents, {
++    this.getState(Direction.Backward)?.setStateEvents(stateEvents, {
+       timelineWasEmpty
+     });
+-    this.endState?.setStateEvents(stateEvents, {
++    this.getState(Direction.Forward)?.setStateEvents(stateEvents, {
+       timelineWasEmpty
+     });
+   }
+@@ -206,6 +208,22 @@ export class EventTimeline {
+    * @returns state at the start/end of the timeline
+    */
+   getState(direction) {
++    const existing = this.peekState(direction);
++    if (existing || !this.roomId || !this.eventTimelineSet.thread) return existing;
++    const state = new RoomState(this.roomId);
++    if (direction == Direction.Backward) {
++      state.paginationToken = this.startToken;
++      this.startToken = null;
++      this.startState = state;
++    } else {
++      state.paginationToken = this.endToken;
++      this.endToken = null;
++      this.endState = state;
++    }
++    return state;
++  }
++
++  peekState(direction) {
+     if (direction == EventTimeline.BACKWARDS) {
+       return this.startState;
+     } else if (direction == EventTimeline.FORWARDS) {
+@@ -225,8 +243,9 @@ export class EventTimeline {
+    * @returns pagination token
+    */
+   getPaginationToken(direction) {
+-    if (this.roomId) {
+-      return this.getState(direction).paginationToken;
++    const state = this.roomId ? this.peekState(direction) : undefined;
++    if (state) {
++      return state.paginationToken;
+     } else if (direction === Direction.Backward) {
+       return this.startToken;
+     } else {
+@@ -242,10 +261,16 @@ export class EventTimeline {
     * @param direction -    EventTimeline.BACKWARDS to set the pagination
     *   token for going backwards in time; EventTimeline.FORWARDS to set the
     *   pagination token for going forwards in time.
 +   * @param unanchored - The backward token resumes inside the segment, not at its start.
     */
 -  setPaginationToken(token, direction) {
+-    if (this.roomId) {
+-      this.getState(direction).paginationToken = token;
 +  setPaginationToken(token, direction, unanchored) {
++    const state = this.roomId ? this.peekState(direction) : undefined;
 +    if (direction === Direction.Backward) {
 +      // Clearing an unanchored cursor is not itself proof of exhaustion.
 +      this.backwardPaginationTokenUnanchored = unanchored ?? (token === null && this.backwardPaginationTokenUnanchored);
 +    }
-     if (this.roomId) {
-       this.getState(direction).paginationToken = token;
++    if (state) {
++      state.paginationToken = token;
      } else if (direction === Direction.Backward) {
-@@ -253,6 +261,27 @@ export class EventTimeline {
+       this.startToken = token;
+     } else {
+@@ -253,6 +278,27 @@ export class EventTimeline {
      }
    }
  
@@ -1844,7 +1915,7 @@ index 18c3f4590..2dcb7c9cb 100644
    /**
     * Get the next timeline in the series
     *
-@@ -299,6 +328,15 @@ export class EventTimeline {
+@@ -299,6 +345,15 @@ export class EventTimeline {
      this.setPaginationToken(null, direction);
    }
  
@@ -1860,7 +1931,16 @@ index 18c3f4590..2dcb7c9cb 100644
    /**
     * Add a new event to the timeline, and update the state
     *
-@@ -345,6 +383,7 @@ export class EventTimeline {
+@@ -312,7 +367,7 @@ export class EventTimeline {
+     addToState
+   }) {
+     if (!roomState) {
+-      roomState = toStartOfTimeline ? this.startState : this.endState;
++      roomState = this.getState(toStartOfTimeline ? Direction.Backward : Direction.Forward);
+     }
+     const timelineSet = this.getTimelineSet();
+     if (timelineSet.room) {
+@@ -345,6 +400,7 @@ export class EventTimeline {
        insertIndex = this.events.length;
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -1868,7 +1948,7 @@ index 18c3f4590..2dcb7c9cb 100644
      if (toStartOfTimeline) {
        this.baseIndex++;
      }
-@@ -385,6 +424,24 @@ export class EventTimeline {
+@@ -385,6 +441,24 @@ export class EventTimeline {
        }
      }
      this.events.splice(insertIndex, 0, event); // insert element
@@ -8145,10 +8225,10 @@ index 47291e4..91ebd0a 100644
  
          // the timelines are not contiguous.
 diff --git a/node_modules/matrix-js-sdk/src/models/event-timeline.ts b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
-index 20b7016cc..95a21869d 100644
+index 20b7016cc..b83b64ce5 100644
 --- a/node_modules/matrix-js-sdk/src/models/event-timeline.ts
 +++ b/node_modules/matrix-js-sdk/src/models/event-timeline.ts
-@@ -75,6 +75,8 @@ export class EventTimeline {
+@@ -75,13 +75,15 @@ export class EventTimeline {
      private readonly name: string;
      private events: MatrixEvent[] = [];
      private baseIndex = 0;
@@ -8157,30 +8237,92 @@ index 20b7016cc..95a21869d 100644
  
      private startState?: RoomState;
      private endState?: RoomState;
-@@ -82,6 +84,7 @@ export class EventTimeline {
-     // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
+-    // If we have a roomId then we delegate pagination token storage to the room state objects `startState` and
+-    // `endState`, but for things like the notification timeline which mix multiple rooms we store the tokens ourselves.
++    // Keep tokens here until the corresponding RoomState exists (or always for roomless timelines).
      private startToken: string | null = null;
      private endToken: string | null = null;
 +    private backwardPaginationTokenUnanchored = false;
  
      private prevTimeline: EventTimeline | null = null;
      private nextTimeline: EventTimeline | null = null;
-@@ -276,8 +279,13 @@ export class EventTimeline {
+@@ -111,7 +113,7 @@ export class EventTimeline {
+      */
+     public constructor(private readonly eventTimelineSet: EventTimelineSet) {
+         this.roomId = eventTimelineSet.room?.roomId ?? null;
+-        if (this.roomId) {
++        if (this.roomId && !eventTimelineSet.thread) {
+             this.startState = new RoomState(this.roomId);
+             this.endState = new RoomState(this.roomId);
+         }
+@@ -136,8 +138,8 @@ export class EventTimeline {
+             throw new Error("Cannot initialise state after events are added");
+         }
+ 
+-        this.startState?.setStateEvents(stateEvents, { timelineWasEmpty });
+-        this.endState?.setStateEvents(stateEvents, { timelineWasEmpty });
++        this.getState(Direction.Backward)?.setStateEvents(stateEvents, { timelineWasEmpty });
++        this.getState(Direction.Forward)?.setStateEvents(stateEvents, { timelineWasEmpty });
+     }
+ 
+     /**
+@@ -240,6 +242,23 @@ export class EventTimeline {
+      * @returns state at the start/end of the timeline
+      */
+     public getState(direction: Direction): RoomState | undefined {
++        const existing = this.peekState(direction);
++        if (existing || !this.roomId || !this.eventTimelineSet.thread) return existing;
++
++        const state = new RoomState(this.roomId);
++        if (direction == Direction.Backward) {
++            state.paginationToken = this.startToken;
++            this.startToken = null;
++            this.startState = state;
++        } else {
++            state.paginationToken = this.endToken;
++            this.endToken = null;
++            this.endState = state;
++        }
++        return state;
++    }
++
++    private peekState(direction: Direction): RoomState | undefined {
+         if (direction == EventTimeline.BACKWARDS) {
+             return this.startState;
+         } else if (direction == EventTimeline.FORWARDS) {
+@@ -259,8 +278,9 @@ export class EventTimeline {
+      * @returns pagination token
+      */
+     public getPaginationToken(direction: Direction): string | null {
+-        if (this.roomId) {
+-            return this.getState(direction)!.paginationToken;
++        const state = this.roomId ? this.peekState(direction) : undefined;
++        if (state) {
++            return state.paginationToken;
+         } else if (direction === Direction.Backward) {
+             return this.startToken;
+         } else {
+@@ -276,10 +296,16 @@ export class EventTimeline {
       * @param direction -    EventTimeline.BACKWARDS to set the pagination
       *   token for going backwards in time; EventTimeline.FORWARDS to set the
       *   pagination token for going forwards in time.
 +     * @param unanchored - The backward token resumes inside the segment, not at its start.
       */
 -    public setPaginationToken(token: string | null, direction: Direction): void {
+-        if (this.roomId) {
+-            this.getState(direction)!.paginationToken = token;
 +    public setPaginationToken(token: string | null, direction: Direction, unanchored?: boolean): void {
++        const state = this.roomId ? this.peekState(direction) : undefined;
 +        if (direction === Direction.Backward) {
 +            // Clearing an unanchored cursor is not itself proof of exhaustion.
 +            this.backwardPaginationTokenUnanchored = unanchored ?? (token === null && this.backwardPaginationTokenUnanchored);
 +        }
-         if (this.roomId) {
-             this.getState(direction)!.paginationToken = token;
++        if (state) {
++            state.paginationToken = token;
          } else if (direction === Direction.Backward) {
-@@ -287,6 +295,27 @@ export class EventTimeline {
+             this.startToken = token;
+         } else {
+@@ -287,6 +313,27 @@ export class EventTimeline {
          }
      }
  
@@ -8208,7 +8350,7 @@ index 20b7016cc..95a21869d 100644
      /**
       * Get the next timeline in the series
       *
-@@ -339,6 +368,15 @@ export class EventTimeline {
+@@ -339,6 +386,15 @@ export class EventTimeline {
          this.setPaginationToken(null, direction);
      }
  
@@ -8224,7 +8366,16 @@ index 20b7016cc..95a21869d 100644
      /**
       * Add a new event to the timeline, and update the state
       *
-@@ -386,6 +424,7 @@ export class EventTimeline {
+@@ -350,7 +406,7 @@ export class EventTimeline {
+         { toStartOfTimeline, roomState, timelineWasEmpty, addToState }: IAddEventOptions,
+     ): void {
+         if (!roomState) {
+-            roomState = toStartOfTimeline ? this.startState : this.endState;
++            roomState = this.getState(toStartOfTimeline ? Direction.Backward : Direction.Forward);
+         }
+ 
+         const timelineSet = this.getTimelineSet();
+@@ -386,6 +442,7 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element
@@ -8232,7 +8383,7 @@ index 20b7016cc..95a21869d 100644
          if (toStartOfTimeline) {
              this.baseIndex++;
          }
-@@ -428,6 +467,24 @@ export class EventTimeline {
+@@ -428,6 +485,24 @@ export class EventTimeline {
          }
  
          this.events.splice(insertIndex, 0, event); // insert element

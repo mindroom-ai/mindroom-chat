@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
+import { useRef } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
@@ -8,6 +9,23 @@ import { MatrixClientProvider } from '../../../matrix/hooks/useMatrixClient';
 import type { CrossRoomThreadIndexEntry } from '../../cross-room/crossRoomThreadIndex';
 import { AllThreadsList, type AllThreadsListProps } from '../AllThreadsList';
 import { SPACE_THREADS_TEST_NOW as NOW } from '../allThreads.test.shared';
+import { useAllThreadsCardReturn } from '../useAllThreadsCardReturn';
+
+function AllThreadsListWithReturn(props: AllThreadsListProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const onViewport = useAllThreadsCardReturn({
+    hostRef,
+    ids: props.entryKeys,
+    settled: props.isSettled,
+    enabled: true,
+    onViewport: props.onViewport,
+  });
+  return (
+    <div ref={hostRef}>
+      <AllThreadsList {...props} onViewport={onViewport} />
+    </div>
+  );
+}
 
 export const renderAllThreadsList = ({
   mx,
@@ -42,15 +60,16 @@ export const renderAllThreadsList = ({
     ...props,
   };
   const wrap = (listProps: AllThreadsListProps) => {
-    const list = <AllThreadsList {...listProps} />;
     return (
       <ScreenSizeProvider value={ScreenSize.Desktop}>
         <MatrixClientProvider value={mx}>
           <Provider store={store}>
             {initialPath ? (
-              <MemoryRouter initialEntries={[initialPath]}>{list}</MemoryRouter>
+              <MemoryRouter initialEntries={[initialPath]}>
+                <AllThreadsListWithReturn {...listProps} />
+              </MemoryRouter>
             ) : (
-              list
+              <AllThreadsList {...listProps} />
             )}
           </Provider>
         </MatrixClientProvider>

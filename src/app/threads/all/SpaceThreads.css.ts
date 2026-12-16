@@ -199,6 +199,16 @@ export const ComposerTargetBar = style({
 
 const destinationFrame = createContainer();
 const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
+const shortcutTouchSize = '44px';
+const shortcutRow = `3 * ${shortcutTouchSize}`;
+const pickerAndGaps = '7rem';
+// Show both captions only when each has a 3rem budget after the picker and shortcuts.
+const tightDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + ${pickerAndGaps} + 6rem))`;
+// When even the clock would squeeze the selected name, including at high Page Zoom, hide it.
+const tightestDestinations = `${destinationFrame} (max-width: calc(${shortcutRow} + 9rem))`;
+// With captions and clock gone: 1rem for row padding and gaps, 2.25rem for the picker avatar
+// and chevron, 1.5rem for 2em of B300 text, and four spaces capped at 4px in the picker.
+const crowdedDestinations = `${narrowDestinations} and (width < calc(${shortcutRow} + 4.75rem + min(16px, 1rem)))`;
 export const ComposerDestinationFrame = style({
   containerName: destinationFrame,
   containerType: 'inline-size',
@@ -211,7 +221,8 @@ export const ComposerDestinations = style({
   paddingBlock: `${config.space.S200} 0`,
   paddingInline: config.space.S200,
   '@container': {
-    [narrowDestinations]: { flexDirection: 'column', alignItems: 'stretch' },
+    [narrowDestinations]: { gap: config.space.S100 },
+    [tightDestinations]: { paddingInline: config.space.S100 },
   },
 });
 export const ComposerDestination = style({
@@ -219,11 +230,29 @@ export const ComposerDestination = style({
   alignItems: 'center',
   gap: config.space.S200,
   minInlineSize: 0,
+  '@container': { [narrowDestinations]: { gap: config.space.S100 } },
 });
-export const DestinationLabel = style({ flexShrink: 0, whiteSpace: 'nowrap' });
+export const DestinationLabel = style({
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+  '@container': {
+    [narrowDestinations]: {
+      maxInlineSize: `min(6rem, calc((100cqi - ${shortcutRow} - ${pickerAndGaps}) / 2))`,
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+    },
+    [tightDestinations]: { display: 'none' },
+  },
+});
 export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
+const compactPickerSpace = `min(4px, ${config.space.S100})`;
 export const DestinationTrigger = style({
   selectors: { '&&': { maxInlineSize: 'min(100%, 17rem)', gap: config.space.S200 } },
+  '@container': {
+    [narrowDestinations]: {
+      selectors: { '&&': { gap: compactPickerSpace, paddingInline: compactPickerSpace } },
+    },
+  },
 });
 export const DestinationLocked = style([
   DestinationPicker,
@@ -248,10 +277,13 @@ export const RecentDestinations = style({
       display: 'flex',
       borderInlineStart: 0,
       paddingInlineStart: 0,
-      flexWrap: 'wrap',
+      flexShrink: 0,
+      columnGap: toRem(2),
+      marginInlineStart: 'auto',
     },
-    // Give the editor controls the space before the optional shortcuts on short layouts.
+    // Shortcuts yield to the editor on short layouts and to the picker on narrow ones.
     [shortRoomArea]: { display: 'none' },
+    [crowdedDestinations]: { display: 'none' },
   },
 });
 export const RecentDestination = style({
@@ -260,14 +292,44 @@ export const RecentDestination = style({
   paddingInline: config.space.S100,
   color: color.SurfaceVariant.OnContainer,
   vars: { [touchInlineReach]: '0px' },
-  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+  '@media': { '(pointer: coarse)': { minBlockSize: shortcutTouchSize } },
   '@container': {
-    // In the stacked layout, wrap by the readable floor rather than each name's full width.
     [narrowDestinations]: {
-      flex: `1 1 ${recentDestinationMin}`,
-      minInlineSize: `min(100%, ${recentDestinationMin})`,
+      inlineSize: shortcutTouchSize,
+      blockSize: shortcutTouchSize,
+      minBlockSize: shortcutTouchSize,
+      paddingInline: 0,
     },
   },
+});
+export const RecentDestinationClock = style({
+  display: 'none',
+  color: color.SurfaceVariant.OnContainer,
+  opacity: config.opacity.P400,
+  '@container': {
+    [tightDestinations]: { display: 'inline-flex' },
+    [tightestDestinations]: { display: 'none' },
+  },
+});
+export const RecentDestinationAvatar = style({
+  '@container': {
+    [narrowDestinations]: {
+      minInlineSize: `min(${toRem(24)}, 100%)`,
+      minBlockSize: `min(${toRem(24)}, 100%)`,
+      maxInlineSize: '100%',
+      maxBlockSize: '100%',
+    },
+  },
+});
+export const RecentDestinationInitial = style({
+  display: 'none',
+  '@container': { [narrowDestinations]: { display: 'inline' } },
+});
+globalStyle(`${RecentDestinationInitial} + svg`, {
+  '@container': { [narrowDestinations]: { display: 'none' } },
+});
+export const RecentDestinationName = style({
+  '@container': { [narrowDestinations]: { display: 'none' } },
 });
 
 export const ReadOnlyNotice = style({

@@ -482,7 +482,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const getCurrentViewState = () => readPendingSearch(result.effectiveFilterState);
   const handleOpenThread = useCallback(
     (roomId: string, threadRootId: string) =>
-      navigateRoomThread(roomId, threadRootId, undefined, { returnToOrigin: true }),
+      navigateRoomThread(roomId, threadRootId, undefined, {
+        returnToOrigin: true,
+        overviewCard: getCrossRoomThreadIndexKey(roomId, threadRootId),
+      }),
     [navigateRoomThread]
   );
   const handleThreadCreated = useCallback(
