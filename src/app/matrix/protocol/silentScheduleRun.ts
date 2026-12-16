@@ -176,7 +176,7 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     run.version !== 1 ||
     run.outcome !== 'running' ||
     !text(run.task_id) ||
-    !isEventId(run.trigger_event_id) ||
+    !text(run.trigger_event_id) ||
     !text(run.agent_name) ||
     !timestamp(run.started_at_ms) ||
     readReplyPhase(content) !== 'live' ||
