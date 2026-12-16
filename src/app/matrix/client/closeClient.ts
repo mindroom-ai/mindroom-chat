@@ -2,43 +2,55 @@ import type { MatrixClient } from 'matrix-js-sdk';
 
 const deactivatedClients = new WeakSet<MatrixClient>();
 const closedClients = new WeakSet<MatrixClient>();
-const closers = new WeakMap<MatrixClient, Set<() => void>>();
+type Listeners = WeakMap<MatrixClient, Set<() => void>>;
+const deactivators: Listeners = new WeakMap();
+const closers: Listeners = new WeakMap();
 
 export const isClientClosed = (client: MatrixClient): boolean => closedClients.has(client);
 
 /** The account is leaving, but the client and its transports can still drain teardown requests. */
 export const markClientDeactivated = (client: MatrixClient): void => {
+  if (deactivatedClients.has(client)) return;
   deactivatedClients.add(client);
+  notify(deactivators, client);
 };
 
 export const isClientDeactivated = (client: MatrixClient): boolean =>
   deactivatedClients.has(client) || isClientClosed(client);
 
-/**
- * Has `stop` called when the page is done with the client (`markClientClosed`): for a listener outside
- * the client that reaches it, which would keep the client in memory and act on it after that.
- * Runs immediately on a closed client; the return value cancels a pending hook.
- */
-export const onClientClose = (client: MatrixClient, stop: () => void): (() => void) => {
-  if (isClientClosed(client)) {
+const listen = (listeners: Listeners, client: MatrixClient, ended: boolean, stop: () => void) => {
+  if (ended) {
     stop();
     return () => undefined;
   }
-  const stops = closers.get(client) ?? new Set<() => void>();
+  const stops = listeners.get(client) ?? new Set<() => void>();
   stops.add(stop);
-  closers.set(client, stops);
+  listeners.set(client, stops);
   return () => {
     stops.delete(stop);
   };
 };
 
+const notify = (listeners: Listeners, client: MatrixClient) => {
+  const stops = listeners.get(client);
+  listeners.delete(client);
+  stops?.forEach((stop) => stop());
+  stops?.clear();
+};
+
+/** Stops account-facing work as soon as the client starts leaving, or immediately if it left. */
+export const onClientDeactivate = (client: MatrixClient, stop: () => void): (() => void) =>
+  listen(deactivators, client, isClientDeactivated(client), stop);
+
+/** Stops outside listeners when the client closes. Runs immediately if already closed. */
+export const onClientClose = (client: MatrixClient, stop: () => void): (() => void) =>
+  listen(closers, client, isClientClosed(client), stop);
+
 export const markClientClosed = (client: MatrixClient): void => {
   if (isClientClosed(client)) return;
   closedClients.add(client);
-  const stops = closers.get(client);
-  closers.delete(client);
-  stops?.forEach((stop) => stop());
-  stops?.clear();
+  markClientDeactivated(client);
+  notify(closers, client);
 };
 
 /**

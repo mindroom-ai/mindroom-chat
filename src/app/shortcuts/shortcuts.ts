@@ -194,6 +194,13 @@ const DEFINITIONS = {
     group: 'rooms',
     field: 'never',
   },
+  // ShortcutRoot offers this only after Open beside and the focused control decline.
+  answerRecommendedQuestion: {
+    keys: 'mod+enter',
+    labelKey: 'shortcuts.actions.answerRecommendedQuestion',
+    group: 'rooms',
+    field: 'empty',
+  },
   leaveThread: {
     keys: 'alt+left',
     labelKey: 'shortcuts.actions.leaveThread',

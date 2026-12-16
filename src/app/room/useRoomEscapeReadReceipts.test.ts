@@ -189,10 +189,10 @@ describe('useRoomEscapeReadReceipts', () => {
     store.set(conversationUnderThreadAtom, true);
     store.set(shownConversationViewsAtom, [
       { view: 'column', roomId: '!room:server', threadId: '$a' },
-      { view: 'panel', roomId: '!room:server', threadId: '$b' },
+      { view: 'panel', roomId: '!source:server', threadId: '$b' },
     ]);
     const evt = escapeKey();
-    noteThreadViewKey({ nativeEvent: evt } as React.KeyboardEvent, '$b');
+    noteThreadViewKey({ nativeEvent: evt } as React.KeyboardEvent, '!source:server', '$b');
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
@@ -203,7 +203,7 @@ describe('useRoomEscapeReadReceipts', () => {
       state.handler?.(evt);
     });
     expect(markThreadAsReadMock).toHaveBeenCalledTimes(1);
-    expect(markThreadAsReadMock).toHaveBeenCalledWith(state.mx, '!room:server', '$b', false);
+    expect(markThreadAsReadMock).toHaveBeenCalledWith(state.mx, '!source:server', '$b', false);
     expect(markMainTimelineAsReadMock).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
@@ -220,7 +220,7 @@ describe('useRoomEscapeReadReceipts', () => {
         { view: 'panel', roomId: '!room:server', threadId: '$b' },
       ]);
       const evt = escapeKey();
-      noteThreadViewKey({ nativeEvent: evt } as React.KeyboardEvent, '$b');
+      noteThreadViewKey({ nativeEvent: evt } as React.KeyboardEvent, '!room:server', '$b');
       let renderer!: ReturnType<typeof create>;
       act(() => {
         renderer = create(React.createElement(Provider, { store }, React.createElement(Harness)));

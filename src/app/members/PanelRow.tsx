@@ -30,8 +30,12 @@ export const useMembersStartClosed = (): boolean => useContext(MembersStartClose
  * The width of the row the room lays out in now, measured before its content mounts; 0 outside a
  * row or before it has a layout. A function, so the row's resizes render nothing.
  */
-const RowWidthContext = createContext<() => number>(() => 0);
-export const usePanelRowWidth = (): (() => number) => useContext(RowWidthContext);
+const PanelRowContext = createContext<() => HTMLDivElement | null>(() => null);
+export const usePanelRowElement = () => useContext(PanelRowContext);
+export const usePanelRowWidth = () => {
+  const getRow = usePanelRowElement();
+  return useCallback(() => getRow()?.clientWidth ?? 0, [getRow]);
+};
 
 /** The members panel's default width (ResizableMembersPanel) beside the conversation's minimum. */
 const MEMBERS_BESIDE_MIN_WIDTH = 266 + CONVERSATION_MIN_WIDTH;
@@ -57,7 +61,7 @@ export function PanelRow({ children }: { children: ReactNode }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [overlay, setOverlay] = useState<boolean>();
   const [startClosed, setStartClosed] = useState<boolean>();
-  const rowWidth = useCallback(() => rowRef.current?.clientWidth ?? 0, []);
+  const rowElement = useCallback(() => rowRef.current, []);
 
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -80,7 +84,7 @@ export function PanelRow({ children }: { children: ReactNode }) {
       {overlay !== undefined && (
         <MembersOverlayContext value={overlay}>
           <MembersStartClosedContext value={startClosed ?? false}>
-            <RowWidthContext value={rowWidth}>{children}</RowWidthContext>
+            <PanelRowContext value={rowElement}>{children}</PanelRowContext>
           </MembersStartClosedContext>
         </MembersOverlayContext>
       )}

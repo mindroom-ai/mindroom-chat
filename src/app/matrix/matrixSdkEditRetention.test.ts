@@ -16,8 +16,11 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { RelationsEvent, setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getThreadUnread, isReplyUnread } from '../event-store/threads/roomThreadList';
-import { getThreadEventReadUpTo } from '../event-store/threads/threadEventReadUpTo';
+import {
+  getThreadReadState,
+  getThreadUnread,
+  isReplyUnread,
+} from '../event-store/threads/roomThreadList';
 import { getRoomUnreadInfo } from '../event-store/timeline/timelinePagination';
 import { offersJumpToUnread } from '../timeline/roomTimelineUnread';
 import { getEditedEvent, getLatestMessageContent, getReleasableEdits } from './room';
@@ -378,7 +381,7 @@ describe('the edits a room keeps of a message', () => {
 
         const thread = room.getThread(ROOT);
         if (!thread) throw new Error('the room has no thread');
-        expect(getThreadEventReadUpTo(thread, ME)).toBe('$e2');
+        expect(getThreadReadState(thread, ME)?.readPositions.get('$e2')).toBe(20);
         expect(isReplyUnread(thread, ME, reply2)).toBe(false);
         // A new terminal edit can advance the earlier reply beyond the preserved receipt.
         expect(getThreadUnread(thread, ME)).toBe(kind === 'a finishing');

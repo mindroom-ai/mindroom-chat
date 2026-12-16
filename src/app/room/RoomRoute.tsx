@@ -15,11 +15,17 @@ import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
 import { useClientStartupContext } from '../matrix/ClientStartupContext';
 import { pendingPluginPanelAtom } from '../plugins/sidePanels';
 import { canRenderRoutedRoom, shouldDeferRoomRouteFallback } from '../navigation/routeVisibility';
+import { ContainerColor } from '../ui/styles/ContainerColor.css';
 
 /** Shown while a room or space alias in the URL resolves to its room ID. */
 export function RouteResolving() {
   return (
-    <Box grow="Yes" alignItems="Center" justifyContent="Center">
+    <Box
+      className={ContainerColor({ variant: 'Background' })}
+      grow="Yes"
+      alignItems="Center"
+      justifyContent="Center"
+    >
       <Spinner variant="Secondary" size="400" />
     </Box>
   );

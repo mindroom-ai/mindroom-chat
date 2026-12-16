@@ -1,12 +1,14 @@
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-} from 'react';
+import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { hasOpenOverlay } from '../lib/openOverlay';
+import { useAtomValue } from 'jotai';
+import { RoomProvider, IsDirectRoomProvider } from '../matrix/hooks/useRoom';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { mDirectAtom } from '../matrix/state/mDirectList';
+import { SecondThreadContext } from '../navigation/secondThread';
+import { RoomMessageAnnouncer } from '../timeline/RoomMessageAnnouncer';
+import { useInitializeOpenThread } from '../threads/useInitializeOpenThread';
 import { focusOwnsTyping, startsMessage } from '../composer/typeToCompose';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { ThreadContextBanner } from '../threads/ThreadContextBanner';
@@ -17,14 +19,18 @@ import {
   SIDE_PANEL_MAX_WIDTH,
 } from '../ui/panels/ResizablePanel';
 import { ThreadView } from './ThreadView';
-import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
+import { COLUMN_STYLE, SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
 
-const COLUMN_STYLE: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minHeight: 0,
-  minWidth: 0,
+const SECOND_THREAD_PANEL = 'second-thread-panel';
+
+/** The focused splitter may still be mounted in the exiting shell. */
+export const canReturnSecondThreadFocus = ({ ownerDocument }: HTMLElement): boolean => {
+  const { activeElement, body } = ownerDocument;
+  return (
+    !hasOpenOverlay() &&
+    (activeElement === body || !!activeElement?.closest(`[data-testid="${SECOND_THREAD_PANEL}"]`))
+  );
 };
 
 /**
@@ -44,6 +50,21 @@ function FocusProbe({
   return null;
 }
 
+export function useSecondThreadFocus(onGone: (hadFocus: boolean) => void) {
+  // React focus events include portaled menus and dialogs, not just DOM descendants.
+  const ownsFocus = useRef(false);
+  return {
+    ownsFocus,
+    probe: <FocusProbe ownsFocus={ownsFocus} onGone={onGone} />,
+    onFocus: () => {
+      ownsFocus.current = true;
+    },
+    onBlur: () => {
+      ownsFocus.current = false;
+    },
+  };
+}
+
 /**
  * A second thread (B) beside the one the room page shows, in a side panel of its own: its banner
  * with a Close button, its timeline and its composer. Typing on no field in it goes to its composer,
@@ -55,32 +76,40 @@ export function SecondThreadPanel({
   room,
   threadId,
   autoFocus,
+  verified,
   onClose,
+  showRoomName,
+  onSwap,
+  onExpand,
   onGone,
   widthKey,
 }: {
   room: Room;
   threadId: string;
   autoFocus: boolean;
+  verified: boolean;
   onClose: () => void;
+  showRoomName?: boolean;
+  onSwap?: () => void;
+  onExpand: () => void;
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
   onGone: (hadFocus: boolean) => void;
   widthKey: string;
 }) {
   const { t } = useTranslation();
+  const mx = useMatrixClient();
+  const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
-  // Whether the focus is in B's tree, its splitter included: React's focus events come through its
-  // portals too (its menus and dialogs, drawn outside its nodes). Focus going elsewhere blurs
-  // first; a node that goes with B leaves it set.
-  const ownsFocus = useRef(false);
+  const { ownsFocus, probe, onFocus, onBlur } = useSecondThreadFocus(onGone);
   const closing = usePanelPresence()?.phase === 'exit';
+  useInitializeOpenThread(room, closing ? undefined : threadId);
 
   // The room's shortcut may register again after this panel replaces one that filled the room.
   useShortcut(
     'focusComposer',
     () => {
-      if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
+      if (closing || !verified || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
         return false;
       focusComposer.current();
       return true;
@@ -90,8 +119,9 @@ export function SecondThreadPanel({
   );
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
-    noteThreadViewKey(evt, threadId);
-    if (evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
+    if (closing) return;
+    noteThreadViewKey(evt, room.roomId, threadId);
+    if (!verified || evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
     focusComposer.current?.();
   };
 
@@ -101,40 +131,55 @@ export function SecondThreadPanel({
       storageKey={widthKey}
       defaultWidth={SECOND_THREAD_DEFAULT_WIDTH}
       minContentWidth={CONVERSATION_MIN_WIDTH}
+      minPanelWidth={CONVERSATION_MIN_WIDTH}
       maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
       resizeLabel={t('thread.resizeSecond')}
       collapseLabel={t('thread.close')}
       onCollapse={onClose}
-      testId="second-thread-panel"
+      testId={SECOND_THREAD_PANEL}
       onKeyDown={handleKeyDown}
-      onFocus={() => {
-        ownsFocus.current = true;
-      }}
-      onBlur={() => {
-        ownsFocus.current = false;
-      }}
+      onFocus={onFocus}
+      onBlur={onBlur}
     >
       <div ref={columnRef} style={COLUMN_STYLE} role="region" aria-label={t('thread.second')}>
-        {!closing && <FocusProbe ownsFocus={ownsFocus} onGone={onGone} />}
+        {!closing && probe}
         {!closing && (
-          <ThreadView
-            key={threadId}
-            findPanePriority={0}
-            room={room}
-            threadId={threadId}
-            header={
-              <ThreadContextBanner
-                room={room}
-                threadId={threadId}
-                onExitThread={onClose}
-                onClose={onClose}
-              />
-            }
-            autoFocus={autoFocus}
-            focusRef={focusComposer}
-            onThreadLoadError={onClose}
-            fileDropContainerRef={columnRef}
-          />
+          <RoomProvider value={room}>
+            <IsDirectRoomProvider value={direct}>
+              <SecondThreadContext value={undefined}>
+                {verified && (
+                  <RoomMessageAnnouncer
+                    room={room}
+                    threadId={threadId}
+                    myUserId={mx.getSafeUserId()}
+                  />
+                )}
+                <ThreadView
+                  key={`${room.roomId}:${threadId}`}
+                  appOwned
+                  findPanePriority={0}
+                  room={room}
+                  threadId={threadId}
+                  header={
+                    <ThreadContextBanner
+                      room={room}
+                      threadId={threadId}
+                      onExitThread={onClose}
+                      onClose={onClose}
+                      sourceName={showRoomName ? room.name : undefined}
+                      onSwap={verified ? onSwap : undefined}
+                      onExpand={verified ? onExpand : undefined}
+                    />
+                  }
+                  autoFocus={autoFocus}
+                  focusRef={focusComposer}
+                  loadingRoot={!verified}
+                  onThreadHistoryUnavailable={onClose}
+                  fileDropContainerRef={columnRef}
+                />
+              </SecondThreadContext>
+            </IsDirectRoomProvider>
+          </RoomProvider>
         )}
       </div>
     </ResizablePanel>

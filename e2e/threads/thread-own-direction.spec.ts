@@ -15,9 +15,8 @@ import {
 // A thread's title, its preview and the banner's summary are text people and agents wrote, so in
 // a right-to-left interface an English line keeps its own direction: it is cut at its end, not
 // at its start, and a closing question mark stays at its end. A card's title and preview line
-// up with their own start, so a wrapped English title's lines all start at the left. The [+all]
-// toggle of the room's Threads view reads as written, and so does an approval card's tool
-// identifier. Checked on a phone and a desktop, in Chromium and, when
+// up with their own start, so a wrapped English title's lines all start at the left. An approval
+// card's tool identifier also keeps its own direction. Checked on a phone and desktop, in Chromium and, when
 // PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
 const PASSWORD = 'thread-own-direction-spec-password';
 const RUN = Date.now().toString(36);
@@ -206,29 +205,6 @@ const check = async (browser: Browser, engine: string, phone: boolean, baseURL?:
       path: join(SHOTS, `cards-${engine}-${phone ? 'phone' : 'desktop'}.png`),
     });
   }
-
-  // The fold toggle above the room's rows in its Threads view (the cards and a thread have none)
-  // is a token, [+all]: its plus stays before the word.
-  await page.evaluate(
-    (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('threaded')),
-    world.roomId
-  );
-  await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
-  const toggle = page.getByRole('button', { name: 'توسيع كل الرسائل الطويلة' }); // Expand all long messages
-  await expect(toggle).toBeVisible();
-  const order = await toggle.evaluate((element) => {
-    const text = element.firstChild!;
-    const range = document.createRange();
-    const left = (offset: number) => {
-      range.setStart(text, offset);
-      range.setEnd(text, offset + 1);
-      return range.getBoundingClientRect().left;
-    };
-    return [0, 1, 2, 5].map(left);
-  });
-  expect(order, 'the characters of [+all] from left to right').toEqual(
-    [...order].sort((a, b) => a - b)
-  );
 
   await page.goto(
     `/home/${encodeURIComponent(world.roomId)}?threadId=${encodeURIComponent(world.rootId)}`

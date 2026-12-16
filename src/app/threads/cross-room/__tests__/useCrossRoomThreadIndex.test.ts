@@ -3,15 +3,23 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mocked } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  RoomEvent,
+  RoomStateEvent,
+  MatrixEvent as StateMatrixEvent,
+} from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import slot from '../../../matrix/protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
+import { markClientClosed, onClientClose } from '../../../matrix/client/closeClient';
+import { keepUnthreadedReceiptEvents } from '../../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../../matrix/threadReceiptTargets';
 import * as cacheDb from '../../../event-store/cache/db';
 import * as eventRepository from '../../../event-store/cache/eventRepository';
 import * as historyStack from '../../../routes/historyStack';
@@ -1765,6 +1773,47 @@ describe('useCrossRoomThreadIndex', () => {
     });
     await flushScheduledWork();
     expect(room.getThread).not.toHaveBeenCalled();
+  });
+
+  it('enqueues the affected room when a receipt target is learned in another tab', async () => {
+    const userId = '@me:example.org';
+    const { room } = makeRoomWithThreadReplies('!room:example.org', 2);
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+    onClientClose(mx, keepUnthreadedReceiptEvents(mx));
+    onTestFinished(() => {
+      markClientClosed(mx);
+      clearThreadReceiptTargets(userId);
+    });
+    mx.emit(
+      RoomEvent.Receipt,
+      new StateMatrixEvent({
+        type: 'm.receipt',
+        content: { $offTimeline: { 'm.read': { [userId]: { ts: 9000, thread_id: '$root-0' } } } },
+      }),
+      room
+    );
+    matrixClientMock.mockReturnValue(mx);
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    await act(async () => {
+      const view = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      onTestFinished(async () => {
+        await act(() => view.unmount());
+      });
+    });
+    await flushScheduledWork();
+    room.getThread.mockClear();
+
+    const key = `mindroom.threadReceiptTargets:${encodeURIComponent(userId)}`;
+    const newValue = JSON.stringify([[room.roomId, '$root-0', '$offTimeline', 150]]);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    await flushScheduledWork();
+
+    expect(new Set(room.getThread.mock.calls.map(([id]) => id))).toEqual(
+      new Set(['$root-0', '$root-1'])
+    );
   });
 
   it('rebuilds only the thread whose summary state changed', async () => {

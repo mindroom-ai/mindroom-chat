@@ -2931,12 +2931,6 @@
         "jumpToMessage": "Accéder au message",
         "message": "Message"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> a modifié le nom du salon",
         "changedRoomTopic": "<sender>{{sender}}</sender> a modifié le sujet du salon",

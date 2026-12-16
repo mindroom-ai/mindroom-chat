@@ -1289,6 +1289,12 @@ export const pageColors = mapPalettes((palette) => palette.Background.Container)
 /** Each theme's primary accent colour, its Primary.Main. */
 export const primaryColors = mapPalettes((palette) => palette.Primary.Main);
 
+/** Neutral surfaces an accent may sit on, including when a row is hovered or pressed. */
+export const readingSurfaces = {
+  light: [lightPalette.Background, lightPalette.Surface, lightPalette.SurfaceVariant],
+  dark: [darkPalette.Background, darkPalette.Surface, darkPalette.SurfaceVariant],
+};
+
 export const themePalettes: Readonly<Record<ThemeName, ThemePalette>> = mapPalettes(toThemePalette);
 
 // Scrollbars (src/index.css draws them): a thumb that stays visible on every track of a theme

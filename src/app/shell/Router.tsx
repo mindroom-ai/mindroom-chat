@@ -258,6 +258,8 @@ function HistoryStackRecorder() {
   return null;
 }
 
+export const AUTH_ROUTE_ID = 'authentication';
+
 export const createRouter = (clientConfig: ClientConfig) => {
   // Only these fields: ClientConfigLoader keeps a refreshed configuration that changes them for the
   // next load, and applies any other change to the mounted router's pages at once.
@@ -299,7 +301,7 @@ export const createRouter = (clientConfig: ClientConfig) => {
           </Suspense>
         }
       />
-      <Route element={<AuthLayout />}>
+      <Route id={AUTH_ROUTE_ID} element={<AuthLayout />}>
         <Route path={LOGIN_PATH} Component={Login} />
         <Route path={REGISTER_PATH} Component={Register} />
         <Route path={RESET_PASSWORD_PATH} Component={ResetPassword} />

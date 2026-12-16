@@ -3,6 +3,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Provider as JotaiProvider, createStore } from 'jotai';
+import { createMemoryRouter } from 'react-router-dom';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -19,8 +20,10 @@ import {
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { applyAppTheme } from '../theme/appliedTheme';
+import { CONNECT_PATH } from '../routes/paths';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
+import { AUTH_ROUTE_ID } from './Router';
 
 vi.mock('@capacitor/splash-screen', () => ({ SplashScreen: { hide: vi.fn() } }));
 
@@ -29,6 +32,7 @@ vi.mock('../theme/appliedTheme', () => ({
 }));
 
 vi.mock('./Router', () => ({
+  AUTH_ROUTE_ID: 'authentication',
   createRouter: vi.fn(),
 }));
 
@@ -82,12 +86,15 @@ function ProvidedTheme() {
 /** The case's tree, unmounted after it so that it cannot react to a later case's changes. */
 let mounted: ReactTestRenderer | undefined;
 
-const renderTheme = (store = createStore()): ReactTestRenderer => {
+const renderTheme = (
+  store = createStore(),
+  router?: ReturnType<typeof createMemoryRouter>
+): ReactTestRenderer => {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
       <JotaiProvider store={store}>
-        <AppTheme>
+        <AppTheme router={router}>
           <ProvidedTheme />
         </AppTheme>
       </JotaiProvider>
@@ -126,7 +133,12 @@ describe('AppTheme', () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, {
+      ...getSettings(),
+      useSystemTheme: false,
+      themeId: DarkTheme.id,
+      applyThemeToConversations: true,
+    });
     const renderer = renderTheme(store);
     expect(lastApplied()).toBe(DarkTheme);
     expect(providedTheme(renderer)).toBe(DarkTheme.id);
@@ -142,7 +154,12 @@ describe('AppTheme', () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, {
+      ...getSettings(),
+      useSystemTheme: false,
+      themeId: DarkTheme.id,
+      applyThemeToConversations: true,
+    });
     const renderer = renderTheme(store);
 
     act(() => store.set(themePreviewAtom, SilverTheme.id));
@@ -162,7 +179,12 @@ describe('AppTheme', () => {
     const first = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Menlo' } } });
     const next = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Consolas' } } });
     store.set(deploymentThemesAtom, first);
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, {
+      ...getSettings(),
+      useSystemTheme: false,
+      themeId: DarkTheme.id,
+      applyThemeToConversations: true,
+    });
     store.set(themePreviewAtom, 'custom-theme');
     renderTheme(store);
     expect(lastApplied()).toBe(first.customTheme);
@@ -188,6 +210,7 @@ describe('AppTheme', () => {
       ...getSettings(),
       useSystemTheme: true,
       darkThemeId: 'custom-theme',
+      applyThemeToConversations: true,
     });
     const saved = localStorage.getItem('settings');
     renderTheme(store);
@@ -216,6 +239,7 @@ describe('AppTheme', () => {
       ...getSettings(),
       useSystemTheme: true,
       darkThemeId: MidnightTheme.id,
+      applyThemeToConversations: true,
     });
     renderTheme(store);
     expect(lastApplied()).toBe(LightTheme);
@@ -227,7 +251,12 @@ describe('AppTheme', () => {
   it('uses the system theme signed out and the settings theme once signed in', () => {
     installColorScheme(true);
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: SilverTheme.id });
+    store.set(settingsAtom, {
+      ...getSettings(),
+      useSystemTheme: false,
+      themeId: SilverTheme.id,
+      applyThemeToConversations: true,
+    });
     const renderer = renderTheme(store);
     expect(lastApplied()).toBe(DarkTheme);
 
@@ -244,23 +273,89 @@ describe('AppTheme', () => {
     expect(lastApplied()).toBe(DarkTheme);
   });
 
-  it("shows the deployment's default theme signed out and until a theme is picked", () => {
+  it('keeps deployment branding on Add account and pairing with an active session', async () => {
     installColorScheme(false);
+    signIn();
     const store = createStore();
     store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: true });
-    renderTheme(store);
+    window.history.replaceState(null, '', '/login/?addAccount=1');
+    const router = createMemoryRouter(
+      [
+        { id: AUTH_ROUTE_ID, path: '/login/', element: null },
+        { path: CONNECT_PATH, element: null },
+        { path: '/home/', element: null },
+      ],
+      { initialEntries: ['/login/?addAccount=1'] }
+    );
+    try {
+      renderTheme(store);
+      expect(lastApplied()).toBe(GreenTheme);
+      act(() => mounted?.unmount());
+      const renderer = renderTheme(store, router);
+      expect(providedTheme(renderer)).toBe(GreenTheme.id);
+
+      // The router, not a second listener on window.location, owns navigation after startup.
+      await act(() => router.navigate('/home/'));
+      expect(providedTheme(renderer)).toBe(LightTheme.id);
+      await act(() => router.navigate('/connect?code=ABCD-EFGH'));
+      expect(lastApplied()).toBe(GreenTheme);
+      await act(() => router.navigate('/home/'));
+      expect(providedTheme(renderer)).toBe(LightTheme.id);
+      await act(() => router.navigate('/login/?addAccount=1'));
+      expect(lastApplied()).toBe(GreenTheme);
+    } finally {
+      router.dispose();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('keeps a neutral reading scheme while previewing a workspace and switching the system', () => {
+    const changeScheme = installColorScheme(false);
+    const store = createStore();
+    store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
+    const renderer = renderTheme(store);
     expect(lastApplied()).toBe(GreenTheme);
 
     act(() => {
       signIn();
     });
-    expect(lastApplied()).toBe(GreenTheme);
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    expect(providedTheme(renderer)).toBe(LightTheme.id);
 
-    act(() => {
-      store.set(settingsAtom, { ...store.get(settingsAtom), lightThemeId: SilverTheme.id });
-    });
+    act(() => store.set(themePreviewAtom, SilverTheme.id));
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: SilverTheme });
+    act(() => store.set(themePreviewAtom, undefined));
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    expect(localStorage.getItem('settings')).toBeNull();
+
+    act(() => changeScheme(true));
+    expect(lastApplied()).toMatchObject({ name: 'dark', workspace: GreenTheme });
+
+    act(() =>
+      store.set(
+        deploymentThemesAtom,
+        resolveDeploymentThemes({
+          defaultTheme: 'green',
+          defaultConversationAppearance: 'light',
+        })
+      )
+    );
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    act(() =>
+      store.set(
+        deploymentThemesAtom,
+        resolveDeploymentThemes({
+          defaultTheme: 'green',
+          defaultApplyThemeToConversations: true,
+        })
+      )
+    );
+    expect(lastApplied()).toBe(GreenTheme);
+    act(() => store.set(themePreviewAtom, SilverTheme.id));
     expect(lastApplied()).toBe(SilverTheme);
+    act(() => store.set(themePreviewAtom, undefined));
+    expect(lastApplied()).toBe(GreenTheme);
+    expect(localStorage.getItem('settings')).toBeNull();
   });
 });
 

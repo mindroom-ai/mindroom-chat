@@ -7,6 +7,7 @@ import {
   appFile,
   appRelativePath,
   findDependencyCycles,
+  type MemberAccess,
   memberAccesses,
   pathExists,
   resolvedDependencies,
@@ -48,11 +49,29 @@ afterEach(() => {
 const dependencyViolations = (path: string, forbidden: ReadonlySet<string>): string[] =>
   [...resolvedDependencies(path)].filter((dependency) => forbidden.has(dependency));
 
-const memberOwnership = (files: string[], names: ReadonlySet<string>) =>
-  files.flatMap((file) => {
-    const accesses = memberAccesses(file).filter((access) => names.has(access.name));
-    return accesses.length === 0 ? [] : [{ file: appRelativePath(file), accesses }];
-  });
+type OwnershipEntry = { file: string; accesses: MemberAccess[] };
+
+const memberOwnership = (files: string[]) => {
+  const threadState: OwnershipEntry[] = [];
+  const roomOperations: OwnershipEntry[] = [];
+  const timelineInsertion: OwnershipEntry[] = [];
+  for (const file of files) {
+    const accesses = memberAccesses(file);
+    const record = (group: OwnershipEntry[], names: string[]) => {
+      const matches = accesses.filter((access) => names.includes(access.name));
+      if (matches.length > 0) group.push({ file: appRelativePath(file), accesses: matches });
+    };
+    record(threadState, ['initialEventsFetched', 'replayEvents']);
+    record(roomOperations, [
+      'addLiveEvents',
+      'partitionThreadedEvents',
+      'processAggregatedTimelineEvents',
+      'processThreadRoots',
+    ]);
+    record(timelineInsertion, ['addEventsToTimeline']);
+  }
+  return { threadState, roomOperations, timelineInsertion };
+};
 
 describe('feature ownership architecture', () => {
   // It walks every production source file too: 5.08 s in a full CI run, over Vitest's 5 s default,
@@ -144,8 +163,7 @@ describe('feature ownership architecture', () => {
     expect(engineDependencies).not.toContain(THREAD_PAGINATION);
   });
 
-  // It parses every production source file: up to 5.3 s in a full run on gce (2.9 s alone), so
-  // three times that instead of Vitest's 5 s default.
+  // The full-app scan needs headroom above Vitest's 5 s default on shared runners.
   it('detects dot and bracket ownership violations and confines brittle SDK operations', () => {
     const directory = createFixtureDirectory();
     const violator = join(directory, 'violator.ts');
@@ -153,7 +171,8 @@ describe('feature ownership architecture', () => {
       violator,
       "thread.initialEventsFetched = true; thread['replayEvents'] = null; room['addLiveEvents']([]);"
     );
-    expect(memberOwnership([violator], new Set(['initialEventsFetched', 'replayEvents']))).toEqual([
+    const fixture = memberOwnership([violator]);
+    expect(fixture.threadState).toEqual([
       {
         file: appRelativePath(violator),
         accesses: [
@@ -162,9 +181,15 @@ describe('feature ownership architecture', () => {
         ],
       },
     ]);
+    expect(fixture.roomOperations).toEqual([
+      { file: appRelativePath(violator), accesses: [{ name: 'addLiveEvents', kind: 'call' }] },
+    ]);
+    expect(fixture.timelineInsertion).toEqual([]);
 
-    const appSources = walkProductionSources(APP_ROOT);
-    expect(memberOwnership(appSources, new Set(['initialEventsFetched', 'replayEvents']))).toEqual([
+    const { threadState, roomOperations, timelineInsertion } = memberOwnership(
+      walkProductionSources(APP_ROOT)
+    );
+    expect(threadState).toEqual([
       {
         file: 'event-store/sdk/threadBootstrapSdk.ts',
         accesses: [
@@ -193,20 +218,11 @@ describe('feature ownership architecture', () => {
         ],
       },
     ]);
-    expect(
-      memberOwnership(
-        appSources,
-        new Set([
-          'addLiveEvents',
-          'partitionThreadedEvents',
-          'processAggregatedTimelineEvents',
-          'processThreadRoots',
-        ])
-      ).map((entry) => entry.file)
-    ).toEqual(['event-store/sdk/roomHistoryPageSdk.ts', 'event-store/sdk/roomTimelineSdk.ts']);
-    expect(
-      memberOwnership(appSources, new Set(['addEventsToTimeline'])).map((entry) => entry.file)
-    ).toEqual([
+    expect(roomOperations.map((entry) => entry.file)).toEqual([
+      'event-store/sdk/roomHistoryPageSdk.ts',
+      'event-store/sdk/roomTimelineSdk.ts',
+    ]);
+    expect(timelineInsertion.map((entry) => entry.file)).toEqual([
       'event-store/sdk/roomHistoryPageSdk.ts',
       'event-store/sdk/roomTimelineSdk.ts',
       'event-store/sdk/threadBootstrapSdk.ts',

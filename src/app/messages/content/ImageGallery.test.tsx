@@ -12,6 +12,9 @@ import { ImageGallery } from './ImageGallery';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { MAX_HEIC_BYTES } from './imageOriginal';
 
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
+
 const downloads = vi.hoisted(() => ({
   calls: [] as {
     source: CachedAttachmentSource;
@@ -128,7 +131,7 @@ describe('ImageGallery', () => {
   it('opens on the picture clicked, loading its original, with its place among the others', async () => {
     render(<Conversation slides={[A, B, C]} origin={B} />);
 
-    expect(screen.getByText('2 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('2 / 3 · b.png');
     expect(screen.getByRole('dialog', { name: 'b.png' })).toBeTruthy();
     expect(downloads.calls.map((call) => call.source.mxcUri)).toEqual([B.url]);
     expect(downloads.calls[0]?.source).toMatchObject({ owner: B.owner, mimeType: 'image/png' });
@@ -140,9 +143,12 @@ describe('ImageGallery', () => {
   it('steps with ArrowRight to the next picture, loading it with its own owner and file', async () => {
     render(<Conversation slides={[A, B, C]} origin={B} />);
     await finish(B.url);
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('2 / 3 · b.png');
 
     press('ArrowRight');
-    expect(screen.getByText('3 / 3')).toBeTruthy();
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status.textContent).toBe('3 / 3 · c.png');
     expect(screen.getByRole('dialog', { name: 'c.png' })).toBeTruthy();
     expect(downloads.calls.at(-1)?.source).toEqual({
       owner: C.owner,
@@ -156,7 +162,34 @@ describe('ImageGallery', () => {
 
     await finish(C.url);
     expect(shown()).toBe('blob:2');
+    expect(screen.getByRole('status')).toBe(status);
   });
+
+  it('keeps the quiet picture control focused while the next original loads', async () => {
+    render(<Conversation slides={[A, B]} origin={A} />);
+    await finish(A.url);
+    const picture = screen.getByRole('button', { name: 'Image controls' });
+    picture.focus();
+    fireEvent.click(picture); // Space invokes the focused button with click detail zero.
+    expect(picture.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.keyDown(picture, { key: 'ArrowRight' });
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · b.png');
+    expect(shown()).toBeUndefined();
+    expect(document.activeElement).toBe(picture);
+    expect(picture.getAttribute('aria-pressed')).toBe('false');
+
+    await finish(B.url);
+    expect(screen.getByRole('img', { name: 'b.png' })).toBeTruthy();
+    expect(document.activeElement).toBe(picture);
+    expect(document.getElementById(picture.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'b.png'
+    );
+    fireEvent.click(picture);
+    expect(picture.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 
   it('copies the selected original event even when two images have the same filename', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -165,7 +198,10 @@ describe('ImageGallery', () => {
     try {
       const edited = { ...B, body: A.body, owner: { ...B.owner!, revisionId: '$edit' } };
       render(<Conversation slides={[A, edited]} origin={A} />);
-      const copy = () => fireEvent.click(screen.getByRole('button', { name: 'Copy Link: a.png' }));
+      const copy = () => {
+        openMenu();
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Link' }));
+      };
       copy();
       await waitFor(() =>
         expect(writeText).toHaveBeenLastCalledWith(getMatrixToRoomEvent(ROOM, A.eventId))
@@ -181,21 +217,51 @@ describe('ImageGallery', () => {
     }
   });
 
+  it('keeps More open to show an error when the clipboard fallback fails', async () => {
+    const writeText = vi.fn().mockRejectedValue(new DOMException('Not allowed', 'NotAllowedError'));
+    const execCommand = vi.fn(() => false);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const command = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    try {
+      render(<Conversation origin={A} />);
+      await finish(A.url);
+      openMenu();
+      const copy = screen.getByRole('menuitem', { name: 'Copy Link' });
+      act(() => copy.focus());
+      fireEvent.click(copy);
+
+      const failed = await screen.findByRole('menuitem', {
+        name: 'Could not complete this action. Please try again.',
+      });
+      expect(execCommand).toHaveBeenCalledExactlyOnceWith('copy');
+      expect(screen.getByRole('menu').contains(failed)).toBe(true);
+      expect(document.activeElement).toBe(failed);
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      if (command) Object.defineProperty(document, 'execCommand', command);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
+  });
+
   it('offers no event link for an image without an event owner', () => {
     render(<Conversation origin={{ ...A, eventId: '', owner: undefined }} />);
-    expect(screen.queryByRole('button', { name: /Copy Link/ })).toBeNull();
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: 'Copy Link' })).toBeNull();
   });
 
   it('stops at the ends', () => {
     render(<Conversation slides={[A, B, C]} origin={C} />);
     press('ArrowRight');
-    expect(screen.getByText('3 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(downloads.calls).toHaveLength(1);
 
     press('ArrowLeft');
     press('ArrowLeft');
     press('ArrowLeft');
-    expect(screen.getByText('1 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('1 / 3 · a.png');
     expect(downloads.calls.map((call) => call.source.mxcUri)).toEqual([C.url, B.url, A.url]);
   });
 
@@ -203,7 +269,7 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C]} origin={A} />);
     press('ArrowRight', { shiftKey: true });
     press('ArrowRight', { metaKey: true });
-    expect(screen.getByText('1 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('1 / 3 · a.png');
     expect(downloads.calls).toHaveLength(1);
   });
 
@@ -213,7 +279,7 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C]} origin={A} />);
     press('ArrowRight');
     press('ArrowRight');
-    expect(screen.getByText('3 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(pushState).toHaveBeenCalledOnce();
 
     act(() => {
@@ -275,11 +341,11 @@ describe('ImageGallery', () => {
 
     press('ArrowRight');
     expect(requestClose).not.toHaveBeenCalled();
-    expect(screen.getByText('2 / 2')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · c.png');
     expect(screen.getByRole('dialog', { name: 'c.png' })).toBeTruthy();
 
     press('ArrowLeft');
-    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('1 / 2 · b.png');
     expect(screen.getByRole('dialog', { name: 'b.png' })).toBeTruthy();
   });
 
@@ -290,10 +356,10 @@ describe('ImageGallery', () => {
     rerender(<Conversation slides={[A, B, C]} origin={B} />);
     expect(slideReads).toHaveBeenCalledTimes(reads);
     // The counter lags until the next step, which reaches the new picture even from the end.
-    expect(screen.getByText('2 / 2')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · b.png');
 
     press('ArrowRight');
-    expect(screen.getByText('3 / 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(downloads.calls.at(-1)?.source.mxcUri).toBe(C.url);
   });
 
@@ -337,14 +403,15 @@ describe('ImageGallery', () => {
       render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
 
       press('ArrowRight');
-      expect(screen.getByText('5 / 5')).toBeTruthy();
+      expect(screen.getByRole('status').textContent).toBe(`5 / 5 · ${name}`);
       await act(async () => {
         downloads.calls.at(-1)?.resolve(original);
       });
       fireEvent.error(screen.getByRole('img', { name }));
 
       expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: `Copy Link: ${name}` })).toBeTruthy();
+      openMenu();
+      expect(screen.getByRole('menuitem', { name: 'Copy Link' })).toBeTruthy();
       const download = screen.getByRole('button', { name: 'Download' });
       expect(download.hasAttribute('disabled')).toBe(false);
       await act(async () => {
@@ -367,15 +434,16 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
 
     press('ArrowRight');
-    expect(screen.getByText('5 / 5')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('5 / 5 · e.heic');
     const preview = downloads.calls.at(-1);
     expect(preview?.options?.maxBytes).toBe(MAX_HEIC_BYTES);
     await act(async () => preview?.reject(new AttachmentByteLimitError(MAX_HEIC_BYTES)));
 
     expect(downloads.calls).toHaveLength(2);
     expect(screen.queryByRole('img')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Copy Link: e.heic' })).toBeTruthy();
-    const download = screen.getByRole('button', { name: 'Download e.heic' });
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Copy Link' })).toBeTruthy();
+    const download = screen.getByRole('button', { name: 'Download' });
     fireEvent.click(download);
     expect(downloads.calls).toHaveLength(3);
     const original = downloads.calls.at(-1);
@@ -391,7 +459,7 @@ describe('ImageGallery', () => {
     expect(saveFile).toHaveBeenCalledExactlyOnceWith(blob, fifth.body);
 
     press('ArrowLeft');
-    expect(screen.queryByRole('button', { name: 'Download e.heic' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('shows only its own picture outside a conversation, without a counter or arrows', async () => {

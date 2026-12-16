@@ -2,6 +2,7 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
 import { Editor, EditorGrid } from '../../editor/Editor.css';
+import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
@@ -281,6 +282,18 @@ export const RecentDestinations = style({
     // Shortcuts yield to the editor on short layouts and to the picker on narrow ones.
     [shortRoomArea]: { display: 'none' },
     [crowdedDestinations]: { display: 'none' },
+  },
+});
+// The visible tiles already have an inset inside the 44px row. Only the editor uses it.
+globalStyle(`[data-composer-header] > ${ComposerDestinationFrame} > ${ComposerDestinations}`, {
+  '@media': {
+    [`(max-width: ${MOBILE_MAX_WIDTH}px)`]: {
+      '@container': {
+        [narrowDestinations]: { paddingBlockStart: 0 },
+        [shortRoomArea]: { paddingBlockStart: config.space.S200 },
+        [crowdedDestinations]: { paddingBlockStart: config.space.S200 },
+      },
+    },
   },
 });
 export const RecentDestination = style({

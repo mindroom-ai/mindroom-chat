@@ -4,7 +4,6 @@ import React, {
   Ref,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -68,7 +67,7 @@ import {
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { ConversationViewContext, useConversationHidden } from '../navigation/conversationView';
+import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -318,7 +317,7 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const viewReplyDraft = useAtomValue(composerReplyDraftAtom(roomId, view));
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
@@ -1307,6 +1306,25 @@ export function RoomInput({
     pendingUpload && pendingThread?.selected !== pendingUpload ? (
       <PendingSubmissionPane pending={pendingUpload} inline={deferredDraft} />
     ) : null;
+  // In the owning pane, a draft or pending send takes precedence even if focus left the editor.
+  const questionShortcutBusy =
+    !!ask ||
+    !!forkFrom ||
+    conversationHidden ||
+    !empty ||
+    !composerEmpty ||
+    attachments.access.snapshot().staged.length > 0 ||
+    !!replyDraft ||
+    dictation.active ||
+    dictation.blocksSubmit ||
+    waitingForRoot ||
+    submitPending ||
+    !!pendingUpload ||
+    sessions.joinedSendPending ||
+    boardOpen ||
+    autocompleteMenuOpen ||
+    !!aiEdit.panel ||
+    formattingOpen;
   const aiSelection = !aiEdit.panel && aiEdit.selection;
   return (
     <div
@@ -1315,6 +1333,9 @@ export function RoomInput({
       // Home's column sets the field's width itself.
       style={ask ? undefined : COMPOSER_STYLE}
       data-composer-expanded={expanded}
+      data-question-composer={
+        questionShortcutBusy ? 'busy' : enterForNewline || mobileOrTablet() ? 'send' : 'idle'
+      }
       data-fork-draft-composer={forkFrom ? 'true' : undefined}
       // Only a press on the expanded composer holds it open (`isComposerExpanded`).
       onPointerDown={phone && expanded ? focus.onPointerDown : undefined}

@@ -2,6 +2,7 @@ import {
   Fragment,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -270,10 +271,10 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
   const elapsed =
     state === 'running' && seconds !== undefined ? t(`${KEY}.elapsed`, { n: seconds }) : undefined;
 
-  // A card the keyboard pinned takes focus once it shows (the frame loop hands it a new anchor
-  // then), so its keys scroll it; Escape gives focus back to the row.
+  // Hand focus to a keyboard-pinned card as it commits, so its keys scroll it. A passive
+  // effect from the preceding focus or hover commit could clear the request after the click.
   const focusCard = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open?.mode !== 'pinned') {
       focusCard.current = false;
       return;

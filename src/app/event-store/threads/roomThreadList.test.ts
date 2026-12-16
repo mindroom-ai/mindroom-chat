@@ -1,3 +1,4 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
@@ -614,12 +615,23 @@ describe('thread visibility helpers', () => {
   });
 
   it('uses the thread-scoped read receipt', () => {
-    const visibleReply = makeThreadReplyEvent('$reply-visible', 300, '@other:example.org');
+    const visibleReply = new MatrixEvent({
+      type: 'm.room.message',
+      event_id: '$reply-visible',
+      sender: '@other:example.org',
+      origin_server_ts: 300,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
     const thread = {
+      id: '$root',
       events: [visibleReply],
       getEventReadUpTo: vi.fn(() => '$reply-visible'),
       getLastUnthreadedReceiptFor: vi.fn(() => undefined),
-      getReadReceiptForUserId: vi.fn(() => null),
+      getReadReceiptForUserId: () => ({ eventId: '$reply-visible', data: { thread_id: '$root' } }),
       replyToEvent: undefined,
       rootEvent: { getTs: () => 50 },
     } as never;

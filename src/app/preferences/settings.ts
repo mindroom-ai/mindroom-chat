@@ -11,6 +11,10 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { isRecord } from '../lib/isRecord';
+import {
+  isConversationAppearance,
+  type ConversationAppearance,
+} from '../lib/conversationAppearance';
 import { isMidTurnMode, type MidTurnMode } from './midTurnModes';
 import {
   DEFAULT_MEDIA_COMPRESSION,
@@ -102,6 +106,9 @@ type MessageDisplay = { messageLayout: MessageLayout; messageSpacing: MessageSpa
 export type Settings = Record<BooleanSettingKey, boolean> &
   ThemePicks &
   MessageDisplay & {
+    /** When unset, each follows its deployment default independently. */
+    applyThemeToConversations?: boolean;
+    conversationAppearance?: ConversationAppearance;
     /** Unset uses the room view's default; explicit choices apply across room views. */
     hideThreadFilterBar?: boolean;
     /** Page zoom in percent, between `PAGE_ZOOM_MIN` and `PAGE_ZOOM_MAX`. */
@@ -177,6 +184,13 @@ const sanitizeSettings = (value: unknown): Settings => {
   const record = isRecord(value) ? value : {};
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
+    applyThemeToConversations:
+      typeof record.applyThemeToConversations === 'boolean'
+        ? record.applyThemeToConversations
+        : undefined,
+    conversationAppearance: isConversationAppearance(record.conversationAppearance)
+      ? record.conversationAppearance
+      : undefined,
     themeId: optionalString(record.themeId),
     lightThemeId: optionalString(record.lightThemeId),
     darkThemeId: optionalString(record.darkThemeId),
@@ -217,6 +231,15 @@ const sanitizeSettings = (value: unknown): Settings => {
  */
 const readStoredSettings = (stored: unknown): Settings => {
   const settings = sanitizeSettings(stored);
+  // Missing switch + a stored pick or fixed mode signals legacy full theming. A new write
+  // stores null for "use the deployment default" so a later workspace pick is not legacy.
+  if (
+    isRecord(stored) &&
+    !Object.hasOwn(stored, 'applyThemeToConversations') &&
+    (settings.themeId || settings.lightThemeId || settings.darkThemeId || !settings.useSystemTheme)
+  ) {
+    settings.applyThemeToConversations = true;
+  }
   return settings.hour24Clock === false ? { ...settings, hour24Clock: undefined } : settings;
 };
 
@@ -232,12 +255,14 @@ export const getSettings = (): Settings => {
 };
 
 /** Stores the settings; `false` when storage refused the write. */
-export const setSettings = (settings: Settings): boolean =>
-  setStorageItemSafe(
+export const setSettings = (settings: Settings): boolean => {
+  const clean = sanitizeSettings(settings);
+  return setStorageItemSafe(
     getSafeLocalStorage(),
     SETTINGS_STORAGE_KEY,
-    JSON.stringify(sanitizeSettings(settings))
+    JSON.stringify({ ...clean, applyThemeToConversations: clean.applyThemeToConversations ?? null })
   );
+};
 
 const NOT_LOADED = Symbol('not loaded');
 const storedSettingsAtom = atom<Settings | typeof NOT_LOADED>(NOT_LOADED);

@@ -1762,6 +1762,7 @@ export function Message({
     return (
       <MessageBase
         ref={setBaseRef}
+        data-message-reading-row=""
         tabIndex={0}
         highlight={highlight}
         className={css.MessageBase}

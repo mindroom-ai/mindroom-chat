@@ -18,6 +18,7 @@ const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}
 test.use({ viewport: { width: 1280, height: 800 } });
 
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Command palette', exact: true });
+const frame = (page: Page) => page.locator('nav[data-workspace-theme]');
 const row = (page: Page, id: string) =>
   palette(page).locator(`[role="option"][data-item-id="${id}"]`);
 
@@ -65,7 +66,8 @@ test('a theme from the Theme page, with an unclipped page chip @webkit', async (
 
   await findRow(page, 'dracula', 'theme:dracula-theme');
   await page.keyboard.press('Enter');
-  await expect(page.locator('body')).toHaveClass(/(^|\s)dracula-theme(\s|$)/);
+  await expect(frame(page)).toHaveClass(/\bdracula-theme\b/);
+  await expect(page.locator('body')).not.toHaveClass(/\bdracula-theme\b/);
   await expect(palette(page)).toBeVisible();
   await expect(row(page, 'theme:dracula-theme').locator('[data-row-current]')).toBeVisible();
 
@@ -77,14 +79,14 @@ test('a theme from the Theme page, with an unclipped page chip @webkit', async (
   await expect(palette(page)).toHaveCount(0);
 
   await page.reload();
-  await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
-  await expect(page.locator('body')).toHaveClass(/(^|\s)dracula-theme(\s|$)/);
+  await expect(frame(page)).toHaveClass(/\bdracula-theme\b/, { timeout: 60_000 });
+  await expect(page.locator('body')).not.toHaveClass(/\bdracula-theme\b/);
 });
 
 test('the highlighted theme shows for a look and goes with the page', async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page, await register('look'));
-  const bodyClass = (themeId: string) => new RegExp(`(^|\\s)${themeId}(\\s|$)`);
+  const themeClass = (themeId: string) => new RegExp(`(^|\\s)${themeId}(\\s|$)`);
   const highlighted = async () => {
     const id = await palette(page)
       .locator('[role="option"][aria-selected="true"]')
@@ -98,18 +100,18 @@ test('the highlighted theme shows for a look and goes with the page', async ({ p
 
   // The page opens on the theme in effect.
   const chosen = await highlighted();
-  await expect(page.locator('body')).toHaveClass(bodyClass(chosen));
+  await expect(frame(page)).toHaveClass(themeClass(chosen));
   await page.keyboard.press('ArrowDown');
   const looked = await highlighted();
   expect(looked).not.toBe(chosen);
-  await expect(page.locator('body')).toHaveClass(bodyClass(looked));
+  await expect(frame(page)).toHaveClass(themeClass(looked));
   // The check mark stays on the chosen theme.
   await expect(row(page, `theme:${chosen}`).locator('[data-row-current]')).toBeVisible();
   await expect(row(page, `theme:${looked}`).locator('[data-row-current]')).toHaveCount(0);
 
   await page.keyboard.press('Escape');
   await expect(palette(page).locator('[data-page-chip]')).toHaveCount(0);
-  await expect(page.locator('body')).toHaveClass(bodyClass(chosen));
+  await expect(frame(page)).toHaveClass(themeClass(chosen));
 });
 
 test('a switch setting flips in place', async ({ page }) => {

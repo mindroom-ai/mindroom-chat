@@ -2,7 +2,7 @@ import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
@@ -191,7 +191,7 @@ export const OwnBubble = style({ marginInlineStart: 'auto' });
 // lighter shades of the same hues.
 const nameTone = (light: string, dark: string) => ({
   color: light,
-  selectors: { [`${DARK_THEMES} &`]: { color: dark } },
+  selectors: { [inDarkTheme('&')]: { color: dark } },
 });
 
 export const Username = recipe({

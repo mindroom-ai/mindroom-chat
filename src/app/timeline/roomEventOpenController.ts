@@ -11,6 +11,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
+import { UNSAFE_LocationContext } from 'react-router-dom';
 import {
   RelationType,
   type EventTimeline,
@@ -518,6 +519,9 @@ export const useRoomEventRouteOpenController = ({
 }) => {
   const openRoomEventRouteRef = useLatestRef(openRoomEventRoute);
   const setInRoomEventRoute = useContext(InRoomEventRouteContext);
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  // A pin can replace a thread permalink with itself to jump to the reply again.
+  const threadEntryKey = threadId ? location?.key : undefined;
 
   useEffect(() => {
     if (!eventId) return;
@@ -543,6 +547,7 @@ export const useRoomEventRouteOpenController = ({
     roomId,
     roomOverviewOrderActive,
     setInRoomEventRoute,
+    threadEntryKey,
     threadId,
   ]);
 };
