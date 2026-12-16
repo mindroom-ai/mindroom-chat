@@ -145,7 +145,6 @@ describe('the compact thread list in motion', () => {
   });
 });
 
-
 describe('local resolve in Compact', () => {
   it('sends immediately, marks the live card and folds an inert copy while its neighbor glides', async () => {
     vi.useFakeTimers();
@@ -164,6 +163,21 @@ describe('local resolve in Compact', () => {
     expect(glided()).toEqual(['$b']);
     act(() => vi.advanceTimersByTime(1000));
     expect(motion.left()).toEqual([]);
+  });
+
+  it('cancels the cue on a failed write without folding a card that stayed', async () => {
+    const failure = new Error('Resolve write failed');
+    sendStateEvent.mockRejectedValueOnce(failure);
+    const { container, rerender } = render(list(['$a', '$b']));
+    await act(async () => {
+      const write = setThreadResolved(mx, room, '$a', true);
+      expect(container.querySelector('[data-motion-row="$a"][data-motion-fold]')).not.toBeNull();
+      await expect(write).rejects.toBe(failure);
+    });
+    expect(container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+    rerender(list(['$b']));
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
   });
 
   it('does not replay a resolve that happened before this overview mounted', async () => {

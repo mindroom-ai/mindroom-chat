@@ -35,7 +35,6 @@ const LEAVE_TRANSITION = transition(
 );
 
 const FOLD_PROPERTIES = ['clip-path', 'opacity'];
-const FOLD_TRANSITION = transition(FOLD_PROPERTIES, `${FOLD_DURATION_MS}ms`);
 
 type RowPlay = {
   row: HTMLElement;
@@ -159,8 +158,10 @@ const delayUntil = (at: number) => `${Math.max(0, at - performance.now())}ms`;
 const startGlide = (play: RowPlay) => {
   const { row, glideAt } = play;
   play.detach = onCssTransitionDone(row, GLIDE_PROPERTIES, play.finish);
-  row.style.transition = GLIDE_TRANSITION;
-  if (glideAt !== undefined) row.style.transitionDelay = delayUntil(glideAt);
+  row.style.transition =
+    glideAt === undefined
+      ? GLIDE_TRANSITION
+      : transition(GLIDE_PROPERTIES, motion.duration.Slower, undefined, delayUntil(glideAt));
   row.style.translate = 'none';
 };
 
@@ -255,7 +256,6 @@ const play = (
         else
           Object.assign(row.style, {
             transition: '',
-            transitionDelay: '',
             translate: '',
             scale: '',
             opacity: '',
@@ -280,8 +280,7 @@ const play = (
     } else if (foldAt !== undefined && row.hasAttribute(FOLD_COPY)) {
       run.detach = onCssTransitionDone(row, FOLD_PROPERTIES, run.finish);
       Object.assign(row.style, {
-        transition: FOLD_TRANSITION,
-        transitionDelay: delayUntil(foldAt),
+        transition: transition(FOLD_PROPERTIES, `${FOLD_DURATION_MS}ms`, undefined, delayUntil(foldAt)),
         clipPath: 'inset(50% 0%)',
         opacity: '0',
       });
