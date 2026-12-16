@@ -39,22 +39,6 @@ const AT_HELD_LIST_END_PX = 2;
 
 const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
-const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
-  const { type, target } = event;
-  if (type !== 'pointerdown' && type !== 'touchstart' && type !== 'keydown') return false;
-  if (
-    typeof Element === 'undefined' ||
-    !(target instanceof Element) ||
-    !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)
-  )
-    return false;
-  if (type !== 'keydown') return true;
-  const { key } = event as KeyboardEvent;
-  // Space activates buttons, but can scroll when the header itself is focused.
-  if (key === ' ') return target.closest('button, [role="button"]') !== null;
-  return !VERTICAL_SCROLL_KEYS.has(key);
-};
-
 const distanceBelowView = (element: HTMLElement): number =>
   element.scrollHeight - element.scrollTop - element.clientHeight;
 
@@ -518,12 +502,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         }
         return true;
       }
-      if (cur.surface === 'thread' && !threadWriteSafe(ctx.scrollElement)) return false;
-      if (cur.widthReflowRef?.current.ownsHeldOffset?.()) return false;
+      if (cur.surface !== 'thread' && cur.widthReflowRef?.current.ownsHeldOffset?.()) return false;
       if (isDisclosureRevealActive(ctx.scrollElement)) {
         pinRef.current = undefined;
         return false;
       }
+      if (cur.surface === 'thread' && !threadWriteSafe(ctx.scrollElement)) return false;
       const pendingShrink = () => {
         const listShrink = listShrinkNotRendered(ctx.virtualInner, ctx.measurements);
         const targetSpacer = readTargetSpacer();
@@ -874,17 +858,14 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           }
           return;
         }
-        if (isNonScrollingThreadHeaderIntent(event)) return;
-        if (isThread) {
-          const editable = target?.closest('input, textarea, [contenteditable="true"]');
-          if (press && editable) return;
-          if (event.type === 'keydown') {
-            const { key } = event as KeyboardEvent;
-            const scrolls =
-              VERTICAL_SCROLL_KEYS.has(key) ||
-              (key === ' ' && !target?.closest('button, [role="button"], [role="menuitem"]'));
-            if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
-          }
+        const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
+        const editable = isThread && target?.closest('input, textarea, [contenteditable="true"]');
+        if (press && (header || editable)) return;
+        if ((isThread || header) && event.type === 'keydown') {
+          const { key } = event as KeyboardEvent;
+          const button = isThread ? 'button, [role="button"], [role="menuitem"]' : 'button, [role="button"]';
+          const scrolls = VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
+          if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
         }
         const wheelNeedsRange =
           event.type === 'wheel' && isOpening() && latestRef.current.openingWheelNeedsRange;

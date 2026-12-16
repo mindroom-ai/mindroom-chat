@@ -211,7 +211,7 @@ export const useTimelineScrollLedgerController = ({
       if (liveEndPinRef.current === follow) liveEndPinRef.current = undefined;
     };
   }, []);
-  const tabFocus = useRef<Element>(undefined);
+  const tabFocus = useRef<{ element: Element; visit: string }>(undefined);
   const latestAtTopRef = useRef(latestAtTop);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
@@ -625,8 +625,9 @@ export const useTimelineScrollLedgerController = ({
     const lookupOffset =
       el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
     const firstIndex = prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0;
-    const nativeSelection = el?.ownerDocument.getSelection();
-    const selection = nativeSelection?.isCollapsed === false ? readSelectionRange(false) : undefined;
+    const nativeSelection = el?.ownerDocument?.getSelection();
+    const selection =
+      nativeSelection?.isCollapsed === false ? readSelectionRange(false) : undefined;
     if (el && selection) {
       const index = Math.max(firstIndex, selection.start);
       const row = prev.measurementsCache[index];
@@ -642,14 +643,21 @@ export const useTimelineScrollLedgerController = ({
       }
     }
     if (el && readerIndex === undefined) {
-      const active = el.ownerDocument.activeElement;
-      if (active && (active === tabFocus.current ||
-          (editingEventId && active.closest('[data-editable-name="MessageEditor"]')))) {
+      const active = el.ownerDocument?.activeElement;
+      if (
+        active &&
+        ((tabFocus.current?.element === active && tabFocus.current.visit === threadOpeningVisit) ||
+          (editingEventId && active.closest('[data-editable-name="MessageEditor"]')))
+      ) {
         const tile = focusedReplyTile(virtualInnerRef.current, active, threadId);
         const rect = active.getBoundingClientRect();
         const top = el.getBoundingClientRect().top;
-        if (tile && rect.height > 0 && rect.bottom > top + readVisibleTopInset(el) &&
-            rect.top < top + el.clientHeight) {
+        if (
+          tile &&
+          rect.height > 0 &&
+          rect.bottom > top + readVisibleTopInset(el) &&
+          rect.top < top + el.clientHeight
+        ) {
           readerIndex = prev.indexFromElement(tile);
         }
       }
@@ -807,28 +815,48 @@ export const useTimelineScrollLedgerController = ({
     const el = getScrollElement();
     if (!el || !threadId || threadOpeningVisit === undefined) return undefined;
     const doc = el.ownerDocument;
+    if (!doc) return undefined;
     const bindings = new AbortController();
     const options = { capture: true, signal: bindings.signal };
     let tab: KeyboardEvent | undefined;
-    doc.addEventListener('keydown', (event) => {
-      tab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey ? event : undefined;
-      // Keep the native default-action turn, not the last input modality.
-      if (tab) setTimeout(() => { if (tab === event) tab = undefined; }, 0);
-    }, options);
-    doc.addEventListener('pointerdown', () => { tab = undefined; }, options);
-    el.addEventListener('focusin', ({ target }) => {
-      if (!tab || tab.defaultPrevented || !(target instanceof Element) ||
-          !focusedReplyTile(virtualInnerRef.current, target, threadId)) return;
-      tab = undefined;
-      tabFocus.current = target;
-      if (bottomFollow?.isOpeningThread(threadOpeningVisit)) {
-        bottomFollow.disarm();
-        virtualizer.cancelScroll();
-      }
-    }, options);
-    el.addEventListener('focusout', ({ target }) => {
-      if (tabFocus.current === target) tabFocus.current = undefined;
-    }, options);
+    const resetTab = () => { tab = undefined; };
+    doc.addEventListener(
+      'keydown',
+      (event) => {
+        resetTab();
+        if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+        tab = event;
+        // Keep the native default-action turn, not the last input modality.
+        setTimeout(() => { if (tab === event) resetTab(); }, 0);
+      },
+      options
+    );
+    doc.addEventListener('pointerdown', resetTab, options);
+    doc.addEventListener(
+      'focusin',
+      ({ target }) => {
+        const viaTab = tab !== undefined && !tab.defaultPrevented;
+        resetTab();
+        tabFocus.current = undefined;
+        if (
+          !viaTab ||
+          !(target instanceof Element) ||
+          !focusedReplyTile(virtualInnerRef.current, target, threadId)
+        )
+          return;
+        tabFocus.current = { element: target, visit: threadOpeningVisit };
+        if (bottomFollow?.isOpeningThread(threadOpeningVisit)) {
+          bottomFollow.disarm();
+          virtualizer.cancelScroll();
+        }
+      },
+      options
+    );
+    el.addEventListener(
+      'focusout',
+      ({ target }) => { if (tabFocus.current?.element === target) tabFocus.current = undefined; },
+      options
+    );
     return () => {
       tabFocus.current = undefined;
       bindings.abort();

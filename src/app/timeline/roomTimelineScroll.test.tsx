@@ -243,11 +243,11 @@ describe('thread opening and live requests', () => {
     expect(thread.bottomFollow.shouldApply(canceled)).toBe(false);
   });
 
-  it('drops a follow pin a row asked for when the reader touches before it is applied', () => {
+  it('drops a pending follow pin when generic reader intent precedes its commit', () => {
     const thread = openAtLatest();
 
     thread.followNewRow();
-    // The reader's finger lands before the commit that shows the new row.
+    // The fake fires without an Event. Native contact is covered by the DOM ledger tests.
     act(() => thread.fire('touchstart'));
     thread.showRows(21);
 

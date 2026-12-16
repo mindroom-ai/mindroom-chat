@@ -446,11 +446,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const top = control.getBoundingClientRect().top;
     expect(top).toBeLessThan(VIEWPORT_HEIGHT);
 
-    render(['$root', ...PAGE_ONE, '$latest']);
+    render(['$root', ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
     expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
     expect(document.activeElement).toBe(control);
     expect(control.isConnected).toBe(true);
-    expect(control.getBoundingClientRect().top).toBeCloseTo(top, 0);
+    // There is no more range below the last reply to maintain the underfilled preview's Y.
+    expect(control.getBoundingClientRect().top).toBe(
+      Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
+    );
   });
 
   it.each([false, true])('holds a bare press through hydration with a collapsed caret (composer previously focused: %s)', async (withComposer) => {

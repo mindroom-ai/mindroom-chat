@@ -48,7 +48,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   const bottomFollow = createBottomFollowOwner(() => pins.current.count);
   const cancelScroll = vi.fn();
   const virtualizer = { cancelScroll };
-  let back!: ReturnType<typeof useThreadBackPaginationController>;
+  let committedVisit: string;
   const persist = vi.fn(() => {
     order.push('persist');
   });
@@ -85,7 +85,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     const route = { roomId, threadId, eventId };
     const session = useThreadSession(route);
     const controller = useThreadBackPaginationController();
-    back = controller;
     const openRuntime = useMemo<ThreadOpenRuntime>(
       () => ({
         ...runtime,
@@ -93,9 +92,11 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       }),
       [currentRoom]
     );
+    const visit = JSON.stringify([roomId, threadId, eventId, undefined]);
     useLayoutEffect(() => {
-      if (bottomFollow.commitThreadVisit(threadId, !eventId)) controller.reset();
-    }, [controller, roomId, threadId, eventId]);
+      committedVisit = visit;
+      if (bottomFollow.commitThreadVisit(visit, !eventId)) controller.reset();
+    }, [controller, visit, eventId]);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);
     const viewport = useThreadPrependViewport({ controller, scrollRef, bottomFollow, virtualizer });
@@ -128,7 +129,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   rerender('$a');
   return {
     current: () => result,
-    back,
+    isOpening: () => bottomFollow.isOpeningThread(committedVisit),
     pins,
     bottomFollow,
     cancelScroll,
@@ -612,6 +613,7 @@ describe('pagination boundaries and commit ordering', () => {
       old = f.current().paginateBack();
     });
     f.rerender('$a', '!other:example.org');
+    expect(f.isOpening()).toBe(true);
     await act(async () => {
       next = f.current().paginateBack();
     });
@@ -642,6 +644,7 @@ describe('pagination boundaries and commit ordering', () => {
     });
     const lease = f.current().commands.captureLease()!;
     f.rerender('$a', f.room.roomId, '$target');
+    expect(f.isOpening()).toBe(false);
     expect(f.current().commands.isCurrent(lease)).toBe(true);
     expect(f.current().isPending()).toBe(true);
     const cachedPage = page('$cached');
@@ -758,7 +761,7 @@ describe('pagination boundaries and commit ordering', () => {
     vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue(cached);
     const f = fixture();
     f.order.length = 0;
-    expect(f.bottomFollow.isOpeningThread('$a')).toBe(true);
+    expect(f.isOpening()).toBe(true);
     requestBottomPin(f.pins, true);
     const pin = f.pins.current.count;
     vi.mocked(waitForScrollQuiescence).mockImplementation(() => {
@@ -771,7 +774,7 @@ describe('pagination boundaries and commit ordering', () => {
       expect(f.current().isPending()).toBe(true);
       expect(f.bottomFollow.isArmed()).toBe(false);
       expect(f.bottomFollow.shouldApply(pin)).toBe(false);
-      expect(f.bottomFollow.isOpeningThread('$a')).toBe(false);
+      expect(f.isOpening()).toBe(false);
       expect(f.cancelScroll).toHaveBeenCalledTimes(1);
     });
     expect(f.order).toEqual(['wait']);
@@ -781,7 +784,7 @@ describe('pagination boundaries and commit ordering', () => {
       await request;
     });
     expect(f.current().isPending()).toBe(false);
-    expect(f.bottomFollow.isOpeningThread('$a')).toBe(false);
+    expect(f.isOpening()).toBe(false);
     expect(f.current().timelineRevision).toBe(1);
     expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);
