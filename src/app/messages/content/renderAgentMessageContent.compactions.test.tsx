@@ -557,6 +557,81 @@ describe('compaction seams in a reply', () => {
 });
 
 describe('compaction seams in finished and live replies', () => {
+  const completed = {
+    'io.mindroom.stream_status': 'completed',
+    'io.mindroom.ai_run': { version: 1, status: 'completed' },
+  };
+
+  it.each([true, false])('folds repeated seams without narration (tools shown: %s)', (shown) => {
+    getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
+    render(
+      reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
+        ...completed,
+        'io.mindroom.reasoning': { text: 'Checking the sample.' },
+      })
+    );
+
+    expect(sequence()).toEqual([ANSWER]);
+    expect(workedRow().props['aria-expanded']).toBe(false);
+    act(() => {
+      workedRow().props.onClick();
+    });
+    act(() => {
+      bulb().props.onClick();
+    });
+    expect(sequence()).toEqual([
+      'bulb',
+      'thinking',
+      ...(shown ? ['tools:t1'] : []),
+      'seam',
+      ...(shown ? ['tools:t2'] : []),
+      'seam',
+      ANSWER,
+    ]);
+  });
+
+  it('folds repeated seams above an answer without tools', () => {
+    render(
+      reply(ANSWER, [entry('c1', 0), entry('c2', 0)], {
+        ...completed,
+        'io.mindroom.tool_trace': undefined,
+      })
+    );
+    expect(seams()).toHaveLength(0);
+    expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
+    act(() => {
+      workedRow().props.onClick();
+    });
+    expect(seamStates()).toEqual(['success', 'success']);
+    expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
+  });
+
+  it('keeps a single success and a failed seam visible above the answer', () => {
+    render(
+      reply(
+        paragraphs(markerLine('t1', 1), ANSWER),
+        [entry('c1', 0), entry('c2', 1, { status: 'failed' })],
+        completed
+      )
+    );
+    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', ANSWER]);
+    expect(seamStates()).toEqual(['success', 'failed']);
+  });
+
+  it.each([
+    ['<p>🔧 <code>t1</code> [1]</p><p>⏳</p>', '⏳'],
+    ['<div><p>🔧 <code>t1</code> [1]</p><p>The answer.</p></div>', ANSWER],
+  ])('keeps repeated seams visible when the body has no safe cut: %s', (html, tail) => {
+    render(
+      reply(paragraphs(markerLine('t1', 1), tail), [entry('c1', 0), entry('c2', 1)], {
+        ...completed,
+        format: 'org.matrix.custom.html',
+        formatted_body: html,
+      })
+    );
+    expect(sequence()).toEqual(['seam', 'tools:t1', 'seam', tail]);
+  });
+
   it('keeps every seam in the folded work of a finished reply, none in the answer', () => {
     const answer = ANSWER;
     render(

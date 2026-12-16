@@ -18,7 +18,7 @@ import {
 } from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
-import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
+import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../../matrix/protocol/compactions';
 import { MEmote, MNotice, MText } from './MsgTypeRenderers';
 import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
@@ -343,12 +343,21 @@ function AgentReplyBody({
       (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
+  const compactionsForFold =
+    options.passive || question
+      ? undefined
+      : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
   const fold = useMemo(
     () =>
       shouldFold && displayDom && !plan?.bodyEmpty
-        ? splitFinishedWorkDom(displayDom, htmlReactParserOptions)
+        ? splitFinishedWorkDom(
+            displayDom,
+            htmlReactParserOptions,
+            readReplyCompactions(compactionsForFold).filter(({ status }) => status === 'success')
+              .length > 1
+          )
         : undefined,
-    [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions]
+    [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]
   );
 
   const plainStripped =
