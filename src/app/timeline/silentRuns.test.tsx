@@ -518,7 +518,7 @@ describe('live silent replies', () => {
     expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
     const events = [parent];
     const entries = [{ event: parent, absoluteIndex: 0 }];
-    const { result, rerender } = renderHook(() =>
+    const { result } = renderHook(() =>
       useMembershipFolds({
         mx, roomId: ROOM, enabled: true, events, entries, isSkipped: () => false,
         pinnedIds: new Set(),
@@ -527,7 +527,6 @@ describe('live silent replies', () => {
     expect(result.current.rows.rows).toEqual([parent]);
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
     act(() => working(room, parent, false));
-    rerender();
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
     expect(result.current.rows.rows).toEqual([]);
   });

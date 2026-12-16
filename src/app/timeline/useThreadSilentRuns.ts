@@ -17,7 +17,6 @@ import {
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
   isSilentScheduledEvent,
@@ -28,7 +27,7 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import { selectRunningSilentRuns } from './silentRunPresentation';
+import { selectRunningSilentRuns, useSilentRunLeases } from './silentRunPresentation';
 import {
   liveSilentRunFold,
   planSilentRunFolds,
@@ -43,7 +42,7 @@ const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>()
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
   const mx = room.client;
-  const { runs: leases } = useRoomActiveRuns(mx?.fetchRelations ? room : null);
+  const { leases, leaseOwners } = useSilentRunLeases(mx?.fetchRelations ? room : undefined);
   const trustVersion = useAgentTrustVersion(room.roomId, mx);
   const [snapshot, setSnapshot] = useState<{
     room: Room;
@@ -363,10 +362,11 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
   return useMemo(() => {
     void trustVersion;
+    void leaseOwners;
     if (!threadId || !events.length) return events;
     const active = selectRunningSilentRuns(room, events, leases, threadId);
     return [...events.filter((event) => !!readSilentRun(event)), ...active.map((run) => run.event)];
-  }, [events, leases, room, threadId, trustVersion]);
+  }, [events, leaseOwners, leases, room, threadId, trustVersion]);
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */

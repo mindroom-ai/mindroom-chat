@@ -1,10 +1,21 @@
 import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isEventOrderedAfter } from '../matrix/editEvent';
+import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
+import { useStateEvents } from '../matrix/hooks/useStateEvents';
 import { MINDROOM_ACTIVE_RUNS_EVENT, type ActiveRun } from '../matrix/protocol/activeRunsContract';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
 import { readRunningSilentRun, type RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getRoomStatePermissions, getStateEvent } from '../matrix/room';
+
+// A newly published empty lease changes the denied-state fallback even if the active set is empty.
+export const useSilentRunLeases = (room: Room | undefined) => {
+  const { runs: leases } = useRoomActiveRuns(room ?? null);
+  const leaseOwners = useStateEvents(room, MINDROOM_ACTIVE_RUNS_EVENT)
+    .map((event) => event.getStateKey())
+    .join('\0');
+  return { leases, leaseOwners };
+};
 
 export const isRunningSilentRun = (
   room: Room,
@@ -19,7 +30,7 @@ export const isRunningSilentRun = (
     // Rooms that never allowed this agent to publish Working use durable parent retirement.
     // Never bypass a known empty or expired lease, or guess when a run should expire.
     (!!getStateEvent(room, EventType.RoomPowerLevels) &&
-      !room.currentState.getStateEvents(MINDROOM_ACTIVE_RUNS_EVENT, run.sender) &&
+      !getStateEvent(room, MINDROOM_ACTIVE_RUNS_EVENT, run.sender) &&
       !getRoomStatePermissions(room).stateEvent(MINDROOM_ACTIVE_RUNS_EVENT, run.sender)));
 
 /** A responder's reply turns serialize under MessageTarget.lifecycle_key (room and thread). */
