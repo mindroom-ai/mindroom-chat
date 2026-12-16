@@ -2,7 +2,7 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
-import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledEvent, readSilentRun } from '../../matrix/protocol/silentScheduleRun';
 import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPlaceholder';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
@@ -45,12 +45,12 @@ export function timelineFindEntries({
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
 }: Options): TimelineFindEntry[] {
-  // A silent audit is not searchable, but its dated break ends the preceding author group.
+  // Neither silent fold is searchable; both end the preceding group, but only audits own a date.
   const isSilentFold = (event: MatrixEvent) =>
     !!isFoldBreak?.(event) && isSilentScheduledEvent(event, roomFor(event));
   const isDatedFold = (index: number) => {
     const event = events[index];
-    return !!event && isSilentFold(event);
+    return !!event && isSilentFold(event) && !!readSilentRun(event);
   };
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
@@ -65,7 +65,11 @@ export function timelineFindEntries({
     isDatedFold,
     groupStartIndex,
     getAbsoluteIndex:
-      getAbsoluteIndex && ((index) => (isDatedFold(index) ? undefined : getAbsoluteIndex(index))),
+      getAbsoluteIndex &&
+      ((index) => {
+        const event = events[index];
+        return event && isSilentFold(event) ? undefined : getAbsoluteIndex(index);
+      }),
     readUptoAbsoluteIndex,
   });
   return events.flatMap((event, index) => {
