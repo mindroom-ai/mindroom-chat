@@ -18,6 +18,7 @@ import {
 import { parseWorkflowRunCard } from '../matrix/protocol/workflowRunContent';
 import { isLiveWorkflowRunStatus } from '../matrix/protocol/workflowFrame';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
+import { htmlBlockStarts } from '../matrix/protocol/toolPositions';
 import {
   INTERACTIVE_INSTRUCTION_TEXT,
   readInteractiveQuestion,
@@ -136,6 +137,9 @@ const PRE_OR_TOOL = new RegExp(`(<pre\\b[^>]*>[\\s\\S]*?<\\/pre>)|${TOOL_REF_HTM
 const MX_REPLY = /<mx-reply\b[^>]*>[\s\S]*?<\/mx-reply>/gi;
 const BLOCK_END = /<\/(p|li|h[1-6]|blockquote|div|dt|dd)>|<br\s*\/?>/gi;
 const ANY_TAG = /<[^>]+>/g;
+const BLANK_LINE_BREAK = /<br\s*\/?>\s*(?=<br\s*\/?>)/gi;
+const PARAGRAPH_BREAK_RUN =
+  /<\/p[\t\n\f\r ]*>(?:[\t\n\f\r ]*<br[\t\n\f\r ]*\/?>){2,}[\t\n\f\r ]*(?=<p[\t\n\f\r />])/gi;
 
 const decodeEntities = (s: string) => s.replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/gi, 'x');
 const stripHtml = (s: string) => decodeEntities(s.replace(BLOCK_END, '\n').replace(ANY_TAG, ''));
@@ -188,7 +192,25 @@ const estimateTablePx = (tableHtml: string, wrap: number): number => {
   return px + (wrap < TABLE.narrowWrap && maxCols >= TABLE.wideCols ? TABLE.ctrlPx : 0);
 };
 
-const estimateRichHtmlPx = (html: string, wrap: number, coarse: boolean): number => {
+const estimateBlankLines = (prose: string, collapseParagraphBreaks: boolean): number => {
+  let blankLines = prose.match(BLANK_LINE_BREAK)?.length ?? 0;
+  if (!collapseParagraphBreaks || blankLines === 0) return blankLines;
+  let blockStarts: Set<number> | undefined;
+  for (const { 0: run, index } of prose.matchAll(PARAGRAPH_BREAK_RUN)) {
+    // Only scan for top-level blocks when there's a candidate. The normal block gap already
+    // accounts for these separators; inline and nested breaks still need their blank lines.
+    blockStarts ??= new Set(htmlBlockStarts(prose));
+    if (blockStarts.has(index + run.length)) {
+      blankLines -= run.match(BLANK_LINE_BREAK)?.length ?? 0;
+    }
+  }
+  return blankLines;
+};
+
+const estimateRichHtmlPx = (
+  html: string,
+  { wrapChars: wrap, coarse, collapseParagraphBreaks }: Layout
+): number => {
   let extraPx = 0;
   let extraBlocks = 0;
   const prose = html
@@ -204,7 +226,7 @@ const estimateRichHtmlPx = (html: string, wrap: number, coarse: boolean): number
     });
   const text = stripHtml(prose);
   if (extraPx === 0 && !text.trim()) return 0;
-  const blankBrs = prose.match(/<br\s*\/?>\s*(?=<br\s*\/?>)/gi)?.length ?? 0;
+  const blankBrs = estimateBlankLines(prose, collapseParagraphBreaks);
   const blocks = (prose.match(/<(p|ul|ol|table|blockquote|h[1-6])\b/gi)?.length ?? 0) + extraBlocks;
   return Math.round(
     extraPx +
@@ -245,6 +267,7 @@ const hasReasoning = (c: ContentRecord) =>
 
 type Layout = {
   compact: boolean;
+  collapseParagraphBreaks: boolean;
   wrapChars: number;
   coarse: boolean;
   showToolCalls: boolean;
@@ -257,8 +280,9 @@ const estimateToolWorkPx = (
   content: ContentRecord,
   html: string | undefined,
   body: string,
-  { wrapChars: wrap, coarse, showToolCalls }: Layout
+  layout: Layout
 ): number | undefined => {
+  const { wrapChars: wrap, coarse, showToolCalls } = layout;
   const foldsFinished = isFinishedAgentReply(content);
   const r = hasReasoning(content);
   const controls = (runs: number) => {
@@ -269,7 +293,7 @@ const estimateToolWorkPx = (
     const matches = [...html.matchAll(PRE_OR_TOOL)].filter((m) => !m[1]);
     if (matches.length === 0) return undefined;
     const stripTools = (s: string) => s.replace(PRE_OR_TOOL, (_m, pre?: string) => pre ?? '');
-    const fragPx = (s: string) => estimateRichHtmlPx(s, wrap, coarse);
+    const fragPx = (s: string) => estimateRichHtmlPx(s, layout);
     const last = matches.at(-1)!;
     const start = last.index ?? 0;
     const end = start + last[0].length;
@@ -316,6 +340,7 @@ type AttachmentMember = {
 
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  /** Open threads share the compact room gaps and collapse explicit paragraph separators. */
   compactRhythm?: boolean;
   chronologicalRoom?: boolean;
   forceAuthorHeader?: boolean;
@@ -447,7 +472,7 @@ const priceMessageRow = ({
     isPollRelationEventType(type)
   )
     return 0;
-  const { compact, wrapChars: wrap, coarse, bodyExpanded, foldedBodyPx, hasInlinePastes } = layout;
+  const { compact, wrapChars: wrap, bodyExpanded, foldedBodyPx, hasInlinePastes } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (isPollStartEventType(type)) {
     if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
@@ -472,7 +497,7 @@ const priceMessageRow = ({
   let innerPx =
     (isAgent ? estimateToolWorkPx(content, html, body, layout) : undefined) ??
     (isAgent && hasReasoning(content) ? ROW.work : 0) +
-      ((html && estimateRichHtmlPx(html, wrap, coarse)) || plainBodyPx(body, wrap, maxLines));
+      ((html && estimateRichHtmlPx(html, layout)) || plainBodyPx(body, wrap, maxLines));
 
   if (question) {
     const hasFb =
@@ -527,6 +552,7 @@ const snapshotEdit = (edit: MatrixEvent): readonly [unknown, number, unknown, nu
 const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions): RowEstimate => {
   const {
     compact,
+    compactRhythm: collapseParagraphBreaks = false,
     wrapChars = COL.wrap,
     foldedBodyPx = FOLDED_BODY_PX,
     hasInlinePastes = false,
@@ -570,6 +596,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   ];
   const layoutKey = [
     compact,
+    collapseParagraphBreaks,
     wrapChars,
     coarse,
     showToolCalls,
@@ -655,6 +682,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
   const layout: Layout = {
     compact,
+    collapseParagraphBreaks,
     wrapChars,
     coarse,
     showToolCalls,
@@ -729,14 +757,18 @@ export const estimateThreadRowHeight = (
   // Compact rhythm trims 2 px on each side of the body and halves the default
   // 16 px author-group gap. The same sender's rows already had no gap to halve.
   const compactRhythm = opts.compactRhythm || opts.chronologicalRoom;
-  const rowPx = bodyPx - (compactRhythm ? 4 : 0);
+  const paddingSaved = compactRhythm ? 4 : 0;
+  const rowPx = bodyPx - paddingSaved;
   if (!opts.forceAuthorHeader && !startsAuthorGroup(above, event) && !entry.ownRun)
     return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
   const gapSaved = compactRhythm ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
   if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
-  const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
+  // Thread measurements include the same outer padding savings at the avatar/model floor.
+  const minPx =
+    (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr] -
+    (opts.compactRhythm ? paddingSaved : 0);
   return Math.max(minPx, rowPx + PTR.header[ptr]) + dayPx - gapSaved;
 };
 

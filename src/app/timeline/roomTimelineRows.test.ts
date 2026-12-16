@@ -63,8 +63,7 @@ describe('timeline row sizing', () => {
       const rowPx = 8 + 22 + headerPx;
 
       expect(room.estimateSize(0)).toBe(rowPx + 0.5); // Room's unmeasured row offset.
-      // Halve the author gap, then trim 4 px of padding unless the avatar/header sets the floor.
-      expect(thread.estimateSize(0)).toBe(rowPx - (readingLayout ? 12 : 8));
+      expect(thread.estimateSize(0)).toBe(rowPx - 12); // Halve the author gap and trim padding.
     }
   );
 

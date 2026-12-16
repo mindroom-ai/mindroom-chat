@@ -237,9 +237,9 @@ describe('thread predecessor scan and rowless grouping parity', () => {
     expect(firstIdSpy).not.toHaveBeenCalled();
 
     // The same-sender follow-up right after an intervening edit/reaction starts a new author header
-    // (60 px, not 26 px grouped), matching foldTimelineRowContexts / renderTimelineTiles.
+    // (56 px, not 26 px grouped), matching foldTimelineRowContexts / renderTimelineTiles.
     const followUpIdx = threadEvents.length - 1;
-    expect(estimateSize(followUpIdx)).toBe(60);
+    expect(estimateSize(followUpIdx)).toBe(56);
     expect(estimateSize(followUpIdx)).toBe(
       estimateThreadRowHeight(second, relationRun[relationRun.length - 1], {
         compact: false,
