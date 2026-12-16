@@ -56,7 +56,7 @@ const latestActivityMessageTs = (
 
 /**
  * Latest message activity timestamp for `room`, combining the live main timeline and all known
- * threads (roots, loaded timelines and bundled `replyToEvent` summaries) while counting only
+ * threads (loaded thread timelines plus bundled `replyToEvent` summaries) while counting only
  * real, unredacted message events (ignoring state events, reactions, `m.replace` edits,
  * redactions, and hidden references). Falls back to `room.getLastActiveTimestamp()` only when no
  * live-timeline events are loaded yet.
@@ -85,13 +85,6 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
           if (id && (id === redactedId || isKnownRedactedEventId(room, id))) continue;
           maxTs = Math.max(maxTs, validTs(previous.getTs()));
         }
-      }
-      // Cached thread roots can be known without ever appearing on the room timeline.
-      const root = thread.rootEvent;
-      const rootTs = validTs(root?.getTs());
-      if (root && rootTs > maxTs && isActivityMessageEvent(root, room)) {
-        const id = root.getId();
-        if (!id || !isKnownRedactedEventId(room, id)) maxTs = rootTs;
       }
     }
   }
@@ -247,9 +240,7 @@ export const useRoomActivityListener = (
       const room = client.getRoom(id);
       if (!room) return undefined;
       const bundleOf = (thread: Thread) =>
-        thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ??
-        thread.rootEvent ??
-        null;
+        thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? null;
       const bundles = new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
       let redactions = room.redactedBundledEdits.size;
       const onThread = (thread: Thread) => {

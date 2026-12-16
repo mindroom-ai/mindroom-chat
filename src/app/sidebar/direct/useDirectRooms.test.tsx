@@ -311,7 +311,6 @@ describe('useDirectRooms', () => {
 
       await redact(reply);
       expect(order()).toEqual([bo.roomId, ada.roomId]);
-      expect(getRoomActivityTimestamp(ada)).toBe(raw.origin_server_ts);
 
       act(() => renderer?.unmount());
       renderer = undefined;
@@ -322,7 +321,7 @@ describe('useDirectRooms', () => {
     }
   });
 
-  it.each(['page', 'cached tail', 'cached reply', 'cached root'])('ranks %s', async (source) => {
+  it.each(['backfill', 'cached tail', 'cached thread'])('reorders on %s', async (source) => {
     const { mx, ada, bo } = sdkRooms();
     await add(bo, event(bo.roomId, 200));
     const live = ada.getLiveTimeline();
@@ -338,18 +337,12 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual([bo.roomId, ada.roomId]);
     const renders = snapshots.length;
     await act(async () => {
-      if (source === 'cached reply' || source === 'cached root') {
-        const titleOnly = source === 'cached root';
-        const rootEvent = event(ada.roomId, titleOnly ? 300 : 100);
-        const relation = related(RelationType.Thread, rootEvent.getId()!);
-        const title = titleLastSummary.unsigned['m.relations']['m.thread'].latest_event.content;
-        const latestReply = event(ada.roomId, titleOnly ? 350 : 300, 'm.room.message', {
-          ...(titleOnly && title),
-          ...relation,
-        });
+      if (source === 'cached thread') {
+        const rootEvent = event(ada.roomId, 100);
+        const relation = related(RelationType.Thread, '$100');
+        const latestReply = event(ada.roomId, 300, 'm.room.message', relation);
         restoreCachedRoomThreads(ada, [{ rootEvent, latestReply }]);
         expect(live.getEvents().map((event) => event.getId())).not.toContain('$300');
-        expect(getRoomActivityTimestamp(ada)).toBe(300);
       } else if (cached) {
         await ada.addLiveEvents(
           page.toReversed().map((raw) => new MatrixEvent(raw)),
@@ -364,12 +357,6 @@ describe('useDirectRooms', () => {
     });
     expect(order()).toEqual([ada.roomId, bo.roomId]);
     expect(snapshots).toHaveLength(renders + 1);
-    if (source === 'cached root') {
-      const redaction = wireEvent(ada.roomId, 450, 'm.room.redaction');
-      await act(() => add(ada, new MatrixEvent({ ...redaction, redacts: '$300' })));
-      expect(getRoomActivityTimestamp(ada)).toBe(0);
-      expect(order()).toEqual([bo.roomId, ada.roomId]);
-    }
   });
 
   it('moves a conversation to the top when a new message arrives in it', () => {
