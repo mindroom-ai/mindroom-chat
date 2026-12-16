@@ -1,0 +1,64 @@
+import { style } from '@vanilla-extract/css';
+import { color, config, toRem } from 'folds';
+import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+
+const wrap = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: config.space.S200,
+} as const;
+
+export const Strip = style([
+  glassSurface({ variant: 'SurfaceVariant' }),
+  glassOutline,
+  wrap,
+  {
+    position: 'relative',
+    flexShrink: 0,
+    marginInline: config.space.S300,
+    marginBlock: config.space.S100,
+    paddingInline: config.space.S200,
+    paddingBlock: config.space.S100,
+    borderRadius: config.radii.R400,
+    overflowWrap: 'anywhere',
+    color: color.SurfaceVariant.OnContainer,
+  },
+]);
+
+// Controls can move to their own trailing line instead of squeezing out the status.
+export const Details = style([wrap, { flex: `1 1 ${toRem(200)}`, minInlineSize: 0 }]);
+export const Actions = style([wrap, { marginInlineStart: 'auto', justifyContent: 'flex-end' }]);
+export const Action = style({ selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.25 } } });
+
+const inline = { display: 'flex', alignItems: 'center', minInlineSize: 0 } as const;
+export const State = style([inline, { gap: config.space.S200 }]);
+export const Signal = style({
+  display: 'grid',
+  placeItems: 'center',
+  flex: 'none',
+  inlineSize: toRem(24),
+  blockSize: toRem(24),
+  borderRadius: config.radii.Pill,
+  backgroundColor: 'color-mix(in srgb, currentColor 10%, transparent)',
+  selectors: {
+    '&[data-phase="live"]': { color: color.Critical.Main },
+    '&[data-phase="saved"]': { color: color.Success.Main },
+  },
+});
+
+export const Context = style([inline, { gap: config.space.S100 }]);
+export const App = style({
+  minInlineSize: 0,
+  maxInlineSize: toRem(192),
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+});
+export const Audience = style({
+  flexShrink: 0,
+  borderRadius: config.radii.Pill,
+  paddingInline: config.space.S100,
+  backgroundColor: color.Surface.Container,
+  color: color.Surface.OnContainer,
+});

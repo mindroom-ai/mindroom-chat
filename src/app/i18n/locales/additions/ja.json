@@ -409,7 +409,11 @@
       "forgotPassword": "パスワードをお忘れですか?",
       "mayUseSso": "このアカウントは {{provider}} でのサインインを使用している可能性があります。上の {{provider}} ボタンを使ってください。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "ログアウトすると、会議の文字起こしが終了します。未送信の音声が失われる可能性があります。"
+    },
     "partUnavailable": {
+      "finishMeeting": "続行する前に、会議の文字起こしを完了してください。",
       "failed": "読み込めませんでした。接続を確認して、もう一度お試しください。",
       "retry": "再試行",
       "reloadNeeded": "読み込むにはページの再読み込みが必要です。未送信のメッセージ、添付したファイル、通話中の通話は失われます。",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} のオプション"
     },
     "calls": {
+      "meeting": {
+        "start": "会議を文字起こし",
+        "busy": "すでに会議が進行中です",
+        "checking": "会話を確認しています…",
+        "consent": "Macの確認画面で会議を承認してください。",
+        "live": "録音中",
+        "paused": "録音を一時停止中",
+        "stopping": "録音を停止しています…",
+        "finishing": "録音を停止しました。文字起こしを仕上げています…",
+        "saved": "文字起こしを保存しました",
+        "private": "非公開",
+        "shared": "共有",
+        "gap": "一部の音声を文字起こしできませんでした。",
+        "pause": "文字起こしを一時停止",
+        "resume": "文字起こしを再開",
+        "stop": "文字起こしを停止",
+        "open": "文字起こしを開く",
+        "issue": {
+          "ineligible": "この会話が文字起こし可能であることを確認できませんでした。",
+          "roomBusy": "この会話ではすでに通話が進行中です。",
+          "permission": "オーディオの使用が許可されていません。",
+          "unconfirmed": "文字起こしの保存を確認できませんでした。",
+          "failed": "文字起こしを続行できませんでした。"
+        }
+      },
       "panel": {
         "title": "通話",
         "close": "通話ビューを閉じる",
@@ -925,6 +954,11 @@
       "access": {
         "membersCannotJoin": "このルームのメンバーは通話に参加できません。",
         "allowMembers": "メンバーの参加を許可"
+      },
+      "external": {
+        "title": "外部通話",
+        "inApp": "{{appName}} での通話",
+        "others": "ほかの参加者"
       },
       "transcript": {
         "title": "音声通話",
@@ -2724,6 +2758,10 @@
     "replyInThread": "スレッドに返信…",
     "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
+    "modelChangeDraftEdited": "モデルの切り替えを待っている間に下書きが変更されました。内容を確認してから、もう一度送信してください。",
+    "modelChangePending": "送信されませんでした。モデルの切り替えが完了してから、もう一度送信してください。",
+    "modelChangeNotConfirmed": "モデルの切り替えを確認できなかったため、メッセージは送信されませんでした。",
+    "modelChangeSending": "モデルの切り替え後に送信…",
     "newThreadWith": "{{name}} との新しいスレッド…",
     "aiEdit": {
       "actions": {
@@ -2861,6 +2899,7 @@
   "shortcuts": {
     "help": {
       "title": "キーボード ショートカット",
+      "search": "ショートカットを検索",
       "close": "閉じる",
       "hintsSwitch": "{{key}} を押し続けたときにショートカットのヒントを表示"
     },

@@ -36,6 +36,8 @@ export type CommandPaletteActionItem = CommandPaletteBaseItem & {
   lang?: string;
   description?: string;
   keywords?: readonly string[];
+  /** For a named space destination, the space name is context and keywords name the command. */
+  spaceName?: string;
   /** Its own icon; without one, the terminal. */
   icon?: IconSrc;
   /** A word after the title that says what kind of row it is. */

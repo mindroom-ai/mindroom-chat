@@ -420,6 +420,8 @@ export const useThreadAutoPaginateBack = ({
   paginatingBack: boolean;
   showLoadOlder: boolean;
   hasUserScrollIntent: boolean;
+  readerTookOver: () => boolean;
+  allowShortWheel: boolean;
   leadingOffset?: number;
   paginateBack: () => Promise<unknown>;
 }) => {
@@ -427,15 +429,24 @@ export const useThreadAutoPaginateBack = ({
   const autoPaginateRef = useLatestRef(state);
   useEffect(() => {
     if (!scrollElement || !threadId) return undefined;
-    const checkTop = () => {
+    const checkTop = (event: Event) => {
+      const wheel = event.type === 'wheel' ? (event as WheelEvent) : undefined;
+      if (wheel?.ctrlKey) return; // Pinch zoom is handled at the window.
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
+      // An accepted page can release Latest but add no rows or scroll event.
+      const hasUserScrollIntent =
+        (current.hasUserScrollIntent && current.readerTookOver()) ||
+        (current.allowShortWheel &&
+          !!wheel &&
+          wheel.deltaY < 0 &&
+          scrollElement.scrollHeight <= scrollElement.clientHeight);
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
         firstRenderedIndex: firstThreadWindowEventIndex(virtualizerRef.current, offset),
         paginatingBack: current.paginatingBack,
         showLoadOlder: current.showLoadOlder,
-        hasUserScrollIntent: current.hasUserScrollIntent,
+        hasUserScrollIntent,
         triggerRows: THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS,
       });
       if (!shouldPaginate) return;

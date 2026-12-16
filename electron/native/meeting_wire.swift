@@ -1,0 +1,179 @@
+import Foundation
+
+struct MeetingDestination: Decodable, Equatable {
+    let id: String
+    let label: String
+    let personal: Bool?
+
+    init(id: String, label: String, personal: Bool? = nil) {
+        self.id = id
+        self.label = label
+        self.personal = personal
+    }
+}
+
+struct MeetingConfig: Equatable {
+    let offerID: String?
+    let enabled: Bool
+    let observeOnly: Bool
+    let ignored: Set<String>
+    let destinations: [MeetingDestination]
+    let defaultID: String?
+
+    init(enabled: Bool = false, ignored: Set<String> = [], destinations: [MeetingDestination] = [],
+         defaultID: String? = nil, observeOnly: Bool = false, offerID: String? = nil) {
+        self.offerID = offerID
+        self.enabled = enabled
+        self.observeOnly = observeOnly
+        self.ignored = ignored
+        var seen = Set<String>()
+        self.destinations = destinations.prefix(20).compactMap { destination in
+            let label = destination.label.components(separatedBy: .controlCharacters).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !destination.id.isEmpty, destination.id.utf8.count <= 1024,
+                  destination.id.rangeOfCharacter(from: .controlCharacters) == nil, !label.isEmpty,
+                  seen.insert(destination.id).inserted else { return nil }
+            return MeetingDestination(id: destination.id, label: String(label.prefix(80)), personal: destination.personal)
+        }
+        self.defaultID = self.destinations.first { $0.id == defaultID && $0.personal == true }?.id
+    }
+
+    func matchesConsent(_ other: Self) -> Bool {
+        offerID == other.offerID && enabled == other.enabled && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
+    }
+
+    func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
+}
+
+enum MeetingCommand {
+    static let maxBytes = 65_536
+    case configure(MeetingConfig), pause(String), resume(String), stop(String), prompt(Int32?)
+    case saved(session: String, room: String, event: String?), quit
+
+    private struct Message: Decodable {
+        let type: String
+        let watcherEnabled: Bool?
+        let offerId: String?
+        let observeOnly: Bool?
+        let ignoredBundleIds: [String]?
+        let destinations: [MeetingDestination]?
+        let defaultDestinationId: String?
+        let sessionId: String?
+        let pid: Int32?
+        let roomId: String?
+        let eventId: String?
+    }
+
+    static func decode(_ data: Data) -> Self? {
+        guard data.count <= maxBytes, let message = try? JSONDecoder().decode(Message.self, from: data) else { return nil }
+        switch message.type {
+        case "configure":
+            guard let enabled = message.watcherEnabled, let destinations = message.destinations,
+                  let offerID = message.offerId, UUID(uuidString: offerID) != nil else { return nil }
+            return .configure(MeetingConfig(enabled: enabled, ignored: Set(message.ignoredBundleIds ?? []),
+                                            destinations: destinations, defaultID: message.defaultDestinationId,
+                                            observeOnly: message.observeOnly ?? false, offerID: offerID))
+        case "pause": return message.sessionId.map(Self.pause)
+        case "resume": return message.sessionId.map(Self.resume)
+        case "stop": return message.sessionId.map(Self.stop)
+        case "prompt-manual":
+            guard message.pid.map({ $0 > 0 }) ?? true else { return nil }
+            return .prompt(message.pid)
+        case "notify-saved":
+            guard let session = message.sessionId, let room = message.roomId else { return nil }
+            return .saved(session: session, room: room, event: message.eventId)
+        case "quit": return .quit
+        default: return nil
+        }
+    }
+}
+
+// An oversized line is discarded through its newline, never parsed as a valid suffix.
+struct MeetingLineReader {
+    private var bytes = Data()
+    private var dropping = false
+
+    mutating func append(_ chunk: Data) -> [Data] {
+        var lines = [Data]()
+        let pieces = chunk.split(separator: 10, omittingEmptySubsequences: false)
+        for (index, piece) in pieces.enumerated() {
+            if !dropping {
+                if bytes.count + piece.count <= MeetingCommand.maxBytes { bytes.append(piece) }
+                else { bytes = Data(); dropping = true }
+            }
+            if index < pieces.count - 1 {
+                if !dropping && !bytes.isEmpty { lines.append(bytes) }
+                bytes = Data()
+                dropping = false
+            }
+        }
+        return lines
+    }
+}
+
+struct MeetingProcessID: Hashable {
+    let pid: Int32
+    let birth: UInt64
+}
+
+struct MeetingEpisode {
+    private var since: TimeInterval?
+    private var off: TimeInterval?
+    var dismissed = false
+
+    mutating func update(input: Bool, now: TimeInterval) {
+        if input {
+            if ended(now: now) { dismissed = false }
+            since = since ?? now
+            off = nil
+        } else if since != nil || off != nil || dismissed {
+            off = off ?? now
+            since = nil
+        }
+    }
+
+    func ready(now: TimeInterval) -> Bool { !dismissed && since.map { now - $0 >= 2.5 } == true }
+    func ended(now: TimeInterval) -> Bool { off.map { now - $0 >= 8 } == true }
+    var usingMic: Bool { since != nil }
+}
+
+struct MeetingEpisodes {
+    private var tracked = [MeetingProcessID: MeetingEpisode]()
+    private(set) var tracking = false
+    private var armed = false
+
+    mutating func configure(_ config: MeetingConfig, idle: Bool) {
+        let observing = (config.enabled || config.observeOnly) && !config.destinations.isEmpty
+        // Clear passive history on opt-out; explicit Dismiss or Stop while off can still suppress.
+        if tracking && !observing { tracked.removeAll() }
+        tracking = observing
+        armed = idle && config.enabled && tracking
+    }
+
+    // Pause only passive consent until Chat finishes delivery, not mic episode observations.
+    mutating func captureStarted() { armed = false }
+    func ready(_ id: MeetingProcessID, now: TimeInterval) -> Bool { armed && self[id].ready(now: now) }
+
+    subscript(id: MeetingProcessID) -> MeetingEpisode { tracked[id] ?? MeetingEpisode() }
+
+    mutating func update(users: Set<MeetingProcessID>, unknown: Set<MeetingProcessID> = [], now: TimeInterval) {
+        guard tracking else { return }
+        for id in Set(tracked.keys).union(users) {
+            let input = users.contains(id)
+            guard input || !unknown.contains(id) else { continue }
+            var episode = self[id]
+            episode.update(input: input, now: now)
+            tracked[id] = episode.ended(now: now) ? nil : episode
+        }
+    }
+
+    mutating func suppress(_ id: MeetingProcessID) { tracked[id, default: MeetingEpisode()].dismissed = true }
+
+    mutating func finish(_ id: MeetingProcessID, automatically: Bool) {
+        // Auto-end has already seen a sustained mic-off. Do not dismiss the next mic episode.
+        if automatically { tracked[id] = nil }
+        else { suppress(id) }
+    }
+
+    mutating func remove(pid: Int32) { tracked = tracked.filter { $0.key.pid != pid } }
+}

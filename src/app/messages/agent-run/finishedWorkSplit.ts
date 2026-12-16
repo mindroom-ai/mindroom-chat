@@ -112,7 +112,7 @@ const cutAfterCallsDom = (node: ChildNode): [ChildNode[], ChildNode[]] | undefin
 export const splitFinishedWorkDom = (
   dom: readonly ChildNode[],
   baseOpts: HTMLReactParserOptions,
-  hasRepeatedCompactions = false
+  hasFoldableCompactions = false
 ): FinishedWorkDomResult => {
   const nodes = cloneDomNodes(dom);
   const { indexes, lastNode } = domContainsText(nodes, MINDROOM_TOOL_REF_ICON)
@@ -120,7 +120,7 @@ export const splitFinishedWorkDom = (
     : { indexes: [], lastNode: -1 };
   // Reply slots (like restart notices) aren't an answer on their own.
   const canFoldCompactionsAbove = (answer: ChildNode[]) =>
-    hasRepeatedCompactions && hasVisibleWork(answer.filter((node) => !getReplySlot(node)));
+    hasFoldableCompactions && hasVisibleWork(answer.filter((node) => !getReplySlot(node)));
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
       ? { toolCallIndexes: indexes, split: { work: [], answer: nodes } }

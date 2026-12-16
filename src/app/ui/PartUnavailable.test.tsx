@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from 'jotai';
 import { reloadForNewVersion } from '../config/appUpdate';
+import { MEETING_CAPTURE_PENDING_EVENT } from '../lib/meetingCaptureTypes';
+import { reloadWouldLoseWork } from '../shell/reloadWouldLoseWork';
 import { PartUnavailable, ReloadWouldLoseWorkContext } from './PartUnavailable';
 
 vi.mock('../config/appUpdate', () => ({ reloadForNewVersion: vi.fn(() => Promise.resolve()) }));
@@ -31,6 +34,20 @@ describe('PartUnavailable', () => {
       screen.getByText("This couldn't load. Check your connection and try again.")
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('does not automatically reload on Retry while meeting work is pending', async () => {
+    const veto = (event: Event) => event.preventDefault();
+    window.addEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+    try {
+      const store = createStore();
+      renderView(() => reloadWouldLoseWork(store, undefined));
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await screen.findByText('Finish meeting transcription before continuing.');
+      expect(reloadForNewVersion).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, veto);
+    }
   });
 
   it('says a reload is needed and offers it when one would lose something', async () => {

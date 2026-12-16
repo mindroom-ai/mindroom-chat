@@ -218,7 +218,9 @@ export const useRoomCacheHydrationController = ({
         setFocusItem({ ...newerJump, scrollTo: true });
       } else if (pinToLatest) {
         setAtBottom(true);
-        requestBottomPin(scrollToBottomRef);
+        // Like a live arrival, a cached tail append can land before the rebuilt list finishes
+        // measuring. Let the live-end owner keep its pin through layout until reader intent.
+        requestBottomPin(scrollToBottomRef, false, { followGrowth: appendedTail });
       }
       markCacheHydrateEnd('room');
       logTimelineDebug(roomDebugTraceId, 'room-cache-hydrate-complete', {

@@ -427,7 +427,11 @@
       "forgotPassword": "Password dimenticata?",
       "mayUseSso": "Questo account potrebbe usare l'accesso con {{provider}}. Usa il pulsante {{provider}} qui sopra."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "La disconnessione interrompe la trascrizione della riunione. L’audio non ancora inviato potrebbe andare perso."
+    },
     "partUnavailable": {
+      "finishMeeting": "Completa la trascrizione della riunione prima di continuare.",
       "failed": "Impossibile caricare questo elemento. Controlla la connessione e riprova.",
       "retry": "Riprova",
       "reloadNeeded": "Per caricarlo bisogna ricaricare la pagina. I messaggi non inviati, i file allegati e una chiamata in corso andrebbero persi.",
@@ -882,6 +886,31 @@
       "subspaceOptions": "Opzioni di {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Trascrivi una riunione",
+        "busy": "È già in corso una riunione",
+        "checking": "Verifica della conversazione…",
+        "consent": "Conferma la riunione nella finestra sul Mac.",
+        "live": "Registrazione in corso",
+        "paused": "Registrazione in pausa",
+        "stopping": "Arresto della registrazione…",
+        "finishing": "Registrazione terminata. Completamento della trascrizione…",
+        "saved": "Trascrizione salvata",
+        "private": "Privata",
+        "shared": "Condivisa",
+        "gap": "Non è stato possibile trascrivere parte dell’audio.",
+        "pause": "Metti in pausa la trascrizione",
+        "resume": "Riprendi la trascrizione",
+        "stop": "Interrompi la trascrizione",
+        "open": "Apri la trascrizione",
+        "issue": {
+          "ineligible": "Non è stato possibile verificare questa conversazione per la trascrizione.",
+          "roomBusy": "In questa conversazione è già in corso una chiamata.",
+          "permission": "L’accesso all’audio è stato negato.",
+          "unconfirmed": "Impossibile confermare la trascrizione.",
+          "failed": "Non è stato possibile proseguire la trascrizione."
+        }
+      },
       "panel": {
         "title": "Chiamata",
         "close": "Chiudi la vista della chiamata",
@@ -961,6 +990,11 @@
       "access": {
         "membersCannotJoin": "I membri di questa stanza non possono partecipare alle sue chiamate.",
         "allowMembers": "Consenti ai membri"
+      },
+      "external": {
+        "title": "Chiamata esterna",
+        "inApp": "Chiamata su {{appName}}",
+        "others": "Altre persone"
       },
       "transcript": {
         "title": "Chiamata vocale",
@@ -2910,6 +2944,10 @@
     "replyInThread": "Rispondi nel thread…",
     "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
+    "modelChangeDraftEdited": "La bozza è stata modificata durante il cambio di modello. Controllala e inviala di nuovo.",
+    "modelChangePending": "Messaggio non inviato. Attendi che il cambio di modello sia completato, poi invia di nuovo il messaggio.",
+    "modelChangeNotConfirmed": "Il tuo messaggio non è stato inviato perché il cambio di modello non è stato confermato.",
+    "modelChangeSending": "Invio dopo il cambio di modello…",
     "newThreadWith": "Nuovo thread con {{name}}…",
     "aiEdit": {
       "actions": {
@@ -3051,6 +3089,7 @@
   "shortcuts": {
     "help": {
       "title": "Scorciatoie da tastiera",
+      "search": "Cerca scorciatoie da tastiera",
       "close": "Chiudi",
       "hintsSwitch": "Mostra i suggerimenti delle scorciatoie tenendo premuto {{key}}"
     },

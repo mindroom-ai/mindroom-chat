@@ -2517,8 +2517,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     expect(electronMocks.app.setLoginItemSettings).not.toHaveBeenCalled();
   });
 
-  it('stops access and prepares for quit before relaunching and exiting', async () => {
+  it('holds permission relaunch before stopping access, then restarts on a fresh gesture', async () => {
     const onBeforeRelaunch = vi.fn();
+    const relaunchBlocked = vi.fn(async () => false).mockResolvedValueOnce(true);
+    const releaseIdleMeeting = vi.fn(async () => true).mockResolvedValueOnce(false);
     const access = createDesktopAccess({
       userDataDir: makeTempDir(),
       preload: '/app/preload.cjs',
@@ -2528,11 +2530,26 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       onOpenMainWindow: vi.fn(),
       onOpenSettings: vi.fn(),
       onBeforeRelaunch,
+      relaunchBlocked,
+      releaseIdleMeeting,
     });
     const stop = vi.spyOn(access, 'stop');
 
     access.noteGesture();
+    expect(await access.relaunch()).toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
+    expect(stop).not.toHaveBeenCalled();
+    expect(releaseIdleMeeting).not.toHaveBeenCalled();
+    expect(onBeforeRelaunch).not.toHaveBeenCalled();
+    expect(electronMocks.app.relaunch).not.toHaveBeenCalled();
+    expect(electronMocks.app.exit).not.toHaveBeenCalled();
+    expect(await access.relaunch()).toMatchObject({ ok: false, code: 'NO_USER_GESTURE' });
+    access.noteGesture();
+    expect(await access.relaunch()).toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
+    expect(stop).not.toHaveBeenCalled();
+    expect(electronMocks.app.exit).not.toHaveBeenCalled();
+    access.noteGesture();
     expect(await access.relaunch()).toEqual({ ok: true, value: undefined });
+    expect(releaseIdleMeeting).toHaveBeenCalledBefore(stop);
     expect(stop).toHaveBeenCalledBefore(onBeforeRelaunch);
     expect(onBeforeRelaunch).toHaveBeenCalledBefore(electronMocks.app.relaunch);
     expect(electronMocks.app.relaunch).toHaveBeenCalledBefore(electronMocks.app.exit);

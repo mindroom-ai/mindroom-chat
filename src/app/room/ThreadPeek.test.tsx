@@ -2,10 +2,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import parse from 'html-react-parser';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   MatrixEventEvent,
   Room,
+  RoomEvent,
   ThreadEvent,
   type IContent,
 } from 'matrix-js-sdk';
@@ -29,6 +31,7 @@ import {
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 
@@ -137,8 +140,8 @@ const props = makeMentionCustomProps((event) => {
   mocks.follow(event.currentTarget.getAttribute('href'));
 });
 
-function EscapeReadReceipts({ threadId }: { threadId?: string }) {
-  useRoomEscapeReadReceipts({ roomId: SOURCE, threadId, hideActivity: false });
+function EscapeReadReceipts({ roomId, threadId }: { roomId: string; threadId?: string }) {
+  useRoomEscapeReadReceipts({ roomId, threadId, hideActivity: false });
   return null;
 }
 
@@ -183,13 +186,14 @@ function fixture() {
         <button type="button">Outside</button>
       </>
     ),
-    threadId?: string
+    threadId?: string,
+    roomId = SOURCE
   ) => (
     <MemoryRouter>
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={config}>
-          <EscapeReadReceipts threadId={threadId} />
-          <MessageLinkCards roomId={SOURCE} plugins={PLUGINS}>
+          <EscapeReadReceipts roomId={roomId} threadId={threadId} />
+          <MessageLinkCards roomId={roomId} plugins={PLUGINS}>
             {links}
           </MessageLinkCards>
         </ClientConfigProvider>
@@ -279,6 +283,79 @@ describe('Thread Peek on message links', () => {
     }
   );
 
+  it.each([ROOT, '$earlier'])(
+    'shows the correct reply and author when hovering %s within its own thread',
+    async (id) => {
+      vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(f.room, 'membersLoaded').mockReturnValue(false);
+      f.mx.reEmitter.reEmit(f.room, [RoomEvent.Redaction, RoomEvent.Timeline]);
+      const earlierText = 'The earlier forecast.';
+      const newestText = 'The newest forecast.';
+      const earlier = event('$earlier', earlierText, { root: ROOT });
+      await act(async () => f.thread.timelineSet.addLiveEvent(earlier, { addToState: false }));
+      expect(f.room.findEventById('$earlier')).toBe(earlier);
+      f.summary.mockReturnValue(
+        event('$newest', newestText, { root: ROOT, sender: ME, ts: 30 })
+      );
+      const link = renderMatrixMention(f.mx, TARGET, href(id), props, 'Read update');
+      render(f.view(link, ROOT, TARGET));
+
+      const card = openPeek();
+      const linked = id === '$earlier';
+      expect(card.getByText(linked ? earlierText : newestText)).toBeTruthy();
+      expect(card.getByText(linked ? AGENT : ME)).toBeTruthy();
+      expect(card.queryByText(linked ? newestText : earlierText)).toBeNull();
+      if (linked) {
+        void act(() => edit(earlier, { body: 'The corrected forecast.' }));
+        expect(card.getByText('The corrected forecast.')).toBeTruthy();
+        await act(async () => {
+          const removal = event('$remove', '', {
+            type: 'm.room.redaction',
+            content: { redacts: id },
+          });
+          removal.event.redacts = id;
+          await f.room.addLiveEvents([removal], { addToState: false });
+        });
+        expect(card.getByText('No reply preview available.')).toBeTruthy();
+        expect(card.queryByText('The corrected forecast.')).toBeNull();
+        expect(card.queryByText(newestText)).toBeNull();
+        fireEvent.click(named());
+        expect(mocks.follow).toHaveBeenCalledWith(href(id));
+      }
+      expect(f.request).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([ROOT, '$south'])('shows the grouped attachment preview for %s', async (id) => {
+    vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+    const part = { version: 2, id: 'photos', total: 2, role: 'attachment' };
+    const photos = ['north', 'south'].map((side, index) =>
+      event(`$${side}`, `${side}.png`, {
+        root: ROOT,
+        ts: 30 + index,
+        content: {
+          msgtype: 'm.image',
+          url: `mxc://example.org/${side}`,
+          'io.mindroom.submission': { ...part, more: index === 0, index },
+        },
+      })
+    );
+    await act(async () => {
+      for (const reply of [f.first, ...photos]) {
+        f.thread.timelineSet.addLiveEvent(reply, { addToState: false });
+      }
+    });
+    vi.spyOn(f.thread, 'length', 'get').mockReturnValue(3);
+    render(f.view(renderMatrixMention(f.mx, SOURCE, href(id), props, 'Read update')));
+    const card = openPeek();
+    expect(card.getByText(id === ROOT ? 'north.png' : 'south.png')).toBeTruthy();
+    expect(card.queryByRole('img')).toBeNull();
+    expect(card.getByText('2 replies')).toBeTruthy();
+    expect(card.getByRole('link', { name: 'Open thread' }).getAttribute('href')).toBe(
+      withSearchParam(getHomeRoomPath(TARGET, id === ROOT ? undefined : id), { threadId: ROOT })
+    );
+  });
+
   it('keeps a non-thread link’s title after a miss until the pointer leaves', () => {
     const lookUp = vi.spyOn(f.room, 'getThreads');
     const link = renderMatrixMention(
@@ -340,6 +417,23 @@ describe('Thread Peek on message links', () => {
     fireEvent.error(avatar);
     expect(card.getByText('N').getAttribute('data-avatar-fallback-id')).toBe(sender);
     expect(card.queryByAltText('')).toBeNull();
+    const next = event('$next', 'A newer forecast.', { root: ROOT, ts: 60 });
+    void act(() => {
+      f.summary.mockReturnValue(next);
+      f.thread.emit(ThreadEvent.NewReply, f.thread, next);
+    });
+    expect(card.getByText('A bundled forecast.')).toBeTruthy();
+    expect(card.queryByText('A newer forecast.')).toBeNull();
+    const ignore = new MatrixEvent({
+      type: 'm.ignored_user_list',
+      content: { ignored_users: { [sender]: {} } },
+    });
+    void act(() => {
+      f.mx.store.storeAccountDataEvents([ignore]);
+      f.mx.emit(ClientEvent.AccountData, ignore);
+    });
+    expect(card.getByText('No reply preview available.')).toBeTruthy();
+    expect(card.queryByText(/A (bundled|newer) forecast\./)).toBeNull();
     expect(f.request).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,7 @@
 import { decryptAttachment, encryptAttachment } from 'browser-encrypt-attachment';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline } from '../lib/combineAbortSignals';
+import { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
 import { MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
 import { withCloudflareAccessToken } from './client/matrixClientFactory';
 import {
@@ -76,7 +77,8 @@ export const uploadEncryptedHttpBody = async (
   mx: MatrixClient,
   bytes: Uint8Array<ArrayBuffer>,
   cap: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  authorize?: DispatchAuthority
 ): Promise<EncryptedHttpBody> => {
   if (!bytes.length || bytes.length > cap) throw bodyTooLarge();
   signal.throwIfAborted();
@@ -90,6 +92,7 @@ export const uploadEncryptedHttpBody = async (
       deadline.signal
     );
     deadline.signal.throwIfAborted();
+    assertDispatchAuthorized(authorize);
     const { content_uri: url } = await untilAborted(
       mx.uploadContent(new Uint8Array(data), {
         type: OCTETS,

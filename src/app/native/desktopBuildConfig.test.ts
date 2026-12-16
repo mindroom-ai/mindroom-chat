@@ -133,6 +133,7 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
         '!build/electron/mindroom-update-hud',
         '!build/electron/mindroom-control-hud',
         '!build/electron/mindroom-overlay-hud',
+        '!build/electron/mindroom-meeting-helper',
         '!build/electron/mindroom-trackpad-swipe.node',
       ]),
       mac: {
@@ -152,6 +153,7 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
           { from: 'build/electron/mindroom-update-hud', to: 'mindroom-update-hud' },
           { from: 'build/electron/mindroom-control-hud', to: 'mindroom-control-hud' },
           { from: 'build/electron/mindroom-overlay-hud', to: 'mindroom-overlay-hud' },
+          { from: 'build/electron/mindroom-meeting-helper', to: 'mindroom-meeting-helper' },
           {
             from: 'build/electron/mindroom-trackpad-swipe.node',
             to: 'mindroom-trackpad-swipe.node',
@@ -160,6 +162,12 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
         extendInfo: expect.objectContaining({
           NSAppleEventsUsageDescription:
             'MindRoom controls only the applications you explicitly allow.',
+          NSMicrophoneUsageDescription: expect.stringContaining(
+            'meetings you choose to transcribe'
+          ),
+          NSAudioCaptureUsageDescription: expect.stringContaining(
+            'meetings you choose to transcribe'
+          ),
         }),
         target: [
           { target: 'dmg', arch: ['universal'] },
@@ -209,6 +217,9 @@ describe('electron/builder.config.cjs and macOS entitlements', () => {
     ).toBe(true);
     expect(
       signIgnoreRe.test('/app/MindRoom Chat.app/Contents/Resources/mindroom-screenshot-helper')
+    ).toBe(false);
+    expect(
+      signIgnoreRe.test('/app/MindRoom Chat.app/Contents/Resources/mindroom-meeting-helper')
     ).toBe(false);
     expect(
       signIgnoreRe.test('/app/MindRoom Chat.app/Contents/Helpers/MindRoom Desktop Helper.app.evil')
@@ -315,8 +326,19 @@ describe('electron/afterPack.cjs', () => {
     }
   }
 
-  function makePackContext(appOutDir: string, arch: number, electronPlatformName = 'darwin') {
-    mkdirSync(join(appOutDir, 'MindRoom Chat.app', 'Contents'), { recursive: true });
+  function makePackContext(
+    appOutDir: string,
+    arch: number,
+    electronPlatformName = 'darwin',
+    meetingHelperMode: number | null = 0o755
+  ) {
+    const resources = join(appOutDir, 'MindRoom Chat.app', 'Contents', 'Resources');
+    mkdirSync(resources, { recursive: true });
+    if (electronPlatformName === 'darwin' && meetingHelperMode !== null) {
+      writeFileSync(join(resources, 'mindroom-meeting-helper'), 'fake-meeting-helper', {
+        mode: meetingHelperMode,
+      });
+    }
     return {
       electronPlatformName,
       arch,
@@ -324,6 +346,25 @@ describe('electron/afterPack.cjs', () => {
       packager: { appInfo: { productFilename: 'MindRoom Chat' } },
     };
   }
+
+  it.each([
+    ['missing', null, 'ENOENT'],
+    ['not executable', 0o644, 'EACCES'],
+  ])('rejects a Darwin package when the meeting helper is %s', async (_label, mode, code) => {
+    const root = makeTempDir('mindroom-afterpack-meeting-');
+    // The meeting helper is required on x64 too, even in unsigned builds.
+    const context = makePackContext(join(root, 'mac'), Arch.x64, 'darwin', mode);
+    await expect(runAfterPack(context, { MINDROOM_DESKTOP_SIGN: '0' })).rejects.toMatchObject({
+      code,
+      path: join(
+        context.appOutDir,
+        'MindRoom Chat.app',
+        'Contents',
+        'Resources',
+        'mindroom-meeting-helper'
+      ),
+    });
+  });
 
   it.each([
     ['arm64', Arch.arm64, 'mac-arm64'],
@@ -766,6 +807,8 @@ case "$cmd" in
         printf '%s\\n' "\${TEST_CONTROL_HUD_ARCHS:-x86_64 arm64}"
       elif [[ "$target" == */mindroom-overlay-hud ]]; then
         printf '%s\\n' "\${TEST_OVERLAY_HUD_ARCHS:-x86_64 arm64}"
+      elif [[ "$target" == */mindroom-meeting-helper ]]; then
+        printf '%s\\n' "\${TEST_MEETING_HELPER_ARCHS:-x86_64 arm64}"
       else
         printf '%s\\n' "\${TEST_ADDON_ARCHS:-x86_64 arm64}"
       fi
@@ -789,6 +832,9 @@ case "$cmd" in
     if [[ "$fail" != "overlay-hud:missing" ]]; then
       printf 'fake-overlay-hud' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-overlay-hud"
     fi
+    if [[ "$fail" != "meeting-helper:missing" ]]; then
+      printf 'fake-meeting-helper' > "$target/MindRoom Chat.app/Contents/Resources/mindroom-meeting-helper"
+    fi
     if [[ "$target" == */arm64 && "$fail" != "desktop-helper:missing" ]]; then
       mkdir -p "$target/MindRoom Chat.app/Contents/Helpers/MindRoom Desktop Helper.app/Contents/MacOS"
       printf 'fake-desktop-helper' > "$target/MindRoom Chat.app/Contents/Helpers/MindRoom Desktop Helper.app/Contents/MacOS/MindRoom Desktop Helper"
@@ -806,6 +852,7 @@ case "$cmd" in
       [[ "$fail" == "codesign:helper" && "$target" == */mindroom-screenshot-helper ]] ||
       [[ "$fail" == "codesign:control-hud" && "$target" == */mindroom-control-hud ]] ||
       [[ "$fail" == "codesign:overlay-hud" && "$target" == */mindroom-overlay-hud ]] ||
+      [[ "$fail" == "codesign:meeting-helper" && "$target" == */mindroom-meeting-helper ]] ||
       [[ "$fail" == "codesign:addon" && "$target" == */mindroom-trackpad-swipe.node ]] ||
       [[ "$fail" == "codesign:desktop-helper" && "$target" == *"MindRoom Desktop Helper.app" ]];
     }; then exit 1; fi
@@ -831,6 +878,10 @@ case "$cmd" in
       if [[ "$target" == */mindroom-overlay-hud ]]; then
         flags="\${TEST_OVERLAY_HUD_FLAGS:-0x10000(runtime)}"
         identifier="\${TEST_OVERLAY_HUD_ID:-chat.mindroom.overlay-hud}"
+      fi
+      if [[ "$target" == */mindroom-meeting-helper ]]; then
+        flags="\${TEST_MEETING_HELPER_FLAGS:-0x10000(runtime)}"
+        identifier="\${TEST_MEETING_HELPER_ID:-chat.mindroom.meeting-helper}"
       fi
       if [[ "$target" == *"MindRoom Desktop Helper.app" ]]; then
         flags="\${TEST_DESKTOP_HELPER_FLAGS:-\${TEST_FLAGS:-0x10000(runtime)}}"
@@ -994,13 +1045,20 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     expect(desktopHelperChecks).toHaveLength(1);
     expect(desktopHelperChecks[0]?.args).toContain('/arm64/MindRoom Chat.app/');
     for (const arch of ['arm64', 'x64']) {
-      const suffix = `/${arch}/MindRoom Chat.app/Contents/Resources/mindroom-control-hud`;
-      const checks = res.commands.filter((c) => c.args.endsWith(suffix));
-      expect(checks.map(({ cmd, args }) => [cmd, args.slice(0, args.indexOf(' /'))])).toEqual([
-        ['lipo', '-archs'],
-        ['codesign', '--verify --deep --strict'],
-        ['codesign', '-dv --verbose=4'],
-      ]);
+      for (const binary of [
+        'mindroom-copilot-capture',
+        'mindroom-control-hud',
+        'mindroom-overlay-hud',
+        'mindroom-meeting-helper',
+      ]) {
+        const suffix = `/${arch}/MindRoom Chat.app/Contents/Resources/${binary}`;
+        const checks = res.commands.filter((c) => c.args.endsWith(suffix));
+        expect(checks.map(({ cmd, args }) => [cmd, args.slice(0, args.indexOf(' /'))])).toEqual([
+          ['lipo', '-archs'],
+          ['codesign', '--verify --deep --strict'],
+          ['codesign', '-dv --verbose=4'],
+        ]);
+      }
     }
   }, 15_000);
 
@@ -1034,6 +1092,11 @@ writeFileSync(path.join(outDir, 'Contents', 'MacOS', 'MindRoom Desktop Helper'),
     ['failed codesign on overlay HUD', { TEST_FAIL: 'codesign:overlay-hud' }],
     ['wrong Identifier on overlay HUD', { TEST_OVERLAY_HUD_ID: 'chat.mindroom.wrong' }],
     ['missing hardened runtime on overlay HUD', { TEST_OVERLAY_HUD_FLAGS: '0x0(none)' }],
+    ['missing meeting helper', { TEST_FAIL: 'meeting-helper:missing' }],
+    ['single-arch meeting helper', { TEST_MEETING_HELPER_ARCHS: 'arm64' }],
+    ['failed codesign on meeting helper', { TEST_FAIL: 'codesign:meeting-helper' }],
+    ['wrong Identifier on meeting helper', { TEST_MEETING_HELPER_ID: 'chat.mindroom.wrong' }],
+    ['missing hardened runtime on meeting helper', { TEST_MEETING_HELPER_FLAGS: '0x0(none)' }],
     ['missing arm64 desktop helper', { TEST_FAIL: 'desktop-helper:missing' }],
     ['unexpected desktop helper in x64 app', { TEST_FAIL: 'desktop-helper:x64-present' }],
     ['failed codesign on desktop helper', { TEST_FAIL: 'codesign:desktop-helper' }],

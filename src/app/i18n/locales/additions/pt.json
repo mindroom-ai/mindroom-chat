@@ -427,7 +427,11 @@
       "forgotPassword": "Esqueceu-se da palavra-passe?",
       "mayUseSso": "Esta conta pode usar o login com {{provider}}. Use o botão {{provider}} acima."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Sair da conta encerra a transcrição da reunião. O áudio ainda não enviado pode ser perdido."
+    },
     "partUnavailable": {
+      "finishMeeting": "Conclua a transcrição da reunião antes de continuar.",
       "failed": "Não foi possível carregar. Verifique sua conexão e tente novamente.",
       "retry": "Tentar novamente",
       "reloadNeeded": "Para carregar isto, é preciso recarregar a página. Mensagens não enviadas, arquivos anexados e uma chamada em andamento seriam perdidos.",
@@ -882,6 +886,31 @@
       "subspaceOptions": "Opções de {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transcrever uma reunião",
+        "busy": "Já há uma reunião em andamento",
+        "checking": "Verificando esta conversa…",
+        "consent": "Confirme a reunião na janela do Mac.",
+        "live": "Gravando",
+        "paused": "Gravação pausada",
+        "stopping": "Parando a gravação…",
+        "finishing": "Gravação encerrada. Finalizando a transcrição…",
+        "saved": "Transcrição salva",
+        "private": "Privada",
+        "shared": "Compartilhada",
+        "gap": "Não foi possível transcrever parte do áudio.",
+        "pause": "Pausar transcrição",
+        "resume": "Retomar transcrição",
+        "stop": "Parar transcrição",
+        "open": "Abrir transcrição",
+        "issue": {
+          "ineligible": "Não foi possível verificar esta conversa para transcrição.",
+          "roomBusy": "Já há uma chamada nesta conversa.",
+          "permission": "A permissão de áudio foi negada.",
+          "unconfirmed": "Não foi possível confirmar a transcrição.",
+          "failed": "Não foi possível continuar a transcrição."
+        }
+      },
       "panel": {
         "title": "Chamada",
         "close": "Fechar a visão da chamada",
@@ -961,6 +990,11 @@
       "access": {
         "membersCannotJoin": "Os membros desta sala não podem entrar nas suas chamadas.",
         "allowMembers": "Permitir que os membros entrem"
+      },
+      "external": {
+        "title": "Chamada externa",
+        "inApp": "Chamada em {{appName}}",
+        "others": "Outras pessoas"
       },
       "transcript": {
         "title": "Chamada de voz",
@@ -2910,6 +2944,10 @@
     "replyInThread": "Responder no tópico…",
     "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
+    "modelChangeDraftEdited": "O rascunho foi alterado durante a mudança de modelo. Verifique o rascunho e envie novamente.",
+    "modelChangePending": "Mensagem não enviada. Aguarde até que a mudança de modelo termine e envie novamente.",
+    "modelChangeNotConfirmed": "A sua mensagem não foi enviada porque a mudança de modelo não foi confirmada.",
+    "modelChangeSending": "Envio após a mudança de modelo…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {
       "actions": {
@@ -3051,6 +3089,7 @@
   "shortcuts": {
     "help": {
       "title": "Atalhos de teclado",
+      "search": "Pesquisar atalhos de teclado",
       "close": "Fechar",
       "hintsSwitch": "Mostrar dicas de atalhos ao manter {{key}} premido"
     },

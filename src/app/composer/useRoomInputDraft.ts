@@ -1,7 +1,13 @@
 import { useStore } from 'jotai';
-import { useCallback, useLayoutEffect, useRef } from 'react';
-import { Editor, Transforms } from 'slate';
-import { isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { createEditor, Editor, Transforms } from 'slate';
+import {
+  createParagraphElement,
+  isEmptyEditor,
+  resetEditor,
+  resetEditorHistory,
+  withInlineElements,
+} from '../editor/utils';
 import { roomIdToMsgDraftAtomFamily } from './roomInputDrafts';
 
 // The drafts mounted composers show, each counted once per composer.
@@ -17,6 +23,20 @@ export const isDraftShown = (draftKey: string): boolean => shownDrafts.has(draft
 export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
   const store = useStore();
   const draftAtom = roomIdToMsgDraftAtomFamily(draftKey);
+  const { initialDraft, initialValue } = useMemo(() => {
+    const initialDraft = store.get(draftAtom);
+    if (!initialDraft.length) return { initialDraft, initialValue: [createParagraphElement()] };
+    // Normalize a private copy before Slate renders it, not the live editor during mount.
+    const seed = withInlineElements(createEditor());
+    seed.children = structuredClone(initialDraft);
+    Editor.normalize(seed, { force: true });
+    return {
+      initialDraft,
+      initialValue: seed.children.length > 0 ? seed.children : [createParagraphElement()],
+    };
+    // A replacement editor takes a fresh initialValue even when the draft key stays the same.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftAtom, editor, store]);
   const activeRef = useRef<{ editor: Editor; atom: typeof draftAtom }>(undefined);
   const savingRef = useRef(false);
 
@@ -40,7 +60,14 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
       if (draft.length > 0) Transforms.insertFragment(editor, JSON.parse(JSON.stringify(draft)));
       resetEditorHistory(editor);
     };
-    restoreDraft();
+    // Slate has already rendered these nodes on mount. Replacing them here can leave focus
+    // resolving a leaf with no DOM node: uncontrolled Slate subscribes to changes passively.
+    // Activity keeps those nodes when hidden, but the draft can change while unsubscribed.
+    if (editor.children === initialValue && store.get(draftAtom) === initialDraft) {
+      Transforms.deselect(editor);
+      Transforms.select(editor, Editor.end(editor, []));
+      resetEditorHistory(editor);
+    } else restoreDraft();
     activeRef.current = { editor, atom: draftAtom };
     const unsubscribe = store.sub(draftAtom, restoreDraft);
     shownDrafts.set(draftKey, (shownDrafts.get(draftKey) ?? 0) + 1);
@@ -51,10 +78,8 @@ export const useRoomInputDraft = (editor: Editor, draftKey: string) => {
       const shown = (shownDrafts.get(draftKey) ?? 1) - 1;
       if (shown > 0) shownDrafts.set(draftKey, shown);
       else shownDrafts.delete(draftKey);
-      // Nothing else to undo: the next destination's effect restores its own draft into
-      // this editor, and an unmounted editor is discarded.
     };
-  }, [draftAtom, draftKey, editor, saveDraft, store]);
+  }, [draftAtom, draftKey, editor, initialDraft, initialValue, saveDraft, store]);
 
-  return saveDraft;
+  return { initialValue, saveDraft };
 };

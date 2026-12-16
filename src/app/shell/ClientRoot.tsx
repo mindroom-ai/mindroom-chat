@@ -17,6 +17,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';
 import { pendingUploadSendsAtom } from '../composer/pendingUploadSend';
+import { detachedDictationSendsAtom } from '../composer/roomInputDrafts';
 import { useTranslation } from 'react-i18next';
 import { ClientEvent, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import type { ISyncStateData } from 'matrix-js-sdk/lib/sync';
@@ -658,7 +659,11 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   const store = useStore();
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (store.get(pendingUploadSendsAtom).size === 0) return;
+      if (
+        store.get(pendingUploadSendsAtom).size === 0 &&
+        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
+      )
+        return;
       event.preventDefault();
       event.returnValue = true;
     };

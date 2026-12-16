@@ -9,7 +9,7 @@ import {
   matrixPeerKey,
   responseTargetKeys,
   STATUS_READ_TIMEOUTS,
-  type MindroomRequestInit,
+  type MindroomCarrier,
 } from '../lib/mindroomHttp';
 import { MatrixHttpDiscoveryError, MindroomServerError } from '../lib/mindroomRequestError';
 import type { ClientSessions } from './clientSessions';
@@ -70,7 +70,7 @@ function route(
   } = {}
 ) {
   const target = matrixPeerKey(room, `@mindroom_agent:${host}`);
-  const send = vi.fn(async (url: string, _init?: MindroomRequestInit) => {
+  const send = vi.fn<MindroomCarrier['send']>(async (url) => {
     const response =
       url === `${path}/available`
         ? Response.json(
@@ -193,7 +193,11 @@ it('tries sibling rooms sequentially on discovery failure and again on Retry', a
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByRole('article', { name: 'fictional-work' });
     expect(attempted.slice(before)).toEqual([first, sibling, sibling]);
-    expect(send).toHaveBeenLastCalledWith(path, expect.objectContaining({ targetKey: target }));
+    expect(send).toHaveBeenLastCalledWith(
+      path,
+      expect.objectContaining({ targetKey: target }),
+      expect.any(Function)
+    );
   } finally {
     act(() => markClientClosed(mx));
   }
@@ -210,8 +214,10 @@ it('hides and aborts private usage at deactivation, before the final request fin
   refresh = true;
   fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
   await waitFor(() => expect(personal.send).toHaveBeenCalledTimes(4));
-  const report = personal.send.mock.calls.at(-1)?.[1]?.signal;
-  const capability = background.send.mock.calls[0]?.[1]?.signal;
+  const [, report, canDispatchReport] = personal.send.mock.calls.at(-1)!;
+  const [, capability, canDispatchCapability] = background.send.mock.calls[0]!;
+  expect(canDispatchReport?.()).toBe(true);
+  expect(canDispatchCapability?.()).toBe(true);
   const drain = deferred<void>();
   const finalRequest = vi.fn(() => drain.promise);
   directMindroomTransport(view.client, 'https://private.test')!.beforeRevoke(finalRequest);
@@ -219,8 +225,10 @@ it('hides and aborts private usage at deactivation, before the final request fin
   try {
     act(() => {
       flushed = flushMindroomBeforeRevoke(view.client);
-      expect(report?.aborted).toBe(true);
-      expect(capability?.aborted).toBe(true);
+      expect(report?.signal?.aborted).toBe(true);
+      expect(capability?.signal?.aborted).toBe(true);
+      expect(canDispatchReport?.()).toBe(false);
+      expect(canDispatchCapability?.()).toBe(false);
     });
     expect(finalRequest).toHaveBeenCalledOnce();
     expect(isClientClosed(view.client)).toBe(false);
@@ -267,13 +275,14 @@ it('shares an encrypted capability probe and shows a non-admin breakdown only af
   const view = app([server]);
   await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
   expect(send.mock.calls).toEqual([
-    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
+    [`${path}/available`, expect.objectContaining({ method: 'GET' }), expect.any(Function)],
   ]);
   view.open();
   const card = await screen.findByRole('article', { name: 'fictional-work' });
   expect(send.mock.calls.at(-1)).toEqual([
     path,
     expect.objectContaining({ method: 'GET', targetKey: target, ...STATUS_READ_TIMEOUTS }),
+    expect.any(Function),
   ]);
   expect(screen.queryByTestId('usage-unavailable')).toBeNull();
   expect(within(card).getAllByText('API estimate: $2.05').length).toBeGreaterThan(0);
@@ -366,7 +375,8 @@ it('remembers only the selected identity on page reentry and resets it for a new
   await screen.findByRole('article', { name: 'selected' });
   expect(second.send).toHaveBeenLastCalledWith(
     path,
-    expect.objectContaining({ method: 'GET', targetKey: second.target })
+    expect.objectContaining({ method: 'GET', targetKey: second.target }),
+    expect.any(Function)
   );
   expect(first.send).toHaveBeenCalledTimes(2);
   await act(async () => finish(fixture));
@@ -396,7 +406,8 @@ it('keeps the same Matrix agent selected when its representative room changes', 
   await waitFor(() =>
     expect(old.send).toHaveBeenLastCalledWith(
       path,
-      expect.objectContaining({ method: 'GET', targetKey: old.target })
+      expect.objectContaining({ method: 'GET', targetKey: old.target }),
+      expect.any(Function)
     )
   );
 
@@ -409,7 +420,8 @@ it('keeps the same Matrix agent selected when its representative room changes', 
   await screen.findByRole('article', { name: 'current' });
   expect(replacement.send).toHaveBeenLastCalledWith(
     path,
-    expect.objectContaining({ method: 'GET', targetKey: replacement.target })
+    expect.objectContaining({ method: 'GET', targetKey: replacement.target }),
+    expect.any(Function)
   );
   expect(other.send).toHaveBeenCalledOnce();
   await act(async () => finish(fixture));
@@ -551,7 +563,8 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   expect(linked.send).toHaveBeenCalledTimes(5);
   expect(linked.send).toHaveBeenLastCalledWith(
     path,
-    expect.objectContaining({ method: 'GET', targetKey: linked.target })
+    expect.objectContaining({ method: 'GET', targetKey: linked.target }),
+    expect.any(Function)
   );
   expect(send).toHaveBeenCalledTimes(3);
 });
@@ -584,8 +597,8 @@ it('rechecks capabilities on Refresh without switching away from the pinned HTTP
     path,
   ]);
   expect(linked.send.mock.calls).toEqual([
-    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
-    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
+    [`${path}/available`, expect.objectContaining({ method: 'GET' }), expect.any(Function)],
+    [`${path}/available`, expect.objectContaining({ method: 'GET' }), expect.any(Function)],
   ]);
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Server' })).toBeTruthy();

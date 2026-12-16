@@ -10,8 +10,12 @@ import { textDirection } from '../../ui/directional';
 import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
-import { callTranscriptionAtom } from '../transcription/transcriptionState';
-import { dismissTranscriptPanel, transcriptRoomId } from '../transcription/transcriptPanel';
+import { useCanShowCallTranscript } from '../transcription/transcriptionState';
+import {
+  dismissCallTranscriptPanel,
+  transcriptRoomId,
+  transcriptTitleKey,
+} from '../transcription/transcriptPanel';
 import { useLiveTranscript } from '../transcription/useLiveTranscript';
 import { useCallWindowSize } from './callWindowFrame';
 import {
@@ -55,9 +59,8 @@ const useFocusHandleOnLeave = (ref: RefObject<HTMLElement | null>) =>
 const useTranscriptLayout = (room: Room): TranscriptLayout | undefined => {
   const userId = useMatrixClient().getSafeUserId();
   const shown = useAtomValue(getCallWindowTranscriptAtom(userId));
-  const transcription = useAtomValue(callTranscriptionAtom);
   const size = useCallWindowSize();
-  const answered = transcription?.roomId === room.roomId && transcription.status !== 'joining';
+  const answered = useCanShowCallTranscript(room.roomId);
   return shown && answered && size ? transcriptLayout(size) : undefined;
 };
 
@@ -167,7 +170,11 @@ function Subtitle({ room, line }: { room: Room; line: TranscriptLine | undefined
         t(GAP_KEYS[line.reason])
       ) : (
         <>
-          <span className={css.SubtitleName}>{getSenderName(room, line.userId)}</span>{' '}
+          <span className={css.SubtitleName}>
+            {line.speaker === 'others'
+              ? t('featureUi.calls.external.others')
+              : getSenderName(room, line.userId)}
+          </span>{' '}
           <span dir={textDirection(line.text) ?? 'auto'}>{line.text}</span>
         </>
       )}
@@ -192,7 +199,7 @@ function Transcript({ room, layout, grow, paneRef }: TranscriptProps) {
   const { t } = useTranslation();
   // It is this device's call: its transcriber (with an agent, its reader) reads it, and the window
   // only shows what it read.
-  const view = useLiveTranscript(room, READ_MS, false);
+  const view = useLiveTranscript(room, READ_MS, { reading: false });
   const lines = view.live?.lines ?? [];
   const subtitle = layout === 'subtitle';
   // The focus the pane or its scroll box had goes to the window's handle, as the divider's does,
@@ -217,7 +224,7 @@ function Transcript({ room, layout, grow, paneRef }: TranscriptProps) {
           className={css.PaneBody}
           members={false}
           // Out of sight under the subtitle, it takes no focus; its log still announces each line.
-          label={subtitle ? undefined : t('featureUi.calls.transcription.liveTranscript')}
+          label={subtitle ? undefined : t(transcriptTitleKey(view.state !== 'unavailable'))}
         />
       </div>
       {subtitle && <Subtitle room={room} line={lines[lines.length - 1]} />}
@@ -234,13 +241,13 @@ function Transcript({ room, layout, grow, paneRef }: TranscriptProps) {
 export function WindowTranscript({ room, children }: { room: Room; children: ReactNode }) {
   const userId = useMatrixClient().getSafeUserId();
   const layout = useTranscriptLayout(room);
-  // One transcript at a time: once it shows here (also when it was left on and MindRoom answers
-  // for a call just joined), the call's side transcript closes, so each line is read out once.
+  // Once this call's transcript shows here (also when left on and MindRoom answers for a call
+  // just joined), its side transcript closes so each line is read out once.
   const store = useStore();
   const { roomId } = room;
   const shows = layout !== undefined;
   useEffect(() => {
-    if (shows) dismissTranscriptPanel(store, transcriptRoomId(store, roomId));
+    if (shows) dismissCallTranscriptPanel(store, transcriptRoomId(store, roomId));
   }, [roomId, shows, store]);
   // The row's Transcript, outside the window, hands its focus to the transcript it opened here; one
   // that shows on its own (the controls' switch, left on for a call just joined) takes none. The

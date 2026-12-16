@@ -133,8 +133,8 @@ describe('readClientPlugins', () => {
     expect(readClientPlugins(' , ')).toEqual([]);
   });
 
-  it('accepts a plugin that requires SDK v86 for loaded silent checks', () => {
-    expect(readClientPlugins(pluginDir(declaring({ apiVersion: 86 })))).toHaveLength(1);
+  it.each([86, 87, 88, 89])('accepts a plugin that requires SDK v%s', (apiVersion) => {
+    expect(readClientPlugins(pluginDir(declaring({ apiVersion })))).toHaveLength(1);
   });
 
   it('reads the id, version, optional metadata, entry and build module of each listed directory, in order', () => {
@@ -314,6 +314,7 @@ describe('clientPlugins', () => {
     expect(aliases({ E2E_FIXTURE_PAGES: '1' }, 'build')).toContain('@mindroom/client-sdk/fixtures');
     expect(aliases({}, 'build')).not.toContain('@mindroom/client-sdk/fixtures');
     expect(aliases({}, 'build')).toContain('@mindroom/client-sdk/core');
+    expect(aliases({}, 'build')).toContain('@mindroom/client-sdk/desktop');
   });
 
   it('resolves the client SDK for a plugin outside this repository', async () => {

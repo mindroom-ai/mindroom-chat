@@ -63,6 +63,7 @@ import {
   type PolicyContext,
 } from './desktopAccessPolicy';
 import { createDesktopAccessTray } from './desktopAccessTray';
+import { MEETING_SHUTDOWN_BLOCKED } from './meetingCaptureIpc';
 import { createDesktopControlHud, type DesktopControlHudHandle } from './desktopControlHud';
 import {
   DesktopBridgeProcess,
@@ -144,6 +145,8 @@ export type DesktopAccessOptions = {
   nativeBinaryPath?: string;
   nativeIconPath?: string;
   isQuitting: () => boolean;
+  relaunchBlocked?: () => Promise<boolean>;
+  releaseIdleMeeting?: () => Promise<boolean>;
   onBeforeRelaunch?: () => void;
   getMainWindow?: () => Electron.BrowserWindow | undefined;
   liveCapture?: LiveCaptureProvider;
@@ -1817,12 +1820,16 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     async relaunch(): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
-      if (setupWork || stopPromise) return { ok: false, code: 'SETUP_IN_PROGRESS' };
+      if (await options.relaunchBlocked?.()) return MEETING_SHUTDOWN_BLOCKED;
+      if (options.isQuitting() || setupWork || stopPromise)
+        return { ok: false, code: 'SETUP_IN_PROGRESS' };
       const auth = knownPairing();
       if (auth) {
         const result = await trackSetupWork(rollbackSetup(auth));
         if (!result.ok) return result;
       }
+      if (options.isQuitting()) return { ok: false, code: 'SETUP_IN_PROGRESS' };
+      if ((await options.releaseIdleMeeting?.()) === false) return MEETING_SHUTDOWN_BLOCKED;
       await this.stop();
       options.onBeforeRelaunch?.();
       app.relaunch();

@@ -54,6 +54,7 @@ const LAYOUT_KEY = 'mindroom.threadColumn.layout';
 
 const state = vi.hoisted(() => ({
   thread: undefined as string | undefined,
+  pendingUpload: false,
   threadBodySwipeWithin: undefined as RefObject<Element | null> | undefined,
   main: undefined as RoomTimelineProps | undefined,
   focused: [] as (string | undefined)[],
@@ -93,6 +94,18 @@ const state = vi.hoisted(() => ({
   viewMode: 'compact',
   threadColumns: false,
   headerProps: [] as Array<{ passive?: boolean; openThreadId?: string; threadId?: string }>,
+}));
+
+vi.mock('../composer/PendingSubmissionPane', () => ({
+  usePendingThread: () => ({ selected: state.pendingUpload ? {} : undefined }),
+  PendingSubmissionPane: () => <div>Pending upload</div>,
+}));
+vi.mock('../calls/transcription/MeetingCaptureStatus', () => ({
+  MeetingCaptureStatus: () => (
+    <button type="button" data-testid="meeting-status">
+      Stop transcription
+    </button>
+  ),
 }));
 
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
@@ -393,6 +406,7 @@ class TestPointerEvent extends MouseEvent {
 
 beforeEach(() => {
   state.thread = '$thread';
+  state.pendingUpload = false;
   state.main = undefined;
   state.focused = [];
   state.exitThread.mockClear();
@@ -466,6 +480,22 @@ const tree = (props: Partial<RoomViewProps> = {}, screenSize = ScreenSize.Deskto
 const renderView = (props: Partial<RoomViewProps> = {}, screenSize = ScreenSize.Desktop) =>
   render(tree(props, screenSize));
 const rerenderView = (rerender: (ui: ReactNode) => void) => rerender(tree());
+it.each(['thread', 'pending upload'])(
+  'shows one strip in the active full-width %s pane',
+  (kind) => {
+    if (kind === 'pending upload') {
+      state.thread = undefined;
+      state.pendingUpload = true;
+    }
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    renderView({}, ScreenSize.Mobile);
+    const pane = screen.getByTestId('thread-column');
+    expect(screen.queryAllByTestId('meeting-status')).toHaveLength(1);
+    const stop = within(pane).getByRole('button', { name: 'Stop transcription' });
+    expect(stop.closest('[inert]')).toBeNull();
+  }
+);
+
 it('passes the For me action from the room to its timeline', () => {
   state.thread = undefined;
   renderView();

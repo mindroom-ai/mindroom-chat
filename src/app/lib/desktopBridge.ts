@@ -1,4 +1,5 @@
 import type { LiveDesktopBridge } from './liveDesktop';
+import type { MeetingCaptureEvent, MeetingCaptureHost } from './meetingCaptureTypes';
 
 /** Shell-level events pushed from the Electron main process to the page. */
 export type DesktopShellEvent =
@@ -14,6 +15,7 @@ export type DesktopShellEvent =
   | { type: 'desktop-access-status'; snapshot: DesktopAccessSnapshot }
   | { type: 'shell-approval-status'; pending: DesktopShellApprovalRequest | null }
   | { type: 'open-desktop-access-settings' }
+  | { type: 'meeting-capture'; event: MeetingCaptureEvent }
   | { type: 'profiles-changed' }
   | { type: 'open-profiles' };
 export type DesktopResult<T> =
@@ -479,6 +481,9 @@ export type DesktopBridge = {
   liveDesktop?: LiveDesktopBridge;
   shellApproval?: DesktopShellApprovalBridge;
   profiles?: DesktopProfilesBridge;
+  meetingCapture?: MeetingCaptureHost;
+  /** Internal account cleanup. Blocks reacquisition from the outgoing document. */
+  releaseMeetingCapture?: (mode?: 'if-idle') => Promise<boolean>;
 };
 
 declare global {

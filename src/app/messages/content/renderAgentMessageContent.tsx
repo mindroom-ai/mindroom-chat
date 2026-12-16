@@ -397,7 +397,7 @@ function AgentReplyBody({
     return splitFinishedWorkDom(
       displayDom,
       htmlReactParserOptions,
-      compactions.length > 1 && compactions.every(({ status }) => status === 'success')
+      compactions.length > 0 && compactions.every(({ status }) => status === 'success')
     );
   }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
 

@@ -59,12 +59,18 @@ const message = (id: string, sender: string, ts: number, body: string) =>
     },
   });
 
-const showPeek = (mx: MatrixClient, room: Room, thread: Thread) =>
+const showPeek = (mx: MatrixClient, room: Room, thread: Thread, linkedReplyId?: string) =>
   render(
     <MemoryRouter>
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={{}}>
-          <ThreadPeek room={room} thread={thread} titleId="peek-title" close={vi.fn()} />
+          <ThreadPeek
+            room={room}
+            thread={thread}
+            linkedReplyId={linkedReplyId}
+            titleId="peek-title"
+            close={vi.fn()}
+          />
         </ClientConfigProvider>
       </MatrixClientProvider>
     </MemoryRouter>
@@ -251,6 +257,14 @@ it('folds a threaded upload caption into the root instead of counting it as a re
   });
   expect(screen.getByText('Independent reply')).toBeTruthy();
   expect(screen.getByText('1 reply')).toBeTruthy();
+});
+
+it('previews a linked root caption without counting it as a reply', () => {
+  const { file: root, caption } = captionedFile(ROOT);
+  const { mx, thread } = fixture(root, [caption], caption);
+  showPeek(mx, thread.room, thread, caption.getId());
+  expect(screen.getByText('The notes')).toBeTruthy();
+  expect(screen.getByText('0 replies')).toBeTruthy();
 });
 
 it('previews a file reply’s caption and edit without counting it separately', () => {

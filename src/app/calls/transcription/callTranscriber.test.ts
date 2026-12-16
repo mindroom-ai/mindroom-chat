@@ -269,8 +269,32 @@ describe('CallTranscriber joining', () => {
     expect(t.joins()).toBe(3);
   });
 
+  it('reports a first-join conflict, without capture or reads, and recovers on its heartbeat', async () => {
+    const t = setup();
+    const conflict = () => json({ code: 'call-in-progress' }, 409);
+    t.server.join.mockImplementationOnce(conflict).mockImplementationOnce(conflict);
+    t.transcriber.setMicrophone(MIC_A);
+    t.transcriber.start();
+    await advance();
+    expect(t.statuses).toEqual(['unavailable']);
+    expect(t.log).toEqual(['join']);
+    expect(t.updates).toEqual([]);
+
+    await advance(39_999);
+    expect(t.log).toEqual(['join', 'join']);
+    expect(t.startCapture).not.toHaveBeenCalled();
+    expect(t.updates).toEqual([]);
+
+    await advance(1);
+    expect(t.statuses).toEqual(['unavailable', 'transcribing']);
+    expect(t.steps()).toEqual(['join', 'join', 'join', 'listen mic-a']);
+    expect(t.reads()).toBe(1);
+    expect(t.updates[0]).toEqual({ type: 'call', call: CALL });
+  });
+
   it.each([
     ['the server answered with an error', serverError],
+    ['the server answered with a different conflict', () => json({ code: 'invalid' }, 409)],
     [
       'the server could not be reached',
       () => {

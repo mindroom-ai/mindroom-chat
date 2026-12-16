@@ -409,7 +409,11 @@
       "forgotPassword": "Lupa kata sandi?",
       "mayUseSso": "Akun ini mungkin menggunakan masuk dengan {{provider}}. Gunakan tombol {{provider}} di atas."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Keluar akan menghentikan transkripsi rapat. Audio yang belum terkirim mungkin hilang."
+    },
     "partUnavailable": {
+      "finishMeeting": "Selesaikan transkripsi rapat sebelum melanjutkan.",
       "failed": "Ini tidak dapat dimuat. Periksa koneksi Anda dan coba lagi.",
       "retry": "Coba lagi",
       "reloadNeeded": "Untuk memuat ini, halaman perlu dimuat ulang. Pesan yang belum terkirim, berkas yang dilampirkan, dan panggilan yang sedang berlangsung akan hilang.",
@@ -850,6 +854,31 @@
       "subspaceOptions": "Opsi {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Transkripsikan rapat",
+        "busy": "Rapat sudah berlangsung",
+        "checking": "Memeriksa percakapan ini…",
+        "consent": "Konfirmasikan rapat pada dialog Mac.",
+        "live": "Merekam",
+        "paused": "Rekaman dijeda",
+        "stopping": "Menghentikan rekaman…",
+        "finishing": "Rekaman dihentikan. Menyelesaikan transkrip…",
+        "saved": "Transkrip tersimpan",
+        "private": "Pribadi",
+        "shared": "Bersama",
+        "gap": "Sebagian audio tidak dapat ditranskripsikan.",
+        "pause": "Jeda transkripsi",
+        "resume": "Lanjutkan transkripsi",
+        "stop": "Hentikan transkripsi",
+        "open": "Buka transkrip",
+        "issue": {
+          "ineligible": "Percakapan ini tidak dapat diverifikasi untuk transkripsi.",
+          "roomBusy": "Sudah ada panggilan di percakapan ini.",
+          "permission": "Izin audio ditolak.",
+          "unconfirmed": "Transkrip tidak dapat dikonfirmasi.",
+          "failed": "Transkripsi tidak dapat dilanjutkan."
+        }
+      },
       "panel": {
         "title": "Panggilan",
         "close": "Tutup tampilan panggilan",
@@ -925,6 +954,11 @@
       "access": {
         "membersCannotJoin": "Anggota ruangan ini tidak bisa bergabung ke panggilannya.",
         "allowMembers": "Izinkan anggota bergabung"
+      },
+      "external": {
+        "title": "Panggilan eksternal",
+        "inApp": "Panggilan di {{appName}}",
+        "others": "Orang lain"
       },
       "transcript": {
         "title": "Panggilan suara",
@@ -2724,6 +2758,10 @@
     "replyInThread": "Balas di utas…",
     "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
+    "modelChangeDraftEdited": "Draf berubah saat menunggu pergantian model. Periksa draf lalu kirim lagi.",
+    "modelChangePending": "Pesan tidak terkirim. Tunggu hingga pergantian model selesai, lalu kirim lagi.",
+    "modelChangeNotConfirmed": "Pesan Anda tidak terkirim karena pergantian model tidak dikonfirmasi.",
+    "modelChangeSending": "Dikirim setelah model berganti…",
     "newThreadWith": "Utas baru dengan {{name}}…",
     "aiEdit": {
       "actions": {
@@ -2861,6 +2899,7 @@
   "shortcuts": {
     "help": {
       "title": "Pintasan keyboard",
+      "search": "Cari pintasan keyboard",
       "close": "Tutup",
       "hintsSwitch": "Tampilkan petunjuk pintasan saat menahan {{key}}"
     },

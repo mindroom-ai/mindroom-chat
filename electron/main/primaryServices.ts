@@ -25,6 +25,7 @@ import { resolveDesktopHelperBinary } from './desktopBridgeProcess';
 import { createScreenshotHelper, resolveHelperPath, type ScreenshotTarget } from './helper';
 import { handle, sendDesktopStatusEvent, type Result } from './ipc';
 import { getMainWindow, isQuitting, setQuitting } from './mainWindow';
+import { MEETING_SHUTDOWN_BLOCKED } from './meetingCaptureIpc';
 import { resolveControlHudIconPath, resolveControlHudPath } from './nativeControlHud';
 import { getOverlayPids, setCaptureHudWindows } from './nativeOverlayHud';
 import { createQuickCapture } from './quickCapture';
@@ -46,6 +47,8 @@ type Options = {
   focusMainWindow: () => void;
   openDesktopAccessSettings: () => void;
   prepareForQuit: () => void;
+  capturePending: () => Promise<boolean>;
+  releaseIdleMeeting: () => Promise<boolean>;
   closeSecondaries?: () => Promise<boolean>;
   hasRunningSecondaries: () => boolean;
   onUpdateStatusChange: () => void;
@@ -56,6 +59,8 @@ function createAccess({
   focusMainWindow,
   openDesktopAccessSettings,
   prepareForQuit,
+  capturePending,
+  releaseIdleMeeting,
   mainOwners,
 }: Options) {
   const unpackaged = !app.isPackaged;
@@ -105,6 +110,8 @@ function createAccess({
     }),
     nativeIconPath: resolveControlHudIconPath(controlHudPaths),
     isQuitting,
+    relaunchBlocked: capturePending,
+    releaseIdleMeeting,
     onBeforeRelaunch: prepareForQuit,
     getMainWindow,
     liveCapture: { getCopilotCapture, onCopilotCaptureChange },
@@ -217,6 +224,7 @@ const showUpdateDialog = (
 function createUpdates({
   mainOwners,
   prepareForQuit,
+  capturePending,
   closeSecondaries,
   hasRunningSecondaries,
   onUpdateStatusChange,
@@ -287,7 +295,12 @@ function createUpdates({
       if (waitForDialog) await warning;
       else void warning.catch(() => undefined);
     };
+    const finishFirst = () => {
+      void warn(MEETING_SHUTDOWN_BLOCKED.message).catch(() => undefined);
+      return MEETING_SHUTDOWN_BLOCKED;
+    };
     try {
+      if (await capturePending()) return finishFirst();
       if (!(await closeSecondaries?.())) {
         await warn(
           closeSecondaries
@@ -296,6 +309,9 @@ function createUpdates({
         );
         return { ok: false, code: 'PROFILES_OPEN' };
       }
+      if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
+      // A meeting may have started while secondary profiles were closing.
+      if (await capturePending()) return finishFirst();
       if (!updater.readyVersion()) return { ok: false, code: 'NOT_READY' };
       updater.install();
       return { ok: true, value: undefined };

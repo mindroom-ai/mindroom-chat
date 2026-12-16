@@ -97,6 +97,9 @@ const CAPITAL_LETTER = /^\p{Lu}/u;
 const WRITTEN_WITHOUT_SPACES =
   /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
+export const startsWithUnspacedScript = (text: string): boolean =>
+  WRITTEN_WITHOUT_SPACES.test(text);
+
 const foldUnit = (unit: string): string =>
   unit
     .normalize('NFD')
@@ -128,7 +131,7 @@ const unitOf = (unit: string): Unit => {
     word: WORD_LETTER.test(unit),
     small: SMALL_LETTER.test(unit),
     capital: CAPITAL_LETTER.test(unit),
-    unspaced: WRITTEN_WITHOUT_SPACES.test(unit),
+    unspaced: startsWithUnspacedScript(unit),
   };
   if (unitCache.size >= UNIT_CACHE_SIZE) unitCache.clear();
   unitCache.set(unit, made);

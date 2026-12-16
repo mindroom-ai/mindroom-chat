@@ -409,7 +409,11 @@
       "forgotPassword": "忘记密码？",
       "mayUseSso": "此账户可能使用 {{provider}} 登录。请使用上方的 {{provider}} 按钮。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "退出登录将结束会议转录，尚未发送的音频可能会丢失。"
+    },
     "partUnavailable": {
+      "finishMeeting": "请先完成会议转录，再继续。",
       "failed": "无法加载。请检查网络连接后重试。",
       "retry": "重试",
       "reloadNeeded": "需要重新加载页面才能加载此内容。未发送的消息、已添加的文件和进行中的通话将会丢失。",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} 选项"
     },
     "calls": {
+      "meeting": {
+        "start": "转写会议",
+        "busy": "已有会议正在进行",
+        "checking": "正在验证此对话…",
+        "consent": "请在 Mac 提示中确认会议。",
+        "live": "正在录制",
+        "paused": "录制已暂停",
+        "stopping": "正在停止录制…",
+        "finishing": "录制已停止。正在完成转写稿…",
+        "saved": "转写稿已保存",
+        "private": "私密",
+        "shared": "共享",
+        "gap": "部分音频无法转写。",
+        "pause": "暂停转写",
+        "resume": "继续转写",
+        "stop": "停止转写",
+        "open": "打开转写稿",
+        "issue": {
+          "ineligible": "无法验证此对话是否可以转写。",
+          "roomBusy": "此对话中已有通话。",
+          "permission": "音频权限已被拒绝。",
+          "unconfirmed": "无法确认转写稿。",
+          "failed": "无法继续转写。"
+        }
+      },
       "panel": {
         "title": "通话",
         "close": "关闭通话视图",
@@ -925,6 +954,11 @@
       "access": {
         "membersCannotJoin": "此房间的成员无法加入其中的通话。",
         "allowMembers": "允许成员加入"
+      },
+      "external": {
+        "title": "外部通话",
+        "inApp": "{{appName}} 中的通话",
+        "others": "其他人"
       },
       "transcript": {
         "title": "语音通话",
@@ -2724,6 +2758,10 @@
     "replyInThread": "在讨论串中回复…",
     "newThread": "新话题…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
+    "modelChangeDraftEdited": "等待切换模型时，草稿已修改。请检查内容后重新发送。",
+    "modelChangePending": "消息未发送。请等待模型切换完成后重新发送。",
+    "modelChangeNotConfirmed": "由于无法确认模型已切换，消息未发送。",
+    "modelChangeSending": "模型切换后发送…",
     "newThreadWith": "与 {{name}} 新建讨论串…",
     "aiEdit": {
       "actions": {
@@ -2861,6 +2899,7 @@
   "shortcuts": {
     "help": {
       "title": "键盘快捷键",
+      "search": "搜索键盘快捷键",
       "close": "关闭",
       "hintsSwitch": "按住 {{key}} 时显示快捷键提示"
     },

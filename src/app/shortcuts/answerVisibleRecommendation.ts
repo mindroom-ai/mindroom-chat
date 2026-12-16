@@ -2,10 +2,13 @@ const PANE = '[data-conversation-pane]';
 const ACTIVE = '[data-conversation-pane="active"]';
 const CARD = '[data-question-answerable]';
 const IDLE_EDITOR = '[data-question-composer="idle"] [data-slate-editor="true"]';
-const READING_ROW = '[data-message-reading-row]';
+const READING_SURFACE = '[data-message-reading-row], [data-thread-context-banner]';
 const CONTROL =
   'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="link"], [tabindex]';
 const HIDDEN = '[inert], [hidden], [aria-hidden="true"]';
+
+export const isIndirectReadingFocus = (focus: Element, interaction: Element): boolean =>
+  focus.matches(READING_SURFACE) && interaction.closest(CONTROL) !== focus;
 
 const onlyVisiblePane = () => {
   const [first, second] = [...document.querySelectorAll(ACTIVE)].filter(
@@ -20,6 +23,7 @@ export function answerVisibleRecommendation(
   isCurrent: (card: Element) => boolean
 ): boolean {
   const { activeElement: focus, body } = document;
+  if (focus && lastInteraction && isIndirectReadingFocus(focus, lastInteraction)) return false;
   const origin = focus === body ? lastInteraction : focus;
   // With no input yet, only a single active pane can own the chord.
   const pane = origin ? origin.closest(PANE) : onlyVisiblePane();
@@ -37,7 +41,7 @@ export function answerVisibleRecommendation(
     const control = origin.closest(CONTROL);
     const reading =
       origin === scroll.parentElement ||
-      (scroll.contains(origin) && (control === scroll || control?.matches(READING_ROW)));
+      (scroll.contains(origin) && (control === scroll || control?.matches(READING_SURFACE)));
     if (origin.closest(HIDDEN) || !(reading || focusedCard || origin.matches(IDLE_EDITOR)))
       return false;
   }

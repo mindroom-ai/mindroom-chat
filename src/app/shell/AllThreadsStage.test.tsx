@@ -29,6 +29,7 @@ import {
   withPendingThreadOriginState,
   type RoomThreadExitTarget,
 } from '../routes/roomNavigateState';
+import { runShortcut } from '../shortcuts/useShortcut';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { AllThreadsHeader } from '../threads/all/AllThreadsHeader';
 import { useIsAllThreadsPassive } from '../threads/all/allThreadsPassiveContext';
@@ -56,9 +57,8 @@ const origin = (overrides?: Partial<RoomThreadExitTarget>) =>
     ...overrides,
   });
 
-vi.mock('../matrix/session/useSessionStore', () => ({
-  useActiveSession: () => ({ sessionId: 'test-session' }),
-}));
+let sessionId: string;
+vi.mock('../matrix/session/useSessionStore', () => ({ useActiveSession: () => ({ sessionId }) }));
 vi.mock('../matrix/hooks/useSpace', () => ({ useSpace: () => ({ roomId: SPACE }) }));
 vi.mock('../routes/useNavToActivePathMapper', () => ({ useNavToActivePathMapper: vi.fn() }));
 vi.mock('../sidebar/ResizablePageNav', () => ({ CollapsiblePageNav: OutletPassthrough }));
@@ -197,6 +197,7 @@ const main = () => {
 };
 
 beforeEach(() => {
+  sessionId = 'test-session';
   Object.assign(probe, { mounts: 0, activePolls: 0, hideWithMarker: [], under: null, space: null });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     x: 0,
@@ -214,6 +215,20 @@ afterEach(() => {
   act(() => skipActiveLiveSlide(false));
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('ignores another account’s room shortcut after going back to All threads', async () => {
+  const { navigate, step, router } = mountStage(homeRoom, ScreenSize.Desktop);
+  await navigate('/threads/', {
+    state: { roomShortcutReturnPath: homeRoom, roomShortcutSessionId: sessionId },
+  });
+  sessionId = 'other-session';
+  await navigate('/home/');
+  await step(-1);
+  act(() => {
+    runShortcut('nextRoom', new KeyboardEvent('keydown'));
+  });
+  expect(router.state.location.pathname).toBe('/threads/');
 });
 
 it('keeps /threads mounted across rotation, then leaves Home to its routed Welcome page', async () => {
@@ -236,7 +251,8 @@ it('keeps /threads mounted across rotation, then leaves Home to its routed Welco
   expect(document.querySelector('[data-all-threads-layer]')).toBeNull();
 });
 
-it.each([spaceRoom, directRoom, homeRoom])('parks /threads/ for %s without a remount', async (roomPath) => {
+const roomPaths = [spaceRoom, directRoom, homeRoom];
+it.each(roomPaths)('parks /threads/ for %s without a remount', async (roomPath) => {
   const { navigate, step } = mountStage('/threads/');
   const overview = screen.getByTestId('threads');
   const layer = overview.closest<HTMLElement>('[data-all-threads-layer]')!;
@@ -260,8 +276,7 @@ it.each([spaceRoom, directRoom, homeRoom])('parks /threads/ for %s without a rem
   const lastPoll = probe.activePolls;
   const beforePeek = { context: probe.under, renders: probe.threadRenders };
   const peek = () => probe.under?.enterLiveAllThreadsPeek() ?? null;
-  const begin = () =>
-    createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: () => undefined });
+  const begin = () => createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: () => undefined });
   let scene: ReturnType<typeof begin>;
   act(() => {
     scene = begin();
@@ -347,7 +362,6 @@ it.each([
   expect(overview.isConnected).toBe(false);
   expect(isLiveSlideActive()).toBe(false);
 });
-
 
 it.each(['promote', 'clear'] as const)(
   'keeps the All Threads list while a room event resolves, then can %s',

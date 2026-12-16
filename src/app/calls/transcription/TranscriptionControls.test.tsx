@@ -31,6 +31,16 @@ const room = {
   membersLoaded: () => true,
 } as unknown as Room;
 
+const CALL = {
+  id: 'call-1',
+  roomId: ROOM_ID,
+  rowEventId: null,
+  startedAt: '2026-11-07T09:29:00Z',
+  endedAt: null,
+  members: ['@ann:example.org', '@bob:example.org'],
+  pausedBy: null,
+};
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -98,15 +108,7 @@ describe('the call controls for transcripts', () => {
     act(() =>
       store.set(liveTranscriptAtom, {
         roomId: ROOM_ID,
-        call: {
-          id: 'call-1',
-          roomId: ROOM_ID,
-          rowEventId: null,
-          startedAt: '2026-11-07T09:29:00Z',
-          endedAt: null,
-          members: ['@ann:example.org', '@bob:example.org'],
-          pausedBy: '@bob:example.org',
-        },
+        call: { ...CALL, pausedBy: '@bob:example.org' },
         lines: [],
         names: {},
       })
@@ -120,7 +122,9 @@ describe('the call controls for transcripts', () => {
     render('transcribing', store);
     store.set(callPanelRoomAtom, ROOM_ID);
     const transcript = () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Live transcript"]');
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Live transcript"], [aria-label="Transcript"]'
+      );
 
     act(() => transcript()?.click());
     expect(store.get(transcriptPanelAtom)).toEqual({ roomId: ROOM_ID, replacedCall: true });
@@ -188,8 +192,11 @@ describe('the call controls for transcripts', () => {
     act(() => transcript()?.click());
 
     // MindRoom went away: the window still shows what it read, and the switch still hides it.
-    act(() => store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' }));
-    expect(labels()).toEqual(['Live transcript']);
+    act(() => {
+      store.set(liveTranscriptAtom, { roomId: ROOM_ID, call: CALL, lines: [], names: {} });
+      store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' });
+    });
+    expect(labels()).toEqual(['Transcript']);
     expect(transcript()?.getAttribute('aria-pressed')).toBe('true');
     act(() => transcript()?.click());
     expect(store.get(settings()).transcript).toBe(false);
@@ -206,7 +213,8 @@ describe('the call controls for transcripts', () => {
 
     // The call panel shows in the conversation the call started from: the transcript takes its place.
     act(() => transcript()?.click());
-    expect(store.get(transcriptPanelAtom)).toEqual({ roomId: ORIGIN_ID, replacedCall: true });
+    expect(store.get(transcriptPanelAtom)?.roomId).toBe(ORIGIN_ID);
+    expect(store.get(transcriptPanelAtom)?.replacedCall).toBe(store.get(activeCallAtom)?.call);
     expect(store.get(callPanelRoomAtom)).toBeUndefined();
 
     act(() => store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' }));
@@ -245,7 +253,9 @@ describe('the call controls for transcripts', () => {
 // Read anew each time: the registry makes a new atom after each test clears it.
 const settings = () => getCallWindowSettingsAtom('@ann:example.org');
 const transcript = () =>
-  container.querySelector<HTMLButtonElement>('[aria-label="Live transcript"]');
+  container.querySelector<HTMLButtonElement>(
+    '[aria-label="Live transcript"], [aria-label="Transcript"]'
+  );
 
 const ORIGIN_ID = '!conversation:example.org';
 

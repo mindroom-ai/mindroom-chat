@@ -127,7 +127,11 @@ import {
   useInCall,
 } from '../calls/callStore';
 import { CallPanelPart, CallPanelUnavailable } from '../calls/CallPanelPart';
-import { transcriptPanelAtom, useTranscriptPanel } from '../calls/transcription/transcriptPanel';
+import {
+  restoresCallPanel,
+  transcriptPanelAtom,
+  useTranscriptPanel,
+} from '../calls/transcription/transcriptPanel';
 import {
   conversationToShow,
   subagentsPanelAtom,
@@ -609,7 +613,7 @@ function RoomContent() {
       close: transcript.dismiss,
       // The call controls and the call row open it in the call store.
       opensElsewhere: true,
-      label: t('featureUi.calls.transcription.liveTranscript'),
+      label: t('featureUi.calls.transcript.transcript'),
       covers: mobile,
       render: () => (
         <ResizablePanel
@@ -619,8 +623,8 @@ function RoomContent() {
           minContentWidth={CONVERSATION_MIN_WIDTH}
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           passthrough={mobile}
-          resizeLabel={t('featureUi.calls.transcription.resize')}
-          collapseLabel={t('featureUi.calls.transcription.close')}
+          resizeLabel={t('featureUi.calls.window.resizeTranscript')}
+          collapseLabel={t('featureUi.calls.panel.dismiss')}
           onCollapse={transcript.close}
           testId="resizable-transcript-panel"
         >
@@ -1291,9 +1295,7 @@ function RoomContent() {
       const startShownId = currentShown.id;
       const stage = layoutParentOf(host);
       const useBackdrop =
-        startShownId === 'transcript' &&
-        !callFloatsRef.current &&
-        store.get(transcriptPanelAtom)?.replacedCall === true;
+        startShownId === 'transcript' && !callFloatsRef.current && restoresCallPanel(store);
       if (!useBackdrop && !conversation) return null;
 
       const hostParent = stage ?? host.parentElement;

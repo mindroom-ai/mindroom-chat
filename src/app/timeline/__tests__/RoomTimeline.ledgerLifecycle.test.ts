@@ -84,8 +84,8 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       removeEventListener: vi.fn((type: string, listener: EventListener) => {
         listeners.get(type)?.delete(listener);
       }),
-      dispatch: (type: string) => {
-        listeners.get(type)?.forEach((listener) => listener(new Event(type)));
+      dispatch: (event: Event) => {
+        listeners.get(event.type)?.forEach((listener) => listener(event));
       },
       setNativeScrollTop: (nextScrollTop: number) => {
         scrollTop = nextScrollTop;
@@ -161,7 +161,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       // History is still parked. The committed navigation already placed the warm preview.
       expect(scrollToBottomMock).toHaveBeenCalled();
       scrollToBottomMock.mockClear();
-      scrollElement.dispatch('wheel');
+      scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
       scrollElement.setNativeScrollTop(3320);
 
       await act(async () => {

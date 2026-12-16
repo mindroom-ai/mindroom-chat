@@ -1,6 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk/lib/client';
 
-import { markClientClosed } from '../../matrix/client/closeClient';
+import { markClientClosed, markClientDeactivated } from '../../matrix/client/closeClient';
 import { clearSecretStorageKeys } from '../../matrix/client/secretStorageKeys';
 import { clearNavToActivePathStore } from '../../routes/navToActivePath';
 import { reloadAppAt } from '../../routes/pathUtils';
@@ -23,6 +23,8 @@ import {
 } from '../../matrix/session/sessions';
 import { clearAppOwnedCacheLocalStorage } from '../../lib/appOwnedStorage';
 import { getAppBasePath } from '../../lib/basePath';
+import { meetingCapturePending } from '../../lib/meetingCaptureTypes';
+import { desktopBridge } from '../../lib/nativeShell';
 import { removeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
 import {
   forgetCloudflareAccessToken,
@@ -75,6 +77,21 @@ const getMatrixClientSessionCleanupContext = (
   }
 
   return undefined;
+};
+
+const releaseMeetingCapture = (): void => {
+  // Local IPC only. Do not wait for homeserver logout or permit the outgoing page to rearm it.
+  void desktopBridge()
+    ?.releaseMeetingCapture?.()
+    .catch(() => undefined);
+};
+
+export class MeetingCaptureInProgress extends Error {}
+
+const requireIdleMeetingCapture = async (): Promise<void> => {
+  const release = desktopBridge()?.releaseMeetingCapture;
+  if (release && (meetingCapturePending() || !(await release('if-idle').catch(() => false))))
+    throw new MeetingCaptureInProgress();
 };
 
 const stopClientRuntime = (mx: MatrixClient): void => {
@@ -225,6 +242,8 @@ export const removeCurrentClientSessionAndReload = async (
   candidate?: SessionCleanupContext,
   nextHref?: string
 ): Promise<void> => {
+  markClientDeactivated(mx);
+  releaseMeetingCapture();
   const session = getMatrixClientSessionCleanupContext(mx, candidate);
   await flushMindroomBeforeRevoke(mx);
   stopClientRuntime(mx);
@@ -283,6 +302,7 @@ export const removeStoredSession = async (session: StoredSession): Promise<void>
 };
 
 export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> => {
+  await requireIdleMeetingCapture();
   const liveSession = mx ? getMatrixClientSessionCleanupContext(mx) : undefined;
   const sessions = mergeSessionCleanupContexts([
     ...getStoredSessionCleanupContexts(),
@@ -351,7 +371,10 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
   window.location.replace(getCacheBustedAppReloadTarget(appBasePath));
 };
 
-export const logoutClient = async (mx: MatrixClient): Promise<void> => {
+export const logoutClient = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> => {
+  if (!allowMeetingLoss) await requireIdleMeetingCapture();
+  markClientDeactivated(mx);
+  if (allowMeetingLoss) releaseMeetingCapture();
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());

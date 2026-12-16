@@ -46,7 +46,7 @@ import {
 } from './appVersion';
 import { createServiceWorkerUrl } from './serviceWorkerRegistration';
 import { ensureBasePathTrailingSlash, getAppBasePath } from '../lib/basePath';
-import { isBundledApp } from '../lib/nativeShell';
+import { isBundledApp, runIfMeetingCaptureIdle } from '../lib/nativeShell';
 import { leavePage } from '../../boot/inviteFragment';
 
 /** How long a reload waits for the new worker to install and take over before it goes ahead. */
@@ -358,5 +358,8 @@ export const reloadForNewVersion = async ({
   } catch {
     // Without the new worker the reload still runs; a page the old one serves can retry.
   }
-  reload();
+  // Plain renderer reloads do not go through Electron's quit/update guard. Check after prep.
+  return runIfMeetingCaptureIdle(reload, () => {
+    throw new Error('Finish meeting transcription before reloading.');
+  });
 };

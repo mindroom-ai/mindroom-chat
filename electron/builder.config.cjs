@@ -37,6 +37,7 @@ module.exports = {
     '!build/electron/mindroom-update-hud',
     '!build/electron/mindroom-control-hud',
     '!build/electron/mindroom-overlay-hud',
+    '!build/electron/mindroom-meeting-helper',
     '!build/electron/mindroom-trackpad-swipe.node',
     '!build/electron/MindRoom Desktop Helper.app/**',
     'dist/**/*',
@@ -69,6 +70,7 @@ module.exports = {
       { from: 'build/electron/mindroom-update-hud', to: 'mindroom-update-hud' },
       { from: 'build/electron/mindroom-control-hud', to: 'mindroom-control-hud' },
       { from: 'build/electron/mindroom-overlay-hud', to: 'mindroom-overlay-hud' },
+      { from: 'build/electron/mindroom-meeting-helper', to: 'mindroom-meeting-helper' },
       { from: 'build/electron/mindroom-trackpad-swipe.node', to: 'mindroom-trackpad-swipe.node' },
     ],
     target: [
@@ -77,12 +79,12 @@ module.exports = {
     ],
     extendInfo: {
       NSMicrophoneUsageDescription:
-        'MindRoom needs microphone access to record voice messages and talk in voice calls.',
+        'MindRoom uses the microphone for voice messages, voice calls, and meetings you choose to transcribe.',
       NSCameraUsageDescription:
         'MindRoom needs camera access to capture photos and videos to send in chats.',
       NSLocalNetworkUsageDescription: 'MindRoom needs to connect to your local Matrix homeserver.',
       NSAudioCaptureUsageDescription:
-        'MindRoom needs audio capture access to share system audio during screen sharing.',
+        'MindRoom uses audio capture for screen sharing and app audio in meetings you choose to transcribe.',
       NSAppleEventsUsageDescription:
         'MindRoom controls only the applications you explicitly allow.',
       ITSAppUsesNonExemptEncryption: false,

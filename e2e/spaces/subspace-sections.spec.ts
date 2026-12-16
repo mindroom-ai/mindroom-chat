@@ -304,6 +304,7 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
 
 const checkKeyboard = async (browser: Browser, engine: string) => {
   const { context, page, seeded } = await signIn(browser, engine, DESKTOP);
+  const rootId = `${seeded.parent}|room`;
   const designId = `${seeded.parent}|subspace|${seeded.design}`;
 
   await page.goto(`/${encodeURIComponent(seeded.parent)}/lobby/`);
@@ -333,6 +334,35 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
   await expect(sectionButton(page, designId)).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Alt+ArrowDown');
   await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Field Interviews']!));
+
+  // A collapsed Rooms section still shows the selected room until All threads opens.
+  const firstRoom = roomPath(seeded.parent, seeded.roomIds['Book Swap']!);
+  await roomRow(page, 'Book Swap').click();
+  await expect(page).toHaveURL(firstRoom);
+  await sectionButton(page, rootId).click();
+  await expect(sectionButton(page, rootId)).toHaveAttribute('aria-expanded', 'false');
+  await expect(roomRow(page, 'Book Swap')).toBeVisible();
+  const allThreads = list(page).getByRole('link', {
+    name: `All threads in ${PARENT}`,
+    exact: true,
+  });
+  const threadsUrl = await allThreads.evaluate((link) => (link as HTMLAnchorElement).href);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(threadsUrl);
+  await expect(roomRow(page, 'Book Swap')).toHaveCount(0);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page).toHaveURL(firstRoom);
+
+  await allThreads.click();
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Field Interviews']!));
+  await allThreads.click();
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Reading List']!));
   await context.close();
 };
 

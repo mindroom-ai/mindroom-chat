@@ -141,12 +141,14 @@ describe('DictationSendErrorNotice', () => {
   );
 
   it('leaves the notice in the page slot when a modal offers a dialog slot', () => {
-    const store = setup(thread, 'failed', 'dialog');
+    const store = setup(thread, 'modelChangeNotConfirmed', 'dialog');
     const dialog = screen.getByRole('dialog', { name: 'Accounts' });
     act(() => store.set(dialogNoticeSlotsAtom, [dialog]));
 
     expect(within(dialog).queryByRole('alert')).toBeNull();
-    expect(store.get(pageNoticeSlotAtom)?.contains(screen.getByRole('alert'))).toBe(true);
+    const notice = screen.getByRole('alert');
+    expect(notice.textContent).toContain('because the model change wasn’t confirmed.');
+    expect(store.get(pageNoticeSlotAtom)?.contains(notice)).toBe(true);
     expect(screen.getByRole('status').textContent).toBe('/activity/');
   });
 

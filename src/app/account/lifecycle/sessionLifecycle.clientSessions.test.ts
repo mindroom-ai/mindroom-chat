@@ -4,9 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { clientSessions } from '../../computer/clientSessions';
 import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import {
   clearAllCacheAndReload,
   logoutClient,
+  MeetingCaptureInProgress,
   removeCurrentClientSessionAndReload,
 } from './sessionLifecycle';
 
@@ -73,14 +75,41 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
   );
   steps.length = 0;
 
+  vi.stubGlobal('mindroomDesktop', {
+    releaseMeetingCapture: vi.fn(async () => {
+      steps.push('release-meeting-capture');
+    }),
+  });
   await removeCurrentClientSessionAndReload(mx, alice);
 
   expect(steps).toEqual([
+    'release-meeting-capture',
     'DELETE https://two.example.org/api/client-sessions Bearer session-2',
     'leave',
     'DELETE https://one.example.org/api/client-sessions Bearer session-1',
     'reload',
   ]);
+});
+
+it('cuts off accepted logout before native release and teardown awaits', async () => {
+  const mx = {
+    getHomeserverUrl: () => 'https://matrix.example.org',
+    getUserId: () => ALICE,
+    getSafeUserId: () => ALICE,
+    getDeviceId: () => 'DEVICE',
+    stopClient: () => undefined,
+    logout: async () => undefined,
+    clearStores: async () => undefined,
+  } as unknown as MatrixClient;
+  const allowedAtRelease: boolean[] = [];
+  vi.stubGlobal('mindroomDesktop', {
+    releaseMeetingCapture: vi.fn(async () => {
+      allowedAtRelease.push(!isClientDeactivated(mx));
+      return true;
+    }),
+  });
+  await logoutClient(mx);
+  expect(allowedAtRelease).toEqual([false, false]);
 });
 
 it.each(['logout', 'remove', 'clear cache'] as const)(
@@ -111,7 +140,17 @@ it.each(['logout', 'remove', 'clear cache'] as const)(
         steps.push('leave');
       }
     );
-    if (teardown === 'logout') await logoutClient(mx);
+    if (teardown !== 'remove') {
+      const release = vi.fn(async () => true).mockResolvedValueOnce(false);
+      vi.stubGlobal('mindroomDesktop', { releaseMeetingCapture: release });
+      await expect(
+        teardown === 'logout' ? logoutClient(mx, false) : clearAllCacheAndReload(mx)
+      ).rejects.toBeInstanceOf(MeetingCaptureInProgress);
+      expect(release).toHaveBeenCalledExactlyOnceWith('if-idle');
+      expect(steps).toEqual([]);
+      release.mockImplementationOnce(async () => steps.length === 0);
+    }
+    if (teardown === 'logout') await logoutClient(mx, false);
     else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
     else await clearAllCacheAndReload(mx);
     expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);

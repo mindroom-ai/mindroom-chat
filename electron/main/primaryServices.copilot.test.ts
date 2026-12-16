@@ -141,6 +141,8 @@ it.each(['lease', 'button', 'shortcut', 'pending revoke'])(
       focusMainWindow: vi.fn(),
       openDesktopAccessSettings: vi.fn(),
       prepareForQuit: vi.fn(),
+      capturePending: vi.fn(async () => false),
+      releaseIdleMeeting: vi.fn(async () => true),
       hasRunningSecondaries: () => false,
       onUpdateStatusChange: vi.fn(),
     });

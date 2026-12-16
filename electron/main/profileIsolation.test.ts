@@ -2,20 +2,25 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
+import { MEETING_CAPTURE_PENDING_EVENT } from '../../src/app/lib/meetingCaptureTypes';
+import { MeetingCaptureManager, type createMeetingCapture } from './meetingCapture';
 import { createProfileRegistry } from './profiles';
 
 const spies = vi.hoisted(() => ({
   available: vi.fn(() => true),
   access: vi.fn(() => ({ isAvailable: () => spies.available(), start: vi.fn() })),
   accessHandlers: vi.fn(),
-  quickCapture: vi.fn(() => ({ toggle: vi.fn() })),
+  quickCapture: vi.fn(() => ({ toggle: vi.fn(), flushState: vi.fn() })),
   helper: vi.fn(),
   updater: vi.fn(() => ({
     readyVersion: spies.readyVersion,
     check: vi.fn(),
     install: spies.install,
+    cancelInstallAttempt: vi.fn(),
     stop: vi.fn(),
   })),
   readyVersion: vi.fn<() => string | undefined>(),
@@ -49,6 +54,7 @@ vi.mock('./authCallback', () => ({
 vi.mock('./bundleProtocol', () => ({
   APP_ORIGIN: 'capacitor://localhost',
   registerBundleScheme: vi.fn(),
+  isShellApprovalUrl: () => false,
   serveBundle: vi.fn(),
 }));
 vi.mock('./security', () => ({
@@ -57,20 +63,19 @@ vi.mock('./security', () => ({
   supportsSystemScreenShare: () => true,
   stripMediaRedirectAuth: vi.fn(),
   guardSession: vi.fn(),
+  guardWebContents: vi.fn(),
   registerExternalOpenHandler: vi.fn(),
   setBlockedUrlRecorder: vi.fn(),
 }));
-vi.mock('./trackpadSwipe', () => ({ setTrackpadSwipeRecorder: vi.fn() }));
+vi.mock('./trackpadSwipe', () => ({
+  setTrackpadSwipeRecorder: vi.fn(),
+  attachTrackpadSwipe: vi.fn(),
+}));
 vi.mock('./ipc', () => ({
   handle: spies.ipc,
+  isAuthorized: () => true,
   handleSync: vi.fn(),
   registerDebugModeHandler: vi.fn(),
-}));
-vi.mock('./mainWindow', () => ({
-  configureMainWindow: spies.configure,
-  showMainWindow: spies.show,
-  getMainWindow: () => undefined,
-  isQuitting: () => false,
 }));
 vi.mock('./profiles', (importOriginal) => importOriginal());
 vi.mock('./profileIcons', () => ({
@@ -87,7 +92,13 @@ afterEach(() => {
   vi.resetModules();
 });
 
-function fixture(primary: boolean, switches: Record<string, string> = {}) {
+function fixture(
+  primary: boolean,
+  {
+    realMainWindow = false,
+    switches = {},
+  }: { realMainWindow?: boolean; switches?: Record<string, string> } = {}
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mindroom-profile-isolation-'));
   const registry = createProfileRegistry(root);
   const paths = { userData: root, sessionData: root };
@@ -112,19 +123,55 @@ function fixture(primary: boolean, switches: Record<string, string> = {}) {
     quit: vi.fn(),
     focus: vi.fn(),
     commandLine: {
-      hasSwitch: () => false,
+      hasSwitch: (name: string) => realMainWindow && name === 'headless',
       getSwitchValue: (name: string) => switches[name] ?? '',
       appendSwitch: vi.fn(),
     },
   });
-  const showMessageBox = vi.fn(async () => undefined);
+  const showMessageBox = vi.fn(
+    async (): Promise<Electron.MessageBoxReturnValue | undefined> => undefined
+  );
   const buildFromTemplate = vi.fn();
   const sendActionToFirstResponder = vi.fn();
-  vi.stubEnv('MINDROOM_DESKTOP_TEST', '1');
+  const page = new EventTarget();
+  const contents = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false,
+    mainFrame: {
+      origin: 'capacitor://localhost',
+      url: 'capacitor://localhost/',
+      send: vi.fn(),
+      executeJavaScript: vi.fn(
+        async (source: string): Promise<unknown> =>
+          runInNewContext(source, { dispatchEvent: page.dispatchEvent.bind(page), Event }) === true
+      ),
+    },
+  });
+  class BrowserWindow extends EventEmitter {
+    webContents = contents;
+    isDestroyed = () => false;
+    isFullScreen = () => false;
+    isVisible = () => false;
+    isMinimized = () => false;
+    getBounds = () => ({ x: 0, y: 0, width: 1200, height: 800 });
+    setTitle = vi.fn();
+    loadURL = vi.fn(async () => undefined);
+  }
+  if (realMainWindow) vi.doUnmock('./mainWindow');
+  else {
+    vi.doMock('./mainWindow', () => ({
+      configureMainWindow: spies.configure,
+      showMainWindow: spies.show,
+      getMainWindow: () => undefined,
+      isQuitting: () => false,
+    }));
+  }
+  vi.stubEnv('MINDROOM_DESKTOP_TEST', realMainWindow ? '0' : '1');
   vi.stubEnv('MINDROOM_DESKTOP_USER_DATA', root);
   process.argv = primary ? argv : [...argv, '--profile=work'];
   vi.doMock('electron', () => ({
     app,
+    BrowserWindow,
+    screen: { getAllDisplays: () => [] },
     dialog: { showMessageBox },
     autoUpdater: { on: spies.nativeUpdateEvent },
     powerMonitor: { on: spies.power },
@@ -151,9 +198,254 @@ function fixture(primary: boolean, switches: Record<string, string> = {}) {
     showMessageBox,
     buildFromTemplate,
     sendActionToFirstResponder,
+    contents,
+    page,
     close,
   };
 }
+
+function fakeMeetingCapture() {
+  const helper = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: vi.fn(() => true),
+  });
+  const commands: string[] = [];
+  helper.stdin.setEncoding('utf8').on('data', (command: string) => commands.push(command));
+  const spawn = vi.fn(() => helper);
+  const create: typeof createMeetingCapture = (_directory, _version, io) =>
+    new MeetingCaptureManager(undefined, { ...io, spawn });
+  const createCapture = vi.fn(create);
+  vi.doMock('./meetingCapture', () => ({ createMeetingCapture: createCapture }));
+  const write = (type: string, fields: object) =>
+    helper.stdout.write(`${JSON.stringify({ type, ...fields })}\n`);
+  const offerId = '10000000-0000-4000-8000-000000000001';
+  const destination = { id: '!meeting:example.test', label: 'Test room' };
+  const configure = () => {
+    const created = createCapture.mock.results[0];
+    if (created?.type !== 'return') throw new Error('Meeting manager was not created');
+    const capture = created.value;
+    capture.configure({
+      offerId,
+      enabled: true,
+      destinations: [destination],
+      defaultDestinationId: null,
+    });
+    return capture;
+  };
+  const start = (sessionId: string) =>
+    write('session-started', {
+      offerId,
+      manual: false,
+      sessionId,
+      destinationId: destination.id,
+      appName: 'Example meeting',
+      bundleId: 'example.test.meeting',
+      pid: 123,
+      startedAtMs: 1000,
+    });
+  const stop = (sessionId: string) => write('session-ended', { sessionId, reason: 'user-stop' });
+  return { helper, commands, spawn, configure, write, start, stop };
+}
+
+it.each([false, true])(
+  'warns before quitting with capture paused=%s and keeps it alive on a veto',
+  async (paused) => {
+    const { app, contents, page, showMessageBox, close } = fixture(true, { realMainWindow: true });
+    const { helper, commands, spawn, configure, write, start, stop } = fakeMeetingCapture();
+    try {
+      await import('./index');
+      const { isQuitting } = await import('./mainWindow');
+      // A busy renderer with no prior meeting is irrelevant, even when the helper is supported.
+      const execute = contents.mainFrame.executeJavaScript.getMockImplementation()!;
+      contents.mainFrame.executeJavaScript.mockReturnValue(new Promise(() => undefined));
+      const idleQuit = { preventDefault: vi.fn() };
+      app.emit('before-quit', idleQuit);
+      expect(idleQuit.preventDefault).not.toHaveBeenCalled();
+      expect(contents.mainFrame.executeJavaScript).not.toHaveBeenCalled();
+      contents.mainFrame.executeJavaScript.mockImplementation(execute);
+      contents.emit('will-prevent-unload');
+      const capture = configure();
+      start('fake-session');
+      if (paused) write('session-paused', { sessionId: 'fake-session', paused: true });
+      const active = capture.status();
+      expect(active.activeSession?.paused).toBe(paused);
+      expect(active.watcherEnabled).toBe(true);
+      expect(active.activeSession?.sessionId).toBe('fake-session');
+      const release = spies.ipc.mock.calls.find(
+        ([channel]) => channel === 'desktop:meeting:release'
+      )![3] as (mode: 'if-idle', owner: unknown) => Promise<unknown>;
+      await expect(release('if-idle', contents)).resolves.toEqual({ ok: true, value: false });
+
+      const ask = (response: number) =>
+        showMessageBox.mockResolvedValueOnce({ response, checkboxChecked: false });
+      const beforeQuit = () => {
+        const event = { preventDefault: vi.fn() };
+        app.emit('before-quit', event);
+        return event;
+      };
+      if (!paused) {
+        spies.readyVersion.mockReturnValue('2026.12.12');
+        const install = spies.ipc.mock.calls.find(
+          ([channel]) => channel === 'desktop:update-install'
+        )![3];
+        const blocked = {
+          ok: false,
+          code: 'MEETING_IN_PROGRESS',
+          message: 'Finish meeting transcription, then try again.',
+        };
+        await expect(install()).resolves.toEqual(blocked);
+        expect(spies.install).not.toHaveBeenCalled();
+        expect(isQuitting()).toBe(false);
+        expect(showMessageBox).toHaveBeenCalledExactlyOnceWith({
+          type: 'warning',
+          message: blocked.message,
+        });
+        showMessageBox.mockClear();
+      }
+
+      let dismissWarning!: (response: Electron.MessageBoxReturnValue) => void;
+      showMessageBox.mockReturnValueOnce(
+        new Promise((resolve) => {
+          dismissWarning = resolve;
+        })
+      );
+      expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
+      expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
+      expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          buttons: ['Cancel', 'Quit Anyway'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+      );
+      expect(isQuitting()).toBe(false);
+      expect(capture.status()).toEqual(active);
+      contents.mainFrame.send.mockClear();
+      write('status', {
+        supported: true,
+        permissions: { microphone: 'granted', systemAudio: 'granted' },
+      });
+      expect(contents.mainFrame.send).toHaveBeenCalledOnce();
+      dismissWarning({ response: 0, checkboxChecked: false });
+      await setImmediate();
+      expect(app.quit).not.toHaveBeenCalled();
+      expect(capture.status().activeSession).toEqual(active.activeSession);
+
+      const confirmedQuit = async () => {
+        ask(1);
+        expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
+        const prompts = showMessageBox.mock.calls.length;
+        await setImmediate();
+        expect(isQuitting()).toBe(true);
+        expect(beforeQuit().preventDefault).not.toHaveBeenCalled();
+        expect(showMessageBox).toHaveBeenCalledTimes(prompts);
+      };
+      await confirmedQuit();
+      expect(app.quit).toHaveBeenCalledOnce();
+      contents.emit('will-prevent-unload', { preventDefault: vi.fn() });
+      expect(isQuitting()).toBe(false);
+      expect(capture.status()).toMatchObject({
+        watcherEnabled: true,
+        activeSession: active.activeSession,
+      });
+      expect(spawn).toHaveBeenCalledOnce();
+      expect(helper.stdin.writableEnded).toBe(false);
+
+      // The native session ends immediately, but the renderer still owns transport work.
+      const draining = (event: Event) => event.preventDefault();
+      page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, draining);
+      stop('fake-session');
+      expect(capture.status().activeSession).toBeNull();
+      await expect(release('if-idle', contents)).resolves.toEqual({ ok: true, value: false });
+      ask(0);
+      expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
+      await setImmediate();
+      expect(showMessageBox).toHaveBeenCalledTimes(3);
+      expect(app.quit).toHaveBeenCalledOnce();
+      expect(isQuitting()).toBe(false);
+      expect(helper.stdin.writableEnded).toBe(false);
+      if (!paused) {
+        const install = spies.ipc.mock.calls.find(
+          ([channel]) => channel === 'desktop:update-install'
+        )![3];
+        await expect(install()).resolves.toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
+        expect(spies.install).not.toHaveBeenCalled();
+        expect(showMessageBox).toHaveBeenCalledTimes(4);
+        showMessageBox.mockClear();
+      }
+
+      page.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, draining);
+      const frame = contents.mainFrame;
+      let finishProbe!: (allowed: boolean) => void;
+      frame.executeJavaScript.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishProbe = resolve;
+        })
+      );
+      const releaseOldFrame = release('if-idle', contents);
+      contents.mainFrame = { ...frame };
+      finishProbe(true);
+      await expect(releaseOldFrame).resolves.toEqual({ ok: true, value: false });
+      expect(helper.stdin.writableEnded).toBe(false);
+
+      expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
+      await setImmediate();
+      expect(app.quit).toHaveBeenCalledTimes(2);
+      expect(showMessageBox).toHaveBeenCalledTimes(paused ? 3 : 0);
+      expect(beforeQuit().preventDefault).not.toHaveBeenCalled();
+      // A successful retry reaches will-quit, past the renderer's veto point.
+      spies.available.mockReturnValueOnce(false);
+      app.emit('will-quit', { preventDefault: vi.fn() });
+      expect(capture.status()).toMatchObject({ watcherEnabled: false, activeSession: null });
+      expect(commands.filter((line) => line === '{"type":"quit"}\n')).toHaveLength(1);
+    } finally {
+      close();
+      helper.emit('close');
+      vi.doUnmock('./meetingCapture');
+    }
+  }
+);
+
+it.each([false, true])(
+  'does not apply a quit approval to a later session (already draining: %s)',
+  async (draining) => {
+    const { app, page, showMessageBox, close } = fixture(true, { realMainWindow: true });
+    const { helper, configure, start, stop } = fakeMeetingCapture();
+    try {
+      await import('./index');
+      const capture = configure();
+      start('first');
+      expect(capture.status().activeSession?.sessionId).toBe('first');
+
+      let approve!: (value: Electron.MessageBoxReturnValue) => void;
+      showMessageBox.mockReturnValueOnce(
+        new Promise((resolve) => {
+          approve = resolve;
+        })
+      );
+      const event = { preventDefault: vi.fn() };
+      app.emit('before-quit', event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(showMessageBox).toHaveBeenCalledOnce();
+      stop('first');
+      start('second');
+      expect(capture.status().activeSession?.sessionId).toBe('second');
+      if (draining) {
+        stop('second');
+        page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, (pending) => pending.preventDefault());
+      }
+      approve({ response: 1, checkboxChecked: false });
+      await setImmediate();
+      expect(app.quit).not.toHaveBeenCalled();
+      expect(helper.stdin.writableEnded).toBe(false);
+    } finally {
+      close();
+      helper.emit('close');
+      vi.doUnmock('./meetingCapture');
+    }
+  }
+);
 
 const scrollFeature = 'VSyncAlignedPresentationForScrolling';
 it.each([
@@ -167,8 +459,7 @@ it.each([
   'configures startup features on %s (enabled=%s, disabled=%s)',
   async (platform, enabled, disabled, added) => {
     const { app, lock, close } = fixture(true, {
-      'enable-features': enabled,
-      'disable-features': disabled,
+      switches: { 'enable-features': enabled, 'disable-features': disabled },
     });
     lock.mockReturnValue(false); // Exercise only startup before app readiness.
     const original = process.platform;
@@ -402,14 +693,15 @@ it('blocks an explicit update with an unlisted secondary without waiting for the
   }
 });
 
-it('reports NOT_READY when update readiness changes during secondary shutdown', async () => {
+it('checks meeting work before secondary shutdown and rechecks update readiness after it', async () => {
   const { showMessageBox, close } = fixture(true);
   try {
     let finishShutdown!: (closed: boolean) => void;
     const shutdown = new Promise<boolean>((resolve) => {
       finishShutdown = resolve;
     });
-    const closeSecondaries = vi.fn(() => shutdown);
+    const closeSecondaries = vi.fn(async () => true);
+    const capturePending = vi.fn(async () => false).mockResolvedValueOnce(true);
     const { createPrimaryServices } = await import('./primaryServices');
     const services = createPrimaryServices({
       isTest: false,
@@ -419,6 +711,8 @@ it('reports NOT_READY when update readiness changes during secondary shutdown', 
       focusMainWindow: vi.fn(),
       openDesktopAccessSettings: vi.fn(),
       prepareForQuit: vi.fn(),
+      capturePending,
+      releaseIdleMeeting: vi.fn(async () => true),
       closeSecondaries,
       hasRunningSecondaries: () => true,
       onUpdateStatusChange: vi.fn(),
@@ -428,7 +722,27 @@ it('reports NOT_READY when update readiness changes during secondary shutdown', 
       const install = spies.ipc.mock.calls.find(
         ([channel]) => channel === 'desktop:update-install'
       )![3];
+      showMessageBox.mockReturnValueOnce(new Promise(() => undefined));
+      await expect(
+        Promise.race([install(), setImmediate('warning still open')])
+      ).resolves.toMatchObject({
+        ok: false,
+        code: 'MEETING_IN_PROGRESS',
+      });
+      expect(closeSecondaries).not.toHaveBeenCalled();
+      expect(spies.install).not.toHaveBeenCalled();
+      expect(showMessageBox).toHaveBeenCalledOnce();
+      showMessageBox.mockClear();
+
+      capturePending.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await expect(install()).resolves.toMatchObject({ ok: false, code: 'MEETING_IN_PROGRESS' });
+      expect(closeSecondaries).toHaveBeenCalledOnce();
+      expect(spies.install).not.toHaveBeenCalled();
+      closeSecondaries.mockClear();
+      showMessageBox.mockClear();
+      closeSecondaries.mockReturnValueOnce(shutdown);
       const result = install();
+      await setImmediate();
       expect(closeSecondaries).toHaveBeenCalledOnce();
       spies.readyVersion.mockReturnValue(undefined);
       finishShutdown(true);

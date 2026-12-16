@@ -418,7 +418,11 @@
       "forgotPassword": "Parolanızı mı unuttunuz?",
       "mayUseSso": "Bu hesap {{provider}} ile oturum açmayı kullanıyor olabilir. Yukarıdaki {{provider}} düğmesini kullanın."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Oturumu kapatmak toplantının yazıya dökülmesini durdurur. Henüz gönderilmemiş ses kaybolabilir."
+    },
     "partUnavailable": {
+      "finishMeeting": "Devam etmeden önce toplantının yazıya dökülmesini tamamlayın.",
       "failed": "Bu yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.",
       "retry": "Tekrar dene",
       "reloadNeeded": "Bunu yüklemek için sayfanın yeniden yüklenmesi gerekiyor. Gönderilmemiş mesajlar, eklenen dosyalar ve devam eden bir arama kaybolur.",
@@ -866,6 +870,31 @@
       "subspaceOptions": "{{name}} seçenekleri"
     },
     "calls": {
+      "meeting": {
+        "start": "Toplantıyı yazıya dök",
+        "busy": "Zaten devam eden bir toplantı var",
+        "checking": "Sohbet doğrulanıyor…",
+        "consent": "Toplantıyı Mac penceresinde onaylayın.",
+        "live": "Kaydediliyor",
+        "paused": "Kayıt duraklatıldı",
+        "stopping": "Kayıt durduruluyor…",
+        "finishing": "Kayıt durduruldu. Döküm tamamlanıyor…",
+        "saved": "Döküm kaydedildi",
+        "private": "Özel",
+        "shared": "Paylaşılan",
+        "gap": "Sesin bir bölümü yazıya dökülemedi.",
+        "pause": "Yazıya dökmeyi duraklat",
+        "resume": "Yazıya dökmeyi sürdür",
+        "stop": "Yazıya dökmeyi durdur",
+        "open": "Dökümü aç",
+        "issue": {
+          "ineligible": "Bu sohbetin yazıya dökme için uygunluğu doğrulanamadı.",
+          "roomBusy": "Bu sohbette zaten bir arama var.",
+          "permission": "Ses izni reddedildi.",
+          "unconfirmed": "Döküm doğrulanamadı.",
+          "failed": "Yazıya dökme işlemine devam edilemedi."
+        }
+      },
       "panel": {
         "title": "Arama",
         "close": "Arama görünümünü kapat",
@@ -943,6 +972,11 @@
       "access": {
         "membersCannotJoin": "Bu odanın üyeleri odanın aramalarına katılamıyor.",
         "allowMembers": "Üyelerin katılmasına izin ver"
+      },
+      "external": {
+        "title": "Harici arama",
+        "inApp": "{{appName}} uygulamasında arama",
+        "others": "Diğer katılımcılar"
       },
       "transcript": {
         "title": "Sesli arama",
@@ -2817,6 +2851,10 @@
     "replyInThread": "Konuda yanıtla…",
     "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
+    "modelChangeDraftEdited": "Model değişikliği beklenirken taslak değişti. Taslağı gözden geçirip yeniden gönderin.",
+    "modelChangePending": "Mesaj gönderilmedi. Model değişikliği tamamlanınca yeniden gönderin.",
+    "modelChangeNotConfirmed": "Model değişikliği onaylanmadığı için mesajınız gönderilmedi.",
+    "modelChangeSending": "Model değişince gönderilecek…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {
       "actions": {
@@ -2956,6 +2994,7 @@
   "shortcuts": {
     "help": {
       "title": "Klavye kısayolları",
+      "search": "Klavye kısayollarını ara",
       "close": "Kapat",
       "hintsSwitch": "{{key}} basılı tutulurken kısayol ipuçlarını göster"
     },

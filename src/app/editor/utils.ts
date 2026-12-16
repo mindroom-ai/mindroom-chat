@@ -126,7 +126,7 @@ const isEmptyBlock = (node: Descendant): boolean =>
   node.children.every((child) => Text.isText(child) && child.text === '');
 
 /** True when the composer holds nothing but one empty line. */
-export const isEmptyEditor = (editor: Editor): boolean =>
+export const isEmptyEditor = (editor: Pick<Editor, 'children'>): boolean =>
   editor.children.length <= 1 && editor.children.every(isEmptyBlock);
 
 /** Replaces the whole document with one empty paragraph and puts the caret in it. */

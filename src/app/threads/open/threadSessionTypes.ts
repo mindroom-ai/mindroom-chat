@@ -23,6 +23,8 @@ export type ThreadSessionSnapshot = Readonly<{
     loadError: boolean;
     initialCacheHydrated: boolean;
     sdkReady: boolean;
+    /** The initial cache lookup and SDK opening work, including the latest refresh, are done. */
+    settled: boolean;
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;

@@ -19,6 +19,21 @@ function shouldBundleHelper(context) {
 
 /** @param {import('app-builder-lib').AfterPackContext} context */
 module.exports = async function afterPack(context) {
+  if (context.electronPlatformName === 'darwin') {
+    // The build script verifies the staged ad hoc signature; the release verifier checks the
+    // final Developer ID signature. Here check what extraResources actually copied.
+    const appName = `${context.packager.appInfo.productFilename}.app`;
+    const meeting = path.join(
+      context.appOutDir,
+      appName,
+      'Contents',
+      'Resources',
+      'mindroom-meeting-helper'
+    );
+    fs.accessSync(meeting, fs.constants.X_OK);
+    if (!fs.statSync(meeting).isFile())
+      throw new Error(`Missing meeting helper executable: ${meeting}`);
+  }
   if (!shouldBundleHelper(context)) return;
 
   const sign = process.env.MINDROOM_DESKTOP_SIGN === '1';

@@ -40,13 +40,18 @@ import {
 } from './commandPaletteThreadItems';
 import { getRecentRoomsAtom } from '../navigation/recentRooms';
 import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
-import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
+import {
+  archivedRoomsAtom,
+  isRoomVisible,
+  navigationRoomsAtom,
+} from '../matrix/state/archivedRooms';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
 import { useThreadResolution, useToggleThreadResolution } from '../threads/tags/useRoomThreadTags';
 import {
   type CommandPaletteQuickActionId,
   commandPaletteStaticActionPaths,
   getCommandPaletteQuickActions,
+  getCommandPaletteSpaceCommands,
 } from './commandPaletteActions';
 import { getCommandPaletteRoomRanking } from './commandPaletteRoomRanking';
 import { withRecentVisits } from './commandPaletteRecentVisits';
@@ -91,7 +96,7 @@ type CommandPaletteUserQuery = { exhaustive: boolean; includeRelatedRooms: boole
 export type CommandPaletteSource = {
   /** The action rows of the first list. */
   actions: Executable<CommandPaletteActionItem>[];
-  /** The rows only typed text finds, searched with the actions: every setting and page choice. */
+  /** Rows only typed text finds, including setting choices and named space destinations. */
   commands: Executable<CommandPaletteActionItem>[];
   /** The pages of choices that a row with `page` opens. */
   pages: Readonly<Record<CommandPalettePageId, CommandPalettePage>>;
@@ -133,6 +138,7 @@ export const useCommandPaletteSource = ({
   const selectedThreadId = selectedRoomId ? (searchParams.get('threadId') ?? undefined) : undefined;
   const selectedSpaceId = useSelectedSpace();
   const allRoomIds = useAtomValue(allRoomsAtom);
+  const navigationRoomIds = useAtomValue(navigationRoomsAtom);
   const directRoomIds = useAtomValue(mDirectAtom);
   const roomToUnread = useAtomValue(roomToUnreadAtom);
   const roomToParents = useAtomValue(roomToParentsAtom);
@@ -323,6 +329,7 @@ export const useCommandPaletteSource = ({
       'go-activity': goTo(commandPaletteStaticActionPaths.goActivity),
       'go-saved': goTo(commandPaletteStaticActionPaths.goSaved),
       'go-reminders': goTo(commandPaletteStaticActionPaths.goReminders),
+      'go-threads': goTo(commandPaletteStaticActionPaths.goThreads),
       'go-agent-actions': goTo(commandPaletteStaticActionPaths.goAgentActions),
       'create-space': () => openCreateSpace(selectedSpaceId),
       'create-room': () => openCreateRoom(selectedSpaceId),
@@ -476,7 +483,28 @@ export const useCommandPaletteSource = ({
     ]
   );
 
-  const { commands: searchedCommands, pages } = commands;
+  const { commands: settingCommands, pages } = commands;
+  const searchedCommands = useMemo(
+    () => [
+      ...settingCommands,
+      ...navigationRoomIds.flatMap((roomId) => {
+        const room = getRoom(roomId);
+        return room?.isSpaceRoom()
+          ? getCommandPaletteSpaceCommands(
+              {
+                roomId,
+                name: room.name,
+                idOrAlias: getCanonicalAliasOrRoomId(client, roomId),
+                current: roomId === selectedSpaceId,
+              },
+              (path) => void navigate(path),
+              t
+            )
+          : [];
+      }),
+    ],
+    [client, getRoom, navigate, navigationRoomIds, selectedSpaceId, settingCommands, t]
+  );
 
   return useMemo(
     () => ({ actions, commands: searchedCommands, pages, threads, rooms, getUsers }),

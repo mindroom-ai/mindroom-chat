@@ -201,24 +201,35 @@ test("a question from Welcome is a new thread of its own, which leaves rooms' dr
   expect(sent.content['m.relates_to']).toBeUndefined();
 });
 
-test('an agent never used gets its direct chat started, which waits for the agent to join', async ({
-  page,
-}) => {
+const askInNewDirectChat = async (page: Page, landing: 'home' | 'direct', restoreDraft = false) => {
   test.setTimeout(150_000);
-  const username = `home_dm_${RUN}`;
+  const username = `ask_dm_${landing}_${restoreDraft ? 'saved' : 'empty'}_${RUN}`;
   const reader = await registerDisposableUser(username, PASSWORD);
   const quill = await registerAgent('quill', 'Quill');
   await agentRoom(reader, 'Lobby', [quill]);
 
-  await signIn(page, username, '/direct/');
-  await expect(page.getByRole('button', { name: 'In Direct chat' })).toBeVisible({
-    timeout: 60_000,
-  });
+  await signIn(page, username, `/${landing}/`);
+  const field = page.locator('[data-editable-name="RoomInput"]');
+  const roomPicker = (name: string) => page.getByRole('button', { name: `In ${name}` });
+  await expect(roomPicker('Direct chat')).toBeVisible({ timeout: 60_000 });
+  if (restoreDraft) {
+    await roomPicker('Direct chat').click();
+    await page.getByRole('menuitemradio', { name: `Lobby ${RUN}` }).click();
+    await field.click();
+    await page.keyboard.type('Draft');
+    await page.reload();
+    await expect(field).toHaveText('Draft', { timeout: 30_000 });
+    await field.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' the');
+    await page.keyboard.press('ArrowLeft');
+    await roomPicker(`Lobby ${RUN}`).click();
+    await page.getByRole('menuitemradio', { name: 'Direct chat' }).click();
+  }
   await page.getByRole('button', { name: 'Ask Quill anything…' }).click();
   // The chat is made, but takes no question until Quill is in it.
   const waiting = page.getByRole('button', { name: 'Waiting for Quill to join the chat…' });
   await expect(waiting).toBeDisabled({ timeout: 30_000 });
-  const field = page.locator('[data-editable-name="RoomInput"]');
   await expect(field).toHaveCount(0);
   const direct = await matrixFetch<Record<string, string[]>>(
     HOMESERVER,
@@ -231,7 +242,8 @@ test('an agent never used gets its direct chat started, which waits for the agen
   await joinRoom(HOMESERVER, quill.accessToken, dmId);
 
   await expect(field).toBeFocused({ timeout: 30_000 });
-  await page.keyboard.type('Draft the release notes');
+  await page.keyboard.type(restoreDraft ? ' release notes' : 'Draft the release notes');
+  await expect(field).toHaveText('Draft the release notes');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/direct\/.*threadId=/, { timeout: 30_000 });
   const sent = await openedEvent(page, reader, dmId);
@@ -243,7 +255,18 @@ test('an agent never used gets its direct chat started, which waits for the agen
   await expect(
     page.locator('[data-body-direction]').filter({ hasText: 'Draft the release notes' })
   ).toBeVisible({ timeout: 30_000 });
-});
+};
+
+test('Direct Messages waits for the agent to join a new chat before taking a question', async ({
+  page,
+}) => askInNewDirectChat(page, 'direct'));
+
+test('Home focuses the empty composer when the new direct chat becomes ready', async ({ page }) =>
+  askInNewDirectChat(page, 'home'));
+
+test('Home resumes typing at the end of a reloaded draft in the new direct chat', async ({
+  page,
+}) => askInNewDirectChat(page, 'home', true));
 
 const TINY_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';

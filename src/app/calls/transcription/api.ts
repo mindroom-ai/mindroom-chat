@@ -14,6 +14,8 @@ const API_PATH = '/api/call-transcripts/v1';
 /** A call as MindRoom keeps it: who is in it, and who paused it. */
 export type TranscriptCall = {
   id: string;
+  source?: 'external';
+  appName?: string | null;
   roomId: string;
   /** The room's "Call started" row, once posted. */
   rowEventId: string | null;
@@ -31,6 +33,8 @@ export type TranscriptLine = {
   id: string;
   callId: string;
   userId: string;
+  /** Remote app audio uses the recorder's `userId`, not an inferred identity. */
+  speaker?: 'others';
   saidAt: string;
   seconds: number;
 } & ({ kind: 'speech'; text: string } | { kind: 'gap'; reason: 'paused' | 'not-transcribed' });
@@ -43,6 +47,7 @@ export type LiveCall = {
 };
 
 export type RefusalCode =
+  | 'call-in-progress'
   | 'forbidden'
   | 'not-found'
   | 'invalid'
@@ -207,9 +212,12 @@ export class TranscriptionClient {
     roomId: string,
     after?: string,
     signal?: AbortSignal,
-    timeoutMs?: number
+    timeoutMs?: number,
+    { agentOnly = false }: { agentOnly?: boolean } = {}
   ): Promise<LiveCall> {
-    const query = after === undefined ? '' : `?after=${encodeURIComponent(after)}`;
+    const cursor = after === undefined ? '' : `after=${encodeURIComponent(after)}`;
+    const params = [agentOnly ? 'agentOnly=true' : '', cursor].filter(Boolean).join('&');
+    const query = params ? `?${params}` : '';
     return this.sendJson<LiveCall>(`/rooms/${encodeURIComponent(roomId)}/call${query}`, {
       method: 'GET',
       signal,

@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { createInstance } from 'i18next';
+import { I18nextProvider } from 'react-i18next';
 import { createClient, EventStatus, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
+import ar from '../i18n/locales/ar.json';
+import en from '../i18n/locales/en.json';
 import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import { useHistoricalActivity } from './historicalActivity';
 
@@ -38,18 +42,28 @@ const create = (overrides: Partial<IEvent> = {}) =>
     ...overrides,
   });
 
+const language = createInstance();
+
 const reader = (creation: MatrixEvent | null = create(), config?: ClientConfig) => {
   const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
   const room = new Room(ROOM, client, VIEWER);
   if (creation) room.currentState.setStateEvents([creation]);
   const timelineSet = room.getUnfilteredTimelineSet();
-  const { result } = renderHook(() => useHistoricalActivity(room, timelineSet, VIEWER, config));
+  const { result } = renderHook(() => useHistoricalActivity(room, timelineSet, VIEWER, config), {
+    wrapper: ({ children }) => <I18nextProvider i18n={language}>{children}</I18nextProvider>,
+  });
   return { read: (row: MatrixEvent) => result.current?.(row), room };
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   match.mockReset();
+  await language.init({
+    lng: 'en',
+    fallbackLng: 'en',
+    resources: { en: { translation: en }, ar: { translation: ar } },
+  });
 });
+afterEach(cleanup);
 
 it('passes original room creation and event metadata to the opt-in matcher', () => {
   match.mockImplementation(
@@ -72,6 +86,31 @@ it('passes original room creation and event metadata to the opt-in matcher', () 
     content: { ...archived, 'org.example.source_event': 'archive:message:000042' },
   });
   expect(read(unstamped)).toBeUndefined();
+});
+
+it('localizes a join without interpreting its literal handle', async () => {
+  match.mockReturnValue({ kind: 'join', handle: 'river &amp; </b>\u202E' });
+  const { read } = reader();
+  expect(read(event())).toEqual({
+    kind: 'join',
+    sentence: ['', 'river &amp; </b><U+202E>', ' joined the room'],
+  });
+  await act(async () => {
+    await language.changeLanguage('ar');
+  });
+  expect(read(event())).toEqual({
+    kind: 'join',
+    sentence: ['انضم ', 'river &amp; </b><U+202E>', ' إلى الغرفة'],
+  });
+});
+
+it.each([
+  { kind: 'leave', handle: 'river' },
+  { kind: 'join', handle: 1 },
+  { kind: 'join', handle: ' ' },
+])('ignores an invalid activity result: %j', (invalid) => {
+  match.mockReturnValue(invalid);
+  expect(reader().read(event())).toBeUndefined();
 });
 
 it('does not ask about forged live records, invalid timestamps or non-original plain text', () => {
