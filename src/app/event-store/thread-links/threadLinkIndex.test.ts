@@ -227,6 +227,30 @@ it('loads a cold local half and seeks its counterpart only in bounded recent mar
   }
 });
 
+it('keeps an unlink for an already paired ID while looking for another counterpart', async () => {
+  const { mx, work, index } = setup();
+  for (const raw of [a, b]) index.record(new MatrixEvent(raw));
+  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+
+  const id = 'b'.repeat(64);
+  const nextHalf = (raw: typeof a) => ({
+    ...raw,
+    event_id: `${raw.event_id}Again`,
+    content: { ...raw.content, id },
+  });
+  const ignore = vi
+    .spyOn(mx, 'isUserIgnored')
+    .mockImplementation((user) => user === fixture.unlink.sender);
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [a, nextHalf(a)] });
+  vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
+    chunk: path.includes(encodeURIComponent(b.room_id)) ? [fixture.unlink, nextHalf(b)] : [],
+  }));
+
+  await discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  ignore.mockReturnValue(false);
+  expect(index.connections(source)).toEqual([{ other, ids: [id] }]);
+});
+
 it('keeps readable encrypted markers in both history pages when another reference lacks a key', async () => {
   vi.useFakeTimers();
   onTestFinished(() => {
@@ -458,6 +482,34 @@ it('removes a detached history half when its author redacts it over sync', async
   expect(sdkRedaction).not.toHaveBeenCalled();
   expect(index.connections(source)).toEqual([]);
   expect(index.unpairedIds(source)).toEqual(new Set([a.content.id]));
+});
+
+it('honors a content-only redaction of an SDK-held marker only from an authorized sender', async () => {
+  const { mx, notes, index } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const target = new MatrixEvent(b);
+  await notes.addLiveEvents([target], { addToState: false });
+  expect(notes.findEventById(b.event_id)).toBe(target);
+  mx.emit(ClientEvent.Event, new MatrixEvent(a));
+  mx.emit(ClientEvent.Event, target);
+  expect(index.connections(source)).toHaveLength(1);
+
+  const receiveRedaction = async (id: string, sender: string) => {
+    const event = new MatrixEvent({
+      event_id: id,
+      room_id: b.room_id,
+      origin_server_ts: 2,
+      type: EventType.RoomRedaction,
+      sender,
+      content: { redacts: b.event_id },
+    });
+    await notes.addLiveEvents([event], { addToState: false });
+    mx.emit(ClientEvent.Event, event);
+  };
+  await receiveRedaction('$denied', '@visitor:elsewhere.org');
+  expect(index.connections(source)).toHaveLength(1);
+  await receiveRedaction('$deleted', b.sender);
+  expect(index.connections(source)).toEqual([]);
 });
 
 it('does not search other rooms for an ordinary thread without markers', async () => {

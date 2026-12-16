@@ -161,17 +161,18 @@ function createIndex(mx: MatrixClient) {
       if (rooms.get(event.getRoomId() ?? '')?.pending.has(event)) record(event);
     },
     redact,
-    redactDetached: (event: MatrixEvent) => {
+    redactFromSync: (event: MatrixEvent) => {
       if (event.status || event.isState() || !isEventId(event.getId())) return;
       const roomId = event.getRoomId();
-      const id = event.getAssociatedId() ?? event.getWireContent().redacts;
+      const legacyId = event.event.redacts;
+      const id = legacyId ?? event.getWireContent().redacts;
       const sender = event.getSender();
       if (!roomId || !isEventId(id) || !sender) return;
       const marker = rooms.get(roomId)?.markers.get(id);
       const room = mx.getRoom(roomId);
-      if (!marker || !room || !isJoinedRoom(room) || room.findEventById(id)) return;
-      // The SDK cannot authorize a redaction of a target it never saw. Check the
-      // original author or room moderation power using only the projected sender.
+      // The SDK judges legacy redactions of held targets. For detached targets or
+      // content-only redactions, check author or moderation power for the index.
+      if (!marker || !room || !isJoinedRoom(room) || (legacyId && room.findEventById(id))) return;
       if (
         sender === marker.sender ||
         room.currentState.maySendRedactionForEvent(
@@ -236,7 +237,7 @@ export function observeThreadLinks(mx: MatrixClient) {
     if (room && timelineSet === room.getUnfilteredTimelineSet()) index.invalidate(room.roomId);
   };
   const onSyncEvent = (event: MatrixEvent) => {
-    if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) index.redactDetached(event);
+    if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) index.redactFromSync(event);
     else observe(event);
     if (
       !event.isState() &&

@@ -11,11 +11,7 @@ import {
 import { abortDeadline, combineAbortSignals } from '../../lib/combineAbortSignals';
 import { untilAborted } from '../../lib/mindroomRequestError';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
-import {
-  isThreadLinkCandidate,
-  MINDROOM_THREAD_LINK,
-  readLinkRecord,
-} from '../../matrix/protocol/threadLinks';
+import { isThreadLinkCandidate, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { threadLinkIndex } from './threadLinkIndex';
 
@@ -64,8 +60,8 @@ async function readMarkerPage(
     : candidates.filter((event) => event.getType() === MINDROOM_THREAD_LINK);
 }
 
-/** Check the visited root, then only seek unresolved IDs in a small recent window of joined
- * rooms. No persisted hints, foreign selectors, normal message intake, or room-history crawl. */
+/** Check the visited root, then scan a small recent window of joined rooms only if a counterpart
+ * is missing. No persisted hints, foreign selectors, normal message intake, or room-history crawl. */
 export async function discoverThreadLinks(
   mx: MatrixClient,
   room: Room,
@@ -91,8 +87,7 @@ export async function discoverThreadLinks(
     markers.forEach((event) => {
       if (event.getRelation()?.event_id === threadId) index.record(event);
     });
-    const ids = index.unpairedIds(source);
-    if (ids.size === 0 || deadline.signal.aborted) return;
+    if (index.unpairedIds(source).size === 0 || deadline.signal.aborted) return;
     const recent = mx
       .getRooms()
       .filter(
@@ -126,10 +121,7 @@ export async function discoverThreadLinks(
             candidate.getLiveTimeline() !== candidateTimeline
           )
             return;
-          events.forEach((event) => {
-            const record = readLinkRecord(event.getOriginalContent());
-            if (record && ids.has(record.id)) index.record(event);
-          });
+          events.forEach(index.record);
         } finally {
           candidateRequest.cleanup();
           candidateLifetime.cleanup();
