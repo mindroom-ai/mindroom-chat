@@ -39,10 +39,16 @@ import {
   type ThreadResolveUndoItem,
 } from './threadResolveUndo';
 
+export type ResolveWriteObserver = (written: boolean) => void;
+
 export type UseMutateThreadTagsResult = {
   addTag: (threadRootId: string, tagName: string) => Promise<void>;
   removeTag: (threadRootId: string, tagName: string) => Promise<void>;
-  setResolved: (threadRootId: string, resolved: boolean, onWritten?: () => void) => Promise<void>;
+  setResolved: (
+    threadRootId: string,
+    resolved: boolean,
+    onWritten?: ResolveWriteObserver
+  ) => Promise<void>;
   /**
    * Snoozes the thread until a later time and resolves whether the snooze was written; a past
    * time or a pinned thread sets `error`.
@@ -169,9 +175,16 @@ async function writeResolve(
   room: Room,
   threadRootId: string,
   resolved: boolean,
-  onClearError?: (error: unknown) => void
+  onClearError?: (error: unknown) => void,
+  onWritten?: ResolveWriteObserver
 ) {
-  await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
+  try {
+    await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
+  } catch (error) {
+    onWritten?.(false);
+    throw error;
+  }
+  onWritten?.(true);
   if (!resolved) return {};
   try {
     const metadata = getEffectiveThreadTags(room, threadRootId).tags[SNOOZED_TAG];
@@ -197,13 +210,19 @@ export async function setThreadResolved(
   threadRootId: string,
   resolved: boolean,
   store?: ReturnType<typeof useStore>,
-  onWritten?: () => void
+  onWritten?: ResolveWriteObserver
 ): Promise<void> {
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo =
     !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
-  const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved);
-  onWritten?.();
+  const { clearing, snooze } = await writeResolve(
+    mx,
+    room,
+    threadRootId,
+    resolved,
+    undefined,
+    onWritten
+  );
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
@@ -354,7 +373,7 @@ export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   );
 
   const setResolved = useCallback(
-    async (threadRootId: string, resolved: boolean, onWritten?: () => void) => {
+    async (threadRootId: string, resolved: boolean, onWritten?: ResolveWriteObserver) => {
       await runPending(threadRootId, () =>
         setThreadResolved(mx, room, threadRootId, resolved, store, onWritten)
       );

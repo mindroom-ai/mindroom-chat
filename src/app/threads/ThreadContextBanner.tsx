@@ -2,6 +2,7 @@ import React, {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import { shortViewport } from '../ui/styles/shortViewport';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { Box, Icon, IconButton, Icons, Text, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { UNSAFE_LocationContext } from 'react-router-dom';
 import { IconCalendarEvent, IconClock } from '@tabler/icons-react';
 import { Room } from 'matrix-js-sdk';
 import { type Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
@@ -483,25 +485,19 @@ export function ThreadContextBanner({
     [mutableThreadRootId, removeTag]
   );
 
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const prepareResolve = useCallback(() => {
+    if (!mutableThreadRootId || onClose) return undefined;
+    return prepareResolveReturn(location, room, mutableThreadRootId, fillsPage, () =>
+      isThreadResolved(getEffectiveThreadTags(room, mutableThreadRootId))
+    );
+  }, [fillsPage, location, mutableThreadRootId, onClose, room]);
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
-    const onWritten =
-      !headerModel.isResolved &&
-      !onClose &&
-      prepareResolveReturn(room, mutableThreadRootId, fillsPage, () =>
-        isThreadResolved(getEffectiveThreadTags(room, mutableThreadRootId))
-      );
-    if (onWritten) void setResolved(mutableThreadRootId, true, onWritten);
+    const written = !headerModel.isResolved && prepareResolve();
+    if (written) void setResolved(mutableThreadRootId, true, written);
     else void setResolved(mutableThreadRootId, !headerModel.isResolved);
-  }, [
-    mutableThreadRootId,
-    headerModel.isResolved,
-    setResolved,
-    isPinned,
-    onClose,
-    room,
-    fillsPage,
-  ]);
+  }, [headerModel.isResolved, isPinned, mutableThreadRootId, prepareResolve, setResolved]);
   const handleUnsnooze = useCallback(() => {
     if (!mutableThreadRootId) return;
     void unsnooze(mutableThreadRootId);
@@ -936,7 +932,7 @@ export function ThreadContextBanner({
             rootId={threadRootId}
             threadRecord={headerRecord}
             summaryText={headerModel.summaryText}
-            onToggleResolve={handleToggleResolve}
+            prepareResolve={prepareResolve}
             onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
             onShowBeside={onShowBeside}
             onShowFull={onShowFull}

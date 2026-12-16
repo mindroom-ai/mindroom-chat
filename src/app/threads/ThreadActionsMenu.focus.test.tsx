@@ -1,10 +1,23 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import React, { act, useState } from 'react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { FocusTrap } from 'focus-trap-react';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
+import { ThreadContextBanner } from './ThreadContextBanner';
+
+vi.mock('./useThreadRootEvent', () => ({ useThreadRootEvent: () => '$root' }));
+vi.mock('./useThreadHeaderInfo', () => ({
+  useThreadHeaderInfo: () => ({ scheduledTaskCount: 0 }),
+}));
+vi.mock('./ThreadHeaderSlot', () => ({ ThreadHeaderSlot: () => null }));
+vi.mock('../event-store/sdk/cachedThreadRoots', () => ({ useCachedThreadRoot: () => undefined }));
+vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
+vi.mock('../approvals/ThreadApprovalControls', () => ({ ThreadApprovalPermissions: () => null }));
+vi.mock('../approvals/auto-approve/AutoApproveChip', () => ({ AutoApproveChip: () => null }));
+vi.mock('../ui/glass/liquid/useLiquidGlass', () => ({ useLiquidGlass: (ref: unknown) => ref }));
 
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
@@ -16,9 +29,11 @@ const state = vi.hoisted(() => ({
   updatingTags: false,
   save: vi.fn(),
   regenerate: vi.fn(),
+  resolve: vi.fn<() => Promise<void>>(),
 }));
 vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
+    tags: { tags: {} },
     displayTags: ['triage'],
     availableTags: ['urgent'],
     canEdit: true,
@@ -26,13 +41,27 @@ vi.mock('./tags/useThreadTags', () => ({
   }),
 }));
 vi.mock('./tags/useMutateThreadTags', () => ({
-  useMutateThreadTags: () => ({ updating: state.updatingTags }),
+  useMutateThreadTags: () => {
+    const [pending, setPending] = useState(false);
+    return {
+      updating: state.updatingTags || pending,
+      setResolved: async () => {
+        setPending(true);
+        try {
+          await state.resolve();
+        } finally {
+          setPending(false);
+        }
+      },
+    };
+  },
 }));
 vi.mock('../event-store/threads/useThreadPinning', () => ({
   useThreadPinning: () => ({ pinnedEventIds: [], canPin: false, updating: false }),
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getSafeUserId: () => '@me:test' }),
+  useOptionalMatrixClient: () => undefined,
 }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
@@ -86,6 +115,8 @@ const room = {
   getThread: () => undefined,
   findEventById: () => rootEvent,
   currentState: { getStateEvents: () => [], maySendEvent: () => true },
+  on: vi.fn(),
+  removeListener: vi.fn(),
 } as unknown as Room;
 
 describe('ThreadActionsMenu focus while saving', () => {
@@ -140,6 +171,37 @@ describe('ThreadActionsMenu focus while saving', () => {
     window.removeEventListener('error', captureError);
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it('keeps the banner More menu open and its actions disabled while Resolve is pending', async () => {
+    const request = Promise.withResolvers<void>();
+    state.resolve.mockReturnValue(request.promise);
+    act(() =>
+      root.render(<ThreadContextBanner room={room} threadId="$root" onExitThread={vi.fn()} />)
+    );
+    fireEvent.click(host.querySelector('[aria-label="Thread options"]')!);
+    const resolve = () => host.querySelector<HTMLButtonElement>('[data-thread-action="resolve"]');
+    await waitFor(() => expect(resolve()).not.toBeNull());
+    fireEvent.click(resolve()!);
+    expect(state.resolve).toHaveBeenCalledOnce();
+    try {
+      expect(resolve()?.disabled).toBe(true);
+      await act(async () => {
+        fireEvent.keyDown(document, { key: 'Escape' });
+      });
+      expect(resolve()).not.toBeNull();
+      await act(async () => {
+        fireEvent.mouseDown(document.body);
+      });
+      expect(resolve()).not.toBeNull();
+    } finally {
+      await act(async () => request.resolve());
+    }
+    expect(resolve()?.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.keyDown(document, { key: 'Escape' });
+    });
+    expect(resolve()).toBeNull();
   });
 
   it.each(['editSummary', 'regenerate'] as const)(

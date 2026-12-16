@@ -1,6 +1,7 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
+import { AlertCard, Card, TitleText } from './CompactRoomView.css';
 
 const fold = keyframes({
   from: { clipPath: 'inset(0)' },
@@ -20,31 +21,34 @@ export const Departure = style({
   zIndex: 2,
   overflow: 'hidden',
   overflowAnchor: 'none',
-  '::after': {
-    content: "''",
-    position: 'absolute',
-    insetInline: '2%',
-    insetBlockStart: '50%',
-    blockSize: 2,
-    borderRadius: 2,
-    background: color.Success.ContainerLine,
-    boxShadow: `0 0 8px ${color.Success.Main}`,
-    opacity: 0,
-    animation: `${gleam} 150ms ${motion.easing.Decelerate} 640ms`,
+  selectors: {
+    '&[data-resolve-return-playing]::after': {
+      content: "''",
+      position: 'absolute',
+      insetInline: '2%',
+      insetBlockStart: '50%',
+      blockSize: 2,
+      borderRadius: 2,
+      background: color.Success.ContainerLine,
+      boxShadow: `0 0 8px ${color.Success.Main}`,
+      opacity: 0,
+      animation: `${gleam} 150ms ${motion.easing.Decelerate} 640ms`,
+    },
   },
   '@media': { '(prefers-reduced-motion: reduce)': { display: 'none' } },
 });
-globalStyle(`${Departure} > *`, {
+const playing = `${Departure}[data-resolve-return-playing]`;
+globalStyle(`${playing} > *`, {
   animation: `${fold} 254ms ${motion.easing.Standard} 456ms forwards`,
 });
-const surface = `${Departure} [data-compact-card-surface]`;
+const surface = `${playing} .${Card}`;
 globalStyle(surface, {
   backgroundColor: `color-mix(in srgb, ${color.Success.Container} 78%, ${color.SurfaceVariant.Container})`,
   borderColor: color.Success.ContainerLine,
   animation: `${wash} 180ms ease-out`,
 });
-globalStyle(`${Departure} [data-compact-card-preview]`, { paddingInlineEnd: '1.5em' });
-globalStyle(`${Departure} [data-compact-card-surface="alert"] [data-compact-card-title]`, {
+globalStyle(`${playing} [data-compact-card-preview]`, { paddingInlineEnd: '1.5em' });
+globalStyle(`${playing} .${AlertCard} .${TitleText}`, {
   paddingInlineEnd: '1.5em',
 });
 globalStyle(`${surface}::before`, {

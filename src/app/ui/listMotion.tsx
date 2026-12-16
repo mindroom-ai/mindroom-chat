@@ -131,10 +131,10 @@ const leavingRow = ({ row, rect }: Place, top: number, left: number): Start => {
 const samePlace = (now: DOMRect, was: DOMRect): boolean =>
   Math.abs(now.left - was.left) < 0.5 && Math.abs(now.top - was.top) < 0.5;
 
-const startGlide = (play: RowPlay, delay = '') => {
+const startGlide = (play: RowPlay) => {
   const { row } = play;
   play.detach = onCssTransitionDone(row, GLIDE_PROPERTIES, play.finish);
-  row.style.transition = `${GLIDE_TRANSITION}${delay}`;
+  row.style.transition = GLIDE_TRANSITION;
   row.style.translate = 'none';
 };
 
@@ -144,8 +144,7 @@ const play = (
   before: Before,
   active: Set<RowPlay>,
   holdOnStart: boolean,
-  offWindow?: ReadonlySet<string>,
-  departure?: { key: string; className: string; delay: number }
+  offWindow?: ReadonlySet<string>
 ): boolean => {
   const all = rowsOf(list);
   if (all.length > MOST_ROWS_IN_MOTION) return false;
@@ -156,14 +155,9 @@ const play = (
   const left: Place[] = [];
   let stayed = false;
   before.rows.forEach((was, key) => {
-    if (departure?.key === key) {
-      left.push(was);
-      return;
-    }
     const now = destinations.get(key);
     if (!now) {
-      if (!departure && !was.row.isConnected && !keys.has(key) && !offWindow?.has(key))
-        left.push(was);
+      if (!was.row.isConnected && !keys.has(key) && !offWindow?.has(key)) left.push(was);
       return;
     }
     stayed = true;
@@ -175,7 +169,7 @@ const play = (
       });
     }
   });
-  if (!stayed && !departure) return false; // A different room/search: there is nothing to follow.
+  if (!stayed) return false; // A different room/search: there is nothing to follow.
 
   // The row that travels furthest passes over the others; of rows that swap, the one going up.
   const far = Math.max(0, ...moves.map(({ dy }) => Math.abs(dy)));
@@ -188,7 +182,7 @@ const play = (
     style: { translate: `${move.dx}px ${move.dy}px`, zIndex: raised.has(move) ? '1' : '' },
   }));
   destinations.forEach(({ row, rect }, key) => {
-    if (!departure && !before.rows.has(key) && nearView(rect)) {
+    if (!before.rows.has(key) && nearView(rect)) {
       starts.push({
         row,
         kind: 'enter',
@@ -206,13 +200,7 @@ const play = (
   starts.forEach(({ row, kind, style }) => {
     Object.assign(row.style, style, { transition: 'none' });
     // First in the list, so the rows that close the gap pass over it.
-    if (kind === 'leave') {
-      if (departure) {
-        row.classList.add(departure.className);
-        row.setAttribute('data-resolve-return-departure', '');
-      }
-      list.prepend(row);
-    }
+    if (kind === 'leave') list.prepend(row);
   });
   // Commit all first frames in one style-only pass, before setting any destinations.
   starts.forEach(({ row }) => void getComputedStyle(row).opacity);
@@ -242,7 +230,7 @@ const play = (
     active.add(run);
     batch.add(run);
     if (kind === 'glide') {
-      if (!holdOnStart) startGlide(run, departure ? ` ${departure.delay}ms` : '');
+      if (!holdOnStart) startGlide(run);
     } else if (kind === 'enter') {
       run.detach = onCssTransitionDone(row, ENTER_PROPERTIES, run.finish);
       Object.assign(row.style, {
@@ -251,39 +239,12 @@ const play = (
         opacity: '1',
         scale: '1',
       });
-    } else if (!departure) {
+    } else {
       run.detach = onCssTransitionDone(row, LEAVE_PROPERTIES, run.finish);
       Object.assign(row.style, { transition: LEAVE_TRANSITION, opacity: '0', scale: '0.96' });
     }
   });
   return true;
-};
-
-/** Capture a single visible departure before its list can hide or unmount. The other rows
- * are only FLIP measurements; nothing is added to the logical list or its scroll anchors. */
-export const captureListDeparture = (list: HTMLElement, row: HTMLElement, column?: HTMLElement) => {
-  const before = readBefore(list);
-  const key = row.getAttribute(ROW);
-  const source = key && before?.rows.get(key);
-  if (!key || !source || !before) return undefined;
-  before.rows.forEach(({ row: neighbour }, id) => {
-    if (column && !column.contains(neighbour)) before.rows.delete(id);
-  });
-  source.row = row.cloneNode(true) as HTMLElement;
-  const copy = source.row;
-  copy.style.cssText = '';
-  // The painted card is not a second navigable card or an anchor, even to DOM-based shortcuts.
-  copy.querySelectorAll('[id], [data-thread-root-id]').forEach((node) => {
-    node.removeAttribute('id');
-    node.removeAttribute('data-thread-root-id');
-  });
-  return (next: HTMLElement, className: string, delay: number) => {
-    if (!motionAllowed() || Math.abs(next.getBoundingClientRect().width - before.list.width) > 2)
-      return undefined;
-    const active = new Set<RowPlay>();
-    play(next, before, active, false, undefined, { key, className, delay });
-    return () => active.forEach(({ finish }) => finish());
-  };
 };
 
 const holdNow = (play: RowPlay): void => {

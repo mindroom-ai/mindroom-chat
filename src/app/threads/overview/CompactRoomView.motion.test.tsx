@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
@@ -7,6 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
 import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisit';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import {
+  createLiveBackSwipeScene,
+  PHONE_STAGE,
+  playLiveSlide,
+  skipActiveLiveSlide,
+} from '../../navigation/phonePageSlide';
+import { AllThreadsStage } from '../../shell/AllThreadsStage';
+import { useAllThreadsUnderLayer } from '../all/allThreadsUnderLayerContext';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from './CompactRoomView';
 import { stubColumnLayout } from './compactBlocks.test.shared';
@@ -14,7 +24,7 @@ import type { CompactThreadLayout } from './compactRoomSections';
 
 const ROOM_ID = '!room:example.org';
 
-const state = vi.hoisted(() => ({ pinned: [] as string[], resolved: false }));
+const state = vi.hoisted(() => ({ pinned: [] as string[], resolved: false, lastInBucket: false }));
 
 const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
   id: { roomId: ROOM_ID, threadRootId },
@@ -67,12 +77,18 @@ vi.mock('./useCompactThreadSections', () => ({
     now === undefined
       ? undefined
       : {
-          sections: state.resolved
+          sections: state.lastInBucket
             ? [
-                { id: 'working', rootIds: ['$b'] },
-                { id: 'done', rootIds: ['$a'] },
+                ...(state.resolved ? [] : [{ id: 'working', rootIds: ['$a'] }]),
+                { id: 'later', rootIds: ['$b'] },
+                ...(state.resolved ? [{ id: 'done', rootIds: ['$a'] }] : []),
               ]
-            : [{ id: 'working', rootIds: ['$a', '$b'] }],
+            : state.resolved
+              ? [
+                  { id: 'working', rootIds: ['$b'] },
+                  { id: 'done', rootIds: ['$a'] },
+                ]
+              : [{ id: 'working', rootIds: ['$a', '$b'] }],
         },
 }));
 vi.mock('react-i18next', () => ({
@@ -116,12 +132,16 @@ const glided = () =>
 beforeEach(() => {
   state.pinned = [];
   state.resolved = false;
+  state.lastInBucket = false;
   motion = standInForListMotion();
 });
 
 afterEach(() => {
+  act(() => skipActiveLiveSlide(false));
   cleanup();
+  vi.unstubAllGlobals();
   motion.restore();
+  vi.useRealTimers();
 });
 
 describe('the compact thread list in motion', () => {
@@ -171,68 +191,151 @@ describe('the compact thread list in motion', () => {
   });
 });
 
-function ReturningList({
-  layout = 'list',
-  undo = false,
-}: {
+const DEPARTURE = '[data-resolve-return-departure]';
+const PLAYING = '[data-resolve-return-playing]';
+
+type ReturnOptions = {
   layout?: CompactThreadLayout;
   undo?: boolean;
+  delayed?: boolean;
+  phone?: boolean;
+  beside?: boolean;
+};
+
+function ResolveControls({
+  resolve,
+  leave,
+  showBeside,
+}: {
+  resolve: () => void;
+  leave: () => void;
+  showBeside?: () => void;
 }) {
+  const layers = useAllThreadsUnderLayer();
+  const peek = () => layers?.enterLiveAllThreadsPeek() ?? null;
+  return (
+    <>
+      <button type="button" onClick={resolve}>
+        Resolve
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const under = peek();
+          if (under) playLiveSlide({ ...under, direction: 'back', onCommit: leave });
+          else leave();
+        }}
+      >
+        Back
+      </button>
+      {layers && (
+        <button
+          type="button"
+          onClick={() => {
+            const scene = createLiveBackSwipeScene({ enterLiveUnder: peek, onCommit: leave });
+            scene?.update(80, 0.2);
+            settleSwipe = () => scene?.cleanup(false);
+          }}
+        >
+          Peek
+        </button>
+      )}
+      {showBeside && (
+        <button type="button" onClick={showBeside}>
+          Show beside
+        </button>
+      )}
+    </>
+  );
+}
+
+let settleSwipe: () => void;
+let acknowledge: (written: boolean) => void;
+const mx = { getSafeUserId: () => '@reader:example.org' } as MatrixClient;
+const OVERVIEW = '/threads/';
+
+function ReturningList({ layout = 'list', undo, delayed, phone, beside }: ReturnOptions) {
   useResolveReturnVisit(undefined);
   const location = useLocation();
   const navigate = useNavigate();
   const [resolved, setResolved] = useState(false);
-  if (location.search) {
-    const leave = () => {
-      void navigate(-1);
-    };
-    return (
-      <>
-        <button type="button" onClick={leave}>
-          Back
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            prepareResolveReturn(room, '$a', true, () => state.resolved)?.();
-            state.resolved = !undo;
-            setResolved(!undo);
-            leave();
-          }}
-        >
-          Resolve and return
-        </button>
-      </>
-    );
-  }
-  return list(
+  const [besideShown, setBesideShown] = useState(false);
+  const inThread = !!location.search;
+  const overview = list(
     resolved && layout === 'list' ? ['$b'] : ['$a', '$b'],
     false,
     (rootId) => {
-      void navigate(`?threadId=${rootId}`, {
+      void navigate(`${phone ? '/home/!room:example.org/' : OVERVIEW}?threadId=${rootId}`, {
         state: withRoomThreadExitTargetState(undefined, {
           roomId: ROOM_ID,
           threadId: rootId,
-          exitPath: '/',
+          exitPath: OVERVIEW,
+          ...(phone && { returnToOrigin: true }),
         }),
       });
     },
     layout
   );
+  const controls = (
+    <ResolveControls
+      resolve={() => {
+        acknowledge = prepareResolveReturn(location, room, '$a', true, () => state.resolved)!;
+        state.resolved = !undo;
+        setResolved(!undo);
+        if (!delayed) acknowledge(true);
+      }}
+      leave={() => void navigate(-1)}
+      showBeside={beside ? () => setBesideShown(true) : undefined}
+    />
+  );
+  if (!phone)
+    return (
+      <>
+        {inThread && controls}
+        {(!inThread || besideShown) && overview}
+      </>
+    );
+  return (
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <MatrixClientProvider value={mx}>
+        <div {...{ [PHONE_STAGE]: '' }}>
+          <AllThreadsStage page={controls} threads={overview} waitingForAlias={false} />
+        </div>
+      </MatrixClientProvider>
+    </ScreenSizeProvider>
+  );
 }
 
-const startReturn = (options?: Parameters<typeof ReturningList>[0]) => {
+const startReturn = (options?: ReturnOptions) => {
   if (options?.layout === 'columns') onTestFinished(stubColumnLayout());
+  if (options?.phone)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {
+          /* jsdom has no layout */
+        }
+        disconnect() {
+          /* jsdom has no layout */
+        }
+      }
+    );
   const rect = motion.rects.getMockImplementation()!;
   motion.rects.mockImplementation(function (this: HTMLElement) {
+    if (state.lastInBucket && this.hasAttribute('data-compact-column')) {
+      const id = this.dataset.compactColumn;
+      if (id === 'done') return new DOMRect(660, 0, 40, 600);
+      if (id === 'later' && state.resolved) return new DOMRect(0, 0, 650, 600);
+      return new DOMRect(id === 'working' ? 0 : 355, 0, 345, 600);
+    }
     return this.matches(
-      '[data-compact-room-view], [data-compact-room-list], [data-compact-columns-board], [data-compact-column-body]'
+      '[data-compact-room-view], [data-compact-room-list], [data-compact-columns-board], [data-compact-column-body], [data-all-threads-stage]'
     )
-      ? new DOMRect(0, 0, 300, 600)
+      ? new DOMRect(0, 0, state.lastInBucket ? 700 : 300, 600)
       : rect.call(this);
   });
   const page = render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[OVERVIEW]}>
       <ReturningList {...options} />
     </MemoryRouter>
   );
@@ -240,15 +343,18 @@ const startReturn = (options?: Parameters<typeof ReturningList>[0]) => {
   return page;
 };
 
-const DEPARTURE = '[data-resolve-return-departure]';
+const click = (page: ReturnType<typeof render>, name: string) =>
+  fireEvent.click(page.getByRole('button', { name }));
 
 it.each(['list', 'group', 'columns'] as const)(
   'shows the card before its neighbour glides after returning to %s',
   async (layout) => {
     const page = startReturn({ layout });
-    fireEvent.click(page.getByRole('button', { name: 'Resolve and return' }));
+    click(page, 'Resolve');
+    click(page, 'Back');
     const departure = () => page.container.querySelector(DEPARTURE);
-    await waitFor(() => expect(departure()?.textContent).toContain('$a'));
+    await waitFor(() => expect(page.container.querySelector(PLAYING)?.textContent).toContain('$a'));
+    expect(departure()?.textContent).toContain('$a');
     expect(departure()?.hasAttribute('inert')).toBe(true);
     expect(departure()?.getAttribute('aria-hidden')).toBe('true');
     expect(page.container.querySelector('[data-thread-root-id="$a"]')).toBeNull();
@@ -267,7 +373,8 @@ it.each(['list', 'group', 'columns'] as const)(
 
 it('does not replay a receipt after Undo or an ordinary Back', async () => {
   const page = startReturn({ undo: true });
-  fireEvent.click(page.getByRole('button', { name: 'Resolve and return' }));
+  click(page, 'Resolve');
+  click(page, 'Back');
   await waitFor(() =>
     expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull()
   );
@@ -276,5 +383,90 @@ it('does not replay a receipt after Undo or an ordinary Back', async () => {
   fireEvent.click(page.container.querySelector('[data-thread-root-id="$a"]')!);
   fireEvent.click(page.getByRole('button', { name: 'Back' }));
   expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
+it('holds the old card through a cancelled phone swipe and the live Back slide', async () => {
+  vi.useFakeTimers();
+  const page = startReturn({ phone: true });
+  act(() => skipActiveLiveSlide()); // Finish the forward navigation before resolving.
+  click(page, 'Resolve');
+  click(page, 'Peek');
+  const departure = () => page.container.querySelector(DEPARTURE);
+  expect(departure()?.textContent).toContain('$a');
+  await act(() => vi.advanceTimersByTimeAsync(1200));
+  expect(departure()?.hasAttribute('inert')).toBe(true);
+  expect(page.container.querySelector(PLAYING)).toBeNull();
+  act(() => settleSwipe());
+  expect(departure()).toBeNull();
+
+  click(page, 'Back');
+  expect(departure()?.textContent).toContain('$a');
+  expect(page.container.querySelector(PLAYING)).toBeNull();
+  await act(async () => {
+    for (const layer of page.container.querySelectorAll('[data-swiping]')) {
+      fireEvent.transitionEnd(layer);
+    }
+  });
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.queryByRole('button', { name: 'Back' })).toBeNull();
+  expect(page.container.querySelector(PLAYING)).toBe(departure());
+});
+
+it('retains the first frame beyond 220 ms for the matching write acknowledgement', async () => {
+  vi.useFakeTimers();
+  const page = startReturn({ delayed: true });
+  click(page, 'Resolve');
+  click(page, 'Back');
+  await act(() => vi.advanceTimersByTimeAsync(600));
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
+  expect(page.container.querySelector(PLAYING)).toBeNull();
+  act(() => acknowledge(true));
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.container.querySelector(PLAYING)?.textContent).toContain('$a');
+});
+
+it('does not replay if Show beside already exposed the overview', async () => {
+  const page = startReturn({ beside: true });
+  click(page, 'Resolve');
+  click(page, 'Show beside');
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  click(page, 'Back');
+  await act(() => new Promise<void>((next) => requestAnimationFrame(() => next())));
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
+it('holds the Later column in its old position and width when Working becomes the first Done rail', async () => {
+  vi.useFakeTimers();
+  state.lastInBucket = true;
+  const page = startReturn({ layout: 'columns', delayed: true });
+  click(page, 'Resolve');
+  click(page, 'Back');
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
+  const later = page.container.querySelector<HTMLElement>('[data-compact-column="later"]')!;
+  expect(later.style.translate).toMatch(/^355px( 0px)?$/);
+  expect(later.style.inlineSize).toBe('345px');
+  act(() => acknowledge(true));
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(later.style.transition).toContain('710ms');
+  const done = page.container.querySelector<HTMLElement>('[data-compact-column="done"]')!;
+  expect(done.querySelector('[data-compact-column-rail]')?.getAttribute('aria-expanded')).toBe(
+    'false'
+  );
+  expect(done.querySelector('[data-motion-row]')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(later.style.inlineSize).toBe('');
+  expect(later.style.translate).toBe('');
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
+it('drops a held departure when its write fails', async () => {
+  vi.useFakeTimers();
+  const page = startReturn({ delayed: true });
+  click(page, 'Resolve');
+  click(page, 'Back');
+  expect(page.container.querySelector(DEPARTURE)).not.toBeNull();
+  act(() => acknowledge(false));
+  await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });

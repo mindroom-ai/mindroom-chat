@@ -1,13 +1,10 @@
 import { useLayoutEffect } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { NavigationType, useLocation, useNavigationType } from 'react-router-dom';
+import { NavigationType, useLocation, useNavigationType, type Location } from 'react-router-dom';
 import { joinPathComponent } from '../../routes/pathUtils';
 import { getLocationRoomThreadExitTarget } from '../../routes/roomNavigateState';
-import type { captureListDeparture } from '../../ui/listMotion';
+import type { captureResolveDeparture } from './resolveReturnGeometry';
 
-// A tab can have one card on its way to a thread. The copy survives Activity hiding the
-// overview or a route unmounting it, but never a different visit to either page.
-type DepartureFrame = NonNullable<ReturnType<typeof captureListDeparture>>;
 type ReturnFrame = {
   path: string;
   openingKey: string;
@@ -15,67 +12,73 @@ type ReturnFrame = {
   root: string;
   id: string;
   scope: string;
-  play: DepartureFrame;
-  threadKey?: string;
-  crossRoom?: boolean;
-  arrival?: { key: string; deadline: number };
-  resolved?: () => boolean;
+  show: NonNullable<ReturnType<typeof captureResolveDeparture>>;
+  arrivalKey?: string;
+  write?: { written: boolean; stillResolved: () => boolean };
+  refresh?: () => void;
 };
+
+// One in-memory card snapshot, scoped to the existing thread exit target and its return visit.
 let pending: ReturnFrame | undefined;
 export const resolveReturnFrame = () => pending;
 export const rememberResolveReturn = (frame: ReturnFrame | undefined) => {
   pending = frame;
 };
 
+export const threadForResolveReturn = (frame: ReturnFrame, location: Location) => {
+  const target = getLocationRoomThreadExitTarget(location);
+  return target?.roomId === frame.room.roomId &&
+    target.threadId === frame.root &&
+    target.exitPath === frame.path
+    ? target
+    : undefined;
+};
+
+export const isResolveReturnOrigin = (
+  frame: ReturnFrame,
+  location: Location,
+  action: NavigationType
+) =>
+  frame.arrivalKey !== undefined
+    ? location.key === frame.arrivalKey
+    : joinPathComponent(location) === frame.path &&
+      (location.key === frame.openingKey || action === NavigationType.Replace);
+
 export function useResolveReturnVisit(sessionId: string | undefined) {
   const location = useLocation();
   const action = useNavigationType();
   useLayoutEffect(() => {
-    if (
-      !pending ||
-      location.key === (pending.arrival?.key ?? pending.threadKey ?? pending.openingKey)
-    )
+    const frame = pending;
+    if (!frame) return;
+    if (frame.write && isResolveReturnOrigin(frame, location, action)) {
+      frame.arrivalKey = location.key;
       return;
-    const target = getLocationRoomThreadExitTarget(location);
-    if (
-      !pending.arrival &&
-      target?.roomId === pending.room.roomId &&
-      target.threadId === pending.root &&
-      target.exitPath === pending.path &&
-      (target.sessionId === undefined || target.sessionId === sessionId)
-    ) {
-      pending.threadKey = location.key;
-      pending.crossRoom = target.returnToOrigin === true;
-    } else if (
-      !pending.arrival &&
-      pending.resolved !== undefined &&
-      joinPathComponent(location) === pending.path &&
-      (location.key === pending.openingKey || action === NavigationType.Replace)
-    ) {
-      pending.arrival = { key: location.key, deadline: performance.now() + 220 };
-    } else pending = undefined;
+    }
+    const target = !frame.arrivalKey && threadForResolveReturn(frame, location);
+    if (target && (target.sessionId === undefined || target.sessionId === sessionId)) return;
+    pending = undefined;
   }, [action, location, sessionId]);
-  useLayoutEffect(
-    () => () => {
-      pending = undefined;
-    },
-    [sessionId]
-  );
+  useLayoutEffect(() => () => rememberResolveReturn(undefined), [sessionId]);
 }
 
-/** Only a resolve from the open thread can arm the return, never a list mutation or a sync. */
+/** The banner (not a list mutation or sync) arms the matching thread's departure. */
 export function prepareResolveReturn(
+  location: Location | undefined,
   room: Room,
   root: string,
   fills: boolean,
   stillResolved: () => boolean
 ) {
   const frame = pending;
-  if (!frame?.threadKey || frame.arrival || frame.room !== room || frame.root !== root) return;
-  if (!fills && !frame.crossRoom) return; // Same-room thread shown continuously beside its list.
-  let written = false;
-  frame.resolved = () => written && stillResolved();
-  return () => {
-    written = true;
+  if (!location || !frame || frame.arrivalKey || frame.room !== room || frame.root !== root) return;
+  const target = threadForResolveReturn(frame, location);
+  if (!target || (!fills && !target.returnToOrigin)) return;
+  const write = { written: false, stillResolved };
+  frame.write = write;
+  return (written: boolean) => {
+    if (pending !== frame || frame.write !== write) return;
+    write.written = written;
+    if (!written) pending = undefined;
+    frame.refresh?.();
   };
 }
