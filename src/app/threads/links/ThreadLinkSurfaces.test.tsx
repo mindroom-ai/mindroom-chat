@@ -33,6 +33,7 @@ const marker = (threadId: string) => ({
   sender: ME,
   event_id: `$link${threadId}`,
   origin_server_ts: 1,
+  unsigned: {},
   type: MINDROOM_THREAD_LINK,
   content: linkRecordContent({ op: 'link', id: 'b'.repeat(64), threadId }),
 });

@@ -183,7 +183,18 @@ describe('ThreadActionsMenu rows', () => {
     const renderCardMenu = (event?: MatrixEvent) =>
       renderMenu({ room: { ...room, findEventById: () => event }, onOpenThread: vi.fn() });
     expect(rowOf(renderCardMenu(), 'threadLink')).toBeDefined();
-    const redacted = new MatrixEvent({ ...rootEvent.event, unsigned: { redacted_because: {} } });
+    const redaction = {
+      event_id: '$redaction',
+      sender: room.myUserId,
+      type: 'm.room.redaction',
+      origin_server_ts: 2,
+      content: {},
+      unsigned: {},
+    };
+    const redacted = new MatrixEvent({
+      ...rootEvent.event,
+      unsigned: { redacted_because: redaction },
+    });
     expect(rowOf(renderCardMenu(redacted), 'threadLink')).toBeUndefined();
   });
 
