@@ -342,7 +342,10 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
   await sectionButton(page, rootId).click();
   await expect(sectionButton(page, rootId)).toHaveAttribute('aria-expanded', 'false');
   await expect(roomRow(page, 'Book Swap')).toBeVisible();
-  const allThreads = list(page).getByRole('link', { name: `All threads in ${PARENT}`, exact: true });
+  const allThreads = list(page).getByRole('link', {
+    name: `All threads in ${PARENT}`,
+    exact: true,
+  });
   const threadsUrl = await allThreads.evaluate((link) => (link as HTMLAnchorElement).href);
   await page.keyboard.press('Alt+ArrowUp');
   await expect(page).toHaveURL(threadsUrl);
