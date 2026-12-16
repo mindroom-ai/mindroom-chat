@@ -78,7 +78,7 @@ const useSaveMedia = (
   return [state, save] as const;
 };
 
-type ImageViewerProps = {
+export type ImageViewerProps = {
   alt: string;
   /** The picture; until it is there the image area shows a spinner. */
   src?: string;

@@ -1,10 +1,10 @@
-import React, { ComponentProps, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useSetAtom } from 'jotai';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
 import { DialogFrame } from '../../ui/noticeSlots';
-import { ImageViewer } from '../viewers/ImageViewer';
+import { ImageViewer, type ImageViewerProps } from '../viewers/ImageViewer';
 import { stopPropagation } from '../../lib/keyboard';
 import { Backdrop, Screen } from '../viewers/ImageViewer.css';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
@@ -83,7 +83,7 @@ const useImageViewerOpenFlag = (open: boolean) => {
 };
 
 type ImageOverlayProps = Omit<
-  ComponentProps<typeof ImageViewer>,
+  ImageViewerProps,
   'dismissMenuRef' | 'edgeSwipeArea' | 'pinchSurfaceRef'
 > & {
   /** Opens before `src` is there, with the viewer's spinner; otherwise nothing opens until it is. */
