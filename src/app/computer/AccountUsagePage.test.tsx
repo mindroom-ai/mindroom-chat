@@ -4,7 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import '../ui/__tests__/kitSetup';
-import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
+import { matrixPeerKey, responseTargetKeys, STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
+import { MindroomServerError } from '../lib/mindroomRequestError';
+import type { ClientSessions } from './clientSessions';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { markClientClosed } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -45,20 +47,34 @@ function route(
     available = true,
     report = () => fixture,
     probeStatus = () => 200,
-  }: { available?: boolean; report?: () => unknown; probeStatus?: () => number } = {}
+    direct,
+  }: {
+    available?: boolean | (() => boolean);
+    report?: () => unknown;
+    probeStatus?: () => number;
+    direct?: ClientSessions;
+  } = {}
 ) {
   const room = `!room:${host}`;
   const target = matrixPeerKey(room, `@mindroom_agent:${host}`);
   const send = vi.fn(async (url: string) => {
     const response =
       url === `${path}/available`
-        ? Response.json({ available }, { status: probeStatus() })
+        ? Response.json(
+            { available: typeof available === 'function' ? available() : available },
+            { status: probeStatus() }
+          )
         : Response.json(await report());
     responseTargetKeys.set(response, target);
     return response;
   });
   return {
-    server: new MindroomTransport(matrixPeerKey(room), undefined, undefined, { send }),
+    server: new MindroomTransport(
+      matrixPeerKey(room),
+      direct ? 'https://shared.test' : undefined,
+      direct,
+      { send }
+    ),
     send,
     target,
   };
@@ -101,7 +117,7 @@ it('shares an encrypted capability probe and shows a non-admin breakdown only af
   const card = await screen.findByRole('article', { name: 'fictional-work' });
   expect(send.mock.calls.at(-1)).toEqual([
     path,
-    expect.objectContaining({ method: 'GET', targetKey: target }),
+    expect.objectContaining({ method: 'GET', targetKey: target, ...STATUS_READ_TIMEOUTS }),
   ]);
   expect(screen.queryByTestId('usage-unavailable')).toBeNull();
   expect(within(card).getAllByText('API estimate: $2.05').length).toBeGreaterThan(0);
@@ -234,3 +250,37 @@ it.each(['reconnect', 'manual retry'] as const)(
     await screen.findByRole('article', { name: 'fictional-work' });
   }
 );
+
+it('tries distinct Matrix peers sharing an offline origin without retrying HTTPS per peer', async () => {
+  const send = vi.fn().mockRejectedValue(new MindroomServerError('Offline', 0));
+  const direct = {
+    send,
+    probe: () => Promise.resolve(new Response(null, { status: 503 })),
+  } as unknown as ClientSessions;
+  const unsupported = route('one.test', { direct, available: false });
+  const supported = route('two.test', { direct });
+  const view = app([unsupported.server, supported.server]);
+  await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(unsupported.send).toHaveBeenCalledOnce();
+  expect(supported.send).toHaveBeenCalledOnce();
+  view.open();
+  await screen.findByRole('article', { name: 'fictional-work' });
+  expect(supported.send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('discovers newly enabled support while focused without reading the report off-page', async () => {
+  vi.useFakeTimers();
+  let available = false;
+  const backend = route('hot-reload.test', { available: () => available });
+  app([backend.server]);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(screen.getAllByText('No personal usage')).toHaveLength(2);
+  expect(backend.send).toHaveBeenCalledOnce();
+  available = true;
+  await act(async () => vi.advanceTimersByTimeAsync(310_000));
+  expect(screen.getAllByText('Personal usage offered')).toHaveLength(2);
+  expect(backend.send).toHaveBeenCalledTimes(2);
+  expect(backend.send.mock.calls.every(([url]) => url === `${path}/available`)).toBe(true);
+});

@@ -65,7 +65,9 @@ export function useAccountMindroomTransports(
   return {
     candidates: [
       ...eligibleOrigins.flatMap(routesForOrigin),
-      ...matrixRoutes.filter((route) => !route.directOrigin || !eligible(route.directOrigin)),
+      ...matrixRoutes.filter((route) =>
+        httpsOnly ? !route.directOrigin?.startsWith('https:') : !route.hasDirect
+      ),
     ],
     discoveryPending,
   };

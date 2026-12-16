@@ -212,19 +212,18 @@ export const useRoomMindroomServerMap = (
       );
       if (!transport) continue;
       // Account-wide encrypted reads need one route per set of peers, not per shared room.
-      if (
-        distinctAccountPeers &&
-        transport.hasMatrix &&
-        !transport.directOrigin?.startsWith('https:')
-      ) {
-        const peers = JSON.stringify(
+      if (distinctAccountPeers && transport.hasMatrix) {
+        const router = roomBoundRoster(room)?.boundUserId;
+        const peers = JSON.stringify([
+          transport.directOrigin,
+          router,
           members
-            .map((member) => member.userId)
+            .map(({ userId }) => userId)
             .filter(
               (id) => id !== room.myUserId && isMindroomAgentUserIdForViewer(id, room.myUserId)
             )
-            .sort()
-        );
+            .sort(),
+        ]);
         if (peerGroups.has(peers)) continue;
         peerGroups.add(peers);
       }

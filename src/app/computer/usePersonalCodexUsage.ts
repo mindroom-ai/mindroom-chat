@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
 import { isClientDeactivated, onClientClose } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { parsePersonalCodexUsage, type PersonalCodexUsage } from '../usage/personalCodexUsage';
@@ -33,7 +34,7 @@ export function usePersonalCodexUsage(server: PersonalCodexServer | undefined) {
       try {
         const body = await route.request<unknown>(
           '/api/client/codex-usage',
-          { method: 'GET', targetKey, signal },
+          { method: 'GET', ...STATUS_READ_TIMEOUTS, targetKey, signal },
           valid
         );
         if (!valid()) return;

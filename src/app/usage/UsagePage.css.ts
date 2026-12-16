@@ -633,3 +633,6 @@ export const PersonalServer = style([
   PillBadge,
   { whiteSpace: 'normal', overflowWrap: 'anywhere', maxInlineSize: '100%' },
 ]);
+
+export const PersonalGrid = style([CardGrid, { alignItems: 'start' }]);
+export const PersonalDetails = style([PersonalStack, { gap: config.space.S400 }]);

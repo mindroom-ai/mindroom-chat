@@ -67,7 +67,7 @@ function Details({ account }: { account: PersonalCodexAccount }) {
   return (
     <details className={css.ChipFooter}>
       <summary className={css.PersonalDisclosure}>{t(`${codex}.details`)}</summary>
-      <div className={css.PersonalStack}>
+      <div className={css.PersonalDetails}>
         {groups
           .filter(([, rows]) => rows.length)
           .map(([title, rows, daily]) => (
@@ -264,7 +264,7 @@ export function PersonalCodexSection(props: SectionProps) {
         {status && t(`${codex}.${status}`)}
       </div>
       {!!report?.accounts.length && (
-        <div className={css.CardGrid} key={selected}>
+        <div className={css.PersonalGrid} key={selected}>
           {report.accounts.map((account) => (
             <Account key={account.connection ?? ''} account={account} now={now} />
           ))}
