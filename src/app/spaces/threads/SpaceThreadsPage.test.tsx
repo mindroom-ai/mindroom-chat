@@ -880,7 +880,7 @@ describe('SpaceThreadsPage', () => {
     const recent = () =>
       within(screen.getByRole('group', { name: 'Recent' }))
         .getAllByRole('button')
-        .map((button) => button.textContent);
+        .map((button) => button.title);
     expect(recent()).toEqual(['Notes']);
 
     fireEvent.click(picker('Atrium'));

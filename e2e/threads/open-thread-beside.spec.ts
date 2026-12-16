@@ -8,20 +8,12 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
 } from '../helpers/matrix';
+import { openThreadCardMenu as openCardMenu, threadCard as card } from '../helpers/threadCardMenu';
 
 // Full remains Full with a second thread; a deliberately chosen Beside can use three columns.
 const column = (page: Page): Locator => page.getByTestId('thread-column');
 const second = (page: Page): Locator => page.getByTestId('second-thread-panel');
 const composerIn = (scope: Locator): Locator => scope.locator('[data-editable-name="RoomInput"]');
-const card = (page: Page, rootId: string): Locator =>
-  page.locator(`[data-thread-root-id="${rootId}"]`);
-
-const openCardMenu = async (page: Page, rootId: string) => {
-  await card(page, rootId).click({ button: 'right' });
-  const menu = page.getByRole('menu', { name: 'Thread options' });
-  await expect(menu).toBeVisible();
-  return menu;
-};
 
 test('Open in second column shows a second thread in its own column at each width', async ({
   page,

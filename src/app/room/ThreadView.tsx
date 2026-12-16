@@ -48,7 +48,6 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { PaneCollapsedContext, usePaneCollapsed } from '../lib/hooks/usePaneCollapsed';
 import { ComposerNotice, ConversationLayout } from './ConversationLayout';
 import { useLocalEchoRoot } from './useLocalEchoRoot';
-import { CrossRoomForkDraftBanner } from '../threads/fork/CrossRoomForkDraftBanner';
 
 import { useAppThreadDraft } from './threadHandoff';
 
@@ -82,7 +81,6 @@ export function ThreadView({
   threadId,
   eventId,
   forkAt,
-  onExitCrossRoomFork,
   header,
   autoFocus = false,
   hidden = false,
@@ -110,8 +108,6 @@ export function ThreadView({
   eventId?: string;
   /** A fork draft's fork point, a message of the thread (`?forkAt=`). */
   forkAt?: string;
-  /** Back action for the default cross-room draft banner when `header` is omitted. */
-  onExitCrossRoomFork?: () => void;
   header?: ReactNode;
   autoFocus?: boolean;
   hidden?: boolean;
@@ -260,17 +256,6 @@ export function ThreadView({
     if (forkKey) focusConversation();
   }, [focusConversation, forkKey]);
 
-  const resolvedHeader =
-    header ??
-    (forkFrom ? (
-      <CrossRoomForkDraftBanner
-        sourceRoom={readRoom}
-        targetRoom={room}
-        canCompose={composerShown}
-        onBack={isCrossRoomDraft ? onExitCrossRoomFork : undefined}
-      />
-    ) : undefined);
-
   return (
     <PaneCollapsedContext.Provider value={folded || parentCollapsed}>
       <ConversationViewContext value={view}>
@@ -295,7 +280,7 @@ export function ThreadView({
                       forkAt={draftForkAt}
                       forkTargetRoom={isCrossRoomDraft ? room : undefined}
                       canCompose={composerShown}
-                      threadHeader={resolvedHeader}
+                      threadHeader={header}
                       threadHeaderGapAbove={!roomHeader}
                       onThreadLoadError={onThreadLoadError}
                       onThreadHistoryUnavailable={onThreadHistoryUnavailable}
