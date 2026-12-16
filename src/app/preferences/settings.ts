@@ -11,7 +11,10 @@ import {
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
 import { isRecord } from '../lib/isRecord';
-import { isConversationAppearance, type ConversationAppearance } from '../lib/conversationAppearance';
+import {
+  isConversationAppearance,
+  type ConversationAppearance,
+} from '../lib/conversationAppearance';
 import { isMidTurnMode, type MidTurnMode } from './midTurnModes';
 import {
   DEFAULT_MEDIA_COMPRESSION,
