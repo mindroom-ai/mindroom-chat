@@ -120,6 +120,7 @@ export function PreviewImage({
               type="button"
               className={css.Zoom}
               aria-label={shownLabel}
+              data-message-disclosure-toggle=""
               onClick={() => setOpen(true)}
             >
               <img className={css.Picture} src={imageSrc} alt={shownLabel} onError={onImageError} />

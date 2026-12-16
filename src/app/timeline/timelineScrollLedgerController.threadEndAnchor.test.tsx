@@ -14,6 +14,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
 import { PasteInlinePreview } from '../messages/content/PasteInlinePreview';
+import { InlineImage } from '../messages/html/InlineImage';
 import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { PreviewPlayer } from '../messages/url-preview/UrlPreviewMedia';
@@ -917,6 +918,35 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(scrollElement.scrollTop).toBe(0);
     expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
+  });
+
+  it('keeps an inline image viewer and its return focus through hydration', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <InlineImage client={client} mxcUri="mxc://example/photo" src="blob:photo" alt="Notebook" />
+    );
+    const opener = within(scrollElement).getByRole('button', { name: 'Notebook' });
+    const image = within(opener).getByRole('img', { name: 'Notebook' });
+    fireEvent.pointerDown(image, { pointerId: 1 });
+    opener.focus();
+    fireEvent.pointerUp(image, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => image.click());
+    const dialog = within(document.body).getByRole('dialog', { name: 'Notebook' });
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    scrollElement.dispatchEvent(new Event('scroll'));
+    expect(dialog.isConnected).toBe(true);
+    expect(scrollElement.scrollTop).toBe(0);
+
+    flushSync(() => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(dialog.isConnected).toBe(false);
   });
 
   it.each(['summary', 'default-details', 'show-full', 'fade', 'todo'] as const)(
