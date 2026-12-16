@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Box, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
@@ -37,6 +38,7 @@ import { RoomViewTyping } from '../timeline/typing/RoomViewTyping';
 import { SurfaceProvider } from '../ui/glass/SurfaceContext';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { ROOM_AREA_ATTRIBUTE, UPLOAD_FOOTER_HEIGHT } from '../ui/styles/threadHeaderInset';
 import { RoomTombstone } from './RoomTombstone';
 import * as css from './RoomView.css';
 
@@ -85,13 +87,16 @@ const NOTICE_STYLE: CSSProperties = {
   margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
 };
 
 const setInset = (area: HTMLElement, property: string, height: number) => {
   const value = `${height}px`;
   if (area.style.getPropertyValue(property) !== value) area.style.setProperty(property, value);
 };
+
+const getUploadStack = (footer: HTMLElement | null) =>
+  footer?.querySelector<HTMLElement>('[data-room-upload-stack]') ?? null;
 
 const measureOverlayInsets = (
   area: HTMLElement,
@@ -105,14 +110,25 @@ const measureOverlayInsets = (
   setInset(area, '--room-header-height', headerHeight);
   setInset(area, '--room-composer-height', composerHeight);
   setInset(area, '--room-footer-height', footerHeight);
+  return footerHeight;
+};
+
+const measureUploadInset = (
+  area: HTMLElement,
+  uploadStack: HTMLElement | null,
+  footerHeight: number
+) => {
+  const stackHeight = uploadStack?.offsetHeight ?? 0;
+  if (stackHeight > 0) setInset(area, UPLOAD_FOOTER_HEIGHT, footerHeight + stackHeight);
+  else if (area.style.getPropertyValue(UPLOAD_FOOTER_HEIGHT)) {
+    area.style.removeProperty(UPLOAD_FOOTER_HEIGHT);
+  }
 };
 
 /**
- * Keeps the heights of the floating header, composer and footer on the box, where the scroll
- * areas and overlays read them (`--room-header-height`, `--room-composer-height`,
- * `--room-footer-height`) to pad their content clear of them. The parts mount anew with each
- * `parts` key (another thread, a header that comes or goes), so they are measured again whenever
- * it changes.
+ * Keeps the physical header, composer and footer heights and any upload clearance on the box.
+ * The scroll areas and overlays use them to stay clear of the conversation chrome. Measure anew
+ * when `parts` changes, as a header or composer can mount or unmount.
  */
 const useOverlayInsets = (
   areaRef: RefObject<HTMLElement | null>,
@@ -129,12 +145,16 @@ const useOverlayInsets = (
       if (!header?.parentElement) return;
       // The DOM is in place before the timeline restores, even though later refs are not.
       const conversation = header.nextElementSibling;
-      measureOverlayInsets(
-        header.parentElement,
+      const area = header.parentElement;
+      const footer =
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null;
+      const footerHeight = measureOverlayInsets(
+        area,
         header,
-        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null,
+        footer,
         conversation?.querySelector<HTMLElement>(':scope > [data-room-dock="true"]') ?? null
       );
+      measureUploadInset(area, getUploadStack(footer), footerHeight);
     },
     [headerRef]
   );
@@ -144,14 +164,29 @@ const useOverlayInsets = (
     if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
+    const stack = getUploadStack(footerRef.current);
     const measure = () =>
       measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
-    measure();
-    const observer = new ResizeObserver(measure);
+    let footerHeight = measure();
+    measureUploadInset(area, stack, footerHeight);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      footerHeight = measure();
+      // Publish before the next resize delivery so the shallower footer probe can pin the end.
+      if (!stack || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measureUploadInset(area, stack, footerHeight);
+      });
+    });
     [headerRef, footerRef, dockRef].forEach((ref) => {
       if (ref.current) observer.observe(ref.current);
     });
-    return () => observer.disconnect();
+    if (stack) observer.observe(stack, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
 
   return attachHeader;
@@ -190,7 +225,6 @@ export type ConversationLayoutProps = {
   /** The thread it shows; none for the room's own messages. */
   threadId?: string;
   threadOverview?: boolean;
-  compact?: boolean;
   /** The box: positions the header, dock and footer, measures their insets, takes `useInert`. */
   areaRef: RefObject<HTMLDivElement | null>;
   /** The floating header's contents, given the header's element (for the plugins' slot). */
@@ -291,7 +325,6 @@ export function ConversationLayout({
   room,
   threadId,
   threadOverview = false,
-  compact = false,
   areaRef,
   header,
   timeline,
@@ -332,7 +365,7 @@ export function ConversationLayout({
     headerRef,
     footerRef,
     dockRef,
-    `${threadId ?? ''}|${collapsed}|${!!shownHeader}`,
+    `${threadId ?? ''}|${collapsed}|${!!shownHeader}|${!!composer}`,
     collapsed && keepTimelineMounted
   );
 
@@ -377,7 +410,8 @@ export function ConversationLayout({
       <PassivePeekContext.Provider value={panePassive}>
         <div
           ref={areaRef}
-          className={classNames(css.RoomArea, compact && overlay.CardComposerGutter)}
+          className={classNames(css.RoomArea, overlay.ComposerInsets)}
+          {...{ [ROOM_AREA_ATTRIBUTE]: '' }}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >

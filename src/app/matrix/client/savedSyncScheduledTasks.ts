@@ -1,11 +1,12 @@
 import { isRecord } from '../../lib/isRecord';
+// Keep scheduledTaskContract and sha256 out of the initial bundle.
 import {
   isPendingScheduledTaskStatus,
   isSettledScheduleSlotStatus,
   MINDROOM_SCHEDULED_SLOT_EVENT,
   MINDROOM_SCHEDULED_TASK_EVENT,
   SCHEDULED_TASK_EVENT_TYPES,
-} from '../protocol/scheduledTaskContract';
+} from '../protocol/scheduledTaskEvents';
 
 // The client shows only pending tasks. Legacy state can accumulate thousands of settled tasks
 // (one room held 3,453, 4 MB), and the SDK saves each room's state twice. Keep settlements only

@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "緊湊檢視",
+        "useRoomDefault": "使用房間預設檢視",
         "threadFiltersActive": "討論串篩選器（已啟用）",
         "mindroomSettings": "MindRoom 設定"
       },
@@ -2452,6 +2453,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "使用房間模型",
+        "currentChoiceUnknown": "這個討論串目前使用的模型尚未確認。",
         "effort": "推理強度",
         "effortFor": "{{model}} 的推理強度",
         "effortLevel": "推理強度：{{level}}",
@@ -2871,6 +2874,10 @@
     "close": "關閉討論串",
     "resizeSecond": "調整第二個討論串大小",
     "second": "第二個討論串",
+    "keepOnSide": "保留在側邊",
+    "swapSides": "交換位置",
+    "expandSide": "展開",
+    "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",
     "newAndReplies": "{{news}} · {{replies}}",

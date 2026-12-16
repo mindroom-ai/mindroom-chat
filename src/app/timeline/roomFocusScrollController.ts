@@ -75,7 +75,7 @@ export interface RoomFocusScrollControllerOptions {
   onBottomPin?: () => void;
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
-  scrollThreadEventIntoView?: (eventId: string) => boolean;
+  scrollThreadEventIntoView?: (eventId: string, align?: 'start' | 'center') => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
@@ -89,6 +89,7 @@ export interface RoomFocusScrollControllerOptions {
   /** The row of each loaded event that a closed fold of the room's rows holds, by event ID. */
   foldedRows?: ReadonlyMap<string, number>;
   threadTimelineTick: number;
+  threadUserScrolled?: boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string; scrollTo?: boolean };
   unreadScrollAnchorIndex?: number;
@@ -425,48 +426,68 @@ const useThreadJumpTarget = (o: Options) => {
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
+    threadId,
+    threadUserScrolled,
+    threadEventIndexMapRef,
+    scrollRef,
+    pendingThreadOpenTick,
+    threadTimelineTick,
     threadTargets,
   } = o;
   useLayoutEffect(() => {
-    if (!o.threadId) return;
+    if (!threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
-    const { requestId, eventId } = target;
-    if (target.threadId !== o.threadId) {
+    const { requestId, eventId, restoreOffset } = target;
+    if (restoreOffset !== undefined && threadUserScrolled) {
+      threadTargets.complete(requestId, false);
+      return;
+    }
+    if (target.threadId !== threadId) {
       threadTargets.discard(requestId);
       return;
     }
     bottomFollow?.disarm();
-    const index = o.threadEventIndexMapRef.current.get(eventId);
+    const index = threadEventIndexMapRef.current.get(eventId);
     if (index !== undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = getEventElementById(o.scrollRef.current, eventId);
+    const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
-      scrollToElement(row, { align: 'center', behavior: 'instant', stopInView: true });
-      threadTargets.complete(requestId, true);
+      scrollToElement(
+        row,
+        restoreOffset === undefined
+          ? { align: 'center', behavior: 'instant', stopInView: true }
+          : {
+              align: 'start',
+              behavior: 'instant',
+              // A wrapped row can shrink enough that the old offset hides it entirely.
+              offset: restoreOffset <= -row.getBoundingClientRect().height ? 0 : restoreOffset,
+            }
+      );
+    }
+    if (row || target.attempts >= THREAD_TARGET_ATTEMPTS) {
+      threadTargets.complete(requestId, !!row);
       return;
     }
-    if (target.attempts >= THREAD_TARGET_ATTEMPTS) {
-      threadTargets.complete(requestId, false);
-      return;
-    }
-    scrollThreadEventIntoView?.(eventId);
+    if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
+    else scrollThreadEventIntoView?.(eventId, 'start');
     threadTargets.advanceAttempt(requestId);
     requestAnimationFrame(() => threadTargets.wakeRetry(requestId));
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
-    o.pendingThreadOpenTick,
-    o.scrollRef,
+    pendingThreadOpenTick,
+    threadUserScrolled,
+    scrollRef,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
-    o.threadEventIndexMapRef,
-    o.threadId,
+    threadEventIndexMapRef,
+    threadId,
     threadTargets,
-    o.threadTimelineTick,
+    threadTimelineTick,
   ]);
 };
 

@@ -4,7 +4,6 @@ import React, {
   Ref,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useLayoutEffect,
@@ -18,6 +17,7 @@ import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -67,7 +67,7 @@ import {
 } from './roomInputDrafts';
 import type { TUploadItem } from '../matrix/state/upload';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { ConversationViewContext, useConversationHidden } from '../navigation/conversationView';
+import { useConversationDraftView, useConversationHidden } from '../navigation/conversationView';
 import { settingsAtom } from '../preferences/settings';
 import { mobileOrTablet } from '../lib/user-agent';
 import { withPasteAttachmentMetadata } from '../matrix/protocol/pasteAttachmentMarker';
@@ -155,8 +155,6 @@ export type RoomInputProps = {
   threadId?: string;
   /** False in rooms that show a classic timeline: replies get no thread relation. */
   threadingEnabled?: boolean;
-  /** Keep text and controls on one row in a desktop chronological room. */
-  slim?: boolean;
   /** Called with the ID of a sent room-level message; return true when the timeline shows it. */
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /**
@@ -208,7 +206,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.field,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
@@ -285,7 +283,6 @@ const buildUploadMessageContent = async (
  */
 export function RoomInput({
   editor,
-  slim,
   fileDropContainerRef,
   roomId,
   room,
@@ -320,7 +317,7 @@ export function RoomInput({
   const draftKey = deferredDraft || draftThreadId ? textKey : undefined;
   // Another view of the room (a plugin's thread view) has a reply of its own. Fork and staged
   // drafts take none: a room's timeline reply stays with that room's own composer.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const viewReplyDraft = useAtomValue(composerReplyDraftAtom(roomId, view));
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
@@ -1195,8 +1192,6 @@ export function RoomInput({
   const recorder = voiceActive
     ? voice.renderRecorder(() => void handleSend(undefined, false, { voiceOnly: true }))
     : null;
-  // On desktop the slim grid grows with its content, never with focus or selection.
-  const slimDesktop = slim && !phone;
   const focus = useComposerFocus(phone);
   const { setRoot } = focus;
   const setComposerRef = useCallback(
@@ -1234,24 +1229,22 @@ export function RoomInput({
           }
         : undefined
   );
-  const expanded =
-    !slimDesktop &&
-    isComposerExpanded({
-      phone,
-      focused: focus.focused,
-      pressing: focus.pressing,
-      empty,
-      // Home's ask field keeps both rows, so its pickers have the row to themselves.
-      busy:
-        !!ask ||
-        !!replyDraft ||
-        !!attachments.board ||
-        !!recorder ||
-        !!dictation.capsule ||
-        emojiAnchor !== undefined ||
-        autocompleteMenuOpen ||
-        formattingOpen,
-    });
+  const expanded = isComposerExpanded({
+    phone,
+    focused: focus.focused,
+    pressing: focus.pressing,
+    empty,
+    // Home's ask field keeps both rows, so its pickers have the row to themselves.
+    busy:
+      !!ask ||
+      !!replyDraft ||
+      !!attachments.board ||
+      !!recorder ||
+      !!dictation.capsule ||
+      emojiAnchor !== undefined ||
+      autocompleteMenuOpen ||
+      formattingOpen,
+  });
 
   const dictationCanSend = Boolean(dictation.canSend);
   const sendLabel = dictationCanSend
@@ -1347,14 +1340,12 @@ export function RoomInput({
           {attachments.board}
         </>
       ) : (
-        (pendingRow || attachments.board) && (
-          <Box className={uploadCss.UploadBoardBase}>
-            <Box className={uploadCss.UploadBoardContainer}>
-              {pendingRow}
-              {attachments.board}
-            </Box>
+        <Box className={uploadCss.UploadBoardBase}>
+          <Box className={uploadCss.UploadBoardContainer} data-room-upload-stack="">
+            {pendingRow}
+            {attachments.board}
           </Box>
-        )
+        </Box>
       )}
       {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
@@ -1431,7 +1422,7 @@ export function RoomInput({
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
-        layout={slimDesktop ? 'slim' : expanded ? 'stacked' : 'row'}
+        layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
         markdownCommands

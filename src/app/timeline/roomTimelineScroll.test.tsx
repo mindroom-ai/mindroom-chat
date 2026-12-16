@@ -12,6 +12,7 @@ import type { DirectLiveEndPinFollow } from './timelineScrollLedgerController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import {
   useFlickStop,
+  useInitialThreadReadingPlace,
   useReaderGestureNotification,
   useLatestPinAsked,
   useThreadReturnPlace,
@@ -19,6 +20,33 @@ import {
   type RoomRowsPlace,
 } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+
+describe('initial thread reading place', () => {
+  it.each(['permalink', 'latest'])('does not revive a saved position after %s', (action) => {
+    const memory = { place: { eventId: '$scrolled-reply', offset: -30 } };
+    let place: ReturnType<typeof useInitialThreadReadingPlace>[0];
+    let discard: (() => void) | undefined;
+    function Reader({ eventId, viewKey = 'thread' }: { eventId?: string; viewKey?: string }) {
+      [place, discard] = useInitialThreadReadingPlace(viewKey, eventId, memory);
+      return null;
+    }
+    let reader: ReactTestRenderer;
+    act(() => {
+      reader = create(createElement(Reader, {}));
+    });
+    expect(place).toBe(memory.place);
+    if (action === 'permalink') {
+      act(() => reader.update(createElement(Reader, { eventId: '$link' })));
+    } else act(() => discard?.());
+    expect(place).toBeUndefined();
+    act(() => reader.update(createElement(Reader, {})));
+    expect(place).toBeUndefined();
+    act(() => reader.update(createElement(Reader, { eventId: '$another-link', viewKey: 'other' })));
+    act(() => reader.update(createElement(Reader, { viewKey: 'other' })));
+    expect(place).toBeUndefined();
+    act(() => reader.unmount());
+  });
+});
 
 /** A scroll area at its bottom: capture-before-bubble listeners and a recorded `scrollTo`. */
 const fakeScroller = () => {

@@ -38,8 +38,6 @@ import type { RoomTimelineProps } from '../timeline/RoomTimeline';
 import type { ThreadContextBannerProps } from '../threads/ThreadContextBanner';
 import { getRoomInputDraftKey, roomIdToMsgDraftAtomFamily } from '../composer/roomInputDrafts';
 import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
-import { liveCaptureAtom } from '../composer/capture/liveCapture';
-import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { PanelRow } from '../members/PanelRow';
 import type { RoomInputProps } from '../composer/RoomInput';
 import type { RoomHeaderSlotComponent } from '../plugins/registry';
@@ -62,6 +60,7 @@ const state = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   approvalThread: 'unset' as string | undefined,
   columnLoadError: undefined as ((threadId: string) => void) | undefined,
+  exitThread: vi.fn(),
   rootDeleted: () => undefined,
   threadNotFound: false,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -134,7 +133,7 @@ vi.mock('./useRoomViewThreadState', () => ({
       getFocusedRoomExit: () => state.focusedRoomExit,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
-      handleExitThread: noop,
+      handleExitThread: state.exitThread,
       handleThreadRootDeleted: state.rootDeleted,
       threadNotFound: state.threadNotFound,
       handleThreadLoadError: threadLoadError,
@@ -396,6 +395,7 @@ beforeEach(() => {
   state.thread = '$thread';
   state.main = undefined;
   state.focused = [];
+  state.exitThread.mockClear();
   state.rootDeleted = () => undefined;
   state.threadNotFound = false;
   state.resized = [];
@@ -569,14 +569,46 @@ it('opens every thread in the column, filling the page with the layout full', ()
   expect(screen.getByRole('button', { name: 'Beside' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Full' })).toBeNull();
 });
-it("opens a fork draft in the thread's column at the fork point its address names", () => {
-  // The fork point is the address's event too, which the thread's view loads around.
+it('opens a same-room fork draft at its fork point with Back and layout controls', () => {
   renderView({ eventId: '$point', forkAt: '$point' });
   expect(column()?.dataset).toMatchObject({ thread: '$thread', event: '$point', forkAt: '$point' });
-  const draftBanner = document.querySelector('[data-fork-draft-banner="true"]');
-  expect(draftBanner).not.toBeNull();
-  expect(draftBanner?.hasAttribute('data-cross-room-fork-banner')).toBe(false);
-  expect(screen.getByRole('button', { name: 'Show the thread beside the messages' })).toBeDefined();
+  expect(screen.getByText('Forking thread')).toBeDefined();
+  expect(screen.getAllByText('Draft')).toHaveLength(1);
+  expect(
+    screen.getByText('Not created yet. Send a message below to start this forked thread.')
+  ).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Show the thread beside the messages' }));
+  expect(storedLayout()).toBe('"beside"');
+  fireEvent.click(screen.getByRole('button', { name: 'Show the thread in full' }));
+  expect(storedLayout()).toBe('"full"');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(state.exitThread).toHaveBeenCalledOnce();
+});
+
+it('shows the source and target of a cross-room draft and keeps Back when posting is denied', () => {
+  state.thread = undefined;
+  const sourceRoom = new Room('!alpha:example.org', mx, room.myUserId);
+  sourceRoom.name = 'Project Alpha';
+  const targetRoom = new Room('!beta:example.org', mx, room.myUserId);
+  targetRoom.name = 'Project Beta';
+  const onExitCrossRoomFork = vi.fn();
+  const props = {
+    room: targetRoom,
+    crossRoomFork: { sourceRoom, threadId: '$parent', forkAt: '$point' },
+    onExitCrossRoomFork,
+  };
+  const { rerender } = renderView(props);
+  const hint = 'Not in Project Beta yet. Send a message below to create this thread.';
+  expect(screen.getByText(hint)).toBeDefined();
+  state.canMessage = false;
+  rerender(tree(props));
+  expect(screen.getByText('Forking from Project Alpha')).toBeDefined();
+  expect(screen.getAllByText('Draft')).toHaveLength(1);
+  expect(screen.queryByText(hint)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(onExitCrossRoomFork.mock.calls).toEqual([[]]);
+  expect(runShortcut('leaveThread', new KeyboardEvent('keydown'))).toBe(true);
+  expect(onExitCrossRoomFork.mock.calls).toEqual([[], []]);
 });
 
 it("shows the thread in its own column beside the room's messages once chosen, as it opens", () => {
@@ -680,22 +712,6 @@ it("fills the page with the column when its edge is dragged past the messages' l
   expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
   expect(column()?.dataset.thread).toBe('$thread');
   expect(storedLayout()).toBe('"full"');
-});
-
-it('keeps the stored layout as the edge is dragged past the expansion while a second thread shows', () => {
-  localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  const { rerender } = renderView({ besideWhileSecond: true });
-  const handle = screen.getByRole('separator', { name: 'Resize the thread' });
-  fireEvent.pointerDown(handle, { clientX: 520, button: 0 });
-  fireEvent.pointerMove(handle, { clientX: 100 });
-  expect(screen.getByTestId('thread-column').dataset.expandPreview).toBeUndefined();
-  expect(handle.getAttribute('aria-valuetext')).not.toBe('Show the thread in full');
-  fireEvent.pointerUp(handle, { clientX: 100 });
-  expect(storedLayout()).toBe('"beside"');
-  // The second thread closed, the thread stays beside the messages.
-  rerenderView(rerender);
-  expect(screen.getByTestId('thread-column').dataset.filled).toBeUndefined();
 });
 
 it("returns the focus to the messages' composer when the column closes", () => {
@@ -888,40 +904,17 @@ it('fills the page with the column while the page is too narrow for it beside th
   expect(storedLayout()).toBe('"beside"');
   expect(state.viewMounts).toBe(1);
 });
-it('shows the messages beside the thread while a second thread shows, without storing that', () => {
+it('keeps Full even with a second conversation, without preventing an explicit Beside', () => {
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  // The stored layout is full; with the second thread showing on a roomy page the column goes
-  // beside the messages, with no way to fill the page or to go beside them.
-  const { rerender } = renderView({ besideWhileSecond: true });
+  renderView({ onSwapThreads: vi.fn() });
+  expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
+  expect(screen.queryByTestId('messages')).toBeNull();
+  expect(storedLayout()).toBeNull();
+  act(() => screen.getByRole('button', { name: 'Beside' }).click());
   expect(screen.getByTestId('thread-column').dataset.filled).toBeUndefined();
-  expect(screen.getByTestId('messages').closest('[aria-hidden="true"]')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Beside' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Full' })).toBeNull();
-  // The second thread closed, the stored layout holds again.
-  rerenderView(rerender);
-  expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.queryByTestId('messages')).toBeNull();
-  expect(storedLayout()).toBeNull();
+  expect(screen.getByTestId('messages')).toBeDefined();
+  expect(storedLayout()).toBe('"beside"');
   expect(state.viewMounts).toBe(1);
-});
-it('holds no layout for a voice message being recorded as the second thread closes', () => {
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1000);
-  const store = getDefaultStore();
-  const { rerender } = renderView({ besideWhileSecond: true });
-  // The account's recording belongs to no composer: the thread's own shows it once the
-  // messages, and their composer, go.
-  act(() => store.set(liveCaptureAtom, { kind: 'voice', session: {} as VoiceCaptureSession }));
-  rerenderView(rerender);
-  expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.queryByTestId('messages')).toBeNull();
-  expect(storedLayout()).toBeNull();
-  act(() => store.set(liveCaptureAtom, undefined));
-});
-it('fills the page with the column while a second thread shows on a page too narrow for both', () => {
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(600);
-  renderView({ besideWhileSecond: true });
-  expect(screen.getByTestId('thread-column').dataset.filled).toBe('true');
-  expect(screen.queryByRole('button', { name: 'Beside' })).toBeNull();
 });
 it("keeps the thread's view as its unsent root gets its own ID", () => {
   localStorage.setItem(LAYOUT_KEY, JSON.stringify('beside'));

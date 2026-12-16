@@ -14,8 +14,9 @@ import type {
   ScrollToElement,
   ScrollToItem,
 } from './useVirtualPaginator';
-import type { ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
+  isAtLatestEdge,
   isScrollNearBottom,
   TIMELINE_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
@@ -134,6 +135,64 @@ const readRoomRowsPlace = (
       place = { roomId, eventId, offset: top - viewTop };
     });
   return place;
+};
+
+export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
+
+/** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
+export const useInitialThreadReadingPlace = (
+  viewKey: string,
+  eventId: string | undefined,
+  memory: ThreadReadingMemory | undefined
+) => {
+  const [place, setPlace] = useViewScopedState(viewKey, () =>
+    eventId ? undefined : memory?.place
+  );
+  if (eventId && place) setPlace(undefined);
+  return [eventId ? undefined : place, useCallback(() => setPlace(undefined), [setPlace])] as const;
+};
+
+/** Sample event-relative geometry, not scroll pixels, while the thread actually has a viewport. */
+export const useThreadReadingPlace = (
+  memory: ThreadReadingMemory | undefined,
+  scrollElement: HTMLElement | null,
+  suspended: boolean,
+  atLiveEndRef: MutableRefObject<boolean>
+) => {
+  useLayoutEffect(() => {
+    if (!memory || !scrollElement || suspended) return undefined;
+    const capture = () => {
+      const view = scrollElement.getBoundingClientRect();
+      if (!view.height) return;
+      if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
+        memory.place = undefined;
+        return;
+      }
+      const top = view.top + readScrollPadding(scrollElement).top;
+      for (const row of scrollElement.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        const eventId = row.dataset.messageId;
+        if (!eventId?.startsWith('$')) continue;
+        const box = row.getBoundingClientRect();
+        if (box.bottom > top && box.top < view.bottom) {
+          memory.place = { eventId, offset: box.top - top };
+          return;
+        }
+      }
+    };
+    let capturedForMove = false;
+    const forMove = () => {
+      capture();
+      capturedForMove = true;
+    };
+    memory.capture = forMove;
+    scrollElement.addEventListener('scroll', capture, { passive: true });
+    return () => {
+      if (!capturedForMove) capture();
+      if (memory.capture === forMove) memory.capture = undefined;
+      scrollElement.removeEventListener('scroll', capture);
+    };
+  }, [atLiveEndRef, memory, scrollElement, suspended]);
 };
 
 /**
@@ -448,12 +507,12 @@ export const useTimelineRowJumps = (o: {
     ]
   );
   const scrollThreadEventIntoView = useCallback(
-    (targetEventId: string) => {
+    (targetEventId: string, align: 'start' | 'center' = 'center') => {
       const index = threadEventIndexMapRef?.current.get(targetEventId);
       if (index === undefined) return false;
       jumped();
       virtualizerRef.current.scrollToIndex(index + (threadLeadingOffsetRef?.current ?? 0), {
-        align: 'center',
+        align,
       });
       return true;
     },

@@ -66,16 +66,22 @@ export const useModelPicker = (
     [controller, room, threadId]
   );
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const actions = useMemo(
-    () => ({
+  const runtimeId = snapshot.runtime?.id;
+  const actions = useMemo(() => {
+    // An activation already dispatched from the old render must not target a different runtime.
+    const stillTargeted = () =>
+      !!runtimeId && controller.getSnapshot(room, threadId).runtime?.id === runtimeId;
+    return {
       refresh: () => controller.refresh(room, threadId),
-      chooseRuntime: (runtimeId: string) => controller.chooseRuntime(room, threadId, runtimeId),
-      selectModel: (key: string, level?: ReasoningLevel) =>
-        controller.selectModel(room, threadId, key, level),
-      resetToRoomDefault: () => controller.resetToRoomDefault(room, threadId),
-    }),
-    [controller, room, threadId]
-  );
+      chooseRuntime: (id: string) => controller.chooseRuntime(room, threadId, id),
+      selectModel: (key: string, level?: ReasoningLevel) => {
+        if (stillTargeted()) controller.selectModel(room, threadId, key, level);
+      },
+      resetToRoomDefault: () => {
+        if (stillTargeted()) controller.resetToRoomDefault(room, threadId);
+      },
+    };
+  }, [controller, room, threadId, runtimeId]);
   return useMemo(() => ({ ...snapshot, ...actions }), [snapshot, actions]);
 };
 

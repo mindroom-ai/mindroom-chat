@@ -151,7 +151,7 @@ describe("RoomTimeline's first build of the thread records", () => {
           })
         : null;
     }
-    const slot = { offsetHeight: 48 };
+    const slot = { offsetHeight: 48, closest: () => null };
     let reportResize: (() => void) | undefined;
     const originalResizeObserver = globalThis.ResizeObserver;
     globalThis.ResizeObserver = class {

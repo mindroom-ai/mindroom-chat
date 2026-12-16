@@ -81,7 +81,7 @@ function ActivityBell() {
       <IconButton
         className={css.BarControl}
         size="400"
-        radii="Pill"
+        radii="400"
         variant="Background"
         aria-label={label}
         aria-haspopup="dialog"

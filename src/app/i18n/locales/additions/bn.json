@@ -2204,6 +2204,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "কমপ্যাক্ট ভিউ",
+        "useRoomDefault": "রুমের ডিফল্ট ভিউ ব্যবহার করুন",
         "threadFiltersActive": "থ্রেড ফিল্টার (চালু)",
         "mindroomSettings": "MindRoom সেটিংস"
       },
@@ -2543,6 +2544,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "রুমের মডেল ব্যবহার করুন",
+        "currentChoiceUnknown": "এই থ্রেড এখন কোন মডেল ব্যবহার করছে, তা এখনও জানা যায়নি।",
         "effort": "প্রচেষ্টা",
         "effortFor": "{{model}}-এর প্রচেষ্টা",
         "effortLevel": "প্রচেষ্টা: {{level}}",
@@ -2968,6 +2971,10 @@
     "close": "থ্রেড বন্ধ করুন",
     "resizeSecond": "দ্বিতীয় থ্রেডের আকার বদলান",
     "second": "দ্বিতীয় থ্রেড",
+    "keepOnSide": "পাশে রাখুন",
+    "swapSides": "পাশ বদলান",
+    "expandSide": "প্রসারিত করুন",
+    "restoreSide": "পাশের থ্রেড খুলুন: {{name}}",
     "dropSecond": "দ্বিতীয় কলামে খুলতে ছেড়ে দিন",
     "newUnknown": "নতুন",
     "newAndReplies": "{{news}} · {{replies}}",

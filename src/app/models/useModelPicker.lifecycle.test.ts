@@ -40,6 +40,8 @@ const setup = () => {
     ])
   );
   const requests: any[] = [];
+  let deviceId = 'DEVICE';
+  const curveKey = () => `curve-${deviceId}`;
   vi.spyOn(mx, 'getCrypto').mockReturnValue({
     getUserDeviceInfo: async () =>
       new Map([
@@ -47,12 +49,12 @@ const setup = () => {
           router,
           new Map([
             [
-              'DEVICE',
+              deviceId,
               new Device({
                 userId: router,
-                deviceId: 'DEVICE',
+                deviceId,
                 algorithms: [],
-                keys: new Map([['curve25519:DEVICE', 'curve']]),
+                keys: new Map([[`curve25519:${deviceId}`, curveKey()]]),
               }),
             ],
           ]),
@@ -125,7 +127,7 @@ const setup = () => {
         },
         encryptionInfo: {
           sender: router,
-          senderCurve25519KeyBase64: 'curve',
+          senderCurve25519KeyBase64: curveKey(),
           senderVerified: false,
         },
       });
@@ -141,6 +143,9 @@ const setup = () => {
     mount,
     unmount,
     discover,
+    replaceDevice: (id: string) => {
+      deviceId = id;
+    },
     state: () => state,
     node,
     counts: () => ({ mounts, releases }),
@@ -160,6 +165,41 @@ describe('model controller lifecycle ownership', () => {
     expect(reloaded.node.textContent).toBe('available');
     expect(reloaded.state()).toMatchObject({ models, loading: true, canMutate: false });
     expect(reloaded.state().runtime).toBeUndefined();
+  });
+
+  it('rejects stale activation callbacks after discovery changes the shown runtime', async () => {
+    const h = setup();
+    const send = vi.spyOn(h.mx, 'sendMessage').mockResolvedValue({ event_id: '$command' });
+    await h.mount();
+    await h.discover();
+    const previous = h.state();
+    expect(previous).toMatchObject({ runtime: { deviceId: 'DEVICE' }, canMutate: true });
+
+    h.replaceDevice('SECOND');
+    await act(async () => {
+      h.state().refresh();
+      await flush();
+    });
+    await h.discover();
+    expect(h.state()).toMatchObject({ runtime: { deviceId: 'SECOND' }, canMutate: true });
+
+    await act(async () => {
+      previous.selectModel('fast');
+      previous.resetToRoomDefault();
+      await flush();
+    });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      h.state().selectModel('fast');
+      await flush();
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      h.room.roomId,
+      '$root',
+      expect.objectContaining({
+        'io.mindroom.model_selection': expect.objectContaining({ runtime_device_id: 'SECOND' }),
+      })
+    );
   });
 
   it('keeps snapshot reads inert before a client lifetime or subscription starts', () => {

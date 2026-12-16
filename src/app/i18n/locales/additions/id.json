@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Tampilan ringkas",
+        "useRoomDefault": "Gunakan tampilan bawaan ruangan",
         "threadFiltersActive": "Filter utas (aktif)",
         "mindroomSettings": "Pengaturan MindRoom"
       },
@@ -2452,6 +2453,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Gunakan model ruangan",
+        "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
         "effortFor": "Upaya untuk {{model}}",
         "effortLevel": "Upaya: {{level}}",
@@ -2871,6 +2874,10 @@
     "close": "Tutup utas",
     "resizeSecond": "Ubah ukuran utas kedua",
     "second": "Utas kedua",
+    "keepOnSide": "Pertahankan di samping",
+    "swapSides": "Tukar posisi",
+    "expandSide": "Perluas",
+    "restoreSide": "Buka utas samping: {{name}}",
     "dropSecond": "Lepas untuk membuka di kolom kedua",
     "newUnknown": "Baru",
     "newAndReplies": "{{news}} · {{replies}}",

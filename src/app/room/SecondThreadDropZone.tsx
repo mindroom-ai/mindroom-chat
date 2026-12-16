@@ -1,24 +1,17 @@
 import { type DragEvent as ReactDragEvent, useEffect, useRef, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { getLocalStorageItem } from '../lib/state/atomWithLocalStorage';
-import { CONVERSATION_MIN_WIDTH, MIN_WIDTH } from '../ui/panels/ResizablePanel';
-import { readThreadDragData, THREAD_DRAG_TYPE } from '../navigation/secondThread';
+import { CONVERSATION_MIN_WIDTH, readPanelWidth } from '../ui/panels/ResizablePanel';
+import { readThreadDragData, sameThread, THREAD_DRAG_TYPE } from '../navigation/secondThread';
 import { useThreadDrag } from './useThreadDrag';
 import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import * as css from './SecondThreadDropZone.css';
 
-const storedWidth = (key: string): number => {
-  const value = getLocalStorageItem<unknown>(key, undefined);
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? value
-    : SECOND_THREAD_DEFAULT_WIDTH;
-};
 /**
  * As the column itself (ResizablePanel), the zone leaves the conversation its minimum in the row
  * it lies over (PanelRow), however wide the column was stored on a wider row.
  */
-const ZONE_MAX_WIDTH = `max(min(${MIN_WIDTH}px, 100%), 100% - ${CONVERSATION_MIN_WIDTH}px)`;
+const ZONE_MAX_WIDTH = `calc(100% - ${CONVERSATION_MIN_WIDTH}px - var(--mr-panel-row-end-gap, 0px))`;
 
 /**
  * While a thread card is dragged on the room page, the place along the room's end edge where the
@@ -82,7 +75,10 @@ export function SecondThreadDropZone({
     <div
       ref={zoneRef}
       className={css.DropZone}
-      style={{ width: storedWidth(widthKey), maxWidth: ZONE_MAX_WIDTH }}
+      style={{
+        width: readPanelWidth(widthKey, CONVERSATION_MIN_WIDTH) ?? SECOND_THREAD_DEFAULT_WIDTH,
+        maxWidth: ZONE_MAX_WIDTH,
+      }}
       data-over={over || undefined}
       data-testid="second-thread-drop-zone"
       aria-hidden="true"
@@ -95,14 +91,14 @@ export function SecondThreadDropZone({
       }}
       onDrop={(evt) => {
         if (!armed.current || other(evt)) return;
-        // A drag that shows its type names its thread, one from another window too; only the Mac
-        // app's, which shows none, takes the thread the page read as it started.
-        const thread = evt.dataTransfer.types.includes(THREAD_DRAG_TYPE)
-          ? readThreadDragData(evt.dataTransfer)
-          : drag;
-        if (!thread) return;
+        // WebKit may show no types until drop. Otherwise require the local drag's identity.
+        if (evt.dataTransfer.types.includes(THREAD_DRAG_TYPE)) {
+          const thread = readThreadDragData(evt.dataTransfer);
+          if (!thread || !sameThread(thread, drag) || thread.keep !== drag.keep) return;
+        }
         evt.preventDefault();
-        onOpen(thread.roomId, thread.rootId);
+        if (drag.keep) drag.onKeep();
+        else onOpen(drag.roomId, drag.rootId);
       }}
     >
       <div className={css.DropArea}>

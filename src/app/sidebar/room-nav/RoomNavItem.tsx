@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Box, Icon, Icons, Text, Tooltip, config, toRem } from 'folds';
+import { Icon, Icons, Text, Tooltip, config, toRem } from 'folds';
 import type { RectCords } from 'folds';
 import { useFocusWithin, useHover } from 'react-aria';
 import { useTranslation } from 'react-i18next';
@@ -96,10 +96,11 @@ const useCutOffNameTooltip = (
   };
   const onPointerEnter = (event: React.PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
-    const nameLine = nameRef.current;
-    if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
+      // Revealing the options can change the name's available width after pointer entry.
+      const nameLine = nameRef.current;
+      if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
       const row = rowRef.current;
       if (row) setAnchor(row.getBoundingClientRect());
     }, NAME_TOOLTIP_DELAY_MS);
@@ -126,6 +127,7 @@ type RoomNavTrailingProps = {
   showDraft: boolean;
   draftStatusId: string;
   status: React.ReactNode;
+  hasDisclosure: boolean;
   showOptions: boolean;
 };
 
@@ -140,12 +142,13 @@ function RoomNavTrailing({
   showDraft,
   draftStatusId,
   status,
+  hasDisclosure,
   showOptions,
 }: RoomNavTrailingProps) {
   const { t } = useTranslation();
   const hasActiveWork = useRoomBackgroundJobs(room).activeTotal > 0;
   const hasMarks = hasActiveWork || Boolean(callStatus);
-  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions);
+  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions && !hasDisclosure);
   const jobsLabel = hasActiveWork ? t('mindroomUi.backgroundJobs.inRoom') : undefined;
   return (
     <>
@@ -154,7 +157,9 @@ function RoomNavTrailing({
       )}
       {jobsLabel && <RowMarkIcon src={Icons.Clock} label={jobsLabel} labelled />}
       {callStatus && <CallMark id={callStatusId} label={callStatus} />}
-      {reserveStatusSlot && <UnreadBadgeCenter>{status}</UnreadBadgeCenter>}
+      {reserveStatusSlot && (
+        <UnreadBadgeCenter reserveSpace={!hasDisclosure}>{status}</UnreadBadgeCenter>
+      )}
     </>
   );
 }
@@ -173,6 +178,7 @@ type RoomNavLinkProps = {
   hasUnread: boolean;
   /** Unread badge or muted mark at the end of the row. */
   status: React.ReactNode;
+  hasDisclosure: boolean;
   showOptions: boolean;
   /** The line holding the name, to tell whether it is cut off. */
   nameRef: React.Ref<HTMLSpanElement>;
@@ -196,6 +202,7 @@ function RoomNavLink({
   selected,
   hasUnread,
   status,
+  hasDisclosure,
   showOptions,
   nameRef,
   pointerProps,
@@ -223,44 +230,43 @@ function RoomNavLink({
   return (
     <NavLink to={to} {...pointerProps} aria-describedby={describedBy}>
       <NavItemContent className={css.RoomContent}>
-        <Box as="span" grow="Yes" alignItems="Center" gap="200">
-          <RoomNavItemAvatar
-            room={room}
-            name={name}
-            personAvatar={personAvatar}
-            groupMemberCount={groupMemberCount}
-            groupCountDescriptionId={groupCountId}
-            fallbackAvatarMxc={fallbackAvatarMxc}
-            avatarBadge={badgeNode}
-            selected={selected}
-            quiet={!hasUnread}
-            nested={subRoom}
-            inBranch={inBranch}
-          />
-          <span className={css.NameRow}>
-            <Text
-              ref={nameRef}
-              as="span"
-              size="Inherit"
-              priority={hasUnread ? '500' : '300'}
-              className={css.RoomLabel}
-              truncate
-              {...ownDirectionLine}
-            >
-              {name}
-            </Text>
-            {maybeSelfDirect && <SelfDirectTag room={room} />}
-          </span>
-          <RoomNavTrailing
-            room={room}
-            callStatus={callStatus}
-            callStatusId={callStatusId}
-            showDraft={showDraft}
-            draftStatusId={draftStatusId}
-            status={status}
-            showOptions={showOptions}
-          />
-        </Box>
+        <RoomNavItemAvatar
+          room={room}
+          name={name}
+          personAvatar={personAvatar}
+          groupMemberCount={groupMemberCount}
+          groupCountDescriptionId={groupCountId}
+          fallbackAvatarMxc={fallbackAvatarMxc}
+          avatarBadge={badgeNode}
+          selected={selected}
+          quiet={!hasUnread}
+          nested={subRoom}
+          inBranch={inBranch}
+        />
+        <span className={css.NameRow}>
+          <Text
+            ref={nameRef}
+            as="span"
+            size="Inherit"
+            priority={hasUnread ? '500' : '300'}
+            className={css.RoomLabel}
+            truncate
+            {...ownDirectionLine}
+          >
+            {name}
+          </Text>
+          {maybeSelfDirect && <SelfDirectTag room={room} />}
+        </span>
+        <RoomNavTrailing
+          room={room}
+          callStatus={callStatus}
+          callStatusId={callStatusId}
+          showDraft={showDraft}
+          draftStatusId={draftStatusId}
+          status={status}
+          hasDisclosure={hasDisclosure}
+          showOptions={showOptions}
+        />
       </NavItemContent>
     </NavLink>
   );
@@ -379,6 +385,37 @@ export function RoomNavItem({
       variant="Background"
       radii="400"
     >
+      <RoomNavLink
+        to={linkPath}
+        room={room}
+        name={name}
+        personAvatar={personAvatar}
+        groupMemberCount={groupMemberCount}
+        maybeSelfDirect={Boolean(direct) && directMemberCount === 1}
+        fallbackAvatarMxc={fallbackAvatarMxc}
+        avatarBadge={avatarBadge}
+        showDraft={Boolean(direct)}
+        selected={selected}
+        hasUnread={Boolean(unread)}
+        status={status}
+        hasDisclosure={branch !== undefined}
+        showOptions={showOptions}
+        nameRef={nameRef}
+        pointerProps={namePointerProps}
+        subRoom={subRoom}
+        inBranch={inBranch}
+      />
+      {/* Mounted while hidden too, so the button can leave as smoothly as it came. */}
+      <RoomNavOptions
+        room={room}
+        spaceId={spaceId}
+        removeFromSpaceId={removeFromSpaceId}
+        shown={showOptions}
+        buttonAnchorRef={branch ? rowRef : undefined}
+        anchor={optionsAnchor}
+        onAnchorChange={setOptionsAnchor}
+        showDialog={showDialog}
+      />
       {branch && (
         <RoomNavCategoryButton
           className={css.RoomDisclosure}
@@ -400,35 +437,6 @@ export function RoomNavItem({
           }
         />
       )}
-      <RoomNavLink
-        to={linkPath}
-        room={room}
-        name={name}
-        personAvatar={personAvatar}
-        groupMemberCount={groupMemberCount}
-        maybeSelfDirect={Boolean(direct) && directMemberCount === 1}
-        fallbackAvatarMxc={fallbackAvatarMxc}
-        avatarBadge={avatarBadge}
-        showDraft={Boolean(direct)}
-        selected={selected}
-        hasUnread={Boolean(unread)}
-        status={status}
-        showOptions={showOptions}
-        nameRef={nameRef}
-        pointerProps={namePointerProps}
-        subRoom={subRoom}
-        inBranch={inBranch}
-      />
-      {/* Mounted while hidden too, so the button can leave as smoothly as it came. */}
-      <RoomNavOptions
-        room={room}
-        spaceId={spaceId}
-        removeFromSpaceId={removeFromSpaceId}
-        shown={showOptions}
-        anchor={optionsAnchor}
-        onAnchorChange={setOptionsAnchor}
-        showDialog={showDialog}
-      />
     </NavItem>
   );
 

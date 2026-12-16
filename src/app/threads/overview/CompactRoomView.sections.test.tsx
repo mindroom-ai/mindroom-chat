@@ -130,7 +130,25 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID, myUserId: ME } as unknown as Room;
+const roots = new Map(
+  ['$a', '$job'].map((id) => [
+    id,
+    new MatrixEvent({
+      type: EventType.RoomMessage,
+      event_id: id,
+      room_id: ROOM_ID,
+      sender: ME,
+      origin_server_ts: NOW,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
+const room = {
+  roomId: ROOM_ID,
+  myUserId: ME,
+  getThread: () => undefined,
+  findEventById: (id: string) => roots.get(id),
+} as unknown as Room;
 const viewMemory: ScrollAnchorMemory = new Map();
 const view = (
   threadRootIds: string[],
@@ -1397,10 +1415,23 @@ describe('the Compact room in sections', () => {
       quiet,
       { id: 'done', rootIds: ['$done'] },
     ];
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const activeRoom = new Room(ROOM_ID, mx, ME);
+    activeRoom.getUnfilteredTimelineSet().addLiveEvent(
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        event_id: '$resolve',
+        room_id: ROOM_ID,
+        sender: ME,
+        origin_server_ts: NOW,
+        content: { msgtype: 'm.text', body: 'Resolve this thread' },
+      }),
+      { addToState: false }
+    );
     const board = () => (
       <>
         <ShortcutRoot />
-        {view(ids, true, room, undefined, true)}
+        {view(ids, true, activeRoom, undefined, true)}
       </>
     );
     const { container, rerender } = render(board());

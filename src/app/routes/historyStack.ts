@@ -1,8 +1,19 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigationType, type NavigationType, type Path } from 'react-router-dom';
+import {
+  useLocation,
+  useNavigationType,
+  type Location,
+  type NavigationType,
+  type Path,
+} from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
-import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
+import {
+  decodeRouteParam,
+  isRoomIdOrAliasSegment,
+  joinPathComponent,
+  matchesIndexPath,
+} from './pathUtils';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, THREADS_PATH } from './paths';
 import {
   getRoomThreadExitTargetFromHistoryState,
@@ -71,35 +82,97 @@ export const advanceHistoryStack = (
   }
   // A back or forward step to an entry the app has seen; anything else (the first load, a
   // reload, a step past what this page knows) starts over from here.
-  const index = stack.entries.findIndex(({ key }) => key === entry.key);
+  const index = stack.entries.findIndex(
+    ({ key, sessionId }) => key === entry.key && sessionId === entry.sessionId
+  );
   if (action === 'POP' && index >= 0) return { entries: stack.entries, index };
   return { entries: [entry], index: 0 };
 };
 
 let current = emptyHistoryStack;
 
+// A keyboard exit can POP to an existing entry, so it can't carry new router state. Keep just
+// one in-memory handoff for that transition, not a focus request on the saved history entry.
+type OverviewCardReturn = {
+  client: object;
+  path: string;
+  id: string;
+  fromKey: string;
+  toKey?: string;
+  finish: () => void;
+};
+let cardReturn: OverviewCardReturn | undefined;
+
+export const requestOverviewCardReturn = (client: object, path: string, id: string): void => {
+  cardReturn?.finish();
+  const from = current.entries[current.index];
+  if (!from) return;
+  const listen = new AbortController();
+  const finish = () => {
+    listen.abort();
+    if (cardReturn?.finish === finish) cardReturn = undefined;
+  };
+  cardReturn = { client, path, id, fromKey: from.key, finish };
+  // New input cancels even if nothing takes focus, and even before the overview is mounted.
+  for (const type of ['keydown', 'pointerdown', 'wheel']) {
+    globalThis.addEventListener?.(type, finish, {
+      capture: true,
+      passive: true,
+      signal: listen.signal,
+    });
+  }
+};
+
+export const overviewCardReturnAt = (client: object, location: Location) =>
+  cardReturn?.client === client &&
+  location.key !== cardReturn.fromKey &&
+  (!cardReturn.toKey || cardReturn.toKey === location.key) &&
+  joinPathComponent(location) === cardReturn.path
+    ? cardReturn
+    : undefined;
+
 /**
  * Keeps the stack up to date, with the account `sessionId` names as the one that shows each page;
  * mounted once, around every signed-in page.
  */
 export const useHistoryStackRecorder = (sessionId: string | undefined): void => {
-  const { key, pathname, search, hash, state } = useLocation();
+  const location = useLocation();
   const action = useNavigationType();
   // Read as a page is shown, not recorded on a change of its own: a switch of accounts also
   // moves to the new account's page, which is the first one it shows.
   const sessionRef = useLatestRef(sessionId);
   useEffect(() => {
-    const threadExitTarget = getRoomThreadExitTargetFromHistoryState({ usr: state });
-    const entry: HistoryEntry = {
-      key,
-      pathname,
-      search,
-      hash,
-      sessionId: sessionRef.current,
-      ...(threadExitTarget?.returnToOrigin ? { threadExitTarget } : {}),
-    };
-    current = advanceHistoryStack(current, entry, action, isOpenedFromOutside(state));
-  }, [key, pathname, search, hash, state, action, sessionRef]);
+    const entry = historyEntry(location, sessionRef.current);
+    const outside = isOpenedFromOutside(location.state);
+    if (cardReturn && entry.key !== (cardReturn.toKey ?? cardReturn.fromKey)) {
+      if (cardReturn.toKey || outside || joinPathComponent(entry) !== cardReturn.path) {
+        cardReturn.finish();
+      } else cardReturn.toKey = entry.key;
+    }
+    current = advanceHistoryStack(current, entry, action, outside);
+  }, [location, action, sessionRef]);
+};
+
+const historyEntry = ({ state, ...page }: Location, sessionId?: string): HistoryEntry => ({
+  ...page,
+  sessionId,
+  threadExitTarget: getRoomThreadExitTargetFromHistoryState({ key: page.key, usr: state }),
+});
+
+/** Look at the router's entry, including on its first render before the recorder's effect. */
+export const historyAt = (location: Location, sessionId?: string, action?: NavigationType) => {
+  if (isOpenedFromOutside(location.state)) return emptyHistoryStack;
+  const shown = current.entries[current.index];
+  if (
+    shown?.key === location.key &&
+    shown.pathname === location.pathname &&
+    shown.search === location.search &&
+    shown.sessionId === sessionId
+  )
+    return current;
+  return action === undefined
+    ? emptyHistoryStack
+    : advanceHistoryStack(current, historyEntry(location, sessionId), action);
 };
 
 /**
@@ -127,7 +200,7 @@ export type HistoryOrigin = {
  */
 export const findHistoryOrigin = (
   stack: HistoryStack,
-  isElsewhere: (page: HistoryPage) => boolean
+  isElsewhere: (page: HistoryEntry) => boolean
 ): HistoryOrigin | undefined => {
   for (let index = stack.index - 1; index >= 0; index -= 1) {
     const entry = stack.entries[index];
