@@ -280,7 +280,12 @@ const play = (
     } else if (foldAt !== undefined && row.hasAttribute(FOLD_COPY)) {
       run.detach = onCssTransitionDone(row, FOLD_PROPERTIES, run.finish);
       Object.assign(row.style, {
-        transition: transition(FOLD_PROPERTIES, `${FOLD_DURATION_MS}ms`, undefined, delayUntil(foldAt)),
+        transition: transition(
+          FOLD_PROPERTIES,
+          `${FOLD_DURATION_MS}ms`,
+          undefined,
+          delayUntil(foldAt)
+        ),
         clipPath: 'inset(50% 0%)',
         opacity: '0',
       });

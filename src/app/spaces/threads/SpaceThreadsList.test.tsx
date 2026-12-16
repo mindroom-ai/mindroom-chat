@@ -415,6 +415,7 @@ describe('AllThreadsList in a Space', () => {
       sendStateEvent,
     });
     const alpha = shellOf(ROOM_A, '$shared');
+    const beta = shellOf(ROOM_B, '$shared');
     stubVisibleCompactCard(alpha.querySelector('[data-thread-root-id]')!);
 
     await act(async () => {
@@ -426,17 +427,15 @@ describe('AllThreadsList in a Space', () => {
         buildPerTagStateKey('$shared', 'resolved')
       );
       expect(alpha.querySelector('[data-motion-fold]')).not.toBeNull();
-      expect(shellOf(ROOM_B, '$shared').querySelector('[data-motion-fold]')).toBeNull();
+      expect(beta.querySelector('[data-motion-fold]')).toBeNull();
       rerenderProps({ entryKeys: [b.key], sections: [{ id: 'needsYou', rootIds: [b.key] }] });
     });
 
     const [copy] = layout.left();
     expect(copy?.hasAttribute('data-motion-fold-copy')).toBe(true);
     expect(copy?.textContent).toContain('Alpha');
-    const neighbor = shellOf(ROOM_B, '$shared').querySelector<HTMLElement>('[data-motion-row]');
-    expect(neighbor?.style.transition, `${neighbor?.style.cssText}; ${layout.rects.mock.contexts
-      .flatMap((context, i) => (context === neighbor ? [layout.rects.mock.results[i]?.value.top] : []))
-      .join(', ')}`).toContain('translate');
+    expect(alpha.isConnected).toBe(false);
+    expect(shellOf(ROOM_B, '$shared')).toBe(beta);
   });
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {

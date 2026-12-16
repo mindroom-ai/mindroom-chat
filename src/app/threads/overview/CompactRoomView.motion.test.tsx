@@ -161,7 +161,9 @@ describe('local resolve in Compact', () => {
     expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
     expect(motion.left()[0]?.textContent).toContain('$a');
     expect(glided()).toEqual(['$b']);
-    act(() => vi.advanceTimersByTime(1000));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
     expect(motion.left()).toEqual([]);
   });
 
