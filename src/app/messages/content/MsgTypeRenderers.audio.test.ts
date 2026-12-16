@@ -9,20 +9,6 @@ import {
 import { buildForwardContent } from '../forward/forwardContent';
 import { MAudio } from './MsgTypeRenderers';
 
-vi.mock('folds', () => {
-  const Wrapper = ({ children, ...props }: { children?: React.ReactNode }) =>
-    React.createElement('div', props, children);
-
-  return {
-    Box: Wrapper,
-    Chip: Wrapper,
-    Icon: (props: Record<string, unknown>) => React.createElement('span', props),
-    Icons: {},
-    Text: Wrapper,
-    toRem: (value: number) => `${value}px`,
-  };
-});
-
 vi.mock('./FallbackContent', () => ({
   MessageBadEncryptedContent: () => null,
   MessageBrokenContent: () => null,
@@ -37,13 +23,6 @@ vi.mock('./BrokenContent', () => ({
 vi.mock('./VoiceAudioContent', () => ({
   VoiceAudioContent: (props: Record<string, unknown>) =>
     React.createElement('div', { 'data-renderer': 'voice-audio', ...props }),
-}));
-
-vi.mock('./FileRow.css', () => ({
-  FileRow: 'FileRow',
-  FileTile: 'FileTile',
-  FileInfo: 'FileInfo',
-  FileName: 'FileName',
 }));
 
 vi.mock('./FileHeader', () => ({

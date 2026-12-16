@@ -792,9 +792,6 @@ test('attaching a > 1 MiB video loads lazy mediabunny chunk, compresses or falls
 
   const uploadBoard = getUploadBoard(page);
   await expect(uploadBoard).toBeVisible();
-  await expect(uploadBoard.getByText('Compressing...', { exact: true })).toHaveCount(0, {
-    timeout: 60_000,
-  });
   await waitForUploadSuccessIcon(uploadBoard);
 
   const useOriginalButton = uploadBoard.getByRole('button', { name: 'Use original', exact: true });

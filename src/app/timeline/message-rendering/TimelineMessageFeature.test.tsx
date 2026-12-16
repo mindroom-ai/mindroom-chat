@@ -952,6 +952,50 @@ describe('timeline message feature', () => {
     expect(expanded()).toBe(true);
   });
 
+  it('shares one surface only across consecutive ordinary files in a send', async () => {
+    const names = ['tracks.zip', 'map.pdf', 'notes.txt', 'markers.xlsx', 'readme.docx'];
+    const members = names.map(
+      (name, index) =>
+        makeEvent(`$file${index}`, {
+          content: { msgtype: 'm.file', body: name, url: `mxc://example.org/${index}` },
+        }) as unknown as MatrixEvent
+    );
+    const [anchor, ...rest] = members;
+    const unrelated = makeEvent('$unrelated', {
+      content: { msgtype: 'm.file', body: 'unrelated.zip', url: 'mxc://example.org/other' },
+    }) as unknown as MatrixEvent;
+    const { renderer } = await mountFeature(
+      [rowFor(anchor!), rowFor(unrelated, 1)],
+      undefined,
+      undefined,
+      {
+        attachmentSends: {
+          byAnchor: new Map([['$file0', { anchor: anchor!, caption: undefined, members }]]),
+          hiddenEventIds: new Set(rest.map((event) => event.getId()!)),
+          anchorByTail: new Map([['$file4', '$file0']]),
+        },
+      }
+    );
+    const surfaces = renderer.root.findAll(
+      (node) => node.type === 'div' && 'data-attachment-file-group' in node.props
+    );
+    expect(
+      surfaces.map((surface) =>
+        surface
+          .findAllByType(RenderMessageContent)
+          .filter((body) => body.props.withinFileGroup)
+          .map((body) => body.props.eventId)
+      )
+    ).toEqual([
+      ['$file0', '$file1'],
+      ['$file3', '$file4'],
+    ]);
+    expect(renderedContent(renderer).map((body) => body.props.eventId)).toEqual([
+      ...members.map((event) => event.getId()),
+      '$unrelated',
+    ]);
+  });
+
   it.each(['@alice:example.org', '@mindroom_helper:example.org'])(
     'folds grouped captions and wires the draft for the owned caption (%s)',
     async (sender) => {
