@@ -1,4 +1,3 @@
-import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -123,7 +122,6 @@ import { isTimelineRowHidden, pasteFileOwnsRow, threadTimelineRowSizing } from '
 import { resolveTimelineLayoutMetrics } from './timelineRowEstimate';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
 import { showThreadLoadOlderMessages } from './roomTimelineWindowController';
-import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import {
   focusReplyAboveTarget,
   ReplyAboveAction,
@@ -1124,15 +1122,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadLeadingOffsetRef,
   });
   const cancelThreadBottomSettle = bottomFollow.disarm;
-  const requestBottomPinAfterEdit = useCallback(() => {
-    if (!atLiveEndRef.current || !bottomFollow.isFollowing(scrollRef.current)) return;
-    if (
-      readVirtualizerHoldOffset(virtualizerRef.current) !== 0 ||
-      !canWriteScroll(virtualizerRef.current)
-    )
-      return;
-    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
-  }, [atLiveEndRef, bottomFollow, scrollRef, scrollToBottomRef, virtualizerRef]);
   const scrollThreadToEnd = useCallback(
     (smooth = false) => {
       clearHoldOffset();
@@ -1289,7 +1278,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     mx,
     beginThreadCacheWrite,
     room,
-    requestBottomPinAfterEdit,
     notifyThreadEventsChanged: notifyEventsChanged,
     editResetEpoch: session.snapshot.open.editResetEpoch,
     readEditResetEpoch,

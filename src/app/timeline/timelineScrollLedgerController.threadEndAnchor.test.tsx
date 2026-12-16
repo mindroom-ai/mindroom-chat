@@ -111,7 +111,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     opensAtLatest = false,
     coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
     reader?:
-      'root-link' | 'link' | 'editor' | 'media-editor' | 'summary' | 'show-full' | 'fade' | 'todo'
+      | 'root-link'
+      | 'link'
+      | 'editor'
+      | 'media-editor'
+      | 'summary'
+      | 'default-details'
+      | 'show-full'
+      | 'fade'
+      | 'todo'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -286,9 +294,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
             rows.map((row) => (
               <div key={row.key} data-index={row.index} data-message-id={row.key}>
                 {row.key === (reader === 'root-link' ? visit : '$latest') &&
-                  (reader === 'summary' ? (
+                  (reader === 'summary' || reader === 'default-details' ? (
                     <details>
-                      <summary>Show details</summary>
+                      {reader === 'summary' && <summary>Show details</summary>}
+                      <span>Example details</span>
                     </details>
                   ) : reader === 'todo' ? (
                     <TodoPokeMarker
@@ -494,7 +503,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it.each(['summary', 'show-full', 'fade', 'todo'] as const)(
+  it.each(['summary', 'default-details', 'show-full', 'fade', 'todo'] as const)(
     'keeps the chosen %s reply visible when older history lands after the root',
     async (choice) => {
       const { scrollElement, render, getVirtualizer, bottomFollow } = await mountThread(
@@ -504,7 +513,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         choice
       );
       const target = scrollElement.querySelector<HTMLElement>(
-        choice === 'summary' ? 'summary' : choice === 'fade' ? '[data-expanded]' : 'button'
+        choice === 'summary'
+          ? 'summary'
+          : choice === 'default-details'
+            ? 'details'
+            : choice === 'fade'
+              ? '[data-expanded]'
+              : 'button'
       )!;
       if (choice === 'fade') {
         target.style.fontSize = '16px';
@@ -524,7 +539,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
               clientY: HEADER_PX + 2 * ROW_HEIGHT - 5,
             })
           );
-        } else target.click();
+        } else {
+          target.click();
+          // jsdom has no UA summary node. Match the retargeted click and its native default.
+          if (target instanceof HTMLDetailsElement) target.open = true;
+        }
       });
       expect(
         scrollElement.querySelector('details[open], [data-expanded="true"], [data-todo-poke-list]')
@@ -538,19 +557,27 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it.each(['audio menu', 'mention profile', 'unmarked popup inside a disclosure'] as const)(
-    'continues opening after a neutral %s opens from a reply',
+  it.each([
+    'audio menu',
+    'mention profile',
+    'unmarked popup inside a disclosure',
+    'open details body',
+  ] as const)(
+    'continues opening after activating a neutral %s inside a reply',
     async (choice) => {
       const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
       const inner = scrollElement.firstElementChild as HTMLElement;
       const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
       message.dataset.messageId = '$latest';
       if (choice === 'unmarked popup inside a disclosure') message.dataset.messageDisclosure = '';
-      const control = message.appendChild(
-        document.createElement(choice === 'mention profile' ? 'a' : 'button')
+      const details =
+        choice === 'open details body' && message.appendChild(document.createElement('details'));
+      if (details) details.open = true;
+      const control = (details || message).appendChild(
+        document.createElement(details ? 'span' : choice === 'mention profile' ? 'a' : 'button')
       );
       if (choice === 'mention profile') control.setAttribute('href', '#profile');
-      else {
+      else if (!details) {
         if (choice === 'audio menu') control.setAttribute('aria-haspopup', 'dialog');
         control.setAttribute('aria-expanded', 'false');
       }
@@ -767,15 +794,30 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(4520);
   });
 
-  it('follows a growing last reply while the opening pin is active', async () => {
-    const { scrollElement, getVirtualizer, render } = await mountThread();
-    expect(scrollElement.scrollTop).toBe(4640);
+  it.each([false, true])(
+    'follows repair growth at the true edge only while opening (selected: %s)',
+    async (selected) => {
+      const { scrollElement, getVirtualizer, render, bottomFollow } = await mountThread();
+      expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+      const selection = document.getSelection()!;
+      if (selected) {
+        const inner = scrollElement.firstElementChild as HTMLElement;
+        const message = appendMeasuredRow(inner, 48, ROW_HEIGHT);
+        message.dataset.messageId = '$m-48';
+        message.textContent = 'Keep reading this reply';
+        selection.selectAllChildren(message);
+        document.dispatchEvent(new Event('selectionchange'));
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(!selected);
 
-    getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
-    render();
+      getVirtualizer().resizeItem(49, ROW_HEIGHT + 200);
+      render();
 
-    expect(scrollElement.scrollTop).toBe(4840);
-  });
+      expect(scrollElement.scrollTop).toBe(selected ? REAL_BOTTOM : REAL_BOTTOM + 200);
+      if (selected) expect(selection.toString()).toBe('Keep reading this reply');
+      selection.removeAllRanges();
+    }
+  );
 
   it('catches up to the real end after a bare message press spanning row growth', async () => {
     const { scrollElement, scrollTo, getVirtualizer, render } = await mountThread();

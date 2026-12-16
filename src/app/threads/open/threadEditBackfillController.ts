@@ -26,7 +26,6 @@ export const useThreadEditBackfillController = ({
   mx,
   beginThreadCacheWrite,
   room,
-  requestBottomPinAfterEdit,
   notifyThreadEventsChanged,
   editResetEpoch,
   readEditResetEpoch,
@@ -40,7 +39,6 @@ export const useThreadEditBackfillController = ({
   mx: MatrixClient;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   room: Room;
-  requestBottomPinAfterEdit: () => void;
   notifyThreadEventsChanged: () => void;
   editResetEpoch: number;
   readEditResetEpoch: () => number;
@@ -284,7 +282,6 @@ export const useThreadEditBackfillController = ({
           threadId,
           updatedCount,
         });
-        requestBottomPinAfterEdit();
         persistThreadEventCache(
           threadId,
           threadEvents,
@@ -315,7 +312,6 @@ export const useThreadEditBackfillController = ({
     mx,
     beginThreadCacheWrite,
     room,
-    requestBottomPinAfterEdit,
     slotRevision,
     notifyThreadEventsChanged,
     editResetEpoch,

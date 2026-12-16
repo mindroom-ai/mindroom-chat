@@ -148,7 +148,7 @@ globalStyle('[data-message-fold]', {
 
 // A person's text message is only as wide as its text, so a short line leaves the row empty
 // beside it. Once it folds, its preview and Show full message button take the whole column.
-globalStyle('[data-message-fold="text"]:not(:has(> * > [data-message-disclosure]))', {
+globalStyle('[data-message-fold="text"]:not(:has(> * > div[data-message-disclosure]))', {
   alignItems: 'flex-start',
 });
 

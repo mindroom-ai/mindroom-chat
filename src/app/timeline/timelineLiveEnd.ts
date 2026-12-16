@@ -886,9 +886,14 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         (event) => {
           const target = event.target;
           if (!(target instanceof Element) || !scrollElement.contains(target)) return;
-          const control = target.closest('summary, button, a[href], input, select, textarea');
+          // The UA's default summary retargets to the details element, not its children.
+          const control = target.matches('details')
+            ? target
+            : target.closest('summary, button, a[href], input, select, textarea');
           if (
-            control?.matches('details > summary:first-of-type, button[data-message-disclosure]') &&
+            control?.matches(
+              'details:not(:has(> summary)), details > summary:first-of-type, button[data-message-disclosure]'
+            ) &&
             latestRef.current.recordReaderChoice?.(control) &&
             isOpening()
           )
