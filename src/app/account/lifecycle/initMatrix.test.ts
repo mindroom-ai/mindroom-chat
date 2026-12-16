@@ -1212,6 +1212,12 @@ describe('clearAllCacheAndReload', () => {
         { setActive: false },
         storage
       );
+      const receiptTargetKeys = [active, inactive].map(
+        ({ userId }) => `mindroom.threadReceiptTargets:${encodeURIComponent(userId)}`
+      );
+      receiptTargetKeys.forEach((key) =>
+        storage.setItem(key, JSON.stringify([['!room:example.com', '$root', '$reply', 1000]]))
+      );
       const cryptoNames = [active, inactive].flatMap((session) => [
         ...getSessionRustCryptoStoreNames(session),
         ...getLegacySessionRustCryptoStoreNames(session),
@@ -1253,6 +1259,7 @@ describe('clearAllCacheAndReload', () => {
 
       await clearAllCacheAndReload();
 
+      expect(receiptTargetKeys.map((key) => storage.getItem(key))).toEqual([null, null]);
       expect((await listDatabases()).map(({ name }) => name).sort()).toEqual(
         [...cryptoNames].sort()
       );

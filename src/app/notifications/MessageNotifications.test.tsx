@@ -523,10 +523,17 @@ describe('MessageNotificationsFeature', () => {
 
     /** The account's receipt in the reply's thread, as a later sync brings it from the device. */
     const receiptInThread = (eventId: string) =>
-      vi
-        .spyOn(room, 'getThread')
-        .mockImplementation(((threadId: string) =>
-          threadId === '$root' ? { getReadReceiptForUserId: () => ({ eventId }) } : null) as never);
+      vi.spyOn(room, 'getThread').mockImplementation(((threadId: string) =>
+        threadId === '$root'
+          ? {
+              id: threadId,
+              room,
+              getReadReceiptForUserId: () => ({
+                eventId,
+                data: { ts: Date.now(), thread_id: threadId },
+              }),
+            }
+          : null) as never);
 
     it('stays quiet when the receipt on the finishing edit comes within the hold', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
