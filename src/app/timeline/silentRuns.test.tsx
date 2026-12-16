@@ -417,7 +417,7 @@ describe('live silent replies', () => {
     expect(result.current).toEqual([]);
   });
 
-  it('offers only the Working disclosure and keeps it open through checkpoint updates', async () => {
+  it('opens Working by keyboard without a cancellation action and shows updates', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
     parent.getOriginalContent()[RUN].trigger_event_id =
@@ -460,10 +460,14 @@ describe('live silent replies', () => {
     expect(await screen.findByText('Recovered progress')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^working.*1 tool/i })).toBe(pill);
     expect(pill.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(pill);
     act(() => {
       working(room, parent, false);
       for (const offset of [30, 40]) {
-        mx.emit(ClientEvent.Event, run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference()));
+        mx.emit(
+          ClientEvent.Event,
+          run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
+        );
       }
     });
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
