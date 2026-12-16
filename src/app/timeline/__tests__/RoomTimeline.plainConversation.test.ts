@@ -164,16 +164,19 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           type: 'm.room.message',
           content: { msgtype: 'm.text', body },
         }) as unknown as ReturnType<typeof makeEvent>;
+      const { RoomRowsTimeline } = await import('../RoomRowsTimeline');
       markImportedRoom();
+      // Pre-epoch timestamps keep these plain messages out of Compact's standalone cards.
       const room = makeRoom({
         liveEvents: [
-          stored('$before', 1, 'Before'),
-          stored('$activity', 2, 'Archive opened'),
-          stored('$after', 3, 'After'),
+          stored('$before', -3, 'Before'),
+          stored('$activity', -2, 'Archive opened'),
+          stored('$after', -1, 'After'),
         ],
       });
       const renderer = await renderThreadedView(false, undefined, { room, viewMode });
       try {
+        expect(renderer.root.findAllByType(RoomRowsTimeline)).toHaveLength(1);
         const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
         const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
         expect(activity?.props.historicalActivityBody).toBe('Archive opened');
