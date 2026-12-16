@@ -7,6 +7,7 @@ import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 import { edgeSwipeBackCountAtom } from '../navigation/useEdgeSwipeBack';
 import { getRoomCommands } from '../navigation/roomCommands';
 import { getAvailableRoomViewModes, type RoomViewMode } from '../navigation/roomViewMode';
+import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import { createDefaultRoomThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import { Icons } from 'folds';
 import { clearToolCallOverrides } from '../messages/toolCallVisibility';
@@ -15,7 +16,8 @@ const { view, screen, navigate, pins, roomMembers } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
     humanDirect: false,
-    setViewMode: vi.fn<(mode: RoomViewMode) => void>(),
+    setViewMode: vi.fn<(mode: RoomViewMode | undefined) => void>(),
+    stored: undefined as RoomViewMode | undefined,
   },
   screen: { size: 'Desktop' },
   navigate: vi.fn(),
@@ -104,11 +106,12 @@ vi.mock('../lib/hooks/useScreenSize', async (importOriginal) => ({
 vi.mock('../navigation/useRoomViewMode', () => ({
   invalidateRoomMindroomAgent: () => undefined,
   useRoomHasMindroomAgent: () => false,
-  useRoomViewMode: () => ({
-    viewMode: view.mode,
+  useRoomViewMode: vi.fn((_roomId: string, { viewOverride }: { viewOverride?: RoomViewMode }) => ({
+    viewMode: viewOverride ?? view.mode,
+    storedViewMode: view.stored,
     setViewMode: view.setViewMode,
-    availableViewModes: getAvailableRoomViewModes(view.humanDirect),
-  }),
+    availableViewModes: getAvailableRoomViewModes(viewOverride === undefined && view.humanDirect),
+  })),
 }));
 
 let renderer: ReactTestRenderer | undefined;
@@ -125,6 +128,7 @@ afterEach(() => {
 const renderHeader = ({
   humanDirect = false,
   mode = humanDirect ? 'threaded' : 'compact',
+  storedMode,
   hidden,
   hasMindroomAgents = !humanDirect,
   threadFilterState = createDefaultRoomThreadFilterState(
@@ -135,11 +139,13 @@ const renderHeader = ({
 }: RoomViewHeaderProps & {
   humanDirect?: boolean;
   mode?: RoomViewMode;
+  storedMode?: RoomViewMode;
   hidden?: boolean;
   toolCallsShown?: boolean;
 } = {}) => {
   act(() => renderer?.unmount());
   view.mode = mode;
+  view.stored = storedMode;
   view.humanDirect = humanDirect;
   view.setViewMode = vi.fn();
   const memberId = humanDirect ? '@bob:example.org' : '@mindroom_agent:example.org';
@@ -361,10 +367,20 @@ describe('the room header view switch', () => {
     expect(switchTo('classic', true)).toEqual({ pressed: false, next: 'compact' });
   });
 
-  it('does not offer the switch in a human DM', () => {
-    renderHeader({ humanDirect: true });
+  it('does not offer the switch or room default in a human DM with a saved view', () => {
+    renderHeader({
+      humanDirect: true,
+      storedMode: 'classic',
+      viewOverride: {
+        viewMode: 'threaded',
+        availableViewModes: getAvailableRoomViewModes(true),
+        storedViewMode: 'classic',
+        setViewMode: vi.fn(),
+      },
+    });
     openMenu();
     expect(byData('data-room-view-switch')).toHaveLength(0);
+    expect(byData('data-use-room-default')).toHaveLength(0);
   });
 
   it.each([
@@ -393,15 +409,78 @@ const popupOpener = (button: ReactTestInstance) => ({
   getClientRects: () => [new DOMRect()],
   getBoundingClientRect: () => new DOMRect(),
   hasAttribute: (name: string) => Object.hasOwn(button.props, name),
+  ownerDocument: document,
+  focus: vi.fn(),
 });
 
 const openMenu = () => {
   const [more] = buttons((node) => node.props['aria-label'] === 'More Options');
   if (!more) throw new Error('no More Options button');
+  const opener = popupOpener(more);
   act(() => {
-    more.props.onClick({ currentTarget: popupOpener(more) });
+    more.props.onClick({ currentTarget: opener });
   });
+  return opener;
 };
+
+describe('Use room default', () => {
+  const reset = () => buttons((node) => 'data-use-room-default' in node.props)[0];
+
+  it.each(['Desktop', 'Mobile'])('clears a personal view from the %s room menu', (size) => {
+    screen.size = size;
+    renderHeader({ mode: 'classic', storedMode: 'classic' });
+    view.setViewMode.mockImplementation(() => {
+      view.stored = undefined;
+    });
+    expect(reset()).toBeUndefined();
+
+    openMenu();
+    const entry = reset();
+    expect(entry).toBeDefined();
+    expect(entry?.props['aria-checked']).toBeUndefined();
+    expect(entry && textOf(entry)).toContain('Use room default');
+    act(() => {
+      entry?.props.onClick();
+    });
+    expect(view.setViewMode).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(reset()).toBeUndefined();
+    openMenu();
+    expect(reset()).toBeUndefined();
+  });
+
+  it('resets the supplied personal view through the override and restores menu focus', async () => {
+    const setViewMode = vi.fn();
+    renderHeader({
+      viewOverride: {
+        viewMode: 'compact',
+        availableViewModes: getAvailableRoomViewModes(false),
+        storedViewMode: 'compact',
+        setViewMode,
+      },
+    });
+    expect(useRoomViewMode).toHaveBeenLastCalledWith('!room:example.org', {
+      viewOverride: 'compact',
+    });
+
+    const opener = openMenu();
+    const entry = reset();
+    if (!entry) throw new Error('no Use room default entry');
+    act(() => {
+      entry.props.onClick();
+    });
+    expect(setViewMode).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(view.setViewMode).not.toHaveBeenCalled();
+    expect(reset()).toBeUndefined();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(opener.focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it('does not offer reset without a personal choice', () => {
+    renderHeader();
+    openMenu();
+    expect(reset()).toBeUndefined();
+  });
+});
 
 describe("a phone's room header", () => {
   const entry = (name: string): ReactTestInstance | undefined =>

@@ -2204,6 +2204,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "सघन दृश्य",
+        "useRoomDefault": "कमरे का डिफ़ॉल्ट दृश्य इस्तेमाल करें",
         "threadFiltersActive": "थ्रेड फ़िल्टर (सक्रिय)",
         "mindroomSettings": "MindRoom सेटिंग्स"
       },

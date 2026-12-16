@@ -90,7 +90,8 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
-  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'> &
+    Partial<Pick<ReturnType<typeof useRoomViewMode>, 'availableViewModes' | 'storedViewMode'>>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -196,6 +197,17 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
   return isDirect ? getDirectPath() : getHomePath();
 };
 
+const useHeaderRoomView = (roomId: string, viewOverride: RoomViewHeaderProps['viewOverride']) => {
+  const supplied = viewOverride?.availableViewModes !== undefined;
+  const fallback = useRoomViewMode(roomId, {
+    viewOverride: supplied ? viewOverride.viewMode : undefined,
+  });
+  const availableViewModes = viewOverride?.availableViewModes ?? fallback.availableViewModes;
+  const storedViewMode = supplied ? viewOverride.storedViewMode : fallback.storedViewMode;
+  const { viewMode, setViewMode } = viewOverride ?? fallback;
+  return { viewMode, setViewMode, availableViewModes, storedViewMode };
+};
+
 /**
  * The room header: avatar, name and topic (only the name on phones), then its actions (the Compact and
  * Threads switch, the filter bar button, scheduled tasks, canvases, the computer, the sub-agents,
@@ -241,9 +253,12 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const storedView = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { viewMode, setViewMode } = viewOverride ?? storedView;
+  const { viewMode, setViewMode, availableViewModes, storedViewMode } = useHeaderRoomView(
+    room.roomId,
+    viewOverride
+  );
   const compact = viewMode === 'compact';
+  const canSwitchView = !threadId && availableViewModes.includes('compact');
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
@@ -464,16 +479,27 @@ export function RoomViewHeader({
       : t('roomTriggers.openOffLabel', { total: triggerCount });
   const listed: (RoomHeaderEntry | false | undefined)[] = [
     // Classic is a stored choice or reached through Jump to Time.
-    !threadId &&
-      storedView.availableViewModes.includes('compact') && {
-        id: 'viewSwitch',
-        label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
-        icon: CompactViewIcon,
-        placement: 'auto',
-        pressed: compact,
-        active: compact,
-        run: () => setViewMode(compact ? 'threaded' : 'compact'),
-        marker: 'data-room-view-switch',
+    canSwitchView && {
+      id: 'viewSwitch',
+      label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
+      icon: CompactViewIcon,
+      placement: 'auto',
+      pressed: compact,
+      active: compact,
+      run: () => setViewMode(compact ? 'threaded' : 'compact'),
+      marker: 'data-room-view-switch',
+    },
+    canSwitchView &&
+      storedViewMode !== undefined && {
+        id: 'resetView',
+        label: t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault'),
+        icon: Icons.Reload,
+        placement: 'menu',
+        marker: 'data-use-room-default',
+        run: (opener) => {
+          setViewMode(undefined);
+          if (opener) restoreFocusAfterDismiss(opener);
+        },
       },
     hasFilterBar && {
       id: 'filterBar',
