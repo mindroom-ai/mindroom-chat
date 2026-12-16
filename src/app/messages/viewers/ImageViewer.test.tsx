@@ -131,6 +131,38 @@ const swipe = (toX: number, toY = 200, fromX = 300, pointerType = 'touch') => {
   fireEvent.pointerUp(area, { ...pointer, clientX: toX, clientY: toY });
 };
 
+it.each(['loading', 'retry'])('drops pinch and ignores zoom without a picture (%s)', (state) => {
+  const props = {
+    alt: 'a.png',
+    requestClose: vi.fn(),
+    position: { index: 0, count: 2 },
+    onStep: vi.fn(),
+  };
+  const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
+  const stage = imageArea().parentElement!.parentElement!;
+  const surface = stage.parentElement!;
+  const touch = (x: number) => ({ clientX: x, clientY: 150 });
+  fireEvent.touchStart(stage, { touches: [touch(100), touch(150)] });
+  fireEvent.touchMove(stage, { touches: [touch(100), touch(200)] });
+  expect(screen.getByRole('img').style.transform).toContain('scale(2)');
+
+  // The old pinch never gets a touchend once its picture goes away.
+  rerender(<ImageViewer {...props} onRetry={state === 'retry' ? vi.fn() : undefined} />);
+  const wheel = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+    deltaY: -100,
+  });
+  fireEvent(surface, wheel);
+  expect(wheel.defaultPrevented).toBe(false);
+
+  rerender(<ImageViewer {...props} src="blob:b" />);
+  expect(screen.getByRole('img').style.transform).toContain('scale(1)');
+  swipe(200);
+  expect(props.onStep).toHaveBeenCalledWith(1);
+});
+
 describe('ImageViewer paging', () => {
   it.each([
     ['no position', undefined],
@@ -161,7 +193,7 @@ describe('ImageViewer paging', () => {
         onStep={onStep}
       />
     );
-    expect(screen.getByRole('status').textContent).toBe('1 / 5');
+    expect(screen.getByRole('status').textContent).toBe('1 / 5 · a.png');
 
     const previous = screen.getByRole('button', { name: 'Previous image' });
     expect(previous.getAttribute('aria-disabled')).toBe('true');

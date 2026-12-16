@@ -25,7 +25,8 @@ test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
     );
     const image = page.getByRole('img', { name: caption });
     await expect(image).toBeVisible();
-    await expect(page.getByText(caption, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(caption, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('status')).toHaveCSS('clip-path', 'inset(50%)');
     await expect(page.getByRole('button', { name: 'Next image' })).toBeHidden();
     const dots = page.locator('[data-gallery-dots]');
     await expect(dots).toBeVisible();
@@ -47,12 +48,12 @@ test.describe('quiet image viewer on phones', { tag: '@webkit' }, () => {
     await expect(menu.getByText(caption, { exact: true })).toBeVisible();
     await menu.getByRole('menuitem', { name: 'Next image' }).tap();
     await expect(menu).toBeHidden();
-    await expect(page.getByRole('status')).toHaveText('3 / 3');
+    await expect(page.getByRole('status')).toHaveText(`3 / 3 · ${caption}`);
   });
 
   test('uses a compact count for long sets and no position for singles', async ({ page }) => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone&long');
-    await expect(page.getByRole('status')).toHaveText('2 / 40');
+    await expect(page.getByRole('status')).toHaveText('2 / 40 · Test image');
     await expect(page.locator('[data-gallery-dots]')).toHaveCount(0);
     await page.goto('/e2e/fixtures/image-viewer.html?phone&single');
     await expect(close(page)).toBeVisible();

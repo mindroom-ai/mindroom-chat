@@ -85,7 +85,10 @@ export const useZoom = (
     [setZoom, target]
   );
 
-  const zoomTargetRef = useCallback((element: HTMLElement | null) => setTarget(element), []);
+  const zoomTargetRef = useCallback((element: HTMLElement | null) => {
+    setTarget(element);
+    if (!element) setIsZooming(false);
+  }, []);
 
   useEffect(() => {
     if (!target) return undefined;

@@ -498,10 +498,10 @@ test('the thread gallery pages across separate image sends and acts on the displ
 
   await rowOf(page, first.event_id).getByRole('img', { name: 'first.png' }).click();
   const viewer = page.locator('[data-image-viewer]');
-  await expect(viewer.getByRole('status')).toHaveText('1 / 2');
+  await expect(viewer.getByRole('status')).toHaveText('1 / 2 · first.png');
   await page.keyboard.press('ArrowRight');
   await expect(viewer.getByRole('img', { name: 'second.png' })).toBeVisible();
-  await expect(viewer.getByRole('status')).toHaveText('2 / 2');
+  await expect(viewer.getByRole('status')).toHaveText('2 / 2 · second.png');
   await page.keyboard.press('ArrowRight');
   await expect(viewer).toHaveAccessibleName('second.png');
   await copyViewerLink(viewer);
@@ -602,7 +602,9 @@ test.describe('on a narrow touchscreen', () => {
     await buoy.tap();
     const viewer = page.getByRole('dialog', { name: 'buoy.png', exact: true });
     const download = viewer.getByRole('button', { name: 'Download', exact: true });
-    await expect(viewer.getByText('buoy.png', { exact: true })).toHaveCount(0);
+    const name = viewer.getByText('buoy.png', { exact: true });
+    await expect(name).toHaveCount(1);
+    await expect(name.locator('..')).toHaveCSS('clip-path', 'inset(50%)');
     for (const action of [download, viewerMore(viewer)]) {
       await expect(action).toBeInViewport({ ratio: 1 });
       const box = (await action.boundingBox())!;

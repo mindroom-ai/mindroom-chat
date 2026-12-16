@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Ref, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -170,38 +170,49 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const [menuOpen, setMenuOpen] = useState(false);
     // The shown name reveals direction controls; they are not changed for the download.
     const shownAlt = revealDirectionControls(alt);
+    const nameId = useId();
+    const canZoom = !!src && !onRetry;
     const imageRef = useRef<HTMLImageElement>(null);
     const pictureRef = useRef<HTMLButtonElement>(null);
     const gestureAreaRef = useRef<HTMLDivElement>(null);
     // Zoom around the cursor or fingers. Only events call this, so `panning` is set by then.
-    const { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed } =
-      useZoom(
-        ZOOM_STEP,
-        undefined,
-        maxZoom,
-        (step) => {
-          const image = imageRef.current;
-          panning.zoomAround(
-            step,
-            image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
-          );
-        },
-        { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
-      );
+    const {
+      zoom: scale,
+      zoomIn,
+      zoomOut,
+      setZoom,
+      zoomAtPoint,
+      zoomTargetRef,
+      isZooming,
+      aimed,
+    } = useZoom(
+      ZOOM_STEP,
+      undefined,
+      maxZoom,
+      (step) => {
+        const image = imageRef.current;
+        panning.zoomAround(
+          step,
+          image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
+        );
+      },
+      { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
+    );
     // Suspended through a pinch: with its second finger on the backdrop strip a close drag
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.
+    const zoom = canZoom ? scale : 1;
     const panning = usePan(zoom !== 1, isZooming);
     const { pan, cursor, isPanning } = panning;
 
     // Another picture starts at fit; usePan recenters with it.
-    useEffect(() => setZoom(1), [src, setZoom]);
+    useEffect(() => setZoom(1), [src, canZoom, setZoom]);
 
     const paging = !!position && position.count > 1;
     const canStep = (delta: StepDelta) =>
       !!position && position.index + delta >= 0 && position.index + delta < position.count;
     const stepRef = useLatestRef(onStep);
 
-    const atFit = zoom === 1 && !isZooming;
+    const atFit = zoom === 1 && (!canZoom || !isZooming);
     const press = useImageViewerPress({
       pictureRef,
       src,
@@ -375,7 +386,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           zoomIn={zoomIn}
           zoomOut={zoomOut}
           fit={() => setZoom(1)}
-          canZoom={!!src && !onRetry}
+          canZoom={canZoom}
           requestClose={requestClose}
           menuOpen={menuOpen}
           setMenuOpen={setMenuOpen}
@@ -417,20 +428,21 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           onClick={press.onClick}
         >
           <div
-            ref={zoomTargetRef}
+            ref={canZoom ? zoomTargetRef : undefined}
             className={css.ImageViewerStage}
             data-gallery={paging || undefined}
             data-zoomed={zoom !== 1 || undefined}
             style={{ cursor }}
           >
-            {!onRetry && (
-              <div className={css.Picture}>
-                {/* Keep focus here as paging swaps the picture for its loading spinner. */}
+            <div className={css.Picture}>
+              {/* Keep focus here as paging swaps the picture for its loading spinner. */}
+              {!onRetry && (
                 <button
                   ref={pictureRef}
                   type="button"
                   className={css.Picture}
                   aria-label={t('sharedUi.imageViewer.controls')}
+                  aria-describedby={nameId}
                   aria-pressed={!quiet}
                 >
                   {src ? (
@@ -448,18 +460,21 @@ export const ImageViewer = as<'div', ImageViewerProps>(
                     <Spinner variant="Secondary" size="400" />
                   )}
                 </button>
-                {!floatingPosition && indicator}
-              </div>
-            )}
+              )}
+              {!floatingPosition && indicator}
+            </div>
           </div>
           {floatingPosition && indicator}
         </div>
-        {paging && (
-          // Keep the live region mounted while the visual indicator moves or is hidden.
-          <span className={css.GalleryStatus} dir="ltr" role="status">
-            {positionText}
-          </span>
-        )}
+        <span className={css.GalleryStatus} role={paging ? 'status' : undefined}>
+          {paging && (
+            <>
+              <bdi dir="ltr">{positionText}</bdi>
+              {' · '}
+            </>
+          )}
+          <bdi id={nameId}>{shownAlt}</bdi>
+        </span>
         {onRetry && (
           // Outside the gesture area, whose pointer capture would take Retry's click.
           <Box className={css.Error} direction="Column" alignItems="Center" gap="300">

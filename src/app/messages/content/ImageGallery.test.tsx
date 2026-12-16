@@ -131,7 +131,7 @@ describe('ImageGallery', () => {
   it('opens on the picture clicked, loading its original, with its place among the others', async () => {
     render(<Conversation slides={[A, B, C]} origin={B} />);
 
-    expect(screen.getByRole('status').textContent).toBe('2 / 3');
+    expect(screen.getByRole('status').textContent).toBe('2 / 3 · b.png');
     expect(screen.getByRole('dialog', { name: 'b.png' })).toBeTruthy();
     expect(downloads.calls.map((call) => call.source.mxcUri)).toEqual([B.url]);
     expect(downloads.calls[0]?.source).toMatchObject({ owner: B.owner, mimeType: 'image/png' });
@@ -144,11 +144,11 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C]} origin={B} />);
     await finish(B.url);
     const status = screen.getByRole('status');
-    expect(status.textContent).toBe('2 / 3');
+    expect(status.textContent).toBe('2 / 3 · b.png');
 
     press('ArrowRight');
     expect(screen.getByRole('status')).toBe(status);
-    expect(status.textContent).toBe('3 / 3');
+    expect(status.textContent).toBe('3 / 3 · c.png');
     expect(screen.getByRole('dialog', { name: 'c.png' })).toBeTruthy();
     expect(downloads.calls.at(-1)?.source).toEqual({
       owner: C.owner,
@@ -174,7 +174,7 @@ describe('ImageGallery', () => {
     expect(picture.getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.keyDown(picture, { key: 'ArrowRight' });
-    expect(screen.getByRole('status').textContent).toBe('2 / 2');
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · b.png');
     expect(shown()).toBeUndefined();
     expect(document.activeElement).toBe(picture);
     expect(picture.getAttribute('aria-pressed')).toBe('false');
@@ -182,6 +182,9 @@ describe('ImageGallery', () => {
     await finish(B.url);
     expect(screen.getByRole('img', { name: 'b.png' })).toBeTruthy();
     expect(document.activeElement).toBe(picture);
+    expect(document.getElementById(picture.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'b.png'
+    );
     fireEvent.click(picture);
     expect(picture.getAttribute('aria-pressed')).toBe('true');
   });
@@ -252,13 +255,13 @@ describe('ImageGallery', () => {
   it('stops at the ends', () => {
     render(<Conversation slides={[A, B, C]} origin={C} />);
     press('ArrowRight');
-    expect(screen.getByRole('status').textContent).toBe('3 / 3');
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(downloads.calls).toHaveLength(1);
 
     press('ArrowLeft');
     press('ArrowLeft');
     press('ArrowLeft');
-    expect(screen.getByRole('status').textContent).toBe('1 / 3');
+    expect(screen.getByRole('status').textContent).toBe('1 / 3 · a.png');
     expect(downloads.calls.map((call) => call.source.mxcUri)).toEqual([C.url, B.url, A.url]);
   });
 
@@ -266,7 +269,7 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C]} origin={A} />);
     press('ArrowRight', { shiftKey: true });
     press('ArrowRight', { metaKey: true });
-    expect(screen.getByRole('status').textContent).toBe('1 / 3');
+    expect(screen.getByRole('status').textContent).toBe('1 / 3 · a.png');
     expect(downloads.calls).toHaveLength(1);
   });
 
@@ -276,7 +279,7 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C]} origin={A} />);
     press('ArrowRight');
     press('ArrowRight');
-    expect(screen.getByRole('status').textContent).toBe('3 / 3');
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(pushState).toHaveBeenCalledOnce();
 
     act(() => {
@@ -338,11 +341,11 @@ describe('ImageGallery', () => {
 
     press('ArrowRight');
     expect(requestClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('status').textContent).toBe('2 / 2');
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · c.png');
     expect(screen.getByRole('dialog', { name: 'c.png' })).toBeTruthy();
 
     press('ArrowLeft');
-    expect(screen.getByRole('status').textContent).toBe('1 / 2');
+    expect(screen.getByRole('status').textContent).toBe('1 / 2 · b.png');
     expect(screen.getByRole('dialog', { name: 'b.png' })).toBeTruthy();
   });
 
@@ -353,10 +356,10 @@ describe('ImageGallery', () => {
     rerender(<Conversation slides={[A, B, C]} origin={B} />);
     expect(slideReads).toHaveBeenCalledTimes(reads);
     // The counter lags until the next step, which reaches the new picture even from the end.
-    expect(screen.getByRole('status').textContent).toBe('2 / 2');
+    expect(screen.getByRole('status').textContent).toBe('2 / 2 · b.png');
 
     press('ArrowRight');
-    expect(screen.getByRole('status').textContent).toBe('3 / 3');
+    expect(screen.getByRole('status').textContent).toBe('3 / 3 · c.png');
     expect(downloads.calls.at(-1)?.source.mxcUri).toBe(C.url);
   });
 
@@ -400,7 +403,7 @@ describe('ImageGallery', () => {
       render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
 
       press('ArrowRight');
-      expect(screen.getByRole('status').textContent).toBe('5 / 5');
+      expect(screen.getByRole('status').textContent).toBe(`5 / 5 · ${name}`);
       await act(async () => {
         downloads.calls.at(-1)?.resolve(original);
       });
@@ -431,7 +434,7 @@ describe('ImageGallery', () => {
     render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
 
     press('ArrowRight');
-    expect(screen.getByRole('status').textContent).toBe('5 / 5');
+    expect(screen.getByRole('status').textContent).toBe('5 / 5 · e.heic');
     const preview = downloads.calls.at(-1);
     expect(preview?.options?.maxBytes).toBe(MAX_HEIC_BYTES);
     await act(async () => preview?.reject(new AttachmentByteLimitError(MAX_HEIC_BYTES)));
