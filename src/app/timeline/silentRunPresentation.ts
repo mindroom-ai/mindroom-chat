@@ -1,5 +1,11 @@
-import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { useMemo } from 'react';
+import {
+  EventType,
+  RoomStateEvent,
+  type MatrixEvent,
+  type Room,
+  type RoomStateEventHandlerMap,
+} from 'matrix-js-sdk';
+import { useEffect, useMemo, useReducer } from 'react';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
@@ -8,24 +14,58 @@ import { useStateEvents } from '../matrix/hooks/useStateEvents';
 import { MINDROOM_ACTIVE_RUNS_EVENT, type ActiveRun } from '../matrix/protocol/activeRunsContract';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
-import { readRunningSilentRun, type RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
+import {
+  readRunningSilentRun,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+  type RunningSilentRun,
+} from '../matrix/protocol/silentScheduleRun';
 import { getRoomStatePermissions } from '../matrix/room';
 
-export const useRoomRunningSilentRuns = (
+export const useRunningSilentRuns = (
   room: Room | undefined,
   events: readonly MatrixEvent[],
+  threadId: string | null,
   decryptions?: number
 ) => {
   const { leases, fallbackPowerLevels } = useSilentRunLeases(room);
   const trustVersion = useAgentTrustVersion(room?.roomId, room?.client);
+  const [membershipVersion, refreshMembership] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!room || !events.length) return undefined;
+    // Prefix trust and an empty lease can both stay unchanged when a fallback sender leaves.
+    const onMember: RoomStateEventHandlerMap[RoomStateEvent.Members] = (_event, state, member) => {
+      if (
+        state === room.currentState &&
+        events.some(
+          (event) =>
+            event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+            event.getSender() === member.userId
+        )
+      ) {
+        refreshMembership();
+      }
+    };
+    room.on(RoomStateEvent.Members, onMember);
+    return () => void room.off(RoomStateEvent.Members, onMember);
+  }, [events, room]);
   return useMemo(() => {
     void decryptions;
+    void membershipVersion;
     void trustVersion;
-    return room ? selectRunningSilentRuns(room, events, leases, null, fallbackPowerLevels) : [];
-  }, [decryptions, events, fallbackPowerLevels, leases, room, trustVersion]);
+    return room ? selectRunningSilentRuns(room, events, leases, threadId, fallbackPowerLevels) : [];
+  }, [
+    decryptions,
+    events,
+    fallbackPowerLevels,
+    leases,
+    membershipVersion,
+    room,
+    threadId,
+    trustVersion,
+  ]);
 };
 
-export const useSilentRunLeases = (room: Room | undefined) => {
+const useSilentRunLeases = (room: Room | undefined) => {
   const { runs: leases } = useRoomActiveRuns(room ?? null);
   const powerLevels = useStateEvents(room, EventType.RoomPowerLevels).find(
     (event) => event.getStateKey() === '' && !event.isRedacted()

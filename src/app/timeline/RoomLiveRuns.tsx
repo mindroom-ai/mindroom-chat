@@ -2,12 +2,12 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
 import { liveSilentRunFold, type LiveSilentRunFold } from './membershipFolds';
 import { SilentRunLiveCard } from './SilentRunLiveCard';
-import { useRoomRunningSilentRuns } from './silentRunPresentation';
+import { useRunningSilentRuns } from './silentRunPresentation';
 
 type Props = { room: Room; events: readonly MatrixEvent[] };
 
 function LoadedRoomLiveRuns({ room, events }: Props) {
-  const runs = useRoomRunningSilentRuns(room, events);
+  const runs = useRunningSilentRuns(room, events, null);
   return <RoomLiveRunCards folds={runs.map((run) => liveSilentRunFold(run, room))} />;
 }
 

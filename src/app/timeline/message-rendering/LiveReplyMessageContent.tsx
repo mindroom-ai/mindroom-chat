@@ -52,7 +52,7 @@ export function LiveReplyMessageContent({
   const { mEvent, getContent, urlPreview } = props;
   const mx = useMatrixClient();
   const durableContent = getContent<IContent>();
-  const latest = useLiveReplyContent(mx, mEvent, durableContent, props.passive);
+  const latest = useLiveReplyContent(mx, mEvent, durableContent, { passive: props.passive });
   const committed = useRef<LiveReplyContent & { identity: string; edit?: MatrixEvent }>(undefined);
   const [, repaint] = useReducer((revision: number) => revision + 1, 0);
   const roomId = mEvent?.getRoomId();

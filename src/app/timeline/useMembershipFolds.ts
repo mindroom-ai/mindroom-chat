@@ -14,7 +14,7 @@ import type { Virtualizer } from '@tanstack/react-virtual';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { useRoomRunningSilentRuns } from './silentRunPresentation';
+import { useRunningSilentRuns } from './silentRunPresentation';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   EMPTY_MEMBERSHIP_FOLD_VIEW,
@@ -91,7 +91,7 @@ export const useMembershipFolds = ({
   }, [enabled, isSkippedRef, mx, roomId]);
 
   const room = enabled ? (overviewLive?.room ?? mx.getRoom?.(roomId) ?? undefined) : undefined;
-  const running = useRoomRunningSilentRuns(room, overviewLive?.events ?? events, decryptions);
+  const running = useRunningSilentRuns(room, overviewLive?.events ?? events, null, decryptions);
   const separateLive = !!overviewLive;
   const live = useMemo(
     () =>

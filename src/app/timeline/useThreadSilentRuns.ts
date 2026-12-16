@@ -27,7 +27,7 @@ import {
   silentRunTargets,
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
-import { selectRunningSilentRuns, useSilentRunLeases } from './silentRunPresentation';
+import { useRunningSilentRuns } from './silentRunPresentation';
 import {
   liveSilentRunFold,
   planSilentRunFolds,
@@ -43,9 +43,6 @@ const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>()
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   const mx = room.client;
-  const { leases, fallbackPowerLevels } = useSilentRunLeases(
-    typeof mx?.fetchRelations === 'function' ? room : undefined
-  );
   const trustVersion = useAgentTrustVersion(room.roomId, mx);
   const [snapshot, setSnapshot] = useState<{
     room: Room;
@@ -377,16 +374,16 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   // Retain candidates independently of trust and Working; either can arrive after the parent.
   const events =
     snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
-  return useMemo(() => {
+  const live = useRunningSilentRuns(
+    typeof mx?.fetchRelations === 'function' ? room : undefined,
+    events,
+    threadId ?? null
+  );
+  const audits = useMemo(() => {
     void trustVersion;
-    return {
-      audits: events.filter((event) => !!readSilentRun(event)),
-      live:
-        threadId && events.length
-          ? selectRunningSilentRuns(room, events, leases, threadId, fallbackPowerLevels)
-          : EMPTY_LIVE,
-    };
-  }, [events, fallbackPowerLevels, leases, room, threadId, trustVersion]);
+    return events.filter((event) => !!readSilentRun(event));
+  }, [events, trustVersion]);
+  return { audits, live };
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */

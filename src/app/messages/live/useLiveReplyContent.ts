@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import type { IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { EventTimeline, IContent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -278,13 +278,14 @@ export type LiveReplyContent = {
  * The reply's content with its live frames over the resolved durable `content`, while the
  * durable reply streams and no durable checkpoint covers them; otherwise `content` itself.
  * A covering checkpoint keeps the live reasoning and running calls' output and start time, which
- * progress edits never carry.
+ * progress edits never carry. A caller discarding checkpoints and stored frames on a timeline
+ * reset passes its live timeline so this hook also discards its held copies.
  */
 export const useLiveReplyContent = (
   mx: MatrixClient,
   event: MatrixEvent | undefined,
   content: IContent,
-  passive = false
+  { passive = false, timeline }: { passive?: boolean | undefined; timeline?: EventTimeline } = {}
 ): LiveReplyContent => {
   const store = getLiveReplyStore(mx);
   const roomId = event?.getRoomId();
@@ -306,13 +307,13 @@ export const useLiveReplyContent = (
   // mid-stream), the entry expires while the durable reply is still an earlier state of what the
   // reader saw. The row keeps that text until an edit with more of it arrives, so a reply only
   // grows or pauses.
-  const replyIdentity = roomId && replyId ? `${roomId}\0${replyId}` : undefined;
+  const replyIdentity = useMemo(() => ({ roomId, replyId, timeline }), [roomId, replyId, timeline]);
   const phase = readReplyPhase(content);
   const durableStreaming = trusted && !event.isRedacted() && phase === 'live';
-  const shownRef = useRef<{ identity: string | undefined; docs: LiveDocs; order: LiveOrder }>(
+  const shownRef = useRef<{ identity: typeof replyIdentity; docs: LiveDocs; order: LiveOrder }>(
     undefined
   );
-  const lastLiveDocsRef = useRef<{ identity: string | undefined; docs: LiveDocs }>(undefined);
+  const lastLiveDocsRef = useRef<{ identity: typeof replyIdentity; docs: LiveDocs }>(undefined);
   if (shownRef.current && (!trusted || shownRef.current.identity !== replyIdentity)) {
     shownRef.current = undefined;
   }

@@ -20,7 +20,7 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   const mx = room.client;
   const { event, id, sender, threadId, startedAt } = live;
   const { content: durable, phase } = useSilentRunCheckpoint(room, event, id);
-  const { content } = useLiveReplyContent(mx, event, durable);
+  const { content } = useLiveReplyContent(mx, event, durable, { timeline: room.getLiveTimeline() });
   const [open, setOpen] = usePersistedDisclosure(
     `${DISCLOSURE_KEY_PREFIX}silent-live:${room.roomId}:${id}`,
     false

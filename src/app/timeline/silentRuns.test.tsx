@@ -61,6 +61,7 @@ import {
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
@@ -83,7 +84,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
-import { selectRunningSilentRuns, useRoomRunningSilentRuns } from './silentRunPresentation';
+import { selectRunningSilentRuns, useRunningSilentRuns } from './silentRunPresentation';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { useMembershipFolds } from './useMembershipFolds';
@@ -409,7 +410,7 @@ describe('live silent replies', () => {
     const nested = liveRun('$nested', 'Nested checkpoint', 10);
     const events = [run('$audit', -10), parent, nested];
     working(room, nested);
-    const { result } = renderHook(() => useRoomRunningSilentRuns(room, events));
+    const { result } = renderHook(() => useRunningSilentRuns(room, events, null));
     expect(result.current).toEqual([]);
     act(() => working(room, parent, true, null));
     expect(result.current.map(({ id }) => id)).toEqual(['$live']);
@@ -471,6 +472,32 @@ describe('live silent replies', () => {
       }
     });
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  });
+
+  it('hides a fallback Working pill when its prefix-trusted sender leaves the room', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const sender = parent.getSender()!;
+    const membership = (value: KnownMembership, offset: number) =>
+      new MatrixEvent({
+        ...wire(event(`$member-${value}`, offset, 'm.room.member', { membership: value })),
+        state_key: sender,
+      });
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
+        state_key: '',
+      }),
+      membership(KnownMembership.Join, 0),
+    ]);
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(parent)] : [],
+    }));
+    render(<ThreadLiveHistory room={room} />);
+    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+    act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   });
 
@@ -545,7 +572,7 @@ describe('live silent replies', () => {
     expect(screen.queryByText('Detached sample')).toBeNull();
   });
 
-  it('reconciles synced and applied checkpoints after a gap without losing new sync arrivals', async () => {
+  it('drops synced, applied, and live progress at a gap without losing new arrivals', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
     const checkpoint = (id: string, offset: number, body: string) =>
@@ -553,7 +580,28 @@ describe('live silent replies', () => {
         'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
         'm.new_content': { ...parent.getContent(), body },
       });
-    const old = checkpoint('$synced-checkpoint', 10, 'Pre-gap sample');
+    const oldText = 'Checking sample sensor: pre-gap sample';
+    const old = checkpoint('$synced-checkpoint', 10, oldText);
+    const frames = getLiveReplyStore(mx);
+    const ingest = (seq: number, md: string) =>
+      frames.ingest(
+        ROOM,
+        parent.getSender()!,
+        {
+          reply: '$live',
+          sid: '1761858000123-0a1b2c3d',
+          seq,
+          snapshot: {
+            md,
+            reasoning: '',
+            tools: [],
+            status: 'streaming',
+            activity: '',
+            segments: [],
+          },
+        },
+        Date.now()
+      );
     const refreshed = deferPage();
     let hasGap = false;
     working(room, parent);
@@ -571,14 +619,19 @@ describe('live silent replies', () => {
         mx.emit(ClientEvent.Event, old);
       });
       expect(known?.replacingEvent()).toBe(old);
-      expect(screen.getByText('Pre-gap sample')).toBeTruthy();
+      expect(screen.getByText(oldText)).toBeTruthy();
+      const oldFrame = `${oldText} with more progress`;
+      act(() => ingest(1, oldFrame));
+      expect(screen.getByText(oldFrame)).toBeTruthy();
       act(() => {
         hasGap = true;
         room.resetLiveTimeline('gap', null);
         mx.emit(ClientEvent.Event, known!);
       });
       expect(getSyncedEdit('$live', mx)).toBe(old);
-      expect(screen.queryByText('Pre-gap sample')).toBeNull();
+      expect(screen.queryByText(oldFrame)).toBeNull();
+      expect(frames.get(ROOM, '$live')).toBeUndefined();
+      expect(screen.queryByText(oldText)).toBeNull();
       expect(screen.getByText('Checking sample sensor')).toBeTruthy();
 
       const newEdit = checkpoint('$new-checkpoint', 20, 'Post-gap sample');
@@ -588,8 +641,10 @@ describe('live silent replies', () => {
       expect(screen.getByText('Post-gap sample')).toBeTruthy();
       await act(async () => refreshed.resolve({ chunk: [] }));
       expect(screen.getByText('Post-gap sample')).toBeTruthy();
-      expect(screen.queryByText('Pre-gap sample')).toBeNull();
+      act(() => ingest(2, 'Post-gap live frame'));
+      expect(screen.getByText('Post-gap live frame')).toBeTruthy();
     } finally {
+      frames.clear();
       stopSync();
     }
   });

@@ -50,13 +50,18 @@ vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
   useThreadWritersBackfill: vi.fn(),
 }));
 
-// This harness exercises surface placement; protocol trust and Stop have their own fixtures.
+// This harness exercises surface placement; quiet-run trust and recovery have their own fixtures.
 vi.mock('../silentRunPresentation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../silentRunPresentation')>()),
-  useRoomRunningSilentRuns: (
+  useRunningSilentRuns: (
     _room: unknown,
-    events: Parameters<typeof readRunningSilentRun>[0][]
-  ) => events.flatMap((event) => readRunningSilentRun(event) ?? []),
+    events: Parameters<typeof readRunningSilentRun>[0][],
+    threadId: string | null
+  ) =>
+    events.flatMap((event) => {
+      const run = readRunningSilentRun(event);
+      return run?.threadId === threadId ? [run] : [];
+    }),
 }));
 vi.mock('../SilentRunLiveCard', () => ({
   SilentRunLiveCard: ({ fold }: { fold: { live: { id: string } } }) =>
