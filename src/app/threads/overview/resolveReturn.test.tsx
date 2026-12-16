@@ -280,7 +280,6 @@ it.each([
 });
 
 it('keeps a visible neighbor under the pointer when pressing it focuses the card', () => {
-  vi.useFakeTimers();
   const page = startReturn({ delayed: true });
   resolveAndBack(page);
   const neighbor = page.container.querySelector<HTMLElement>('[data-thread-root-id="$b"]')!;
