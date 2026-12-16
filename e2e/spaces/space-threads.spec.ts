@@ -632,6 +632,7 @@ test.describe.serial('Space Threads overview', () => {
       const buttons = shortcuts.getByRole('button');
       const clock = shortcuts.locator(':scope > [aria-hidden="true"] > svg');
       const postTo = composer.getByText('Post to:', { exact: true });
+      const header = composer.locator('[data-composer-header]');
       const selectedName = picker.getByText(names[0], { exact: true });
       const selectedNameEms = () =>
         selectedName.evaluate(
@@ -641,7 +642,7 @@ test.describe.serial('Space Threads overview', () => {
         await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
         await expect(buttons).toHaveCount(3);
         const pickerBox = (await picker.boundingBox())!;
-        const bar = (await composer.locator('[data-composer-header]').boundingBox())!;
+        const bar = (await header.boundingBox())!;
         for (const name of names.slice(1)) {
           const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
           const box = (await button.boundingBox())!;
@@ -662,7 +663,23 @@ test.describe.serial('Space Threads overview', () => {
           expect(tileBox.y + tileBox.height).toBeLessThanOrEqual(box.y + box.height);
         }
       };
+      const expectBalancedInsets = async (width: number) => {
+        const card = (await header.locator('..').boundingBox())!;
+        const tile = (await buttons
+          .first()
+          .locator(':scope > [aria-hidden="true"] > :first-child')
+          .boundingBox())!;
+        const actions = (await composer
+          .getByRole('button', { name: 'More actions' })
+          .boundingBox())!;
+        const top = tile.y - card.y;
+        const bottom = card.y + card.height - actions.y - actions.height;
+        expect
+          .soft(Math.abs(top - bottom), `visible insets at ${width}px (${top}px / ${bottom}px)`)
+          .toBeLessThanOrEqual(2);
+      };
       await expectOneRow();
+      await expectBalancedInsets(320);
       for (const name of names.slice(1)) {
         const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
         await expect(button).toHaveAttribute('title', name);
@@ -683,6 +700,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(shortcuts.getByText('Recent', { exact: true })).toBeVisible();
       await expect(clock).toBeHidden();
       await expectOneRow();
+      await expectBalancedInsets(390);
 
       await page.setViewportSize({ width: 320, height: 700 });
       // Page Zoom scales the root font size without changing the viewport.
@@ -705,6 +723,7 @@ test.describe.serial('Space Threads overview', () => {
 
       await page.setViewportSize({ width: 320, height: 960 });
       await expect(shortcuts).toBeHidden();
+      expect((await picker.boundingBox())!.y - (await header.boundingBox())!.y).toBeCloseTo(18);
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
       expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
     } finally {
