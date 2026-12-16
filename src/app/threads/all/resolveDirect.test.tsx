@@ -3,29 +3,35 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import type { FocusTrap } from 'focus-trap-react';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ComponentProps } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { PHONE_STAGE } from '../../navigation/phonePageSlide';
 import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
 import { getSpaceThreadsPath } from '../../routes/pathUtils';
+import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
+import { AllThreadsStage } from '../../shell/AllThreadsStage';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from '../overview/CompactRoomView';
-import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
+import { stubColumnLayout, stubCompactLayout } from '../overview/compactBlocks.test.shared';
 import {
   COMPACT_THREAD_SECTION_ORDER,
   type CompactThreadSectionId,
 } from '../overview/compactThreadSections';
+import { prepareResolveReturn, useResolveReturnVisit } from '../overview/resolveReturnVisit';
 import { MOUSE_REST_HOLD_MS } from '../overview/useCompactScrollFallback';
 import { deferred } from '../open/test-utils/deferred';
 import { resetPendingThreadTagsForTests, usePendingThreadTagsVersion } from '../tags/threadTagPending';
-import { hasEffectiveResolvedTag } from '../tags/useMutateThreadTags';
+import { hasEffectiveResolvedTag, setThreadResolved } from '../tags/useMutateThreadTags';
+import type { AllThreadsListProps } from './AllThreadsList';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from './allThreads.test.shared';
-import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
+import { AllThreadsListWithReturn, renderAllThreadsList } from './test-utils/renderAllThreadsList';
 
 vi.mock('focus-trap-react', async (original) => {
   const { FocusTrap: RealFocusTrap } = await original<{ FocusTrap: typeof FocusTrap }>();
@@ -47,6 +53,7 @@ afterEach(() => {
   cleanup();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -55,7 +62,8 @@ function setup(
   {
     rootIds = ['$a', '$b', '$c'],
     buckets,
-  }: { rootIds?: string[]; buckets?: Record<string, CompactThreadSectionId> } = {}
+    phone = false,
+  }: { rootIds?: string[]; buckets?: Record<string, CompactThreadSectionId>; phone?: boolean } = {}
 ) {
   const grouped = layout === 'group' || layout === 'columns';
   if (layout === 'columns') onTestFinished(stubColumnLayout());
@@ -138,6 +146,55 @@ function setup(
         : undefined,
     };
   };
+  function PhoneOverview(props: AllThreadsListProps) {
+    useResolveReturnVisit(undefined);
+    const location = useLocation();
+    const navigate = useNavigate();
+    const root = new URLSearchParams(location.search).get('threadId');
+    return (
+      <ScreenSizeProvider value={ScreenSize.Mobile}>
+        <div {...{ [PHONE_STAGE]: '' }}>
+          <AllThreadsStage
+            waitingForAlias={false}
+            page={
+              root && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void setThreadResolved(mx, room, root, true, undefined, (stillResolved) =>
+                        prepareResolveReturn(location, room, root, true, stillResolved)
+                      );
+                    }}
+                  >
+                    Resolve in thread
+                  </button>
+                  <button type="button" onClick={() => void navigate(-1)}>
+                    Back
+                  </button>
+                </>
+              )
+            }
+            threads={
+              <AllThreadsListWithReturn
+                {...props}
+                onOpenThread={(roomId, threadId) => {
+                  void navigate(`/home/${roomId}/?threadId=${threadId}`, {
+                    state: withRoomThreadExitTargetState(undefined, {
+                      roomId,
+                      threadId,
+                      exitPath: '/threads/',
+                      returnToOrigin: true,
+                    }),
+                  });
+                }}
+              />
+            }
+          />
+        </div>
+      </ScreenSizeProvider>
+    );
+  }
   const onOpenThread = vi.fn();
   const page = (() => {
     if (layout !== 'compact') {
@@ -146,6 +203,7 @@ function setup(
         rooms: [room],
         entries,
         initialPath: layout === 'all' ? '/threads/' : getSpaceThreadsPath('!space:example.org'),
+        ...(phone && { route: PhoneOverview }),
         props: {
           ...projection(),
           appWide: layout === 'all',
@@ -210,6 +268,34 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
   expect(page.motion.left()).toEqual([page.playing()]);
   expect(page.container.querySelectorAll(DEPARTURE)).toHaveLength(1);
   expect(page.onOpenThread).not.toHaveBeenCalled();
+});
+
+it('folds the thread resolved before phone Back, not the direct resolve before opening it', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)',
+  }));
+  stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
+  const page = setup('all', { phone: true });
+  const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+  page.card('$a').focus();
+  await act(async () => {
+    expect(runShortcut('resolveThread', new KeyboardEvent('keydown'))).toBe(true);
+  });
+  page.project();
+  expect(page.playing()?.textContent).toContain('Summary $a');
+
+  const neighbor = page.card('$b');
+  expect(document.activeElement).toBe(neighbor);
+  fireEvent.click(neighbor, { detail: 0 }); // Enter's native click.
+  expect(page.card('$b')).toBe(neighbor); // Activity keeps the list mounted.
+  expect(neighbor.closest('[style*="display: none"]')).not.toBeNull();
+  expect(page.departure()).toBeNull();
+  await act(async () => fireEvent.click(page.getByRole('button', { name: 'Resolve in thread' })));
+  expect(send).toHaveBeenCalledTimes(2);
+  page.project();
+  fireEvent.click(page.getByRole('button', { name: 'Back' }));
+  expect(page.playing()?.textContent).toContain('Summary $b');
 });
 
 it.each(['bottom clamp', 'anchor correction'])(

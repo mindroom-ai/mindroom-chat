@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { useRef } from 'react';
+import { useRef, type ComponentType } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
@@ -34,6 +34,7 @@ export const renderAllThreadsList = ({
   props,
   store = createStore(),
   initialPath,
+  route: Route = AllThreadsListWithReturn,
 }: {
   mx: MatrixClient;
   rooms: readonly Room[];
@@ -41,6 +42,7 @@ export const renderAllThreadsList = ({
   props?: Partial<AllThreadsListProps>;
   store?: ReturnType<typeof createStore>;
   initialPath?: string;
+  route?: ComponentType<AllThreadsListProps>;
 }) => {
   const baseProps: AllThreadsListProps = {
     entryKeys: entries.map(({ key }) => key),
@@ -66,7 +68,7 @@ export const renderAllThreadsList = ({
           <Provider store={store}>
             {initialPath ? (
               <MemoryRouter initialEntries={[initialPath]}>
-                <AllThreadsListWithReturn {...listProps} />
+                <Route {...listProps} />
               </MemoryRouter>
             ) : (
               <AllThreadsList {...listProps} />
