@@ -18,6 +18,7 @@ import {
   MatrixEvent,
   MatrixEventEvent,
   MemoryStore,
+  RelationType,
   Room,
   RoomEvent,
   SyncState,
@@ -58,6 +59,7 @@ import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
 import { scanStandaloneThreadEntries } from '../threads/all/standaloneThreadEntries';
+import { createThreadOpenSeedSession } from '../threads/open/threadOpenSeedController';
 import {
   planMembershipFolds,
   planSilentRunFolds,
@@ -78,6 +80,7 @@ import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
+import { useThreadRenderState } from './useThreadRenderState';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
 import type { TimelineMessageData } from './message-rendering/types';
 
@@ -595,6 +598,57 @@ describe('silent scheduled audits', () => {
     expect(committedRows.slice(commitsBeforeKey)).toEqual([
       ['$waiting-audit', '$ready-audit', '$newest'],
     ]);
+  });
+
+  it('keeps a missing-key link marker out of a thread seeded from the SDK room timeline', async () => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('Unexpected request'));
+    const roomTimelineSet = room.getUnfilteredTimelineSet();
+    const root = event(ROOT, 0);
+    await room.addLiveEvents([root], { addToState: false });
+    const thread = room.createThread(ROOT, root, [], false);
+    thread.initialEventsFetched = true;
+
+    const map = mx.getEventMapper({ decrypt: false });
+    const encrypted = (id: string, offset: number, content: object) =>
+      map(wire(event(id, offset, 'm.room.encrypted', { ciphertext: 'placeholder', ...content })));
+    const marker = encrypted('$link', 10, { ...quiet, ...reference() });
+    const reply = encrypted('$reply', 20, {
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: ROOT },
+    });
+    const audit = encrypted('$audit', 30, { ...silent, ...quiet, ...reference() });
+    const crypto = {
+      decryptEvent: async (item: MatrixEvent) => {
+        if (item === audit) return { clearEvent: wire(run('$audit', 30, {}, reference())) };
+        throw new DecryptionError(
+          DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
+          'no key'
+        );
+      },
+    } as never;
+    await Promise.all([marker, reply, audit].map((item) => item.attemptDecryption(crypto)));
+    await room.addLiveEvents([marker, reply, audit], { addToState: false });
+    expect(room.getLiveTimeline().getEvents()).toContain(marker);
+    expect(thread.events).not.toContain(marker);
+    expect(reply.isDecryptionFailure()).toBe(true);
+
+    const options = { room, roomTimelineSet, threadId: ROOT };
+    const { result } = renderHook(() =>
+      useThreadRenderState({ ...options, thread, threadInitialCacheHydrated: true })
+    );
+    act(() =>
+      createThreadOpenSeedSession({
+        ...options,
+        debugTraceId: undefined,
+        setSupplementalThreadEvents: result.current.setSupplementalThreadEvents,
+        shouldScrollToLatestOnOpen: true,
+      }).applyInitialRoomThreadSeed()
+    );
+    expect(ids(result.current.threadEvents)).toEqual([ROOT, '$reply', '$audit']);
+    expect(isRowlessTimelineEvent(reply)).toBe(false);
+    expect(result.current.silentRuns?.breaks.has('$audit')).toBe(true);
   });
 
   it('decrypts marked thread references in the initial room scan and in live arrivals without a history copy', async () => {

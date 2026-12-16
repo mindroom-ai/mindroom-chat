@@ -47,6 +47,7 @@ export function focusPickerOption(
 export function PickerOptions({
   options,
   searchable,
+  maxVisibleOptions,
   selected,
   onChoose,
   multiple,
@@ -54,6 +55,7 @@ export function PickerOptions({
 }: {
   options: readonly SelectOption[];
   searchable?: boolean;
+  maxVisibleOptions?: number;
   selected: (value: string) => boolean;
   onChoose: (value: string) => void;
   multiple?: boolean;
@@ -62,9 +64,12 @@ export function PickerOptions({
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
   const needle = searchable ? query.trim().toLocaleLowerCase(i18n.language) : '';
-  const matches = options.filter(({ label, detail }) =>
-    `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
-  );
+  const matching = needle
+    ? options.filter(({ label, detail }) =>
+        `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
+      )
+    : options;
+  const matches = maxVisibleOptions === undefined ? matching : matching.slice(0, maxVisibleOptions);
   const rowsRef = useRef<HTMLDivElement>(null);
   const rowCount = Math.max(1, matches.length) + Number(!!onClear);
   useVerticalScrollFade(rowsRef, rowCount, needle);

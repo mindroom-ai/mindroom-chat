@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "關聯討論串",
+    "count": "關聯討論串（{{count}}）",
+    "choose": "關聯討論串…",
+    "link": "建立關聯",
+    "unlink": "解除討論串連結",
+    "untitled": "無標題討論串",
+    "paste": "或貼上討論串連結",
+    "invalid": "請選擇可使用的聊天室中的另一個討論串。",
+    "failed": "無法完成操作，請再試一次。"
+  },
   "options": {
     "themeName": {
       "custom": "自訂"

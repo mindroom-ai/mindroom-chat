@@ -8,9 +8,11 @@ import {
   MsgType,
   PendingEventOrdering,
   Room,
+  RoomEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { createMatrixClient, createMatrixFetchFn } from './matrixClientFactory';
 import { useHomeserverUnreachable } from './homeserverReachability';
 
@@ -364,6 +366,42 @@ describe('createMatrixClient message sends', () => {
     expect(event.status).toBe(EventStatus.NOT_SENT);
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['link', 'unlink'] as const)(
+    'isolates a slow, forbidden %s marker from text',
+    async (op) => {
+      const { mx, room, send, fetchFn, requestPaths } = setup(['$sent']);
+      let respond!: (response: Response) => void;
+      fetchFn.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            respond = resolve;
+          })
+      );
+      const content = linkRecordContent({ op, id: 'a'.repeat(64), threadId: '$root' });
+      if (op === 'unlink') {
+        room.once(RoomEvent.LocalEchoUpdated, (event) => {
+          const wire = { ciphertext: 'test', 'm.relates_to': content['m.relates_to'] };
+          event.makeEncrypted(EventType.RoomMessageEncrypted, wire, '', '');
+        });
+      }
+      const marker = mx
+        .sendEvent(room.roomId, MINDROOM_THREAD_LINK as never, content as never, 'txn-marker')
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      const text = send();
+      await vi.advanceTimersByTimeAsync(0);
+      const statusWhilePending = text.event.status;
+      respond(Response.json({ errcode: 'M_FORBIDDEN' }, { status: 403 }));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(await marker).toMatchObject({ errcode: 'M_FORBIDDEN' });
+      expect(await text.outcome).toEqual({ event_id: '$sent' });
+      expect(statusWhilePending).toBe(EventStatus.SENT);
+      const wireType = op === 'unlink' ? EventType.RoomMessageEncrypted : MINDROOM_THREAD_LINK;
+      expect(requestPaths()[0]).toContain(`/send/${wireType}/txn-marker`);
+    }
+  );
 
   it('bounds ring retries to the ring lifetime (30 s) instead of 60 s', async () => {
     const { mx, room, fetchFn } = setup(['slow', 'slow', 'slow', 'slow']);

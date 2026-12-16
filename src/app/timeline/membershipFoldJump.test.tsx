@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planMembershipFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 import { useRoomEventOpenController } from './roomEventOpenController';
 
-// A jump to a loaded event that a closed fold of membership events holds: the event shows no row
-// of its own until its fold opens, and the room does not load its timeline again for it.
+// A jump to a loaded event held by a membership fold: the focus restores its position in the
+// room's rows without reloading the timeline.
 
 const ROOM_ID = '!room:example.org';
 const TS = new Date(2026, 10, 3, 12, 0).getTime();
@@ -52,13 +52,17 @@ describe('a jump to an event inside a closed membership fold', () => {
     renderer = undefined;
   });
 
-  // A message, a run of three joins with a reaction to the message among them, and a message.
+  // A message, seven joins with a reaction to the message among them, and a message.
   const loaded = [
     message('$msg0'),
     join('$m1'),
     join('$m2'),
-    reaction('$react', '$msg0'),
     join('$m3'),
+    join('$read'),
+    reaction('$react', '$msg0'),
+    join('$m4'),
+    join('$m5'),
+    join('$m6'),
     message('$msg1'),
   ];
   const project = (pinnedIds: ReadonlySet<string>) =>
@@ -103,19 +107,19 @@ describe('a jump to an event inside a closed membership fold', () => {
     return { controller, projection, setFocusItem, setTimeline, scrollToItem, getEventTimeline };
   };
 
-  it("focuses the event at its fold's row, which unfolds its run, and loads nothing", async () => {
+  it('keeps folds around the read marker when a window-focus jump targets it', async () => {
     const { controller, projection, setFocusItem, setTimeline, scrollToItem, getEventTimeline } =
       mount();
     expect(projection.rows.map((event) => event.getId())).toEqual(['$msg0', '$m1', '$msg1']);
     const onScroll = vi.fn();
-    await act(() => controller.handleOpenEvent('$m2', true, onScroll));
+    await act(() => controller.handleOpenEvent('$read', false, onScroll));
 
-    // The focus scroll takes it from here: it lands on the row once the focus has unfolded it.
+    // Like the read-receipt controller's refocus jump, this asks for no highlight.
     expect(setFocusItem).toHaveBeenCalledWith({
-      eventId: '$m2',
+      eventId: '$read',
       index: 1,
       scrollTo: true,
-      highlight: true,
+      highlight: false,
     });
     expect(onScroll).toHaveBeenCalledWith(true);
     // Not the room's timeline loaded again around the event, and no scroll to a row that is not
@@ -124,13 +128,19 @@ describe('a jump to an event inside a closed membership fold', () => {
     expect(getEventTimeline).not.toHaveBeenCalled();
     expect(scrollToItem).not.toHaveBeenCalled();
 
-    // The focused event pins its run: it is a row of the room, where the focus scroll finds it.
-    const unfolded = project(new Set(['$m2']));
-    expect(unfolded.rows.findIndex((event) => event.getId() === '$m2')).toBe(2);
-    expect(unfolded.foldedRows.size).toBe(0);
+    const focused = project(new Set(['$read']));
+    expect(focused.rows.map((event) => event.getId())).toEqual([
+      '$msg0',
+      '$m1',
+      '$read',
+      '$react',
+      '$m4',
+      '$msg1',
+    ]);
+    expect(focused.foldedRows.has('$read')).toBe(false);
   });
 
-  it("unfolds the run for its first event, whose row draws the fold's break", async () => {
+  it("reveals the first event of a fold, whose row draws the fold's break", async () => {
     const { controller, projection, setFocusItem, setTimeline, scrollToItem, getEventTimeline } =
       mount();
     // The event is a row of the room's rows, but that row shows the break, not the event: a
@@ -148,10 +158,12 @@ describe('a jump to an event inside a closed membership fold', () => {
     expect(scrollToItem).not.toHaveBeenCalled();
     expect(setTimeline).not.toHaveBeenCalled();
     expect(getEventTimeline).not.toHaveBeenCalled();
-    expect(project(new Set(['$m1'])).foldedRows.size).toBe(0);
+    const focused = project(new Set(['$m1']));
+    expect(focused.foldedRows.has('$m1')).toBe(false);
+    expect(focused.foldedRows.get('$m6')).toBe(2);
   });
 
-  it('unfolds the run for an event without a row that it holds, and loads nothing', async () => {
+  it('keeps the position of a rowless jump target between folds, and loads nothing', async () => {
     const { controller, projection, setFocusItem, setTimeline, scrollToItem, getEventTimeline } =
       mount();
     // The reaction is loaded, between the run's events: no row of the room's rows.
@@ -169,11 +181,16 @@ describe('a jump to an event inside a closed membership fold', () => {
     expect(setTimeline).not.toHaveBeenCalled();
     expect(getEventTimeline).not.toHaveBeenCalled();
     expect(scrollToItem).not.toHaveBeenCalled();
-    // The focus pins the run the reaction is in, and the reaction is where the loaded rows have
-    // it: the focus scroll goes to its place among the unfolded rows.
-    const unfolded = project(new Set(['$react']));
-    expect(unfolded.foldedRows.size).toBe(0);
-    expect(unfolded.rows.findIndex((event) => event.getId() === '$react')).toBe(3);
+    // The reaction still draws nothing, but its own projected index is the jump's landing place.
+    const focused = project(new Set(['$react']));
+    expect(focused.rows.map((event) => event.getId())).toEqual([
+      '$msg0',
+      '$m1',
+      '$react',
+      '$m4',
+      '$msg1',
+    ]);
+    expect(focused.foldedRows.has('$react')).toBe(false);
   });
 
   it('scrolls to a row of the room as before', async () => {

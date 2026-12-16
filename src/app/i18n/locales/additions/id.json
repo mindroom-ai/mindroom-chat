@@ -1,4 +1,15 @@
 {
+  "threadLinks": {
+    "title": "Utas tertaut",
+    "count": "Utas tertaut ({{count}})",
+    "choose": "Tautkan utas…",
+    "link": "Tautkan utas",
+    "unlink": "Putuskan tautan utas",
+    "untitled": "Utas tanpa judul",
+    "paste": "Atau tempel tautan utas",
+    "invalid": "Pilih utas lain di ruang yang dapat Anda gunakan.",
+    "failed": "Tindakan tidak dapat diselesaikan. Coba lagi."
+  },
   "options": {
     "themeName": {
       "custom": "Kustom"

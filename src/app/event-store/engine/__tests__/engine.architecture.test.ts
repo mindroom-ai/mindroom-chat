@@ -115,7 +115,7 @@ describe('ISSUE-207 P3.3 engine boundary architecture', () => {
   // ISSUE-207 P5.1 Commit 2: `/relations` fetch boundary. The
   // engine-owned `fetchAllThreadRelations` helper is the ONLY page-
   // through-relations fetcher; the `mx.fetchRelations` boundary is
-  // reserved for the bounded SDK adapter used by the two fallback bootstraps.
+  // limited to the bounded SDK adapter and the explicitly scoped probes below.
   it('fetchAllThreadRelations is defined in engine/, and imported only within engine/**', () => {
     const files = tsFiles();
     const definers: string[] = [];
@@ -180,14 +180,20 @@ describe('ISSUE-207 P3.3 engine boundary architecture', () => {
       );
       if (matches.length > 0) perFileCounts[rel] = matches.length;
     }
+    const linkHistory = 'event-store/thread-links/threadLinkHistory.ts';
     expect(perFileCounts).toEqual({
       'event-store/sdk/threadBootstrapSdk.ts': 1,
+      // One m.reference page for explicit link markers, not thread-reply paging.
+      [linkHistory]: 1,
       // The receipts limit-1 probe noted in the fetchAllThreadRelations guard above.
       'notifications/readReceipts.ts': 1,
       // Jump to Time in a thread: a lookup of one reply by time, which pages back only until a
       // reply is older than the time and keeps no events; not thread-history backfill.
       'timeline/jump-to-time/findEventAtTime.ts': 1,
     });
+    expect(readFileSync(join(treeRoot, linkHistory), 'utf8')).toMatch(
+      /\bfetchRelations\(\s*room\.roomId,\s*threadId,\s*RelationType\.Reference,/
+    );
     const callers: Record<string, number> = {};
     for (const file of files) {
       const rel = relative(treeRoot, file).replace(/\\/g, '/');
