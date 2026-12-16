@@ -4,35 +4,47 @@ import { FALLBACK_MIMETYPE, getFileNameExt, getMimeTypeBase } from '../lib/mimeT
 import { revealDirectionControls } from './directional';
 import * as css from './FileIdentity.css';
 
-export function fileArtwork(name: string, mimeType: string) {
+export function fileIdentity(name: string, mimeType: string) {
   const mime = getMimeTypeBase(mimeType);
   const ext = getFileNameExt(name).toLowerCase();
   // A filename is only a hint when the sender has no concrete MIME type.
   const unknown = !mime || mime === FALLBACK_MIMETYPE || mime === 'application/unknown';
-  if (mime === 'application/pdf' || (unknown && ext === 'pdf')) return 'pdf';
-  if (
-    /^application\/(?:x-)?(?:zip(?:-compressed)?|gzip|7z-compressed|(?:rar|rar-compressed)|tar|bzip2|xz|zstd)$/.test(
+  const identity = <Kind extends string>(kind: Kind, suffix?: string) => ({
+    kind,
+    suffix: unknown || suffix === ext ? ext : '',
+  });
+  if (mime === 'application/pdf' || (unknown && ext === 'pdf')) return identity('pdf', 'pdf');
+  const archive =
+    /^application\/(?:x-)?(zip(?:-compressed)?|gzip|7z-compressed|rar(?:-compressed)?|tar|bzip2|xz|zstd)$|^application\/vnd\.(rar)$/.exec(
       mime
-    ) ||
-    mime === 'application/vnd.rar' ||
-    (unknown && /^(zip|gz|7z|rar|tar|bz2|xz|zst)$/.test(ext))
-  )
-    return 'archive';
-  if (
-    /spreadsheet|ms-excel|^text\/(csv|tab-separated-values)$/.test(mime) ||
-    (unknown && /^(csv|tsv|xlsx?|ods)$/.test(ext))
-  )
-    return 'sheet';
+    );
+  if (archive || (unknown && /^(zip|gz|7z|rar|tar|bz2|xz|zst)$/.test(ext))) {
+    const format = (archive?.[1] ?? archive?.[2])?.replace(/-compressed$/, '');
+    const aliases: Readonly<Record<string, string>> = { gzip: 'gz', bzip2: 'bz2', zstd: 'zst' };
+    return identity('archive', format && (aliases[format] ?? format));
+  }
+  if (mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    return identity('sheet', 'xlsx');
+  if (mime === 'application/vnd.ms-excel') return identity('sheet', 'xls');
+  if (mime === 'application/vnd.oasis.opendocument.spreadsheet') return identity('sheet', 'ods');
+  if (mime === 'text/csv') return identity('sheet', 'csv');
+  if (mime === 'text/tab-separated-values') return identity('sheet', 'tsv');
+  if (/spreadsheet|ms-excel/.test(mime) || (unknown && /^(csv|tsv|xlsx?|ods)$/.test(ext)))
+    return identity('sheet');
+  if (mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    return identity('document', 'docx');
+  if (mime === 'application/msword') return identity('document', 'doc');
+  if (mime === 'application/vnd.oasis.opendocument.text') return identity('document', 'odt');
   if (
     /wordprocessing|msword|opendocument\.text|^text\/|^application\/(json|xml)$/.test(mime) ||
     (unknown && /^(docx?|odt|rtf|txt|md|json|log)$/.test(ext))
   )
-    return 'document';
-  return 'generic';
+    return identity('document');
+  return { kind: 'generic', suffix: '' } as const;
 }
 
 /** Folded paper and pictograms from the Soft Glass file study. */
-export function FileArtwork({ kind }: { kind: ReturnType<typeof fileArtwork> }) {
+export function FileArtwork({ kind }: { kind: ReturnType<typeof fileIdentity>['kind'] }) {
   return (
     <svg
       aria-hidden="true"

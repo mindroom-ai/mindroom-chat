@@ -17,7 +17,7 @@ import { getFormattedMessageBody, getMessageBodyUrls } from './bodyUrls';
 import * as fileCss from './FileRow.css';
 import { useGlassHighlight } from '../../ui/glass/liquid/useLiquidGlass';
 import { revealDirectionControls, textDirection } from '../../ui/directional';
-import { FileArtwork, FileName, fileArtwork } from '../../ui/FileIdentity';
+import { FileArtwork, FileName, fileIdentity } from '../../ui/FileIdentity';
 import {
   IAudioInfo,
   IEncryptedFile,
@@ -450,16 +450,20 @@ export const hasTextFilePreview = (content: MessageContent): boolean =>
 
 const useFileTypeLabel = () => {
   const { t } = useTranslation();
-  return (fileName: string, mimeType: string, kind: ReturnType<typeof fileArtwork>): string => {
-    const base = getMimeTypeBase(mimeType);
-    if (kind === 'pdf') return t('sharedUi.msgTypeRenderers.pdfDocument');
+  return (
+    name: string,
+    mime: string,
+    { kind, suffix }: ReturnType<typeof fileIdentity>
+  ): string => {
+    const base = getMimeTypeBase(mime);
+    if (kind === 'pdf' && (suffix || !getFileNameExt(name)))
+      return t('sharedUi.msgTypeRenderers.pdfDocument');
     if (base.startsWith('image/')) return t('mindroomUi.message-search.searchResultPreview.image');
-    if (isHtmlFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.htmlDocument');
-    if (isTextPreviewableFile(fileName, mimeType)) return t('sharedUi.msgTypeRenderers.textFile');
+    if (isHtmlFile(name, mime)) return t('sharedUi.msgTypeRenderers.htmlDocument');
+    if (isTextPreviewableFile(name, mime)) return t('sharedUi.msgTypeRenderers.textFile');
     if (base.startsWith('video/')) return t('mindroomUi.message-search.searchResultPreview.video');
     if (base.startsWith('audio/')) return t('mindroomUi.message-search.searchResultPreview.audio');
-    const extension = getFileNameExt(fileName);
-    if (kind !== 'generic' && /^[a-z0-9]{1,5}$/i.test(extension)) return extension.toUpperCase();
+    if (suffix) return suffix.toUpperCase();
     return t('sharedUi.msgTypeRenderers.file');
   };
 };
@@ -486,8 +490,8 @@ export function MFile(props: MFileProps) {
   const info = readInfo<IFileInfo>(content);
   const mimeType = readMimeType(info);
   const fileName = readFileName(content) ?? t('sharedUi.msgTypeRenderers.unnamedFile');
-  const artwork = fileArtwork(fileName, mimeType);
-  const type = typeLabel(fileName, mimeType, artwork);
+  const identity = fileIdentity(fileName, mimeType);
+  const type = typeLabel(fileName, mimeType, identity);
   const size = typeof info.size === 'number' && Number.isFinite(info.size) ? info.size : undefined;
   const detail =
     size === undefined
@@ -497,7 +501,7 @@ export function MFile(props: MFileProps) {
   const renderRow = (actions: ReactNode) => (
     <div className={fileCss.FileRow}>
       <div className={fileCss.FileIdentity}>
-        <FileArtwork kind={artwork} />
+        <FileArtwork kind={identity.kind} />
         <div className={fileCss.FileInfo}>
           <FileName name={fileName} searchable />
           <Text as="span" size="T200" priority="300" truncate>

@@ -2,16 +2,22 @@ import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { artworkWidth, dividerInset } from '../../ui/FileIdentity.css';
 
+const thumbSize = toRem(36);
+const rowGap = toRem(10);
+const rowInset = toRem(6);
+const detailInset = `calc(var(${artworkWidth}) + ${rowGap})`;
+
 export const UploadCard = style({
   minInlineSize: 0,
   paddingBlock: config.space.S100,
-  paddingInline: toRem(6),
-  vars: { [artworkWidth]: toRem(30), [dividerInset]: toRem(46) },
+  paddingInline: rowInset,
+  vars: { [artworkWidth]: toRem(30), [dividerInset]: `calc(${rowInset} + ${detailInset})` },
 });
+export const WithPreview = style({ vars: { [artworkWidth]: thumbSize } });
 
-export const Row = style({ display: 'flex', alignItems: 'center', gap: toRem(10) });
+export const Row = style({ display: 'flex', alignItems: 'center', gap: rowGap });
 export const Details = style({ flex: '1 1 auto', minInlineSize: 0 });
-export const Extra = style({ marginInlineStart: toRem(40), paddingBlockEnd: config.space.S100 });
+export const Extra = style({ marginInlineStart: detailInset, paddingBlockEnd: config.space.S100 });
 
 export const UploadCardError = style({
   display: 'flex',
@@ -25,8 +31,8 @@ export const UploadCardError = style({
 // A square thumbnail for an image upload, in the place of its file-type icon.
 export const UploadCardPreview = style({
   flexShrink: 0,
-  inlineSize: toRem(36),
-  blockSize: toRem(36),
+  inlineSize: thumbSize,
+  blockSize: thumbSize,
   objectFit: 'cover',
   borderRadius: config.radii.R300,
 });

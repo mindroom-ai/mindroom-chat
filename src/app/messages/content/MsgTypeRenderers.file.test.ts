@@ -137,10 +137,20 @@ describe('MFile', () => {
   });
 
   it.each([
-    ['quarterly-report.htm', 'application/octet-stream', 'HTML document'],
-    ['guide.md', 'text/html', 'Text file'],
-    ['quarterly-report.html', 'application/pdf', 'PDF document'],
-  ])('labels %s (%s) as %s', (body, mimetype, label) => {
+    ['quarterly-report.htm', 'application/octet-stream', 'generic', 'HTML document'],
+    ['guide.md', 'text/html', 'document', 'Text file'],
+    ['quarterly-report.pdf', 'application/pdf', 'pdf', 'PDF document'],
+    ['quarterly-report.html', 'application/pdf', 'pdf', 'File'],
+    ['report.pdf', 'application/zip', 'archive', 'File'],
+    ['report.rar', 'application/zip', 'archive', 'File'],
+    ['report.ZIP', 'Application/ZIP; charset=binary', 'archive', 'ZIP'],
+    [
+      'report.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'sheet',
+      'XLSX',
+    ],
+  ])('keeps the %s type label consistent with %s', (body, mimetype, kind, label) => {
     let renderer!: ReturnType<typeof create>;
     act(() => {
       renderer = create(
@@ -149,13 +159,18 @@ describe('MFile', () => {
             msgtype: MsgType.File,
             body,
             url: 'mxc://example.org/report',
-            info: { mimetype },
+            info: { mimetype, size: 2400 },
           },
-          renderFileContent: (_, renderRow) => renderRow(null),
+          renderFileContent: ({ mimeType }, renderRow) => {
+            expect(mimeType).toBe(mimetype);
+            return renderRow(null);
+          },
         })
       );
     });
-    expect(JSON.stringify(renderer.toJSON())).toContain(`"${label}"`);
+    const row = JSON.stringify(renderer.toJSON());
+    expect(row).toContain(`"data-file-kind":"${kind}"`);
+    expect(row).toContain(`"${label} · 2.4 KB"`);
     act(() => renderer.unmount());
   });
 

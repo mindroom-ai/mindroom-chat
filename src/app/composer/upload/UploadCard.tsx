@@ -1,7 +1,7 @@
 import { type ComponentPropsWithRef, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { Box, Icon, Icons, ProgressBar, Text, percent } from 'folds';
-import { FileArtwork, FileName, fileArtwork } from '../../ui/FileIdentity';
+import { FileArtwork, FileName, fileIdentity } from '../../ui/FileIdentity';
 import { FileDivider } from '../../ui/FileIdentity.css';
 import { KitButton } from '../../ui/kit/Button';
 import * as css from './UploadCard.css';
@@ -26,12 +26,12 @@ export function UploadCard({
   children,
 }: UploadCardProps) {
   return (
-    <div className={classNames(css.UploadCard, FileDivider)}>
+    <div className={classNames(css.UploadCard, FileDivider, previewUrl && css.WithPreview)}>
       <div className={css.Row}>
         {previewUrl ? (
           <img className={css.UploadCardPreview} src={previewUrl} alt="" />
         ) : (
-          <FileArtwork kind={fileArtwork(name, mimeType)} />
+          <FileArtwork kind={fileIdentity(name, mimeType).kind} />
         )}
         <div className={css.Details}>
           <FileName name={name} />

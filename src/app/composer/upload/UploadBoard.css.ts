@@ -18,7 +18,8 @@ const dockHeight = `calc(${physicalFooter} - var(--room-composer-height, 0px))`;
 const panelGutter = config.space.S200;
 export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
 const roomAboveDock = `calc(100cqh - ${headerInset} - ${physicalFooter})`;
-const expandedBoardMin = `calc(${boardHeaderHeight} + 3rem)`;
+const stagedListMin = '3rem';
+const expandedBoardMin = `calc(${boardHeaderHeight} + ${stagedListMin})`;
 // Give the timeline as much room as one expanded file panel, including stack gutters.
 const timelineBand = `max(calc(${expandedBoardMin} + 2 * ${panelGutter}), calc(44px + ${config.space.S400}))`;
 const stackWithTimeline = `calc(100cqh - ${controlsTopInset} - ${physicalFooter} - ${timelineBand})`;
@@ -37,7 +38,11 @@ export const UploadBoardContainer = style([
     bottom: dockHeight,
     // Leave room for the cards' shadows without moving them out of line with the composer.
     insetInline: `calc(-1 * ${panelGutter})`,
-    padding: panelGutter,
+    paddingInline: panelGutter,
+    paddingBlockStart: panelGutter,
+    // End padding scrolls with the panels. Yield it before it eats into the staged list
+    // at the end of the stack, so its full file controls can fit above a short keyboard.
+    paddingBlockEnd: `clamp(0px, calc(${roomAboveDock} - ${stagedListMin}), ${panelGutter})`,
     boxSizing: 'border-box',
     // Keep the observer's target mounted without reserving space for an empty stack.
     selectors: { '&:empty': { display: 'none' } },
