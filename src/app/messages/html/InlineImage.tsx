@@ -121,6 +121,7 @@ function InlineImageButton(props: {
         type="button"
         className={css.InlineImageButton}
         aria-label={revealDirectionControls(label)}
+        data-reply-portal-open={props.open && props.viewerSrc ? true : undefined}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();

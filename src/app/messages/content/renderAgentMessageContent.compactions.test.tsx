@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import {
   act as domAct,
@@ -11,10 +12,11 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLReactParserOptions } from 'html-react-parser';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { getDefaultStore } from 'jotai';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { getSettings, settingsAtom } from '../../preferences/settings';
+import type { ImageOverlay } from './ImageOverlay';
 import {
   renderAgentMessageContent,
   type RenderAgentMessageContentOptions,
@@ -82,6 +84,19 @@ vi.mock('../../ui/directional', async (importOriginal) => ({
 vi.mock('./FallbackContent', () => ({ MessageEmptyContent: () => null }));
 vi.mock('../html/react-custom-html-parser', () => ({
   renderTextWithLatex: (text: string) => text,
+}));
+vi.mock('./ImageOverlay', () => ({
+  ImageOverlay: ({ src, alt, requestClose }: React.ComponentProps<typeof ImageOverlay>) =>
+    src
+      ? createPortal(
+          <div role="dialog" aria-label={alt}>
+            <button type="button" onClick={requestClose}>
+              Close image
+            </button>
+          </div>,
+          document.body
+        )
+      : null,
 }));
 vi.mock('../agent-run/StreamingIndicator', () => ({ renderStreamingIndicator: () => null }));
 vi.mock('../thread-summary/ThreadSummaryCard', () => ({ ThreadSummaryCard: () => null }));
@@ -608,6 +623,64 @@ describe('compaction seams in finished and live replies', () => {
       expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
     }
   );
+
+  it('rechecks the compaction fold each time the same mounted reply finishes', () => {
+    const live = (answer: string) =>
+      reply(`[${answer}](https://example.org)`, [entry('c1', 0), entry('c2', 0)]);
+    const worked = () => screen.queryByRole('button', { name: /^Worked for / });
+    const { rerender } = renderDom(replyTree({ ...live(ANSWER), ...completed }));
+    expect(worked()?.getAttribute('aria-expanded')).toBe('false');
+
+    const second = live('Regenerated answer.');
+    rerender(replyTree(second));
+    expect(worked()).toBeNull();
+    const link = screen.getByRole('link', { name: 'Regenerated answer.' });
+    domAct(() => link.focus());
+    rerender(replyTree({ ...second, ...completed }));
+    expect(document.activeElement).toBe(link);
+    expect(worked()).toBeNull();
+
+    domAct(() => link.blur());
+    const third = live('Another answer.');
+    rerender(replyTree(third));
+    expect(worked()).toBeNull();
+    rerender(replyTree({ ...third, ...completed }));
+    expect(worked()?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps an open inline image viewer when only the reply status changes', async () => {
+    const { getReactCustomHtmlParser } = await vi.importActual<
+      typeof import('../html/react-custom-html-parser')
+    >('../html/react-custom-html-parser');
+    const client = {
+      mxcUrlToHttp: () => 'https://example.org/_matrix/media/v3/download/example.org/chart',
+      getHomeserverUrl: () => 'https://example.org',
+      getUserId: () => '@reader:example.org',
+      getAccessToken: () => null,
+    } as unknown as MatrixClient;
+    const parser = getReactCustomHtmlParser(client, mEvent.getRoomId(), { linkifyOpts });
+    const content = reply(ANSWER, [entry('c1', 0), entry('c2', 0)], {
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${ANSWER}</p><p><img src="mxc://example.org/chart" alt="Chart"></p>`,
+    });
+    const tree = (current: Record<string, unknown>) =>
+      replyTree(current, { htmlReactParserOptions: parser });
+    const { container, rerender } = renderDom(tree(content));
+    fireEvent.click(screen.getByRole('button', { name: 'Chart' }));
+    const viewer = screen.getByRole('dialog', { name: 'Chart' });
+    const close = screen.getByRole('button', { name: 'Close image' });
+    domAct(() => close.focus());
+    expect(document.activeElement).toBe(close);
+    expect(container.contains(viewer)).toBe(false);
+
+    rerender(tree({ ...content, ...completed }));
+
+    expect(screen.queryByRole('dialog', { name: 'Chart' })).toBe(viewer);
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(container.querySelector('[data-work-fold]')).toBeNull();
+  });
 
   it('still folds narrated work open when Thinking has focus at completion', () => {
     const content = reply(paragraphs(WORK, markerLines(1, 2), ANSWER), [

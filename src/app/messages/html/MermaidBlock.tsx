@@ -73,6 +73,7 @@ function MermaidDiagramViewer({
             className={mermaidCss.MermaidButton}
             aria-label={label}
             data-mermaid-diagram-trigger=""
+            data-reply-portal-open={viewerSrc ? true : undefined}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();

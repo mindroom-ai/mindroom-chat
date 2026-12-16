@@ -105,11 +105,8 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
 const isReplyEngaged = (body: HTMLDivElement | null | undefined): boolean => {
   if (!body) return false;
   const doc = body.ownerDocument;
-  // An expanded seam trigger also accounts for an open card in a portal outside the body.
-  if (
-    body.contains(doc.activeElement) ||
-    body.querySelector('[data-compaction-seam] > button[aria-expanded="true"]')
-  ) {
+  // A local trigger marks its open portal even when focus is outside the body.
+  if (body.contains(doc.activeElement) || body.querySelector('[data-reply-portal-open]')) {
     return true;
   }
   const selection = doc.getSelection();
@@ -385,8 +382,10 @@ function AgentReplyBody({
   const [allowCompactionFold, setAllowCompactionFold] = useState<boolean | undefined>(
     compactionsOnly ? true : undefined
   );
-  // Ordinary finished-work folds bypass this check. Before the first compaction-only fold,
-  // inspect the still-mounted body once and keep it whole for this mount if the reader is using it.
+  // Regeneration can make the same reply eligible again, with different reader engagement.
+  if (!compactionsOnly && allowCompactionFold !== undefined) setAllowCompactionFold(undefined);
+  // Ordinary finished-work folds bypass this check. Inspect the still-mounted body once per
+  // compaction-only completion and keep it whole if the reader is using it.
   useLayoutEffect(() => {
     if (compactionsOnly && allowCompactionFold === undefined) {
       setAllowCompactionFold(!isReplyEngaged(bodyRef?.current));
