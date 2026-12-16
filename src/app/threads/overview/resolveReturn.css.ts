@@ -45,7 +45,7 @@ export const Departure = style({
   },
 });
 // Faded rows and columns stay keyboard-focusable, but no descendant can intercept a press.
-globalStyle(`[${ENTERING}], [${ENTERING}] *`, { pointerEvents: 'none !important' });
+globalStyle(`[${ENTERING}], [${ENTERING}] *`, { pointerEvents: 'none !important' as 'none' });
 // The virtualizer still supplies the content height. Let short columns paint up to their
 // viewport edge during the hold, where a live neighbor can still occupy its old slot.
 globalStyle(`:has(> ${Departure}) .${ColumnExtent}`, { minBlockSize: '100%' });
