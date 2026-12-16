@@ -271,7 +271,7 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
 });
 
 it('folds the thread resolved before phone Back, not the direct resolve before opening it', async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(prefers-reduced-motion: reduce)',
   }));
