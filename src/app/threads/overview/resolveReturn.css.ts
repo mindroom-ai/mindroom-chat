@@ -21,6 +21,7 @@ const FOLD_START_MS = 456;
 const FOLD_DURATION_MS = 254;
 export const LEAVE_DELAY_MS = FOLD_START_MS + FOLD_DURATION_MS;
 const CHECK_SIZE = 18;
+export const ENTERING = 'data-resolve-return-entering';
 export const CHECK_CENTER = '--resolve-return-check-center';
 export const CHECK_GUTTER = '--resolve-return-check-gutter';
 export const CHECK_GUTTER_PX = CHECK_SIZE + 10;
@@ -43,6 +44,8 @@ export const Departure = style({
     },
   },
 });
+// Faded rows and columns stay keyboard-focusable, but no descendant can intercept a press.
+globalStyle(`[${ENTERING}], [${ENTERING}] *`, { pointerEvents: 'none !important' });
 // The virtualizer still supplies the content height. Let short columns paint up to their
 // viewport edge during the hold, where a live neighbor can still occupy its old slot.
 globalStyle(`:has(> ${Departure}) .${ColumnExtent}`, { minBlockSize: '100%' });

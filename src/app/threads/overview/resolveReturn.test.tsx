@@ -17,6 +17,7 @@ import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisi
 import { useThreadKeys } from '../../room/useThreadKeys';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
+import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
@@ -27,6 +28,7 @@ import {
 } from '../../navigation/phonePageSlide';
 import { AllThreadsStage } from '../../shell/AllThreadsStage';
 import { useAllThreadsUnderLayer } from '../all/allThreadsUnderLayerContext';
+import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadLayout } from './compactRoomSections';
@@ -48,6 +50,7 @@ afterEach(() => {
 
 const DEPARTURE = '[data-resolve-return-departure]';
 const PLAYING = '[data-resolve-return-playing]';
+const ENTERING = 'data-resolve-return-entering';
 
 type ReturnOptions = {
   layout?: CompactThreadLayout;
@@ -274,6 +277,7 @@ it.each([
   await act(() => vi.advanceTimersByTimeAsync(32));
   const live = page.container.querySelector<HTMLElement>('[data-motion-row="$a"]')!;
   expect(live.style.opacity).toBe(later ? '0' : '');
+  expect(live.hasAttribute(ENTERING)).toBe(later);
   act(() => acknowledge(true));
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(PLAYING) !== null).toBe(later);
@@ -304,6 +308,7 @@ it('releases the held frame when the room keyboard shortcut focuses expanded Don
   const card = page.container.querySelector('[data-thread-root-id="$a"]');
   expect(card).not.toBeNull();
   expect(document.activeElement).toBe(card);
+  expect(card?.closest(`[${ENTERING}]`)).toBeNull();
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
 
@@ -370,6 +375,23 @@ it('does not replay a receipt after Undo or an ordinary Back', async () => {
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
 
+it('drops the playing acknowledgement as soon as Undo reopens the thread', async () => {
+  vi.useFakeTimers();
+  const page = startReturn();
+  resolveAndBack(page);
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.container.querySelector(PLAYING)).not.toBeNull();
+  try {
+    act(() => {
+      state.resolved = false;
+      setPendingThreadTag(room, '$a', RESOLVED_TAG, null);
+    });
+    expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  } finally {
+    clearPendingThreadTag(room, '$a', RESOLVED_TAG);
+  }
+});
+
 it('holds the old card through a cancelled phone swipe and the live Back slide', async () => {
   vi.useFakeTimers();
   const page = startReturn({ phone: true });
@@ -424,10 +446,12 @@ it('unblocks the live layout after a stalled write and never replays its late re
   await act(() => vi.advanceTimersByTimeAsync(LONGEST_PLAY_MS - 1));
   expect(departure()?.textContent).toContain('$a');
   expect(neighbor.style.translate).toBe('0px 100px');
+  expect(neighbor.style.zIndex).toBe('1');
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(departure()).toBeNull();
   expect(neighbor.style.translate).toBe('');
   expect(neighbor.style.transition).toBe('');
+  expect(neighbor.style.zIndex).toBe('');
 
   act(() => acknowledge(true));
   await act(() => vi.advanceTimersByTimeAsync(32));

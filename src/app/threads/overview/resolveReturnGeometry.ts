@@ -27,17 +27,22 @@ type Styles = Partial<
     | 'flex'
     | 'marginInlineEnd'
     | 'opacity'
+    | 'zIndex'
   >
 >;
 
 const hold = (element: HTMLElement, first: Styles, final: Styles, glide: string) => {
   const initial: Styles & { transition: string } = { transition: element.style.transition };
   for (const key of Object.keys(first) as (keyof Styles)[]) initial[key] = element.style[key];
+  const entering = first.opacity === '0';
+  if (entering) element.setAttribute(css.ENTERING, '');
   Object.assign(element.style, first, { transition: 'none' });
   return {
     play: () => Object.assign(element.style, final, { transition: glide }),
-    finish: (transition = initial.transition) =>
-      Object.assign(element.style, { ...initial, transition }),
+    finish: (transition = initial.transition) => {
+      Object.assign(element.style, { ...initial, transition });
+      if (entering) element.removeAttribute(css.ENTERING);
+    },
   };
 };
 
@@ -152,7 +157,13 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
           const dy = was.top - rect.top;
           if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5)
             parts.push(
-              hold(element, { translate: `${dx}px ${dy}px` }, { translate: 'none' }, rowTransition)
+              // Like a normal list glide, travel above the card shells that stay in place.
+              hold(
+                element,
+                { translate: `${dx}px ${dy}px`, zIndex: '1' },
+                { translate: 'none' },
+                rowTransition
+              )
             );
         }
       }
@@ -187,13 +198,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     let finished = false;
     const revealOnFocus = ({ target }: FocusEvent) => {
       // A visible neighbor may receive focus on pointer-down; keep its hit target in place.
-      if (
-        target instanceof Element &&
-        [target.closest(`[${ROW}]`), target.closest(`[${COLUMN}]`)].some(
-          (element) => element && Number.parseFloat(getComputedStyle(element).opacity) < 1
-        )
-      )
-        stop();
+      if (target instanceof Element && target.closest(`[${css.ENTERING}]`)) stop();
     };
     const finish = () => {
       if (finished) return;
