@@ -1,5 +1,14 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useStore } from 'jotai';
+import {
+  ClientEvent,
+  EventType,
+  RoomEvent,
+  RoomStateEvent,
+  type Room,
+  type MatrixEvent,
+  type RoomState,
+} from 'matrix-js-sdk';
 import { desktopBridge } from '../../lib/nativeShell';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -32,8 +41,8 @@ export default function MeetingCaptureOwner() {
   useLayoutEffect(() => {
     if (!host) return undefined;
     const accountStillActive = meetingAccountAuthority(client);
-    return attachMeetingCapture(client, () =>
-      createMeetingController({
+    return attachMeetingCapture(client, () => {
+      const controller = createMeetingController({
         host,
         resolveDispatch: (roomId, signal, explicit) =>
           resolveMeetingDispatch(
@@ -57,8 +66,29 @@ export default function MeetingCaptureOwner() {
         },
         confirmDelivery: (roomId, receipt, signal) =>
           awaitTranscript(client, roomId, receipt, signal),
-      })
-    );
+      });
+      const roomChanged = (room?: Room) => {
+        if (room) queueMicrotask(() => controller.recheckRoom(room.roomId));
+      };
+      const encryption = (event: MatrixEvent, state: RoomState) => {
+        if (event.getType() === EventType.RoomEncryption && event.getStateKey() === '')
+          controller.recheckRoom(state.roomId);
+      };
+      client.on(RoomEvent.MyMembership, roomChanged);
+      client.on(RoomStateEvent.Events, encryption);
+      client.on(ClientEvent.DeleteRoom, controller.recheckRoom);
+      client.on(RoomEvent.TimelineReset, roomChanged);
+      return {
+        ...controller,
+        dispose: () => {
+          client.off(RoomEvent.MyMembership, roomChanged);
+          client.off(RoomStateEvent.Events, encryption);
+          client.off(ClientEvent.DeleteRoom, controller.recheckRoom);
+          client.off(RoomEvent.TimelineReset, roomChanged);
+          return controller.dispose();
+        },
+      };
+    });
   }, [client, host, store]);
   return null;
 }

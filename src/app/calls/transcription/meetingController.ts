@@ -538,6 +538,14 @@ export function createMeetingController({
       dirty = true;
       queueMicrotask(() => void refreshWatcher());
     },
+    recheckRoom: (id: string) => {
+      // Installed automatic offers must follow local eligibility, even if preferences did not change.
+      if (scope.signal.aborted) return;
+      const offer = nativeConfig?.enabled && configured.get(id);
+      if (!offer || (eligible(id) && offer.dispatch.authorize())) return;
+      dirty = true;
+      void refreshWatcher();
+    },
     start,
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;

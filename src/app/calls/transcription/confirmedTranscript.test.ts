@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { deliveredRow } from './confirmedTranscript';
+import { awaitTranscript, deliveredRow } from './confirmedTranscript';
 
 const roomId = '!sample:example.org';
 const poster = '@mindroom_bot:example.org';
@@ -13,7 +13,16 @@ function fixture() {
   room.updateMyMembership('join');
   const add = (...events: MatrixEvent[]) => room.addLiveEvents(events, { addToState: false });
   const delivered = (id: string | null = '$row') => deliveredRow(mx, roomId, 'recording', id);
-  return { add, delivered, room };
+  const fetchRoot = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root().event);
+  const abort = new AbortController();
+  const wait = (id: string | null = '$row') =>
+    awaitTranscript(mx, roomId, { callId: 'recording', rowEventId: id }, abort.signal);
+  const evict = async () => {
+    await add(root());
+    room.resetLiveTimeline('back', null);
+    expect(room.findEventById('$row')).toBeUndefined();
+  };
+  return { add, delivered, room, fetchRoot, abort, wait, evict };
 }
 
 const content = (callId = 'recording', linked = false) => ({
@@ -96,3 +105,122 @@ it('recognizes a matching trusted root that already carries its transcript link'
   expect(delivered()).toBe('$row');
   expect(delivered(null)).toBe('$row');
 });
+
+afterEach(() => vi.useRealTimers());
+
+it.each(['$row', null])(
+  'recovers a trusted final edit after the real SDK evicts its root (receipt row: %s)',
+  async (rowId) => {
+    vi.useFakeTimers();
+    const t = fixture();
+    await t.add(root());
+    const pending = t.wait(rowId);
+    expect(t.fetchRoot).not.toHaveBeenCalled();
+    t.room.resetLiveTimeline('back', null);
+    expect(t.room.findEventById('$row')).toBeUndefined();
+    await t.add(edit());
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(t.fetchRoot).toHaveBeenCalledExactlyOnceWith(roomId, '$row', {
+      abortSignal: expect.any(AbortSignal),
+    });
+    await expect(pending).resolves.toBe('$row');
+  }
+);
+
+it('uses an off-timeline SDK root without making a fetch', async () => {
+  const t = fixture();
+  await t.evict();
+  t.room.addKnownEvent(root());
+  await t.add(edit());
+  await expect(t.wait()).resolves.toBe('$row');
+  expect(t.fetchRoot).not.toHaveBeenCalled();
+});
+
+it.each(['untrusted', 'wrong target', 'redacted edit', 'wrong call edit', 'not final'] as const)(
+  'does not fetch a root for a %s edit',
+  async (kind) => {
+    vi.useFakeTimers();
+    const t = fixture();
+    const final = edit(kind === 'untrusted' ? '@stranger:example.org' : poster);
+    if (kind === 'wrong call edit' || kind === 'not final')
+      final.event.content!['m.new_content'] = content(
+        kind === 'wrong call edit' ? 'other' : 'recording',
+        kind !== 'not final'
+      );
+    await t.add(final);
+    if (kind === 'redacted edit') await t.add(redact('$edit'));
+    const pending = t.wait(kind === 'wrong target' ? '$other' : '$row');
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(t.fetchRoot).not.toHaveBeenCalled();
+    t.abort.abort();
+    await expect(pending).resolves.toBeUndefined();
+  }
+);
+
+it.each([
+  'different room',
+  'other sender',
+  'other call',
+  'itself an edit',
+  'redacted',
+  'unavailable',
+] as const)('does not confirm a %s fetched root and never retries', async (kind) => {
+  vi.useFakeTimers();
+  const t = fixture();
+  await t.evict();
+  await t.add(edit());
+  const original =
+    kind === 'itself an edit'
+      ? edit(poster, '$row')
+      : root(kind === 'other call' ? 'other' : 'recording');
+  if (kind === 'different room') original.event.room_id = '!wrong:example.org';
+  if (kind === 'other sender') original.event.sender = '@mindroom_other:example.org';
+  if (kind === 'redacted') original.makeRedacted(redact('$row'), t.room);
+  if (kind === 'unavailable') t.fetchRoot.mockRejectedValue(new Error('not found'));
+  else t.fetchRoot.mockResolvedValue(original.event);
+  const pending = t.wait();
+  const done = vi.fn();
+  void pending.then(done);
+  await vi.advanceTimersByTimeAsync(4_500);
+  expect(t.fetchRoot).toHaveBeenCalledOnce();
+  expect(done).not.toHaveBeenCalled();
+  t.abort.abort();
+  await expect(pending).resolves.toBeUndefined();
+});
+
+it.each(['abort', 'leave', 'redact root', 'redact edit', 'supersede'] as const)(
+  'does not confirm when %s races the fetch',
+  async (race) => {
+    vi.useFakeTimers();
+    const t = fixture();
+    await t.evict();
+    await t.add(edit());
+    let finish!: (value: MatrixEvent['event']) => void;
+    t.fetchRoot.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const pending = t.wait();
+    const done = vi.fn();
+    void pending.then(done);
+    const signal = t.fetchRoot.mock.lastCall?.[2]?.abortSignal;
+    expect(signal?.aborted).toBe(false);
+    if (race === 'abort') {
+      t.abort.abort();
+      expect(signal?.aborted).toBe(true);
+    } else if (race === 'leave') t.room.updateMyMembership('leave');
+    else if (race === 'supersede') {
+      const newer = edit(poster, '$later');
+      newer.event.origin_server_ts = 4;
+      newer.event.content!['m.new_content'] = content();
+      await t.add(newer);
+    } else await t.add(redact(race === 'redact root' ? '$row' : '$edit'));
+    finish(root().event);
+    await vi.advanceTimersByTimeAsync(1_500);
+    if (race !== 'abort') expect(done).not.toHaveBeenCalled();
+    t.abort.abort();
+    await expect(pending).resolves.toBeUndefined();
+  }
+);

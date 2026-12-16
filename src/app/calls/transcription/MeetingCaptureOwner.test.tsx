@@ -12,7 +12,15 @@ import { encodeBase64 } from '../../matrix/matrixHttpEncoding';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agent, roomId, setup } from '../../matrix/matrixHttpTransport.testHarness';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomState,
+  RoomStateEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
 import { useMeetingCapture, useMeetingWatcher } from './meetingCaptureState';
 
@@ -52,12 +60,14 @@ function Start() {
 
 const watcher = { enabled: true, roomIds: [roomId], preferred: roomId, ignored: [] };
 const chooser = { ...watcher, enabled: false };
-function Watcher({ enabled }: { enabled: boolean }) {
-  useMeetingWatcher(enabled ? watcher : chooser);
+const otherRoomId = '!other:example.org';
+const twoRooms = { ...watcher, roomIds: [roomId, otherRoomId] };
+function Watcher({ mode }: { mode: true | 'chooser' | 'multiple' }) {
+  useMeetingWatcher(mode === 'multiple' ? twoRooms : mode === true ? watcher : chooser);
   return null;
 }
 
-function rig(config?: ClientConfig, watch: boolean | 'chooser' = false) {
+function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = false) {
   const t = setup();
   const { mx } = t;
   const matrixRoom = mx.getRoom(roomId)!;
@@ -70,7 +80,10 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' = false) {
     name: 'Project',
     myUserId: mx.getSafeUserId(),
   });
-  vi.spyOn(mx, 'getRoom').mockImplementation((id) => (id === roomId ? matrixRoom : null));
+  const otherRoom = Object.assign(Object.create(matrixRoom) as Room, { roomId: otherRoomId });
+  vi.spyOn(mx, 'getRoom').mockImplementation((id) =>
+    id === roomId ? matrixRoom : id === otherRoomId && watch === 'multiple' ? otherRoom : null
+  );
   vi.spyOn(mx, 'getDeviceId').mockReturnValue('chat-device');
   const session = {
     baseUrl: mx.getHomeserverUrl(),
@@ -121,7 +134,7 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' = false) {
       <MatrixClientProvider value={mx}>
         <MeetingCaptureOwner />
         <Start />
-        {watch && <Watcher enabled={watch === true} />}
+        {watch && <Watcher mode={watch} />}
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -290,7 +303,11 @@ const directRequests = (
       if (url.pathname === '/api/client-sessions')
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
       if (url.pathname === `${API}/destination`)
-        return Response.json({ id: roomId, label: 'Project', isPersonalAssistant: false });
+        return Response.json({
+          id: url.searchParams.get('roomId'),
+          label: 'Project',
+          isPersonalAssistant: false,
+        });
       if (url.pathname === startPath)
         return Response.json({
           call: { id: 'meeting-1', roomId, source: 'external', endedAt: null },
@@ -433,7 +450,11 @@ it.each([false, true])(
           });
         if (url.pathname === `${API}/calls/meeting-1/speech`) return Response.json({ line: null });
         if (url.pathname === `${API}/calls/meeting-1/leave`) return Response.json({});
-        return Response.json({ id: roomId, label: 'Project', isPersonalAssistant: false });
+        return Response.json({
+          id: url.searchParams.get('roomId'),
+          label: 'Project',
+          isPersonalAssistant: false,
+        });
       })
     );
     await t.start();
@@ -474,6 +495,106 @@ it('does not treat a bare configured origin as a manual route without a room age
   expect(vi.mocked(fetch).mock.calls.every(([input]) => String(input).endsWith('/versions'))).toBe(
     true
   );
+});
+
+it.each(['leave', 'encrypt', 'remove', 'reset'] as const)(
+  'reactively disarms the only automatic destination on %s',
+  async (change) => {
+    const t = rig(guardedConfig, true);
+    const { requests } = directRequests(t.mx, { current: 'unbound' });
+    const room = t.mx.getRoom(roomId)!;
+    const state = new RoomState(roomId);
+    const timeline = {} as ReturnType<typeof room.getUnfilteredTimelineSet>;
+    Object.assign(room, { getUnfilteredTimelineSet: () => timeline });
+    await waitFor(() =>
+      expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith(
+        expect.objectContaining({ enabled: true })
+      )
+    );
+    const before = requests.length;
+    const removed = t.mx.listenerCount(ClientEvent.DeleteRoom);
+    await act(async () => {
+      t.mx.emit(
+        RoomEvent.MyMembership,
+        new Room(otherRoomId, t.mx, t.mx.getSafeUserId()),
+        'leave',
+        'join'
+      );
+      t.mx.emit(
+        RoomStateEvent.Events,
+        new MatrixEvent({ type: 'm.room.name', room_id: roomId }),
+        state,
+        null
+      );
+    });
+    expect(t.host.setWatcherConfig).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(before);
+    act(() => {
+      if (change === 'leave') {
+        vi.spyOn(room, 'getMyMembership').mockReturnValue('leave');
+        t.mx.emit(RoomEvent.MyMembership, room, 'leave', 'join');
+      } else if (change === 'encrypt') {
+        vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+        t.mx.emit(
+          RoomStateEvent.Events,
+          new MatrixEvent({ type: 'm.room.encryption', room_id: roomId, state_key: '' }),
+          state,
+          null
+        );
+      } else if (change === 'reset') {
+        t.mx.emit(RoomEvent.TimelineReset, room, timeline, true);
+        vi.spyOn(room, 'getMyMembership').mockReturnValue('leave');
+      } else {
+        vi.mocked(t.mx.getRoom).mockReturnValue(null);
+        t.mx.emit(ClientEvent.DeleteRoom, roomId);
+      }
+    });
+    await waitFor(() =>
+      expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith({
+        enabled: false,
+        destinations: [],
+        defaultDestinationId: null,
+      })
+    );
+    expect(requests).toHaveLength(before);
+    t.app.unmount();
+    expect(t.mx.listenerCount(ClientEvent.DeleteRoom)).toBe(removed - 1);
+  }
+);
+
+it('keeps a verified automatic destination when a different offered room is removed', async () => {
+  const t = rig(guardedConfig, 'multiple');
+  directRequests(t.mx, { current: 'unbound' });
+  const other = t.mx.getRoom(otherRoomId);
+  await waitFor(() =>
+    expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        destinations: expect.arrayContaining([
+          expect.objectContaining({ id: roomId }),
+          expect.objectContaining({ id: otherRoomId }),
+        ]),
+      })
+    )
+  );
+  act(() => {
+    vi.mocked(t.mx.getRoom).mockImplementation((id) => (id === otherRoomId ? other : null));
+    t.mx.emit(ClientEvent.DeleteRoom, roomId);
+  });
+  await waitFor(() =>
+    expect(t.host.setWatcherConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        destinations: [{ id: otherRoomId, label: 'Project', personal: false }],
+      })
+    )
+  );
+  expect(t.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  expect(t.host.stop).not.toHaveBeenCalled();
 });
 
 it('does not arm an opted-in watcher on an independent room route', async () => {
