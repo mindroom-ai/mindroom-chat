@@ -434,7 +434,7 @@ it.each(['Shift+F10', 'More + Enter'] as const)(
     act(() => trigger.focus());
     if (opener === 'Shift+F10') fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true });
     else fireEvent.click(trigger, { detail: 0 }); // The click dispatched by keyboard activation.
-    const resolve = await page.findByRole('menuitem', { name: 'Resolve', exact: true });
+    const resolve = await page.findByRole('menuitem', { name: 'Resolve' });
     act(() => resolve.focus());
     await act(async () => fireEvent.click(resolve));
     page.project();
