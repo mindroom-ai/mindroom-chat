@@ -68,7 +68,6 @@ const CreateSubRoomDialog = lazy(() =>
   }))
 );
 
-/** A dialog an entry opens; it outlives the menu, and `close` ends it. */
 /** What every entry of a room menu gets: the room, where the menu opened, and its controls. */
 export type RoomActionProps = {
   room: Room;

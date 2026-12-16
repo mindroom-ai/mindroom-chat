@@ -175,6 +175,24 @@ describe('JoinBeforeNavigate names the room it knows', () => {
   const hasText = (renderer: ReturnType<typeof create>, text: string) =>
     renderer.root.findAll((node) => node.children.includes(text)).length > 0;
 
+  it.each([
+    ['#field-notes:example.org', '#field-notes:example.org'],
+    ['!room:example.org', '#canonical:example.org'],
+  ])('uses the address in the header and the name on the card for %s', (address, target) => {
+    const name = 'Field notes';
+    summaryLoaderMock.state = {
+      status: AsyncStatus.Success,
+      data: {
+        room_id: '!room:example.org',
+        canonical_alias: '#canonical:example.org',
+        name,
+      },
+    };
+    const renderer = renderPage(address, mx);
+    expect(headerText(renderer)).toBe(target);
+    expect(hasText(renderer, name)).toBe(true);
+  });
+
   it('uses an explicit summary name even when it matches the SDK placeholder', () => {
     summaryLoaderMock.state = {
       status: AsyncStatus.Success,
@@ -214,7 +232,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     expect(headerText(renderPage('!unknown:example.org', roomClient))).toBe('Room unavailable');
   });
 
-  it('shows a ban reason with its direction controls as code points, and names as text', () => {
+  it.each([false, true])('shows ban details safely (explicit cached name: %s)', (explicitName) => {
     summaryLoaderMock.state = { status: AsyncStatus.Error, error: new Error('forbidden') };
     const members = [
       { userId: '@morgan:example.org', rawDisplayName: 'Morgan <i>Lee</i>', membership: 'join' },
@@ -233,6 +251,12 @@ describe('JoinBeforeNavigate names the room it knows', () => {
       ...invitedRoom,
       roomId: '!banned:example.org',
       name: 'Empty room',
+      currentState: {
+        getStateEvents: (type: string) =>
+          explicitName && type === 'm.room.name'
+            ? { getContent: () => ({ name: 'Empty room' }) }
+            : null,
+      },
       getMyMembership: () => 'ban',
       getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
       getMembers: () => members,
@@ -248,7 +272,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
 
     expect(lines).toContain('Banned by: Morgan <i>Lee</i>');
     expect(lines).toContain('Reason: Posted a <U+202E>kcilc<U+202C> link');
-    expect(headerText(renderer)).toBe('Room unavailable');
+    expect(headerText(renderer)).toBe(explicitName ? 'Empty room' : 'Room unavailable');
     expect(lines).toContain('You are banned from this room.');
     expect(lines.some((line) => /try again|Retry room info/i.test(line))).toBe(false);
   });

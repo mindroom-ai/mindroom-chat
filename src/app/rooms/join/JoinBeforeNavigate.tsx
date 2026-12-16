@@ -630,11 +630,11 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   const pending = usePendingRoomExit();
   const exiting = pending && (!pending.preview || !room);
   const unavailable = failed && membership !== Membership.Invite && !exiting;
-  const target =
+  const headerTarget =
+    previewAlias(roomIdOrAlias) ??
+    previewAlias(summary?.canonical_alias) ??
     previewName(summary?.name) ??
     knownPreviewName(room) ??
-    previewAlias(summary?.canonical_alias) ??
-    previewAlias(roomIdOrAlias) ??
     t(unavailable ? 'sharedUi.roomCard.unavailableTitle' : 'sharedUi.roomCard.unnamedRoom');
 
   let body: ReactNode;
@@ -656,7 +656,7 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   return (
     <Page>
       <LinkHeader
-        target={target}
+        target={headerTarget}
         unavailable={unavailable}
         addresses={[roomIdOrAlias, resolvedRoomId]}
       />

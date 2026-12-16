@@ -1032,7 +1032,7 @@
       "description": "{{name}} üyeleri katılabilir; {{name}} içindeki ajanlar kendiliğinden katılır.",
       "noPermission": "{{name}} altında listelenen odaları değiştiremezsiniz",
       "takeOff": "{{name}} içinden kaldır",
-      "removeDescription": "Bu işlem odayı herkes için listeden kaldırır. Odayı silmez ve üyeleri çıkarmaz.",
+      "removeDescription": "Bu işlem odayı herkes için listeden kaldırır. Oda silinmez ve kişiler odada kalır. Otomatik olarak katılan ajanlar odadan ayrılabilir.",
       "removeFailed": "Oda listeden kaldırılamadı. Yeniden deneyebilirsiniz.",
       "removeListing": "Kaldır"
     },

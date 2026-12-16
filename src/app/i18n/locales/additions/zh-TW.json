@@ -1012,7 +1012,7 @@
       "description": "{{name}} 的成員可以加入，{{name}} 中的代理程式會自行加入。",
       "noPermission": "您無法變更 {{name}} 下列出的房間",
       "takeOff": "從 {{name}} 移除",
-      "removeDescription": "這會為所有人移除此清單項目，但不會刪除聊天室或移除成員。",
+      "removeDescription": "這會從所有人的清單中移除此聊天室。聊天室不會被刪除，使用者仍會留在聊天室裡。自動加入的代理程式可能會離開。",
       "removeFailed": "無法移除此清單項目。你可以重試。",
       "removeListing": "移除"
     },

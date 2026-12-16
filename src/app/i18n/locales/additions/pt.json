@@ -1052,7 +1052,7 @@
       "description": "Os membros de {{name}} podem entrar, e os agentes em {{name}} entram por si próprios.",
       "noPermission": "Não pode alterar as salas listadas em {{name}}",
       "takeOff": "Retirar de {{name}}",
-      "removeDescription": "Isso remove a sala da lista para todos. Não exclui a sala nem remove nenhum membro.",
+      "removeDescription": "Isso remove a sala da lista para todos. A sala não é excluída e as pessoas permanecem nela. Os agentes que entraram automaticamente podem sair.",
       "removeFailed": "Não foi possível remover a sala da lista. Você pode tentar novamente.",
       "removeListing": "Remover"
     },

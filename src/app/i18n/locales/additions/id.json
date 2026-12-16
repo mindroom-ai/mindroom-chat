@@ -1012,7 +1012,7 @@
       "description": "Anggota {{name}} dapat bergabung, dan agen di {{name}} bergabung dengan sendirinya.",
       "noPermission": "Anda tidak dapat mengubah ruang yang tercantum di bawah {{name}}",
       "takeOff": "Hapus dari {{name}}",
-      "removeDescription": "Ini menghapus ruang dari daftar untuk semua orang. Ruang maupun anggotanya tidak dihapus.",
+      "removeDescription": "Ini menghapus ruang dari daftar untuk semua orang. Ruang tidak dihapus, dan orang-orang tetap berada di dalamnya. Agen yang bergabung secara otomatis mungkin keluar.",
       "removeFailed": "Ruang tidak dapat dihapus dari daftar. Anda dapat mencoba lagi.",
       "removeListing": "Hapus"
     },

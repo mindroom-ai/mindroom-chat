@@ -1012,7 +1012,7 @@
       "description": "{{name}} 的成员可以加入，{{name}} 中的智能体会自行加入。",
       "noPermission": "您无法更改 {{name}} 下列出的房间",
       "takeOff": "从 {{name}} 移除",
-      "removeDescription": "此操作将为所有人移除此列表项，但不会删除房间或移除成员。",
+      "removeDescription": "这会从所有人的列表中移除此房间。房间不会被删除，用户仍会留在房间里。自动加入的智能体可能会退出。",
       "removeFailed": "无法移除此列表项。你可以重试。",
       "removeListing": "移除"
     },

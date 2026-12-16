@@ -1052,7 +1052,7 @@
       "description": "I membri di {{name}} possono entrarvi, e gli agenti in {{name}} vi entrano da soli.",
       "noPermission": "Non puoi modificare le stanze elencate sotto {{name}}",
       "takeOff": "Rimuovi da {{name}}",
-      "removeDescription": "Rimuove la stanza dall’elenco per tutti. Non elimina la stanza né rimuove i membri.",
+      "removeDescription": "La stanza viene rimossa dall’elenco per tutti, ma non viene eliminata e le persone vi rimangono. Gli agenti che si sono uniti automaticamente potrebbero uscire.",
       "removeFailed": "Impossibile rimuovere la stanza dall’elenco. Puoi riprovare.",
       "removeListing": "Rimuovi"
     },

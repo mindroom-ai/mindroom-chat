@@ -1052,7 +1052,7 @@
       "description": "Los miembros de {{name}} pueden unirse, y los agentes de {{name}} se unen por sí solos.",
       "noPermission": "No puedes cambiar las salas que figuran bajo {{name}}",
       "takeOff": "Quitar de {{name}}",
-      "removeDescription": "Esto quita la sala de la lista para todos. No elimina la sala ni expulsa a ningún miembro.",
+      "removeDescription": "Esto quita la sala de la lista para todos. La sala no se elimina y las personas que están en ella se quedan. Los agentes que se unieron automáticamente pueden salir.",
       "removeFailed": "No se pudo quitar la sala de la lista. Puedes intentarlo de nuevo.",
       "removeListing": "Quitar"
     },

@@ -1032,7 +1032,7 @@
       "description": "Leden van {{name}} kunnen erin, en de agents in {{name}} komen er vanzelf bij.",
       "noPermission": "Je kunt de kamers onder {{name}} niet wijzigen",
       "takeOff": "Verwijderen uit {{name}}",
-      "removeDescription": "Hiermee verdwijnt de vermelding voor iedereen. De kamer en haar leden worden niet verwijderd.",
+      "removeDescription": "Hiermee verdwijnt de vermelding voor iedereen. De kamer wordt niet verwijderd en mensen blijven erin. Agents die automatisch zijn toegetreden, kunnen de kamer verlaten.",
       "removeFailed": "De vermelding kon niet worden verwijderd. Je kunt het opnieuw proberen.",
       "removeListing": "Verwijderen"
     },

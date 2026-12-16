@@ -1052,7 +1052,7 @@
       "description": "Les membres de {{name}} peuvent le rejoindre, et les agents de {{name}} le rejoignent d’eux-mêmes.",
       "noPermission": "Vous ne pouvez pas modifier les salons listés sous {{name}}",
       "takeOff": "Retirer de {{name}}",
-      "removeDescription": "Cette action retire le salon de la liste pour tout le monde. Elle ne supprime pas le salon et n’en exclut aucun membre.",
+      "removeDescription": "Cette action retire le salon de la liste pour tout le monde. Le salon n’est pas supprimé et les personnes qui s’y trouvent y restent. Les agents qui l’ont rejoint automatiquement peuvent le quitter.",
       "removeFailed": "Impossible de retirer le salon de la liste. Vous pouvez réessayer.",
       "removeListing": "Retirer"
     },
