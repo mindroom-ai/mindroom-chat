@@ -2,6 +2,7 @@ import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { createEditor, type Descendant } from 'slate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
@@ -14,6 +15,7 @@ import {
   createClient,
   type MatrixClient,
   type IContent,
+  type UploadResponse,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { markClientDeactivated } from '../matrix/client/closeClient';
@@ -33,7 +35,7 @@ import {
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
-import { roomIdToReplyDraftAtomFamily } from './roomInputDrafts';
+import { roomIdToReplyDraftAtomFamily, roomUploadAtomFamily } from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
 import type { RoomInputProps } from './RoomInput';
@@ -48,6 +50,7 @@ type EditorProps = {
   placeholder?: string;
   onKeyDown?: (event: unknown) => void;
   onKeyUp?: () => void;
+  onChange?: (value: Descendant[]) => void;
 };
 
 const state = vi.hoisted(() => ({
@@ -313,8 +316,8 @@ afterEach(() => {
   vi.useRealTimers();
   state.editorProps = undefined;
   state.startSendSession.mockClear();
-  state.resetEditor.mockClear();
-  state.restoreEditorContent.mockClear();
+  state.resetEditor.mockReset();
+  state.restoreEditorContent.mockReset();
   state.restoreSentText.mockClear();
   state.commands = {};
   state.commandThread = undefined;
@@ -333,6 +336,7 @@ afterEach(() => {
 const VIEW = 'thread-view';
 
 type ComposerProps = {
+  editor?: RoomInputProps['editor'];
   store?: ReturnType<typeof createStore>;
   room?: Room;
   threadId?: string;
@@ -350,6 +354,7 @@ type ComposerProps = {
 const mountComposer = async (
   document: unknown[] = [],
   {
+    editor = { children: document } as never,
     store = createStore(),
     room = { roomId: '!room:example.org', name: 'Room' } as unknown as Room,
     view,
@@ -361,7 +366,7 @@ const mountComposer = async (
     <Provider store={store}>
       <ConversationViewContext value={view}>
         <RoomInput
-          editor={{ children: document } as never}
+          editor={editor}
           fileDropContainerRef={createRef()}
           roomId={room.roomId}
           room={room}
@@ -400,7 +405,9 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
 const modelThread = '$model-thread';
 const modelRouter = '@mindroom_router:example.org';
 const modelFollowUp = 'Summarize the tradeoffs';
-const followUpDraft = [{ type: 'paragraph', children: [{ text: modelFollowUp }] }];
+const followUpDraft = [
+  { type: 'paragraph', children: [{ text: modelFollowUp }] },
+] satisfies Descendant[];
 const setupModelChange = async () => {
   vi.useFakeTimers();
   const userId = '@alice:example.org';
@@ -647,6 +654,55 @@ describe('sending after a thread model pick', () => {
     expect(state.resetEditor).not.toHaveBeenCalled();
     expect(state.staged).toHaveLength(0);
     expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+  });
+
+  it('keeps the retry notice after restoring a caption refused at upload completion', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const store = createStore();
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    const upload = roomUploadAtomFamily(file);
+    let finishUpload!: (response: UploadResponse) => void;
+    const uploading = new Promise<UploadResponse>((resolve) => {
+      finishUpload = resolve;
+    });
+    store.set(upload, { promise: uploading });
+    state.staged = [
+      { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+    ];
+    state.uploads = [store.get(upload)];
+
+    const editor = createEditor();
+    editor.children = structuredClone(followUpDraft);
+    const editorChanged = vi.fn((value: Descendant[]) => state.editorProps?.onChange?.(value));
+    editor.onChange = () => editorChanged(editor.children);
+    const { resetEditor, restoreEditorContent } =
+      await vi.importActual<typeof import('../editor/utils')>('../editor/utils');
+    state.resetEditor.mockImplementationOnce(resetEditor);
+    state.restoreEditorContent.mockImplementationOnce(restoreEditorContent);
+    await mountComposer(undefined, { editor, store, room, threadId: modelThread });
+    await pressSend();
+    expect(editor.children).toEqual([{ type: 'paragraph', children: [{ text: '' }] }]);
+    expect(send).not.toHaveBeenCalled();
+
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finishUpload({ content_uri: 'mxc://example.org/notes' });
+      await uploading;
+      state.uploads = [store.get(upload)];
+    });
+    expect(editorChanged).toHaveBeenLastCalledWith(followUpDraft);
+    expect(state.staged.map((item) => item.file)).toEqual([file]);
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'Wait for the model change'
+    );
+    await act(async () => {
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('clears the model warning after retrying a sticker', async () => {

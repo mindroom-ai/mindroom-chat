@@ -966,6 +966,8 @@ export function RoomInput({
       const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
       const beforeSend = (sentTo: Room) => sameAccount() && (ask?.canSend(sentTo) ?? true);
+      const stillHere = () =>
+        sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       const composerContext = { roomId, threadId: draftThreadId };
       const message = {
         textContent,
@@ -1038,6 +1040,7 @@ export function RoomInput({
             });
             if (aborted) return;
           }
+          let refusedForModel = false;
           await sessions.startSendSession({
             ...message,
             pending,
@@ -1045,8 +1048,8 @@ export function RoomInput({
             beforeSend: (sentTo, actualThread) => {
               if (!beforeSend(sentTo)) return false;
               if (!getPendingThreadModelChange(mx, sentTo.roomId, actualThread)) return true;
-              if (mountedRef.current && liveSendTarget.current === sendTarget)
-                showModelSendBlocked();
+              refusedForModel = true;
+              if (!pendingFallback && stillHere()) showModelSendBlocked();
               return false;
             },
             rootModel: pendingRootModel ?? null,
@@ -1057,8 +1060,10 @@ export function RoomInput({
             onUploadSent: () => {
               pendingRootModel = undefined;
             },
-            onTextConsumed: () => {
+            onTextConsumed: (restored) => {
               pendingFallback = undefined;
+              // Bind the retry notice to the restored caption, not the cleared editor.
+              if (restored && refusedForModel && stillHere()) showModelSendBlocked();
             },
           });
         } catch (error) {
@@ -1067,8 +1072,6 @@ export function RoomInput({
         }
         return;
       }
-      const stillHere = () =>
-        sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       if (modelChange) {
         if (!textContent) return;
         // Keep the draft saved and editable while waiting. This press owns only the text it
