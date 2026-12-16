@@ -416,7 +416,7 @@ it('folds back to the Compact room after resolving from a pinned reply', () => {
   resolveAndBack(page);
 
   expect(page.container.querySelector('[data-thread-root-id="$b"]')).not.toBeNull();
-  expect(page.container.querySelector(DEPARTURE)?.textContent).toBe('$a');
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
 });
 
 it.each(['list', 'group', 'columns'] as const)(

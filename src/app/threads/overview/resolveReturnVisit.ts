@@ -7,6 +7,11 @@ import {
   useNavigationType,
   type Location,
 } from 'react-router-dom';
+import { isEventId } from '../../lib/matrixIds';
+import { getActiveSession } from '../../matrix/session/sessions';
+import { routeSegment, ROUTE_PARAM_SEGMENT } from '../../navigation/useRoomRouteParams';
+import { isInAppPath } from '../../routes/afterLoginRedirectPath';
+import { historyPageOf, showsRoom, type HistoryPage } from '../../routes/historyStack';
 import { joinPathComponent } from '../../routes/pathUtils';
 import { getLocationRoomThreadExitTarget } from '../../routes/roomNavigateState';
 
@@ -32,9 +37,19 @@ export const rememberResolveReturn = (frame: ReturnFrame | undefined) => {
 
 export const threadForResolveReturn = (frame: ReturnFrame, location: Location) => {
   const target = getLocationRoomThreadExitTarget(location);
-  return target?.roomId === frame.room.roomId &&
-    target.threadId === frame.root &&
-    target.exitPath === frame.path
+  if (target?.roomId !== frame.room.roomId || target.threadId !== frame.root) return undefined;
+  const { exitPath, sessionId } = target;
+  if (exitPath === frame.path) return target;
+  // A jump to a reply is still this live room visit; leave its navigation exit untouched.
+  if (target.returnToOrigin || !isInAppPath(exitPath)) return undefined;
+  const reply = routeSegment(location.pathname, ROUTE_PARAM_SEGMENT.eventId);
+  if (!isEventId(reply) || reply === frame.root) return undefined;
+  if (sessionId !== undefined && sessionId !== getActiveSession()?.sessionId) return undefined;
+  const rooms = [target.roomId, frame.room.getCanonicalAlias?.() ?? target.roomId];
+  const room = (page: HistoryPage, thread = frame.root) =>
+    rooms.includes(routeSegment(page.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias) ?? '') &&
+    showsRoom(page, rooms, [thread]);
+  return room(location) && room(historyPageOf(exitPath)) && room(historyPageOf(frame.path), '')
     ? target
     : undefined;
 };
