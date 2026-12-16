@@ -197,7 +197,8 @@ export function useResolveReturn(
       scrollWatch?.dispose();
       presentation?.finish();
     };
-    return dispose;
+    // Activity disconnects layout effects but retains refs. Only the Back frame can survive it.
+    return direct ? stop : dispose;
   }, [direct, forgetDirect, host, latest, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.

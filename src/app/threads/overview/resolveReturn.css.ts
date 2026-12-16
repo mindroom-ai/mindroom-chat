@@ -2,8 +2,9 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { ColumnExtent } from './CompactThreadColumns.css';
-import { AlertCard, Card, CardAction, TimeText, TitleText } from './CompactRoomView.css';
+import * as cardCss from './CompactRoomView.css';
 
+const { AlertCard, Card, CardAction, CardMotion, CardShell, TimeText, TitleText } = cardCss;
 const fold = keyframes({
   from: { clipPath: 'inset(0)' },
   '92%': { clipPath: 'inset(49% 0)', opacity: 1 },
@@ -46,9 +47,13 @@ export const Departure = style({
 });
 // Faded rows and columns stay keyboard-focusable, but no descendant can intercept a press.
 globalStyle(`[${ENTERING}], [${ENTERING}] *`, { pointerEvents: 'none !important' as 'none' });
+const departureHost = `:has(> ${Departure})`;
+// Hit the moving card, not the stationary shell anchoring its destination.
+globalStyle(`${departureHost} .${CardShell}`, { pointerEvents: 'none' });
+globalStyle(`${departureHost} .${CardShell} > .${CardMotion}`, { pointerEvents: 'auto' });
 // The virtualizer still supplies the content height. Let short columns paint up to their
 // viewport edge during the hold, where a live neighbor can still occupy its old slot.
-globalStyle(`:has(> ${Departure}) .${ColumnExtent}`, { minBlockSize: '100%' });
+globalStyle(`${departureHost} .${ColumnExtent}`, { minBlockSize: '100%' });
 
 // The same mint surface and check are fully visible for the static hold.
 globalStyle(`${Departure}::after, ${Departure} *, ${Departure} *::before, ${Departure} *::after`, {
