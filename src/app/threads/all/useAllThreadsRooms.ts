@@ -217,13 +217,26 @@ export const useAllThreadsRooms = (
       conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
   }, [conversationRooms, metaVersion, rooms, trustVersion]);
-  const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById, returnRead });
+  const latest = useLatestRef({
+    roomById,
+    visibleIdSet,
+    directIds,
+    rawDirects,
+    roomsById,
+    returnRead,
+  });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
   const refreshStandalone = useCallback(
     (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
       if (indexOnly) return;
-      const next = readStandalone(standaloneCache.current, rooms, refreshIds, userId, decryptAuditRoot);
+      const next = readStandalone(
+        standaloneCache.current,
+        rooms,
+        refreshIds,
+        userId,
+        decryptAuditRoot
+      );
       standaloneCache.current = next;
       setStandalone(next);
     },

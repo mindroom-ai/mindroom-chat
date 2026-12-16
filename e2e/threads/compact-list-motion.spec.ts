@@ -433,7 +433,10 @@ test.describe('the Compact cards in motion', () => {
       test.setTimeout(90_000);
       await page.setViewportSize({ width, height: 844 });
       await recordPlays(page);
-      const reader = await registerDisposableUser(`clm_return_${width}_${Number(peek)}_${RUN}`, PASSWORD);
+      const reader = await registerDisposableUser(
+        `clm_return_${width}_${Number(peek)}_${RUN}`,
+        PASSWORD
+      );
       const agent = await registerAgentAccount(HOMESERVER, 'helper_return');
       const roomId = await createRoom(HOMESERVER, reader.accessToken, {
         name: 'Resolve queue',
@@ -510,40 +513,80 @@ test.describe('the Compact cards in motion', () => {
 
       // Read painted positions, including translations and the inert departure copy, on the
       // first visible frame. A settling locator assertion would miss the stale captured slot.
-      const firstFrame = page.evaluate(({ overview, fresh, root, peek, departureSelector }) => {
-        return new Promise<{ top: number; first: string | null; cueAboveLatest: boolean; cue: boolean }>(
-          (resolve) => {
+      const firstFrame = page.evaluate(
+        ({ overview, fresh, root, peek, departureSelector }) => {
+          return new Promise<{
+            top: number;
+            first: string | null;
+            cueAboveLatest: boolean;
+            cue: boolean;
+          }>((resolve) => {
             const sample = () => {
-              const under = document.querySelector('[data-swipe-under-thread] [data-space-threads-list]');
-              const view = under ?? (location.pathname === overview && document.querySelector('[data-space-threads-list]'));
-              if (view && view.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+              const under = document.querySelector(
+                '[data-swipe-under-thread] [data-space-threads-list]'
+              );
+              const view =
+                under ??
+                (location.pathname === overview &&
+                  document.querySelector('[data-space-threads-list]'));
+              if (
+                view &&
+                view.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+              ) {
                 const { top, bottom } = view.getBoundingClientRect();
                 const cards = [...view.querySelectorAll('[data-thread-root-id]')]
-                  .map((card) => ({ id: card.getAttribute('data-thread-root-id'), rect: card.getBoundingClientRect() }))
+                  .map((card) => ({
+                    id: card.getAttribute('data-thread-root-id'),
+                    rect: card.getBoundingClientRect(),
+                  }))
                   .filter(({ rect }) => rect.bottom > top && rect.top < bottom && rect.width > 0)
                   .sort((a, b) => a.rect.top - b.rect.top);
                 const latest = cards.find(({ id }) => id === fresh);
                 const copy = view.parentElement?.querySelector(departureSelector);
-                const cue = copy?.getBoundingClientRect() ?? cards.find(({ id }) => id === root)?.rect;
+                const cue =
+                  copy?.getBoundingClientRect() ?? cards.find(({ id }) => id === root)?.rect;
                 if (cards.length || cue) {
-                  resolve({ top: view.scrollTop, first: cards[0]?.id ?? null, cueAboveLatest: !!cue && !!latest && cue.top < latest.rect.bottom - 1, cue: !!cue });
+                  resolve({
+                    top: view.scrollTop,
+                    first: cards[0]?.id ?? null,
+                    cueAboveLatest: !!cue && !!latest && cue.top < latest.rect.bottom - 1,
+                    cue: !!cue,
+                  });
                   return;
                 }
               }
               requestAnimationFrame(sample);
             };
             requestAnimationFrame(sample);
-            if (peek) document.querySelector<HTMLButtonElement>('[data-thread-context-banner] button')?.click();
+            if (peek)
+              document
+                .querySelector<HTMLButtonElement>('[data-thread-context-banner] button')
+                ?.click();
             else history.back();
-          }
-        );
-      }, { overview, fresh, root, peek, departureSelector: DEPARTURE });
-      expect(await firstFrame).toEqual({ top: saved, first: fresh, cueAboveLatest: false, cue: !offscreen });
+          });
+        },
+        { overview, fresh, root, peek, departureSelector: DEPARTURE }
+      );
+      expect(await firstFrame).toEqual({
+        top: saved,
+        first: fresh,
+        cueAboveLatest: false,
+        cue: !offscreen,
+      });
       await expect(page).toHaveURL(/\/threads\/?$/);
       await expect(source).toHaveCount(0);
-      if (!offscreen) await expect.poll(async () => (await motionPlays(page)).filter(({ left, property }) => left && property === 'check').length).toBe(1);
+      if (!offscreen)
+        await expect
+          .poll(
+            async () =>
+              (await motionPlays(page)).filter(({ left, property }) => left && property === 'check')
+                .length
+          )
+          .toBe(1);
       await expect(page.locator(DEPARTURE)).toHaveCount(0);
-      expect((await motionPlays(page)).filter(({ left, property }) => left && property === 'check')).toHaveLength(offscreen ? 0 : 1);
+      expect(
+        (await motionPlays(page)).filter(({ left, property }) => left && property === 'check')
+      ).toHaveLength(offscreen ? 0 : 1);
     });
   }
 });
