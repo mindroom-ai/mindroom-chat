@@ -243,14 +243,9 @@ private final class MeetingHelper {
     private func pause(_ active: MeetingSession, _ paused: Bool) {
         guard active.paused != paused else { return }
         active.paused = paused
-        let discardedSpeech: Bool
-        if paused {
-            discardedSpeech = active.closeAudio()
-            active.recoverBy = nil
-        } else {
-            discardedSpeech = false
-            if !active.scope.isEmpty { recover(active, preserveAudio: false) }
-        }
+        // Resume leaves route classification to pump with the next tick's live scope and devices.
+        let discardedSpeech = paused && active.closeAudio()
+        if paused { active.recoverBy = nil }
         emit("session-paused", ["sessionId": active.id, "paused": paused, "discardedSpeech": discardedSpeech])
         updateSession(active)
     }
@@ -302,7 +297,7 @@ private final class MeetingHelper {
     private func pump(_ active: MeetingSession, scope: [AudioObjectID]?, now: TimeInterval) {
         if active.recoverBy == nil {
             let devices = MeetingDevices(excluding: active.audio?.aggregate)
-            if scope != active.scope || active.devices != devices {
+            if active.needsRouteRebuild(scope: scope, devices: devices) {
                 recover(active, preserveAudio: true, scope: scope, devices: devices)
             } else if let audio = active.audio {
                 do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }

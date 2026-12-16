@@ -138,7 +138,10 @@ struct MeetingHelperTests {
         }
         func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices, now: TimeInterval = 100) {
             precondition(!active.shouldAutoEnd(snapshot: snapshot, now: now))
-            active.rebuildRoute(now: now, scope: snapshot.scope(app), devices: devices, final: nil)
+            let scope = snapshot.scope(app)
+            if active.needsRouteRebuild(scope: scope, devices: devices) {
+                active.rebuildRoute(now: now, scope: scope, devices: devices, final: nil)
+            }
         }
 
         let auto = session()
@@ -151,6 +154,17 @@ struct MeetingHelperTests {
         update(resumed, empty, stable)
         update(resumed, speaking, stable, now: 104)
         precondition(resumed.recoverBy == 107 && !resumed.shouldAutoEnd(snapshot: speaking, now: 108))
+
+        let afterPause: [(MeetingSnapshot, TimeInterval?)] = [(empty, nil), (speaking, 104)]
+        for (snapshot, deadline) in afterPause {
+            let active = session()
+            active.paused = true
+            active.closeAudio(now: 100)
+            precondition(!active.shouldAutoEnd(snapshot: snapshot, now: 100))
+            active.paused = false
+            update(active, snapshot, stable, now: 101)
+            precondition(active.recoverBy == deadline, "Resume must use the live scope, even when the route is unchanged")
+        }
 
         for (active, snapshot, devices) in [(session(manual: true), empty, stable), (session(), unknown, stable),
                                             (session(), empty, changed), (session(devices: unreadable), empty, unreadable)] {

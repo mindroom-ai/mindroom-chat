@@ -38,6 +38,10 @@ final class MeetingSession {
         return discardedSpeech
     }
 
+    func needsRouteRebuild(scope: [AudioObjectID]?, devices: MeetingDevices) -> Bool {
+        scope != self.scope || devices != self.devices || (audio == nil && scope?.isEmpty == false)
+    }
+
     func rebuildRoute(now: TimeInterval, scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil,
                       final: ((String, MeetingStretch) -> Void)?) {
         // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
