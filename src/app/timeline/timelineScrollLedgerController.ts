@@ -219,8 +219,7 @@ export const useTimelineScrollLedgerController = ({
   const readerChoice = useRef<{ key: VirtualItemKey; visit: string; focus?: Element }>(undefined);
   const recordReaderChoice = (target: EventTarget | null, viaTab = false) => {
     if (threadOpeningVisit !== undefined && target && target instanceof Element) {
-      const origin = viaTab ? target.closest('[data-message-id]') : target;
-      const tile = origin?.closest('[data-index]');
+      const tile = target.closest('[data-index]');
       const v = virtualizerRef.current;
       if (tile && tile.parentElement === virtualInnerRef.current) {
         const row = v.measurementsCache[v.indexFromElement(tile)];

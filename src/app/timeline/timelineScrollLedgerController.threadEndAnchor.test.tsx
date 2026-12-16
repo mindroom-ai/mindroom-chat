@@ -15,6 +15,7 @@ import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { CollapsibleMessage } from './CollapsibleMessage';
+import { TurnBreak } from './TurnBreak';
 import {
   openingThreadNeedsRows,
   THREAD_REVEAL_AFTER_MS,
@@ -120,6 +121,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       | 'show-full'
       | 'fade'
       | 'todo'
+      | 'turn-break'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -292,9 +294,24 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         >
           {reader &&
             rows.map((row) => (
-              <div key={row.key} data-index={row.index} data-message-id={row.key}>
+              <div
+                key={row.key}
+                data-index={row.index}
+                data-message-id={reader === 'turn-break' ? undefined : row.key}
+              >
                 {row.key === (reader === 'root-link' ? visit : '$latest') &&
-                  (reader === 'summary' || reader === 'default-details' ? (
+                  (reader === 'turn-break' ? (
+                    <>
+                      <div
+                        ref={(tile) =>
+                          controlRect(tile?.querySelector('button') ?? null, row.start)
+                        }
+                      >
+                        <TurnBreak count={3} open={false} onToggle={() => undefined} />
+                      </div>
+                      <div data-message-id={row.key}>Reply after the folded messages</div>
+                    </>
+                  ) : reader === 'summary' || reader === 'default-details' ? (
                     <details>
                       {reader === 'summary' && <summary>Show details</summary>}
                       <span>Example details</span>
@@ -454,8 +471,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 
-  it.each(['root-link', 'link', 'editor', 'media-editor'] as const)(
-    'preserves the focused %s and its visible message through hydration',
+  it.each(['root-link', 'link', 'editor', 'media-editor', 'turn-break'] as const)(
+    'preserves the focused %s and its visible tile through hydration',
     async (reader) => {
       const { scrollElement, initialKeys, render, bottomFollow } = await mountThread(
         undefined,
@@ -472,14 +489,18 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       } else document.body.append(sibling);
       sibling.focus();
       const control = scrollElement.querySelector<HTMLElement>(
-        reader.endsWith('editor') ? '[contenteditable]' : 'a'
+        reader === 'turn-break'
+          ? '[data-turn-break] button'
+          : reader.endsWith('editor')
+            ? '[contenteditable]'
+            : 'a'
       )!;
       if (!reader.endsWith('editor')) {
         sibling.dispatchEvent(
           new KeyboardEvent('keydown', {
             bubbles: true,
             key: 'Tab',
-            shiftKey: reader === 'link',
+            shiftKey: reader === 'link' || reader === 'turn-break',
           })
         );
       } else {
@@ -492,13 +513,23 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const top = control.getBoundingClientRect().top;
       expect(top).toBeLessThan(VIEWPORT_HEIGHT);
 
-      render([initialKeys[0]!, ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
+      const tail = reader === 'turn-break' ? ['$later-1', '$later-2', '$later-3'] : [];
+      render([
+        initialKeys[0]!,
+        ...PAGE_ONE,
+        ...PAGE_ONE.map((key) => `${key}-older`),
+        '$latest',
+        ...tail,
+      ]);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
       expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
       expect(document.activeElement).toBe(control);
       expect(control.isConnected).toBe(true);
       // The last reply can only be anchored as far as the new bottom; the root need not move.
       expect(control.getBoundingClientRect().top).toBe(
-        reader === 'root-link' ? top : Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
+        reader === 'root-link' || reader === 'turn-break'
+          ? top
+          : Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
       );
     }
   );
