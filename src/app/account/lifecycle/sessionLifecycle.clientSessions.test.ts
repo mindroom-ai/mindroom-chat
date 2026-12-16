@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { clientSessions } from '../../computer/clientSessions';
 import { mindroomTransport } from '../../computer/mindroomTransport';
 import { putSession } from '../../matrix/session/sessions';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import {
   clearAllCacheAndReload,
   logoutClient,
@@ -88,6 +89,27 @@ it("ends each of the account's MindRoom sessions at sign-out, before the page re
     'DELETE https://one.example.org/api/client-sessions Bearer session-1',
     'reload',
   ]);
+});
+
+it('cuts off accepted logout before native release and teardown awaits', async () => {
+  const mx = {
+    getHomeserverUrl: () => 'https://matrix.example.org',
+    getUserId: () => ALICE,
+    getSafeUserId: () => ALICE,
+    getDeviceId: () => 'DEVICE',
+    stopClient: () => undefined,
+    logout: async () => undefined,
+    clearStores: async () => undefined,
+  } as unknown as MatrixClient;
+  const allowedAtRelease: boolean[] = [];
+  vi.stubGlobal('mindroomDesktop', {
+    releaseMeetingCapture: vi.fn(async () => {
+      allowedAtRelease.push(!isClientDeactivated(mx));
+      return true;
+    }),
+  });
+  await logoutClient(mx);
+  expect(allowedAtRelease).toEqual([false, false]);
 });
 
 it.each(['logout', 'remove', 'clear cache'] as const)(

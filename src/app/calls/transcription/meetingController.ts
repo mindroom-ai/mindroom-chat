@@ -21,12 +21,18 @@ import type {
 } from './meetingCaptureState';
 
 type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
-type Choice = { destination: Destination; dispatch: MeetingDispatch };
+type End = Extract<MeetingCaptureEvent, { type: 'session-ended' }>;
+type Choice = {
+  destination: Destination;
+  dispatch: MeetingDispatch;
+  hints?: MeetingWatcherOptions;
+};
 type Session = Choice & {
   native: ActiveMeetingSession;
   check: AbortController;
   held: Record<Stretch['source'], Stretch[]>;
   call?: ExternalCall;
+  ended?: End;
 };
 
 const recording = (
@@ -134,10 +140,13 @@ export function createMeetingController({
     };
   };
   const choices = async (ids: readonly string[]) => {
+    const offeredHints = hints;
     const checks = await Promise.allSettled(
       [...new Set(ids)].slice(0, 20).map((id) => check(id, scope.signal))
     );
-    return checks.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+    return checks.flatMap((result) =>
+      result.status === 'fulfilled' ? [{ ...result.value, hints: offeredHints }] : []
+    );
   };
   const turnOff = () => {
     configured.clear();
@@ -246,6 +255,10 @@ export function createMeetingController({
     item.held = { self: [], remote: [] };
     update({ issue });
     dirty = true;
+    if (item.ended) {
+      void end(item, item.ended);
+      return;
+    }
     void host.stop(item.native.sessionId).catch(async () => {
       if (active !== item) return;
       const stopped = await turnOff().catch(() => undefined);
@@ -298,11 +311,17 @@ export function createMeetingController({
       return;
     }
     if (active !== item || item.check.signal.aborted || scope.signal.aborted) return;
-    if (destination.personal !== fresh.personal || destination.label !== fresh.label) {
+    if (
+      destination.personal !== fresh.personal ||
+      destination.label !== fresh.label ||
+      (item.ended &&
+        (configured.get(destination.id)?.destination !== destination ||
+          (item.hints && item.hints !== hints)))
+    ) {
       fail(item, 'destinationChanged');
       return;
     }
-    update({ recording: recording(item, 'starting') });
+    if (!item.ended) update({ recording: recording(item, 'starting') });
     item.call = startExternalCall({
       http: dispatch.http,
       session: item.native,
@@ -318,12 +337,10 @@ export function createMeetingController({
     if (!item.native.paused)
       for (const stretch of [...item.held.self, ...item.held.remote]) item.call.push(stretch);
     item.held = { self: [], remote: [] };
+    if (item.ended) void end(item, item.ended);
   };
 
-  const end = async (
-    item: Session,
-    event: Extract<MeetingCaptureEvent, { type: 'session-ended' }>
-  ) => {
+  const end = async (item: Session, event: End) => {
     const error =
       event.reason === 'app-exited' && event.errorCode === 'APP_EXITED'
         ? undefined
@@ -334,6 +351,20 @@ export function createMeetingController({
               ? 'CAPTURE_FAILED'
               : undefined));
     const call = item.call;
+    // A clean native end may flush speech before the existing admission check answers.
+    if (
+      !error &&
+      !call &&
+      !item.check.signal.aborted &&
+      !item.native.paused &&
+      (item.held.self.length || item.held.remote.length) &&
+      configured.get(item.destination.id)?.destination === item.destination &&
+      item.dispatch.authorize()
+    ) {
+      item.ended = event;
+      update({ recording: undefined, stopping: false, finishing: true });
+      return;
+    }
     active = undefined;
     item.check.abort();
     draining = error ? undefined : call;
@@ -410,7 +441,7 @@ export function createMeetingController({
       void end(item, event);
       return;
     }
-    if (item.check.signal.aborted) return;
+    if (item.ended || item.check.signal.aborted) return;
     if (event.type === 'session-paused') {
       item.native = { ...item.native, paused: event.paused };
       if (event.paused) item.held = { self: [], remote: [] };
@@ -459,7 +490,7 @@ export function createMeetingController({
     start,
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;
-      if (!item || view.stopping) return;
+      if (!item || item.ended || view.stopping) return;
       if (action === 'stop') update({ stopping: true });
       void host[action](item.native.sessionId).catch(() => fail(item, 'hostFailed'));
     },

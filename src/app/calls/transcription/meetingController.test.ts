@@ -78,15 +78,17 @@ function rig() {
         signal.addEventListener('abort', () => resolve(undefined), { once: true });
       })
   );
+  let authorized = true;
+  const showLive = vi.fn();
   const controller = createMeetingController({
     host,
     resolveDispatch: async () => ({
       http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
-      authorize: () => true,
+      authorize: () => authorized,
     }),
     eligible: () => true,
     open: vi.fn(),
-    showLive: vi.fn(),
+    showLive,
     confirmDelivery,
   });
   teardown.push(controller.dispose);
@@ -121,6 +123,10 @@ function rig() {
     request,
     send,
     confirmDelivery,
+    showLive,
+    revoke: () => {
+      authorized = false;
+    },
     report: (id?: string) => report(id),
     setDestination: (value?: typeof shared) => {
       destination = value;
@@ -188,6 +194,105 @@ it('has one recorder for two observers and keeps the same room through upload dr
   await vi.waitFor(() => expect(x.controller.get().result?.eventId).toBe('$row'));
   expect(x.host.notifySaved).toHaveBeenCalledOnce();
   second();
+});
+
+const verifying = async (suggested = false) => {
+  const x = rig();
+  if (suggested)
+    x.controller.setWatcher({ enabled: false, preferred: null, ignored: [], roomIds: [shared.id] });
+  await x.controller.start(suggested ? undefined : shared.id);
+  let reply!: (value?: typeof shared) => void;
+  x.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        reply = resolve;
+      })
+  );
+  x.consent();
+  await vi.waitFor(() => expect(reply).toBeTypeOf('function'));
+  return { ...x, reply };
+};
+
+it.each(['user-stop', 'auto-end', 'app-exited'] as const)(
+  'drains only verified buffered speech after early %s',
+  async (reason) => {
+    const x = await verifying();
+    x.speech('self');
+    x.speech('remote');
+    if (reason === 'user-stop') x.controller.control('stop');
+    else
+      x.emit({
+        type: 'session-ended',
+        sessionId: 'native-1',
+        reason,
+        ...(reason === 'app-exited' && { errorCode: 'APP_EXITED' }),
+      });
+    const afterStop = x.controller.get();
+    const protectedWhileChecking = meetingCapturePending();
+    x.controller.control('pause');
+    x.speech('self'); // Late frames aren't part of the ended recording.
+    expect(x.posts()).toEqual([]);
+    expect(x.send).not.toHaveBeenCalled();
+    x.reply(shared);
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+    expect(afterStop).toMatchObject({ recording: undefined, stopping: false, finishing: true });
+    expect(protectedWhileChecking).toBe(true);
+    expect(x.posts().map(([path]) => path)).toEqual([
+      `/api/call-transcripts/v1/rooms/${encodeURIComponent(shared.id)}/call`,
+      '/api/call-transcripts/v1/calls/call-1/leave',
+    ]);
+    expect(
+      x.send.mock.calls.map(([, init]) => (init?.body as FormData).get('source')).sort()
+    ).toEqual(['remote', 'self']);
+    expect(x.confirmDelivery).toHaveBeenCalledWith(
+      shared.id,
+      { callId: 'call-1', rowEventId: '$row' },
+      expect.any(AbortSignal)
+    );
+    expect(x.host.pause).not.toHaveBeenCalled();
+    expect(x.showLive).not.toHaveBeenCalled();
+    expect(meetingCapturePending()).toBe(false);
+    expect(x.controller.get().result).toBeUndefined();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+    x.report('$row');
+    await vi.waitFor(() => expect(x.controller.get().result?.eventId).toBe('$row'));
+    expect(x.host.notifySaved).toHaveBeenCalledOnce();
+  }
+);
+
+it.each([
+  'denied',
+  'role changed',
+  'logout',
+  'authority revoked',
+  'choice withdrawn',
+  'empty',
+  'paused',
+  'crash',
+] as const)('never starts a late call after early end with %s', async (condition) => {
+  const x = await verifying(condition === 'choice withdrawn');
+  if (condition !== 'empty') x.speech('self');
+  if (condition === 'paused')
+    x.emit({ type: 'session-paused', sessionId: 'native-1', paused: true });
+  if (condition === 'crash')
+    x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'helper-crashed' });
+  else x.controller.control('stop');
+  if (condition === 'logout') await x.controller.dispose();
+  if (condition === 'authority revoked') x.revoke();
+  if (condition === 'choice withdrawn') x.controller.setWatcher();
+  x.reply(
+    condition === 'denied'
+      ? undefined
+      : condition === 'role changed'
+        ? { ...shared, isPersonalAssistant: true }
+        : shared
+  );
+  await vi.waitFor(() => expect(meetingCapturePending()).toBe(false));
+  expect(x.posts()).toEqual([]);
+  expect(x.send).not.toHaveBeenCalled();
+  expect(x.confirmDelivery).not.toHaveBeenCalled();
+  expect(x.showLive).not.toHaveBeenCalled();
+  expect(x.host.stop).toHaveBeenCalledTimes(condition === 'crash' ? 0 : 1);
 });
 
 it.each([

@@ -1,6 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk/lib/client';
 
-import { markClientClosed } from '../../matrix/client/closeClient';
+import { markClientClosed, markClientDeactivated } from '../../matrix/client/closeClient';
 import { clearSecretStorageKeys } from '../../matrix/client/secretStorageKeys';
 import { clearNavToActivePathStore } from '../../routes/navToActivePath';
 import { reloadAppAt } from '../../routes/pathUtils';
@@ -242,6 +242,7 @@ export const removeCurrentClientSessionAndReload = async (
   candidate?: SessionCleanupContext,
   nextHref?: string
 ): Promise<void> => {
+  markClientDeactivated(mx);
   releaseMeetingCapture();
   const session = getMatrixClientSessionCleanupContext(mx, candidate);
   await flushMindroomBeforeRevoke(mx);
@@ -371,8 +372,9 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
 };
 
 export const logoutClient = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> => {
+  if (!allowMeetingLoss) await requireIdleMeetingCapture();
+  markClientDeactivated(mx);
   if (allowMeetingLoss) releaseMeetingCapture();
-  else await requireIdleMeetingCapture();
   const activeSession = getActiveSession();
   // A logout that cannot pass Cloudflare Access leaves this device and its pusher.
   await renewExpiredCloudflareAccess(mx.getHomeserverUrl());
