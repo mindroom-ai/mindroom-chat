@@ -35,6 +35,7 @@ import {
 } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
+import { useRowInteraction } from '../ui/rowInteraction';
 import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
@@ -1026,6 +1027,7 @@ export function Message({
   const [forwardOpen, setForwardOpen] = useState(false);
   const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
+  useRowInteraction(Boolean((!edit && menuAnchor) || emojiAnchor || forwardOpen || remindOpen));
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
   const [menuDialogs, setMenuDialogs] = useState(0);

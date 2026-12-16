@@ -588,6 +588,7 @@ export type TimelineViewportProps = {
     | 'isQuietMarkerRow'
     | 'joinsQuietMarkerRun'
     | 'measureElement'
+    | 'beginRowInteraction'
     | 'messageData'
   > & {
     renderEvent?: Parameters<typeof renderTimelineTiles>[0]['renderEvent'];
@@ -712,6 +713,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
     isQuietMarkerRow: feature.isQuietMarkerRow,
     joinsQuietMarkerRun: feature.joinsQuietMarkerRun,
     measureElement: list.ledger.measureElement,
+    beginRowInteraction: list.ledger.beginRowInteraction,
   });
 
   return (

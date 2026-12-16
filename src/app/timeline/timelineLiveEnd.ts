@@ -267,6 +267,7 @@ export interface TimelineLiveEndOptions {
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
+  hasRowInteraction?: TimelineScrollLedgerController['hasRowInteraction'];
   recordReaderChoice?: TimelineScrollLedgerController['recordReaderChoice'];
   hasThreadReaderChoice?: TimelineScrollLedgerController['hasThreadReaderChoice'];
   itemCount?: number;
@@ -389,6 +390,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const cur = latestRef.current;
       return (
         !bottomFollow.isContactHeld() &&
+        !(
+          cur.threadOpening &&
+          bottomFollow.isOpeningThread(cur.threadOpening.visit) &&
+          cur.hasRowInteraction?.()
+        ) &&
         canWriteScroll(cur.virtualizer) &&
         !hasAnySmoothScrollPhase(cur.virtualizer) &&
         readVirtualizerHoldOffset(cur.virtualizer) === 0 &&
@@ -691,8 +697,11 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const grew = scrollElement.scrollHeight > seenScrollHeight;
       const clampedInGrowth = !atTop && pinned && grew && (hasNewFrame() || hasLivePin());
       const away = atTop ? top > lastTop : top < lastTop;
-      const movedDuringContact =
-        isThread && bottomFollow.isContactHeld() && Math.abs(top - lastTop) > 1;
+      const movedDuringInteraction =
+        isThread &&
+        (bottomFollow.isContactHeld() ||
+          (isOpening() && latestRef.current.hasRowInteraction?.())) &&
+        Math.abs(top - lastTop) > 1;
       const max = scrollHeight - clientHeight;
       // A list/footer shrink or core's correction can move scrollTop away from its previous
       // value without reader intent. A same-layout scroll away has no such explanation.
@@ -709,7 +718,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         opening.top = top;
         opening.correction = latestRef.current.readMeasurementCorrectionPx?.() ?? 0;
       }
-      if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll) release();
+      if (!atEdge && (away || movedDuringInteraction) && !clampedInGrowth && !layoutScroll)
+        release();
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
       }

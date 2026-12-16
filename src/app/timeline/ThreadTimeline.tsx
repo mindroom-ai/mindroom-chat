@@ -1443,6 +1443,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     surface: 'thread',
     threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
+    hasRowInteraction: ledger.hasRowInteraction,
     recordReaderChoice: ledger.recordReaderChoice,
     hasThreadReaderChoice: ledger.hasThreadReaderChoice,
     itemCount,

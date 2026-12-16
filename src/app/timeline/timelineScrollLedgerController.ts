@@ -38,6 +38,7 @@ import {
 } from './threadHistoryAnchorPlan';
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import type { BeginRowInteraction } from '../ui/rowInteraction';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
@@ -156,6 +157,8 @@ export type TimelineScrollLedgerController = {
   rowReportWindowMoved: () => boolean;
   /** Keep the timeline's active editor mounted outside the normal virtual range. */
   retainRow: (key: VirtualItemKey) => () => void;
+  beginRowInteraction?: BeginRowInteraction;
+  hasRowInteraction: () => boolean;
   /** Bounds to keep during room window pagination, including any retained editor row. */
   getPinnedSelectionRange: () => ItemRange | undefined;
   registerLiveEndPin: (follow: DirectLiveEndPinFollow) => () => void;
@@ -251,6 +254,25 @@ export const useTimelineScrollLedgerController = ({
   };
   const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
+  const rowInteractions = useMemo(() => {
+    void threadOpeningVisit;
+    return new Set<{ key: VirtualItemKey }>();
+  }, [threadOpeningVisit]);
+  const beginRowInteraction = useCallback<BeginRowInteraction>(
+    (key) => {
+      const interaction = { key };
+      const isOpening = () =>
+        threadOpeningVisit !== undefined && bottomFollow?.isOpeningThread(threadOpeningVisit);
+      rowInteractions.add(interaction);
+      if (isOpening()) virtualizerRef.current?.cancelScroll();
+      return () => {
+        rowInteractions.delete(interaction);
+        // Reconcile the current rows on neutral dismissal, even if nothing else renders.
+        if (!rowInteractions.size && isOpening()) requestCommit();
+      };
+    },
+    [bottomFollow, requestCommit, rowInteractions, threadOpeningVisit]
+  );
   const { reflow, plan, commit } = useWidthReflowAnchor({
     getScrollElement,
     virtualInnerRef,
@@ -664,6 +686,15 @@ export const useTimelineScrollLedgerController = ({
       // Mounting alone is not a reading anchor. The chosen row has to intersect the viewport.
       if (selection && selected < selection.end && visible(selected)) readerIndex = selected;
       else if (visible(chosen)) readerIndex = chosen;
+      else if (openingThread) {
+        for (const interaction of rowInteractions) {
+          const index = prev.measurementsCache.findIndex((row) => row.key === interaction.key);
+          if (visible(index)) {
+            readerIndex = index;
+            break;
+          }
+        }
+      }
     }
     if (!openingThread || readerIndex !== undefined)
       historyPlan = planThreadHistoryAnchor({
@@ -1232,6 +1263,8 @@ export const useTimelineScrollLedgerController = ({
     rowReportHoldActive,
     rowReportWindowMoved,
     retainRow,
+    beginRowInteraction: threadOpeningVisit === undefined ? undefined : beginRowInteraction,
+    hasRowInteraction: () => rowInteractions.size > 0,
     getPinnedSelectionRange,
     registerLiveEndPin,
     recordReaderChoice,

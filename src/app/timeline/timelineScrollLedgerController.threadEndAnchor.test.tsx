@@ -3,7 +3,14 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { fireEvent, within } from '@testing-library/react';
 import parse from 'html-react-parser';
-import { useCallback, useLayoutEffect, useReducer, useRef, type ReactElement } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +32,7 @@ import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import { RowInteractionScope, useRowInteraction } from '../ui/rowInteraction';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
@@ -346,6 +354,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           setAtBottom: () => undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
+        hasRowInteraction: controller.hasRowInteraction,
         recordReaderChoice: controller.recordReaderChoice,
         hasThreadReaderChoice: controller.hasThreadReaderChoice,
         itemCount,
@@ -401,7 +410,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
               >
                 {row.key === (reader === 'root-link' ? visit : readerKey) &&
                   (typeof reader !== 'string' ? (
-                    reader
+                    <RowInteractionScope begin={controller.beginRowInteraction} rowKey={row.key}>
+                      {reader}
+                    </RowInteractionScope>
                   ) : reader === 'turn-break' ? (
                     <>
                       <div
@@ -1004,7 +1015,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   );
 
   it.each([
-    'audio menu',
+    'unregistered dialog trigger',
     'mention profile',
     'unmarked popup inside a disclosure',
     'open details body',
@@ -1022,7 +1033,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     );
     if (choice === 'mention profile') control.setAttribute('href', '#profile');
     else if (!details) {
-      if (choice === 'audio menu') control.setAttribute('aria-haspopup', 'dialog');
+      if (choice === 'unregistered dialog trigger') control.setAttribute('aria-haspopup', 'dialog');
       control.setAttribute('aria-expanded', 'false');
     }
     const open = vi.fn((event: Event) => {
@@ -1044,6 +1055,57 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
   });
+
+  it.each(['dismiss', 'edit'] as const)(
+    'keeps the preview reply visible through an actions menu and its dialog (%s)',
+    async (action) => {
+      function Actions() {
+        const [step, setStep] = useState<'menu' | 'dialog' | 'edit'>();
+        useRowInteraction(step === 'menu');
+        useRowInteraction(step === 'dialog');
+        return (
+          <>
+            <button onClick={() => setStep('menu')}>More options</button>
+            {step === 'menu' && <button onClick={() => setStep('dialog')}>Open details</button>}
+            {step === 'dialog' && (
+              <button onClick={() => setStep(action === 'edit' ? 'edit' : undefined)}>
+                Close details
+              </button>
+            )}
+            {step === 'edit' && <input aria-label="Edit reply" ref={(node) => node?.focus()} />}
+          </>
+        );
+      }
+      const { scrollElement, render, initialKeys, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <Actions />
+      );
+      const row = scrollElement.querySelector('[data-message-id="$latest"]');
+      const click = (name: string) =>
+        flushSync(() => fireEvent.click(within(scrollElement).getByRole('button', { name })));
+      click('More options');
+      render([...initialKeys, ...PAGE_ONE]);
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(row?.isConnected).toBe(true);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+
+      click('Open details');
+      expect(scrollElement.scrollTop).toBe(0);
+      click('Close details');
+      if (action === 'edit') {
+        expect(document.activeElement).toBe(within(scrollElement).getByRole('textbox'));
+        expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+        expect(scrollElement.scrollTop).toBe(0);
+      } else {
+        expect(scrollElement.scrollTop).toBe(
+          scrollElement.scrollHeight - scrollElement.clientHeight
+        );
+        expect(scrollElement.scrollTop).toBeGreaterThan(0);
+      }
+    }
+  );
 
   it('waits through a stationary press on blank space and opens at latest on release', async () => {
     const { scrollElement, render, scrollTo, writes } = await mountThread(
