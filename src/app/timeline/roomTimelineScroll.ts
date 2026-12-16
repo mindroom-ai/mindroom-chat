@@ -268,7 +268,7 @@ export const useFlickStop = (getScrollElement: () => HTMLElement | null): (() =>
   }, [getScrollElement, restore]);
 };
 
-/** Records the first reader scroll intent in a view, independently of pin ownership. */
+/** Records reader intent after live-end follow has been released. */
 export const useReaderGestureNotification = ({
   readerScrolledRef,
   onFirstGesture,

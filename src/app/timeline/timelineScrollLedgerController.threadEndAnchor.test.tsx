@@ -332,23 +332,25 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         timelineAtLiveEnd: true,
       });
 
-      useThreadAutoPaginateBack({
-        scrollElement,
-        virtualizerRef: useRef(controller.virtualizer),
-        threadId: '$thread-1',
-        paginatingBack: showLoadingSpinner,
-        showLoadOlder: paginatable || showLoadingSpinner,
-        hasUserScrollIntent: readerScrolledRef.current.value,
-        paginateBack,
-      });
+      const readerTookOver = () => !bottomFollow.isOpeningThread(visit);
       const hiddenByReveal = useThreadOpeningReveal({
         viewKey: '!room:example.org|$thread-1',
         opensAtLatest: empty,
         rows: keys.map((event_id) => new MatrixEvent({ event_id })),
         scrollRef,
-        readerTookOver: () => !bottomFollow.isOpeningThread(visit),
+        readerTookOver,
       });
       const hideRows = coldStub === 'hidden' || hiddenByReveal;
+      useThreadAutoPaginateBack({
+        scrollElement,
+        virtualizerRef: useRef(controller.virtualizer),
+        threadId: visit,
+        paginatingBack: showLoadingSpinner,
+        showLoadOlder: !hideRows && (paginatable || (empty && keys.length > 0)),
+        hasUserScrollIntent: readerScrolledRef.current.value,
+        readerTookOver,
+        paginateBack,
+      });
       const followRepairedEdits = useTimelineLiveEnd({
         bottomFollow,
         surface: 'thread',
@@ -1266,10 +1268,16 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
-    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');
+    const { scrollElement, getVirtualizer, paginateBack, render } = await mountThread(
+      undefined,
+      true,
+      'hidden'
+    );
     const wheelDown = () =>
       scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    fireEvent.wheel(scrollElement, { deltaY: -1 });
+    expect(paginateBack).not.toHaveBeenCalled();
     wheelDown();
 
     const keys = ['$root', ...PAGE_ONE, '$latest'];
@@ -1298,17 +1306,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     'opens at Latest after a single wheel over a revealed short preview ($deltaX, $deltaY, hold: $holdsWrites)',
     async ({ deltaX, deltaY, holdsWrites }) => {
       stubUserAgent(holdsWrites ? DESKTOP_SAFARI_UA : DESKTOP_CHROME_UA, 'MacIntel', 0);
-      const { scrollElement, getVirtualizer, paginateBack, render } = await mountThread(
-        undefined,
-        true,
-        'visible',
-        'link'
-      );
+      const { scrollElement, getVirtualizer, bottomFollow, paginateBack, render } =
+        await mountThread(undefined, true, 'visible', 'link');
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const preview = within(scrollElement).getByRole('link');
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       fireEvent.wheel(preview, { deltaX, deltaY });
-      expect(paginateBack).not.toHaveBeenCalled();
+      expect(paginateBack).toHaveBeenCalledTimes(deltaY < 0 ? 1 : 0);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
       expect(canWriteScroll(getVirtualizer())).toBe(!holdsWrites);
 
       const cached = ['$root', ...PAGE_ONE, '$latest'];
@@ -1334,8 +1339,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const wheelUp = () =>
       scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -3 }));
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
-    wheelUp();
-    render(); // Commit the reader's first gesture before the next wheel checks for older rows.
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
     paginateBack.mockImplementationOnce(async () => {
       acceptPage();
@@ -1346,6 +1349,33 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     render(['$root', ...PAGE_ONE, '$latest']);
     expect(scrollElement.scrollTop).toBe(0);
+  });
+
+  it('does not page older replies when the opening pin scrolls after a wheel over a loading pane', async () => {
+    stubUserAgent(DESKTOP_CHROME_UA, 'MacIntel', 0);
+    const { scrollElement, paginateBack, render, acceptPage, bottomFollow } = await mountThread(
+      undefined,
+      true,
+      'spinner'
+    );
+    paginateBack.mockImplementation(async () => {
+      acceptPage();
+    });
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    fireEvent.wheel(scrollElement, { deltaY: -1 });
+    expect(paginateBack).not.toHaveBeenCalled();
+
+    // This cache window is short enough to be inside the paging lookahead even at Latest.
+    const cached = ['$root', ...PAGE_ONE.slice(0, 8), '$latest'];
+    render(cached);
+    expect(scrollElement.scrollTop).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    fireEvent.scroll(scrollElement); // The browser reports the opening pin's own scroll.
+    expect(paginateBack).not.toHaveBeenCalled();
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+
+    render([...cached, '$newer']);
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
   });
 
   it.each(['empty', 'spinner'] as const)(

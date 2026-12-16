@@ -420,6 +420,7 @@ export const useThreadAutoPaginateBack = ({
   paginatingBack: boolean;
   showLoadOlder: boolean;
   hasUserScrollIntent: boolean;
+  readerTookOver: () => boolean;
   leadingOffset?: number;
   paginateBack: () => Promise<unknown>;
 }) => {
@@ -427,15 +428,20 @@ export const useThreadAutoPaginateBack = ({
   const autoPaginateRef = useLatestRef(state);
   useEffect(() => {
     if (!scrollElement || !threadId) return undefined;
-    const checkTop = () => {
+    const checkTop = (event: Event) => {
       const current = autoPaginateRef.current;
       const offset = current.leadingOffset ?? 0;
+      // The opening pin's own scroll must not page. An upward wheel can ask directly;
+      // only acceptance hands off opening to the reader.
+      const hasUserScrollIntent = current.readerTookOver()
+        ? current.hasUserScrollIntent
+        : event.type === 'wheel' && (event as WheelEvent).deltaY < 0;
       const shouldPaginate = shouldAutoPaginateThreadBack({
         threadId: current.threadId,
         firstRenderedIndex: firstThreadWindowEventIndex(virtualizerRef.current, offset),
         paginatingBack: current.paginatingBack,
         showLoadOlder: current.showLoadOlder,
-        hasUserScrollIntent: current.hasUserScrollIntent,
+        hasUserScrollIntent,
         triggerRows: THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS,
       });
       if (!shouldPaginate) return;

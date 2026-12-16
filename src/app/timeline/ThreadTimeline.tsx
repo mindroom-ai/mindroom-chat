@@ -1413,8 +1413,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     virtualizerRef,
     threadId,
     paginatingBack: loadingOlderHistory,
-    showLoadOlder: showThreadLoadOlder,
-    hasUserScrollIntent: threadUserScrolled && !find.open,
+    showLoadOlder: showThreadLoadOlder && !hideOpeningThreadRows && !find.open,
+    hasUserScrollIntent: threadUserScrolled,
+    readerTookOver,
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });

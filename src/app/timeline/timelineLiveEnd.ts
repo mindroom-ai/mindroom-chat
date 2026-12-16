@@ -904,12 +904,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         }
         if (threadIsOpening && event.type === 'wheel') {
           const { deltaY } = event as WheelEvent;
-          if (!deltaY) return;
-          // With no vertical range, paging may take over opening, but only on acceptance.
-          if (scrollElement.scrollHeight <= scrollElement.clientHeight) {
-            if (deltaY < 0) latestRef.current.onReaderGesture?.();
-            return;
-          }
+          // Only vertical input on a viewport with vertical range releases opening.
+          if (!deltaY || scrollElement.scrollHeight <= scrollElement.clientHeight) return;
         }
       }
       release();
