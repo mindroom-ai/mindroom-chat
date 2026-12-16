@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
-import { Profiler } from 'react';
+import { Profiler, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
@@ -116,7 +116,6 @@ vi.mock('../../event-store/threads/useThreadPinning', () => ({
 vi.mock('../useInitializeShownThread', () => ({ useInitializeShownThread: () => undefined }));
 vi.mock('./useThreadRootLiveCallRow', () => ({ useThreadRootLiveCallRow: () => undefined }));
 vi.mock('./ThreadCardBadges', () => ({ ThreadCardBadges: () => null }));
-vi.mock('../../ui/InsetScrollbar', () => ({ InsetScrollbar: () => null }));
 vi.mock('../ThreadActionsMenu', () => ({
   ThreadActionsMenu: ({ onClose }: ThreadActionsMenuProps) => (
     <button type="button" onClick={() => onClose()}>
@@ -1872,7 +1871,8 @@ describe('a focus request on the mounted Compact room', () => {
     focusRequest?: CompactFocusRequest,
     ids = cards,
     indexPending = false,
-    records = new Map<string, ThreadRecord>()
+    records = new Map<string, ThreadRecord>(),
+    leadingContent?: ReactNode
   ) => {
     if (focusRequest) takeCompactFocusRequest(memory, ROOM_ID, focusRequest);
     return (
@@ -1883,6 +1883,7 @@ describe('a focus request on the mounted Compact room', () => {
         onThreadClick={vi.fn()}
         compactRoomScrollStateRef={{ current: memory }}
         focusRequest={focusRequest}
+        leadingContent={leadingContent}
         indexPending={indexPending}
       />
     );
@@ -1948,6 +1949,53 @@ describe('a focus request on the mounted Compact room', () => {
     };
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
+
+    it('fills the destination of a scrollbar jump after expanding Working', () => {
+      memory.clear();
+      const leading = (
+        <details>
+          <summary>Working</summary>
+          Progress text
+        </details>
+      );
+      render(at(undefined, large, false, undefined, leading));
+      measure();
+      const view = scroller();
+      const oldExtent = view.scrollHeight;
+      expect(oldExtent).toBe(large.length * ROW_HEIGHT);
+      expect(document.querySelector('[data-scroll-anchor="$card119"]')).toBeNull();
+
+      const pill = screen.getByText('Working');
+      const list = view.querySelector<HTMLElement>('[data-allow-body-swipe]')!;
+      const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+      const measureRect = bounds.getMockImplementation()!;
+      // Both layouts move the rows. Only content inside the list grows its measured box.
+      bounds.mockImplementation(function (this: HTMLElement) {
+        const rect = measureRect.call(this);
+        return this === list && list.contains(pill)
+          ? new DOMRect(rect.x, rect.y - inset, rect.width, rect.height + inset)
+          : rect;
+      });
+      fireEvent.click(pill);
+      expect(pill.closest('details')?.open).toBe(true);
+      inset = VIEW_HEIGHT * 5;
+      act(() => layout.resize());
+      tickFrames(2);
+
+      const track = screen.getByRole('scrollbar');
+      expect(track.getAttribute('aria-valuemax')).toBe(String(view.scrollHeight - VIEW_HEIGHT));
+      track.setPointerCapture = vi.fn();
+      fireEvent.pointerDown(track, {
+        button: 0,
+        isPrimary: true,
+        pointerType: 'mouse',
+        pointerId: 1,
+        clientY: track.getBoundingClientRect().top + VIEW_HEIGHT - 1,
+      });
+      expect(view.scrollTop).toBeGreaterThan(oldExtent);
+      layout.scroll(view, view.scrollTop);
+      expect(inView()).toEqual(large.slice(-3));
+    });
 
     it('keeps an off-window pushed target mounted for placement', () => {
       memory.clear();

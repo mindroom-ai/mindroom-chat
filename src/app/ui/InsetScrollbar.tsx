@@ -6,7 +6,6 @@ import { blockSelection } from './dragSelection';
 type InsetScrollbarProps = {
   scrollRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLElement | null>;
-  extraContentRef?: RefObject<HTMLElement | null> | undefined;
   label: string;
   className: string;
   /** Composite widgets retain their own arrow-key focus order. */
@@ -19,7 +18,6 @@ type InsetScrollbarProps = {
 export function InsetScrollbar({
   scrollRef,
   contentRef,
-  extraContentRef,
   label,
   className,
   tabIndex = 0,
@@ -166,10 +164,7 @@ export function InsetScrollbar({
 
     const observer =
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
-    if (observer) {
-      [scroll, content, track].forEach((element) => observer.observe(element));
-      if (extraContentRef?.current) observer.observe(extraContentRef.current);
-    }
+    if (observer) [scroll, content, track].forEach((element) => observer.observe(element));
     scroll.addEventListener('scroll', onScroll, { passive: true });
     track.addEventListener('pointerdown', onPointerDown);
     track.addEventListener('pointermove', onPointerMove);
@@ -192,7 +187,7 @@ export function InsetScrollbar({
       track.removeEventListener('keydown', onKeyDown);
       if (!previousId && scroll.id === id) scroll.removeAttribute('id');
     };
-  }, [scrollRef, contentRef, extraContentRef, id, tabIndex]);
+  }, [scrollRef, contentRef, id, tabIndex]);
 
   return (
     <div

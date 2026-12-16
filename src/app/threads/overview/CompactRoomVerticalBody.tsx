@@ -109,7 +109,6 @@ export function CompactRoomVerticalBody({
   const { t } = useTranslation();
   const viewRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const leadingRef = useRef<HTMLDivElement>(null);
   const passivePeek = usePassivePeek();
 
   useCompactScrollFallback(shownRows, viewRef, sectionOfRow, sectionRowKey, getRowId);
@@ -230,7 +229,6 @@ export function CompactRoomVerticalBody({
       inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
-      {leadingContent && <div ref={leadingRef}>{leadingContent}</div>}
       <CompactCardList
         ref={contentRef}
         scrollRef={viewRef}
@@ -238,6 +236,7 @@ export function CompactRoomVerticalBody({
         className={centerEmptyContent ? css.CardsEmpty : undefined}
         {...listProps}
       >
+        {leadingContent}
         {listMotion}
         {pinError && <PinFailedAlert />}
         {notice}
@@ -260,7 +259,6 @@ export function CompactRoomVerticalBody({
         <InsetScrollbar
           scrollRef={viewRef}
           contentRef={contentRef}
-          extraContentRef={leadingContent ? leadingRef : undefined}
           className={scrollbarClassName}
           label={t('threadNav.messages')}
           beforeEnd={blocks.extentComplete ? blocks.prepareEnd : undefined}
