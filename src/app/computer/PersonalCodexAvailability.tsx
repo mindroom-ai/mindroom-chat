@@ -91,23 +91,31 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
   const direct = useQueries({
     queries: [...byOrigin.values()].map((route) => probeOptions(mx, scope, route, 'direct')),
   });
-  const failed = new Set([...byOrigin.keys()].filter((_, i) => direct[i]?.isError));
+  const https = new Map([...byOrigin.keys()].map((origin, i) => [origin, direct[i]]));
+  const matrixRoutes = [...matrix.values()];
   const encrypted = useQueries({
-    queries: [...matrix.values()].map((route) =>
-      probeOptions(
+    queries: matrixRoutes.map((route) => {
+      // Account discovery gives a hybrid an origin only if the peer published that trusted URL.
+      // A negative HTTPS answer says nothing about the encrypted peer's support.
+      const primary = route.directOrigin ? https.get(route.directOrigin) : undefined;
+      return probeOptions(
         mx,
         scope,
         route,
         'matrix',
-        !route.directOrigin || !byOrigin.has(route.directOrigin) || failed.has(route.directOrigin)
-      )
-    ),
+        !primary || (!primary.isPending && !primary.data)
+      );
+    }),
   });
   const probes = [...direct, ...encrypted];
   const servers = new Map<string, PersonalCodexServer>();
   if (!closed) {
-    for (const { data } of probes)
-      if (data && !servers.has(data.label)) servers.set(data.label, data);
+    for (const { data } of direct) if (data) servers.set(data.label, data);
+    encrypted.forEach(({ data }, i) => {
+      const origin = matrixRoutes[i]?.directOrigin;
+      if (data && !(origin && https.get(origin)?.data) && !servers.has(data.label))
+        servers.set(data.label, data);
+    });
   }
   return (
     <Availability

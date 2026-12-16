@@ -52,10 +52,16 @@ export function useAccountMindroomTransports(
     const direct = directMindroomTransport(mx, origin);
     return direct ? [direct] : [];
   };
+  const independent = matrixRoutes.filter((route) =>
+    httpsOnly ? !route.directOrigin?.startsWith('https:') : !route.hasDirect
+  );
   if (!discovered) {
     const origin = urls[0];
     if (!origin || !eligible(origin)) return { candidates: matrixRoutes, discoveryPending };
-    return { candidates: routesForOrigin(origin), discoveryPending };
+    return {
+      candidates: [...routesForOrigin(origin), ...(httpsOnly ? independent : [])],
+      discoveryPending,
+    };
   }
 
   const eligibleOrigins = [...new Set(urls.filter(eligible))].sort(
@@ -63,12 +69,7 @@ export function useAccountMindroomTransports(
   );
   if (!eligibleOrigins.length) return { candidates: matrixRoutes, discoveryPending };
   return {
-    candidates: [
-      ...eligibleOrigins.flatMap(routesForOrigin),
-      ...matrixRoutes.filter((route) =>
-        httpsOnly ? !route.directOrigin?.startsWith('https:') : !route.hasDirect
-      ),
-    ],
+    candidates: [...eligibleOrigins.flatMap(routesForOrigin), ...independent],
     discoveryPending,
   };
 }

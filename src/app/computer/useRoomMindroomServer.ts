@@ -7,7 +7,8 @@ import {
   RoomMemberEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
-import type { MatrixClient, MatrixEvent, RoomMember } from 'matrix-js-sdk';
+import type { MatrixClient, MatrixEvent, Room, RoomMember } from 'matrix-js-sdk';
+import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
@@ -127,6 +128,20 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled
   };
 };
 
+/** Distinct bound routers can share an HTTPS origin; a room fallback does not identify a peer. */
+export const matrixInstallation = (
+  mx: MatrixClient,
+  room: Room | null | undefined,
+  routeKey: string
+) => {
+  const router = room && roomBoundRoster(room)?.boundUserId;
+  const peers = room ? joinedModelCandidates(mx, room) : [];
+  const key = peers.length ? peers.sort().join('\0') : routeKey;
+  return isMindroomAgentUserIdForViewer(router, mx.getUserId())
+    ? { key: `bound:${router}\0${key}`, peers, anchored: true }
+    : { key, peers, anchored: false };
+};
+
 const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
 
 /** Route joined MindRoom rooms without loading their member lists; keep routes while paused. */
@@ -203,29 +218,25 @@ export const useRoomMindroomServerMap = (
             const membership = room.getMember(userId)?.membership;
             return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
           }));
-      const transport = roomTransport(
-        mx,
-        room.roomId,
-        members,
-        published,
-        publishedUrl ?? (useDeployment ? deploymentUrl : undefined)
-      );
+      const installation = distinctAccountPeers
+        ? matrixInstallation(mx, room, room.roomId)
+        : undefined;
+      // A room-scoped route can elect any eligible peer. Only collapse its offer into HTTPS
+      // when every peer actually advertised that trusted origin, not a deployment fallback.
+      const origin = installation
+        ? publishedUrl &&
+          installation.peers.length &&
+          installation.peers.every((id) =>
+            published.some((server) => server.agentUserId === id && server.apiUrl === publishedUrl)
+          )
+          ? publishedUrl
+          : undefined
+        : (publishedUrl ?? (useDeployment ? deploymentUrl : undefined));
+      const transport = roomTransport(mx, room.roomId, members, published, origin);
       if (!transport) continue;
-      // Account-wide encrypted reads need one route per set of peers, not per shared room.
-      if (distinctAccountPeers && transport.hasMatrix) {
-        const router = roomBoundRoster(room)?.boundUserId;
-        const peers = JSON.stringify([
-          transport.directOrigin,
-          router,
-          members
-            .map(({ userId }) => userId)
-            .filter(
-              (id) => id !== room.myUserId && isMindroomAgentUserIdForViewer(id, room.myUserId)
-            )
-            .sort(),
-        ]);
-        if (peerGroups.has(peers)) continue;
-        peerGroups.add(peers);
+      if (installation && transport.hasMatrix) {
+        if (peerGroups.has(installation.key)) continue;
+        peerGroups.add(installation.key);
       }
       routes.set(room.roomId, transport);
     }

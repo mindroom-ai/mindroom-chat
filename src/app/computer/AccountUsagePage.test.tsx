@@ -284,3 +284,21 @@ it('discovers newly enabled support while focused without reading the report off
   expect(backend.send).toHaveBeenCalledTimes(2);
   expect(backend.send.mock.calls.every(([url]) => url === `${path}/available`)).toBe(true);
 });
+
+it.each([true, false, null])(
+  'checks independent Matrix installations when HTTPS support is %s',
+  async (available) => {
+    const send = vi.fn(() =>
+      Promise.resolve(Response.json({ available }, { status: available === null ? 404 : 200 }))
+    );
+    const direct = { send } as unknown as ClientSessions;
+    const linked = route('published.test', { direct, available: false });
+    const independent = route('matrix-only.test');
+    app([linked.server, independent.server]);
+    await waitFor(() => expect(independent.send).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+    expect(send).toHaveBeenCalledOnce();
+    if (available) expect(linked.send).not.toHaveBeenCalled();
+    else await waitFor(() => expect(linked.send).toHaveBeenCalledOnce());
+  }
+);
