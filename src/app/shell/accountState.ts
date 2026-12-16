@@ -82,7 +82,11 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { roomSettingsAtom } from '../navigation/roomSettingsState';
-import { pendingRoomExitAtom } from '../navigation/useRoomExit';
+import {
+  pendingRoomExitAtom,
+  roomRouteExitTargetAtom,
+  spaceRouteExitTargetAtom,
+} from '../navigation/useRoomExit';
 import { forgetRoomIssueAtom } from '../rooms/ForgetRoomNotice';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { recoveryDialogAtom } from '../account/encryption/recoveryDialog';
@@ -144,6 +148,8 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(userDirectoryCacheAtom),
   toInitial(lastExitedThreadAtom),
   toInitial(pendingRoomExitAtom),
+  toInitial(roomRouteExitTargetAtom),
+  toInitial(spaceRouteExitTargetAtom),
   toInitial(threadIgnoreUndoAtom),
   clearThreadResolveUndo,
   () => skipActiveLiveSlide(),

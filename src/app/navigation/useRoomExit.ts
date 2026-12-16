@@ -37,7 +37,9 @@ export function sectionPathOf(
 }
 
 type ExitTarget = { client: MatrixClient; key: string; roomId: string };
-const routeTargets = { room: atom<ExitTarget>(), space: atom<ExitTarget>() };
+export const roomRouteExitTargetAtom = atom<ExitTarget>();
+export const spaceRouteExitTargetAtom = atom<ExitTarget>();
+const routeTargets = { room: roomRouteExitTargetAtom, space: spaceRouteExitTargetAtom };
 export const pendingRoomExitAtom = atom<ExitTarget & { preview: boolean }>();
 
 /** Share a directory-resolved target with the sidebar for the lifetime of the displayed route. */
