@@ -19,6 +19,7 @@ import {
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Switch, Text, type IconSrc } from 'folds';
+import { isComposingKey } from '../../lib/keyboard';
 import { isBundledApp } from '../../lib/nativeShell';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { Line } from '../../ui/glass/GlassPrimitives';
@@ -152,7 +153,7 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
 
   const searchLabel = t('shortcuts.help.search');
   return (
-    <Modal500 requestClose={onClose} narrow>
+    <Modal500 requestClose={onClose} narrow fitVisualViewport>
       <Box
         direction="Column"
         grow="Yes"
@@ -184,7 +185,7 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && query !== '') {
+              if (event.key === 'Escape' && query !== '' && !isComposingKey(event)) {
                 event.preventDefault();
                 setQuery('');
               }

@@ -4,6 +4,7 @@ import type { FocusTrap } from 'focus-trap-react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { ViewportBounds } from '../../ui/ModalLayer.css';
 import { ShortcutHelpDialog } from './ShortcutHelpDialog';
 
 vi.mock('focus-trap-react', async (original) => {
@@ -63,6 +64,9 @@ it('focuses and filters on narrow desktops, then restores focus on dismissal', a
   expect(help.getAllByRole('heading', { level: 3 })).toHaveLength(4);
 
   fireEvent.change(search, { target: { value: 'Find next' } });
+  expect(fireEvent.keyDown(search, { key: 'Escape', isComposing: true })).toBe(true);
+  expect(search.value).toBe('Find next');
+
   fireEvent.keyDown(search, { key: 'Escape' });
   expect(onClose).not.toHaveBeenCalled();
   expect(search.value).toBe('');
@@ -98,6 +102,7 @@ it.each([
   const search = screen.getByRole('searchbox');
   expect(document.activeElement).not.toBe(search);
   const help = screen.getByRole('dialog');
+  expect(help.parentElement?.classList.contains(ViewportBounds)).toBe(true);
   const caps = (id: string) =>
     Array.from(help.querySelectorAll(`[data-shortcut-row="${id}"] kbd`), (key) => key.textContent);
   expect(caps('send')).toEqual(['⌘', '↵']);
