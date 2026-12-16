@@ -163,6 +163,29 @@ test('the first batch of keyboard shortcuts', async ({ page, context }) => {
     await expect.poll(() => openRoom(page)).toBe(room(5));
   });
 
+  await test.step('Alt+Up from the first Home room opens All threads and Alt+Down returns', async () => {
+    await goToRoom(page, room(1));
+    await blur(page);
+    const allThreads = page
+      .getByRole('navigation', { name: 'Home', exact: true })
+      .getByRole('link', { name: 'All threads', exact: true });
+    const threadsUrl = await allThreads.evaluate((link) => (link as HTMLAnchorElement).href);
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(page).toHaveURL(threadsUrl);
+    await page.keyboard.press('Alt+ArrowUp');
+    await settle(page);
+    expect(page.url()).toBe(threadsUrl);
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect.poll(() => openRoom(page)).toBe(room(1));
+
+    // Opening the overview by its link does not carry a room to return to.
+    await allThreads.click();
+    await expect(page).toHaveURL(threadsUrl);
+    await page.keyboard.press('Alt+ArrowDown');
+    await settle(page);
+    expect(page.url()).toBe(threadsUrl);
+  });
+
   await test.step('a composer with text keeps its own keys', async () => {
     await goToRoom(page, room(10));
     await composer(page).click();

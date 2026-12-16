@@ -333,6 +333,20 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
   await expect(sectionButton(page, designId)).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Alt+ArrowDown');
   await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Field Interviews']!));
+
+  // All threads is immediately above the first visible room, with no wrap on another Up.
+  const firstRoom = roomPath(seeded.parent, seeded.roomIds['Book Swap']!);
+  await roomRow(page, 'Book Swap').click();
+  await expect(page).toHaveURL(firstRoom);
+  const threadsUrl = await list(page)
+    .getByRole('link', { name: `All threads in ${PARENT}`, exact: true })
+    .evaluate((link) => (link as HTMLAnchorElement).href);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(page).toHaveURL(firstRoom);
   await context.close();
 };
 

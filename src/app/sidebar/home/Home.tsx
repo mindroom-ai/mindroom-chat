@@ -133,7 +133,7 @@ function HomeNavigation({ userId }: { userId: string }) {
     (roomId: string) => getHomeRoomPath(getCanonicalAliasOrRoomId(client, roomId)),
     [client]
   );
-  useRoomListShortcuts(activeRoomIds, selectedRoomId, homeRoomPath);
+  useRoomListShortcuts(activeRoomIds, selectedRoomId, homeRoomPath, { path: THREADS_PATH });
   const people = (list: HomePeopleList) => {
     const commonProps = {
       homeRoomPath,
