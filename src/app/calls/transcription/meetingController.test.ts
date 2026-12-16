@@ -635,7 +635,12 @@ it.each(['verification', 'installation'] as const)(
             })
         );
       }
-      x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
+      x.controller.setWatcher({
+        enabled: true,
+        preferred: null,
+        ignored: [],
+        roomIds: [shared.id],
+      });
       await vi.advanceTimersByTimeAsync(0);
       expect(complete).toBeTypeOf('function');
       x.controller.setWatcher();

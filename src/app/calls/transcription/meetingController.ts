@@ -43,12 +43,7 @@ type Options = MeetingOfferInputs & {
   ) => Promise<string | undefined>;
 };
 
-export function createMeetingController({
-  open,
-  showLive,
-  confirmDelivery,
-  ...inputs
-}: Options) {
+export function createMeetingController({ open, showLive, confirmDelivery, ...inputs }: Options) {
   const { host, eligible } = inputs;
   const scope = new AbortController();
   const changes = new Set<() => void>();

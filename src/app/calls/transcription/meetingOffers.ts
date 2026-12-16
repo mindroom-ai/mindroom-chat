@@ -43,9 +43,7 @@ export function createMeetingOffers(
   { signal, occupied, get, update }: Scope
 ) {
   let hints: MeetingWatcherOptions | undefined;
-  let installed:
-    | { config: MeetingWatcherConfig; choices: readonly VerifiedChoice[] }
-    | undefined;
+  let installed: { config: MeetingWatcherConfig; choices: readonly VerifiedChoice[] } | undefined;
   // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
   let dirty = false;
