@@ -6,7 +6,10 @@ import {
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
-import { readRunningSilentRun, SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
+import {
+  readRunningSilentRun,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../../matrix/protocol/silentScheduleRun';
 import {
   applyParsedThreadFilterQuery,
   parseThreadFilterQuery,
@@ -48,8 +51,10 @@ vi.mock('../../threads/overview/useThreadWritersBackfill', () => ({
 // This harness exercises surface placement; protocol trust and Stop have their own fixtures.
 vi.mock('../silentRunPresentation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../silentRunPresentation')>()),
-  useRoomRunningSilentRuns: (_room: unknown, events: Parameters<typeof readRunningSilentRun>[0][]) =>
-    events.flatMap((event) => readRunningSilentRun(event) ?? []),
+  useRoomRunningSilentRuns: (
+    _room: unknown,
+    events: Parameters<typeof readRunningSilentRun>[0][]
+  ) => events.flatMap((event) => readRunningSilentRun(event) ?? []),
 }));
 vi.mock('../SilentRunLiveCard', () => ({
   SilentRunLiveCard: ({ fold }: { fold: { live: { id: string } } }) =>
