@@ -1424,7 +1424,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     'keeps the opening pin and reveal budget until a loading pane has replies (%s)',
     async (stub) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, stub);
+      const { scrollElement, getVirtualizer, render } = await mountThread(
+        undefined,
+        true,
+        stub,
+        'link'
+      );
       const inner = scrollElement.firstElementChild as HTMLElement;
       flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
       expect(inner.style.visibility).toBe('hidden');
