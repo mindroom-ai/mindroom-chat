@@ -4,7 +4,7 @@ import { modelCatalogStorageKey } from '../preferences/accountStorageKeys';
 import { parseStoredModelRuntime, type ModelRuntime } from '../matrix/runtimeDeviceTrust';
 import { parseModelCatalogPayload, type ModelCatalogResponse } from './modelProtocol';
 
-/** Display data only. A thread's own verified answer supplies the runtime for commands. */
+/** Display data on disk. Only a live verified reply can authorize a runtime for commands. */
 export type RoomCatalog = {
   runtime: ModelRuntime;
   models: ModelCatalogResponse['models'];

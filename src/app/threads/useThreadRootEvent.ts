@@ -12,23 +12,22 @@ import {
  * thread root. This hook resolves to the canonical root by checking the SDK
  * thread model and event metadata.
  *
- * Returns undefined only when threadId is undefined.
- * When threadId is defined, always returns a string (falls back to threadId itself).
+ * Returns the supplied thread ID while the room or event is still loading.
  */
 export const useThreadRootEvent = (
-  room: Room,
+  room: Room | undefined,
   threadId: string | undefined
 ): string | undefined => {
   const [, bumpRootIdVersion] = useReducer((version: number) => version + 1, 0);
-  const rootId = resolveCanonicalThreadRootId(room, threadId);
+  const rootId = room ? resolveCanonicalThreadRootId(room, threadId) : threadId;
   const rootIdRef = useRef(rootId);
   rootIdRef.current = rootId;
-  const routeKnown = isThreadRouteReady(room, threadId);
+  const routeKnown = !!room && isThreadRouteReady(room, threadId);
   const routeKnownRef = useRef(routeKnown);
   routeKnownRef.current = routeKnown;
 
   useEffect(() => {
-    if (!threadId) return undefined;
+    if (!room || !threadId) return undefined;
 
     const refreshRootId = () => {
       const nextRootId = resolveCanonicalThreadRootId(room, threadId);

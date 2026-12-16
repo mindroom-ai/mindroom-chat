@@ -8,8 +8,8 @@ import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import {
-  CardComposerGutter,
   composerGutter,
+  ComposerInsets,
   Footer,
   headerInset,
   Overview as FilterSlot,
@@ -131,7 +131,7 @@ export const RoomBadge = style([
 
 export const ComposerDock = style([
   Footer,
-  CardComposerGutter,
+  ComposerInsets,
   {
     display: 'flex',
     flexDirection: 'column',
@@ -165,9 +165,6 @@ const filterOverview = `${dockFilters} > [data-room-thread-overview]`;
 globalStyle(filterOverview, { minBlockSize: 0 });
 // Toolbar popovers render inline and must be able to extend beyond the capped bar.
 globalStyle(`${filterOverview}:not(:has([data-toolbar-popover]))`, { overflowY: 'auto' });
-globalStyle(`${ThreadPage} > ${FilterSlot}:has([data-toolbar-popover])`, {
-  zIndex: overviewZIndex + 1,
-});
 
 const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
 const composerEditor = `${composerInput} > ${Editor}`;

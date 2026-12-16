@@ -23,6 +23,7 @@ import { SubagentsIcon } from '../subagents/SubagentsIcon';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { installOverlayFocus, observeLayerHost } from '../lib/overlayFocus';
 import { PhoneMembersSheet } from '../members/PhoneMembersSheet';
+import { ROOM_VIEW_MODES } from '../navigation/roomViewMode';
 import { popOutPx } from '../../test/popOutPlacement';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 
@@ -51,7 +52,10 @@ const { screen, view, mx, schedules, pins, currentRoom } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => vi.fn(),
+  useSearchParams: () => [new URLSearchParams()],
+}));
 // TestRenderer cannot render portals. DOM tests use folds' real PopOut and positioning.
 vi.mock('folds', async (importOriginal) => {
   const folds = await importOriginal<typeof import('folds')>();
@@ -136,7 +140,7 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({
     viewMode: view.mode,
     setViewMode: () => undefined,
-    availableViewModes: [view.mode],
+    availableViewModes: ROOM_VIEW_MODES,
   }),
 }));
 
@@ -513,14 +517,15 @@ describe("the Sub-agents panel's toggle in the room header", () => {
 
   it('promotes the three highest-priority eligible buttons in existing row order', () => {
     screen.size = 'Mobile';
-    run('running');
+    run('running', null);
     run('running', '$elsewhere:example.org');
-    schedules.events = [schedule('orchard', THREAD), schedule('seeds', THREAD, true)];
+    schedules.events = [schedule('orchard', null), schedule('seeds', THREAD, true)];
     pins.ids = ['$pinned:example.org'];
     const { createNodeMock } = phoneLayout(430, 1);
     renderHeader(
       {
         hasMindroomAgents: true,
+        openThreadId: undefined,
         calls: <IconButton aria-label="Call" />,
         computerAvailable: true,
         computerShown: true,
@@ -530,7 +535,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
       createNodeMock
     );
     expect(rowLabels()).toEqual([
-      'Scheduled tasks (1)',
+      'Scheduled tasks (2)',
       'Show sub-agents, 1 active',
       'Call',
       'Show Members',
@@ -541,6 +546,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     openMenu();
     const actionGroup = renderer?.root.findAllByType(MenuGroup)[0];
     expect(actionGroup?.findAllByType(MenuEntry).map((entry) => entry.props.label)).toEqual([
+      'Compact view',
       'Thread filters',
       'Scheduled tasks (2)',
       'Show Computer',
@@ -555,12 +561,12 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     screen.size = 'Mobile';
     schedules.events = [schedule('orchard', null), schedule('seeds', THREAD, true)];
     const { createNodeMock } = phoneLayout(390, 0);
-    renderHeader({ hasMindroomAgents: true }, createNodeMock);
+    renderHeader({ hasMindroomAgents: true, threadId: THREAD }, createNodeMock);
     expect(rowLabels()).toEqual(['Show Members', 'More Options']);
     openMenu();
-    expect(renderer?.root.findAllByType(MenuEntry).map((entry) => entry.props.label)).toContain(
-      'Scheduled tasks (2)'
-    );
+    const labels = renderer?.root.findAllByType(MenuEntry).map((entry) => entry.props.label);
+    expect(labels).toContain('Scheduled tasks (2)');
+    expect(labels).not.toContain('Compact view');
   });
 
   it('keeps the focused Pins menu entry when resizing adds a row shortcut', async () => {

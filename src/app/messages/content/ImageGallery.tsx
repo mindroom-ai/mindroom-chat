@@ -1,10 +1,12 @@
 import { useContext, useEffect, useState } from 'react';
-import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
+import {
+  AttachmentByteLimitError,
+  downloadCachedAttachment,
+} from '../../event-store/cache/attachmentRepository';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { revokeBlobUrl } from '../../lib/hooks/useBlobUrlCleanup';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { hasAttachmentLink } from '../MessageCopyLinkItem';
-import { AttachmentActions } from './AttachmentActions';
+import { cachedAttachmentSource, DOWNLOAD_MIME_TYPE } from './attachmentDownload';
 import { ImageOverlay } from './ImageOverlay';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
@@ -104,26 +106,26 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
   const failDecode = () =>
     setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: 'preview' });
   // Over-budget previews have no blob. Only an explicit Download fetches the uncapped original.
-  const downloadFile = shown?.failed === 'limit';
-  const { body, url, owner } = current;
+  const uncappedDownload =
+    shown?.failed === 'limit'
+      ? {
+          key,
+          load: () =>
+            downloadCachedAttachment(
+              mx,
+              cachedAttachmentSource({ ...current, mimeType: DOWNLOAD_MIME_TYPE })
+            ),
+        }
+      : undefined;
 
   return (
     <ImageOverlay
       openWhileLoading
       src={shown?.src}
       downloadBlob={shown?.downloadBlob}
-      allowDownload={!downloadFile}
-      alt={body}
-      headerActions={
-        (hasAttachmentLink(owner) || downloadFile) && (
-          <AttachmentActions
-            {...current}
-            key={key}
-            filename={body}
-            url={downloadFile ? url : undefined}
-          />
-        )
-      }
+      uncappedDownload={uncappedDownload}
+      alt={current.body}
+      attachmentOwner={current.owner}
       requestClose={requestClose}
       onRetry={shown?.failed ? retry : undefined}
       onImageError={failDecode}

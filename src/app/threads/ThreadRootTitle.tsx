@@ -190,6 +190,7 @@ export function ThreadRootTitle({
       ref={ref}
       as="span"
       data-thread-context-root-title="true"
+      data-thread-title-edit={onDoubleClick ? '' : undefined}
       className={whole ? css.PhoneRootTitle : css.SummaryText}
       size="T300"
       truncate={!whole}

@@ -229,7 +229,8 @@
       "close": "閉じる",
       "previous": "前の画像",
       "next": "次の画像",
-      "wheelZoomHint": "{{key}} + スクロールでズーム"
+      "controls": "画像の操作",
+      "fit": "画像を画面に合わせる"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} を招待しました。",
@@ -2457,6 +2458,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "ルームのモデルを使う",
+        "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
         "effortFor": "{{model}} の推論レベル",
         "effortLevel": "推論レベル：{{level}}",
@@ -2876,6 +2879,10 @@
     "close": "スレッドを閉じる",
     "resizeSecond": "2つ目のスレッドのサイズを変更",
     "second": "2つ目のスレッド",
+    "keepOnSide": "横に残す",
+    "swapSides": "左右を入れ替える",
+    "expandSide": "拡大",
+    "restoreSide": "横のスレッドを開く: {{name}}",
     "dropSecond": "ドロップして2列目で開く",
     "newUnknown": "新着",
     "newAndReplies": "{{news}} · {{replies}}",

@@ -244,7 +244,8 @@
       "close": "Закрыть",
       "previous": "Предыдущее изображение",
       "next": "Следующее изображение",
-      "wheelZoomHint": "{{key}} + прокрутка для масштабирования"
+      "controls": "Управление изображением",
+      "fit": "Вписать изображение"
     },
     "inviteUserPrompt": {
       "invited": "Приглашение отправлено: {{user}}.",
@@ -2730,6 +2731,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Использовать модель комнаты",
+        "currentChoiceUnknown": "Пока неизвестно, какая модель используется в этой ветке.",
         "effort": "Усилие",
         "effortFor": "Усилие для {{model}}",
         "effortLevel": "Усилие: {{level}}",
@@ -3167,6 +3170,10 @@
     "close": "Закрыть ветку",
     "resizeSecond": "Изменить ширину второй ветки",
     "second": "Вторая ветка",
+    "keepOnSide": "Оставить сбоку",
+    "swapSides": "Поменять местами",
+    "expandSide": "Развернуть",
+    "restoreSide": "Открыть боковую ветку: {{name}}",
     "dropSecond": "Отпустите, чтобы открыть во второй колонке",
     "newUnknown": "Новое",
     "newAndReplies": "{{news}} · {{replies}}",

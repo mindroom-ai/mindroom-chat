@@ -44,13 +44,14 @@ export const Header = style([
 // The thread banner already offers the way back, so on short screens it is the
 // only bar; the room header returns once the thread closes.
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
+const normalComposerGap = config.space.S300;
 const composerGutterVar = createVar();
 export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);
-// Match the cards and filter bar without widening phone or touch-tablet composers.
-export const CardComposerGutter = style({
+// Share the footer's usual bottom gap on desktop; keep wider gutters on narrow or touch screens.
+export const ComposerInsets = style({
   '@media': {
     [`(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine)`]: {
-      vars: { [composerGutterVar]: config.space.S300 },
+      vars: { [composerGutterVar]: normalComposerGap },
     },
   },
 });
@@ -65,7 +66,7 @@ const homeIndicatorClearance = '14px';
 // the dock and comes after it, so composer popups cover the folded dock. The conversation scrolls
 // on beneath it and its gap: only its children take clicks.
 export const Footer = style({
-  vars: { [footerGap]: config.space.S300 },
+  vars: { [footerGap]: normalComposerGap },
   position: 'absolute',
   inset: 'auto 0 0',
   zIndex: 5,
@@ -118,6 +119,8 @@ export const Overview = style([
     // Holds the fade behind the bar but above the timeline.
     zIndex: overviewZIndex,
     display: 'flow-root',
+    // An inline popover can reach the floating composer on a short viewport.
+    selectors: { '&:has([data-toolbar-popover])': { zIndex: overviewZIndex + 1 } },
   },
 ]);
 export const ScrollViewport = style([

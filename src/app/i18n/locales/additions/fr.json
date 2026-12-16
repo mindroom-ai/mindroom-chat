@@ -239,7 +239,8 @@
       "close": "Fermer",
       "previous": "Image précédente",
       "next": "Image suivante",
-      "wheelZoomHint": "{{key}} + molette pour zoomer"
+      "controls": "Commandes de l’image",
+      "fit": "Ajuster l’image"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} a été invité.",
@@ -2639,6 +2640,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Utiliser le modèle du salon",
+        "currentChoiceUnknown": "Le modèle actuel de ce fil n’est pas encore connu.",
         "effort": "Effort",
         "effortFor": "Effort pour {{model}}",
         "effortLevel": "Effort : {{level}}",
@@ -3070,6 +3073,10 @@
     "close": "Fermer le fil",
     "resizeSecond": "Redimensionner le second fil",
     "second": "Second fil",
+    "keepOnSide": "Garder sur le côté",
+    "swapSides": "Échanger les côtés",
+    "expandSide": "Agrandir",
+    "restoreSide": "Ouvrir le fil latéral : {{name}}",
     "dropSecond": "Déposer pour ouvrir dans la seconde colonne",
     "newUnknown": "Nouveau",
     "newAndReplies": "{{news}} · {{replies}}",

@@ -6,6 +6,7 @@ import {
   conversationOutOfSightAtom,
 } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
+import { getSecondThreadKeyTarget } from '../navigation/secondThread';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
@@ -131,6 +132,11 @@ export const useThreadKeys = ({
   useShortcut('leaveThread', (event) => {
     if (openThreadId) {
       if (threadHidden()) return false;
+      if (getSecondThreadKeyTarget(event)) {
+        leftByKey.current = undefined;
+        onExitThread();
+        return true;
+      }
       leftByKey.current = {
         threadId: openThreadId,
         focused: areaRef.current?.ownerDocument.activeElement ?? null,
