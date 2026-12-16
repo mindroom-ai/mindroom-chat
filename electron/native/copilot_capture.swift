@@ -504,11 +504,11 @@ private final class Share: NSObject {
             && hud?.occlusionState.contains(.visible) == true
     }
 
-    private func label(_ text: String, frame: NSRect, in view: NSView) {
+    private func label(_ text: String, frame: NSRect, in view: NSView, prose: Bool = false) {
         let field = NSTextField(wrappingLabelWithString: text)
         field.frame = frame
-        field.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
-        field.lineBreakMode = .byCharWrapping
+        field.font = prose ? .systemFont(ofSize: 13) : .monospacedSystemFont(ofSize: 13, weight: .medium)
+        field.lineBreakMode = prose ? .byWordWrapping : .byCharWrapping
         view.addSubview(field)
     }
 
@@ -556,7 +556,7 @@ private final class Share: NSObject {
         case .display: detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
         }
         label("\(description)\n\n\(detail)\n\nThe agent can see sensitive text. No control is granted.",
-              frame: NSRect(x: 18, y: 70, width: 520, height: 210), in: view)
+              frame: NSRect(x: 18, y: 70, width: 520, height: 210), in: view, prose: true)
         button("Share picture", frame: NSRect(x: 382, y: 10, width: 154, height: 34), in: view) {
             self.picker.orderOut(nil)
             Task {
