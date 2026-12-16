@@ -1,4 +1,4 @@
-import { MatrixEvent, type Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { expect, it } from 'vitest';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
@@ -44,6 +44,13 @@ it('does not pair past a different human, a removed prompt, or a wake, even if h
       message('$fifth', VIEWER),
       message('$impostor', '@mindroom_ops:elsewhere.org'),
       message('$no-pair'),
+      message('$sixth', VIEWER),
+      new MatrixEvent({
+        event_id: '$encrypted',
+        type: EventType.RoomMessageEncrypted,
+        sender: OTHER,
+      }),
+      message('$after-encrypted'),
     ],
     getContent: (event) =>
       event.getId() === '$second'

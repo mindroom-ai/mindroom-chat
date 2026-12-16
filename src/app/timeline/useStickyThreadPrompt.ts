@@ -72,7 +72,7 @@ export const indexStickyPrompts = ({
       const text = body && getReplyPreviewText(room, { body });
       if (text) prompt = { id, index, text: revealDirectionControls(text) };
     } else if (
-      matchesEnum(event.getType(), EventType.RoomEncrypted) ||
+      matchesEnum(event.getType(), EventType.RoomMessageEncrypted) ||
       event.isDecryptionFailure()
     ) {
       // Until it decrypts, it might be another person's prompt.

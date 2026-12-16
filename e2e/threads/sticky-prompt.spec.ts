@@ -162,7 +162,8 @@ for (const phone of [false, true]) {
       }
       await expect.poll(fill).not.toBe(normalFill);
       if (!phone) await expect(promptRow).toBeFocused();
-      await expect(preview).toHaveCount(0);
+      // Centering this prompt can bring the previous answer back to the readable edge.
+      await expect(preview.filter({ hasText: SECOND })).toHaveCount(0);
       await page.getByRole('button', { name: 'Jump to Latest' }).click();
       await expect(page.getByRole('button', { name: 'Jump to Latest' })).toHaveCount(0);
       await page.goto(roomPath);
