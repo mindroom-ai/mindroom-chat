@@ -44,11 +44,10 @@ const findScroller = (row: HTMLElement): HTMLElement | undefined => {
 
 /** Marks controls that message action pills must clear, including timeline sibling floats. */
 export const TIMELINE_OVERLAY_ATTRIBUTE = 'data-timeline-overlay';
+const TIMELINE_OVERLAY = `[${TIMELINE_OVERLAY_ATTRIBUTE}]`;
 // The unread and bottom action floats sit beside the scroller, over the rows.
 const timelineSiblingFloats = (scroller: HTMLElement) =>
-  Array.from(
-    scroller.parentElement?.querySelectorAll(`:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`) ?? []
-  );
+  Array.from(scroller.parentElement?.querySelectorAll(`:scope > ${TIMELINE_OVERLAY}`) ?? []);
 /** Marks the card of an inline canvas, not its fallback notice. */
 export const INLINE_CANVAS_ATTRIBUTE = 'data-inline-canvas';
 /** Lets inline cards register with their message row so it can hide the hover toolbar. */
@@ -96,7 +95,7 @@ const coveredUntilY = (
 ): number => {
   const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
   let bottom = scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
-  scroller.querySelectorAll(`[${TIMELINE_OVERLAY_ATTRIBUTE}]`).forEach((overlay) => {
+  scroller.querySelectorAll(TIMELINE_OVERLAY).forEach((overlay) => {
     const rect = overlay.getBoundingClientRect();
     if (rect.width > 0 && rect.left < right && rect.right > left) {
       bottom = Math.max(bottom, rect.bottom + CONTROL_GAP_PX);
@@ -234,7 +233,11 @@ export const useReadingToolbarFit = (
         scroll.bottom - readScrollPadding(scroller).bottom
       );
       const width = box.width - bar.width - CONTROL_GAP_PX;
-      const covered = timelineSiblingFloats(scroller).some((element) => {
+      const overlays = [
+        ...scroller.querySelectorAll(TIMELINE_OVERLAY),
+        ...timelineSiblingFloats(scroller),
+      ];
+      const covered = overlays.some((element) => {
         const rect = element.getBoundingClientRect();
         return (
           bar.left < rect.right &&
