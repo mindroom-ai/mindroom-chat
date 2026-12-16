@@ -430,11 +430,25 @@ export function RoomInput({
     [mx, roomId, textKey, sendThreadId, replyDraft, editor]
   );
   const liveSendTarget = useLatestRef(sendTarget);
-  const modelSendWait = useRef<typeof sendTarget>(undefined);
-  const [submittingDraft, setSubmittingDraft] = useState<string | typeof sendTarget>();
-  const waitingForModel = submittingDraft === sendTarget;
+  const modelSendWait = useRef<{
+    target: typeof sendTarget;
+    change: NonNullable<ReturnType<typeof getPendingThreadModelChange>>;
+    document: string;
+  }>(undefined);
+  const [submittingDraft, setSubmittingDraft] = useState<string | typeof modelSendWait.current>();
+  const waitingForModel =
+    typeof submittingDraft === 'object' && submittingDraft.target === sendTarget;
   const submitPending = submittingDraft === textKey || waitingForModel;
   const modelWaitLabel = waitingForModel ? t('composer.modelChangeSending') : undefined;
+  const clearModelSendWait = useCallback(
+    (wait = modelSendWait.current) => {
+      if (wait?.target !== sendTarget || modelSendWait.current !== wait) return false;
+      modelSendWait.current = undefined;
+      if (mountedRef.current) setSubmittingDraft((draft) => (draft === wait ? undefined : draft));
+      return true;
+    },
+    [sendTarget]
+  );
   const pollAllowed =
     !ask &&
     !forkFrom &&
@@ -822,6 +836,11 @@ export function RoomInput({
       if (liveDictation === 'blocked') return;
       // Take the picker command at the press, not from a later render or Matrix local echo.
       const modelChange = getPendingThreadModelChange(mx, roomId, sendThreadId);
+      const refuseModelSend = () => {
+        // This press is not replayable. Do not send an earlier snapshot of its caption alone.
+        clearModelSendWait();
+        showModelSendBlocked();
+      };
       if (
         modelChange &&
         (liveDictation === 'sendable' ||
@@ -829,7 +848,7 @@ export function RoomInput({
             !waited &&
             (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')))
       )
-        return showModelSendBlocked();
+        return refuseModelSend();
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
         const settled = settlePastes();
@@ -846,8 +865,7 @@ export function RoomInput({
         const targetThread = live.threadingEnabled
           ? (getReplyThreadRootId(live.replyDraft?.relation) ?? live.threadId)
           : undefined;
-        if (getPendingThreadModelChange(mx, live.roomId, targetThread))
-          return showModelSendBlocked();
+        if (getPendingThreadModelChange(mx, live.roomId, targetThread)) return refuseModelSend();
         const detached = dictation.detachForSend();
         if (!detached) return;
         clearModelSendBlocked();
@@ -926,9 +944,9 @@ export function RoomInput({
       }
       if (voiceOnly) return;
       if (settled !== true) {
-        if (modelChange) return showModelSendBlocked();
+        if (modelChange) return refuseModelSend();
         if (!(await settled)) return;
-        if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return showModelSendBlocked();
+        if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return refuseModelSend();
       }
       if (
         approvedDraftChanged() ||
@@ -941,8 +959,11 @@ export function RoomInput({
         return;
       if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = modelChange ? buildTextContent(mode) : takeText();
-      const { staged, enrolled } = attachments.access.snapshot();
-      const items = staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
+      const getDraftAttachments = () => {
+        const { staged, enrolled } = attachments.access.snapshot();
+        return staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
+      };
+      const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
       const beforeSend = (sentTo: Room) => sameAccount() && (ask?.canSend(sentTo) ?? true);
       const composerContext = { roomId, threadId: draftThreadId };
@@ -952,7 +973,7 @@ export function RoomInput({
         explicitMidTurnMode: explicitMode !== undefined,
       };
       if (items.length > 0) {
-        if (modelChange) return showModelSendBlocked();
+        if (modelChange) return refuseModelSend();
         const owner = getActiveSession()?.sessionId;
         let pendingFallback = textContent ? composer.snapshotText() : undefined;
         let pendingRootModel: ThreadModelContent | undefined;
@@ -1049,25 +1070,30 @@ export function RoomInput({
       const stillHere = () =>
         sameAccount() && mountedRef.current && liveSendTarget.current === sendTarget;
       if (modelChange) {
-        if (!textContent || modelSendWait.current === sendTarget) return;
+        if (!textContent) return;
         // Keep the draft saved and editable while waiting. This press owns only the text it
         // captured, not something typed or attached later or the draft of another destination.
         const document = JSON.stringify(editor.children);
-        modelSendWait.current = sendTarget;
-        setSubmittingDraft(sendTarget);
-        try {
-          await modelChange.settled;
-        } finally {
-          if (modelSendWait.current === sendTarget) {
-            modelSendWait.current = undefined;
-            if (mountedRef.current)
-              setSubmittingDraft((draft) => (draft === sendTarget ? undefined : draft));
-          }
-        }
+        const previous = modelSendWait.current;
+        if (
+          previous?.target === sendTarget &&
+          previous.change === modelChange &&
+          previous.document === document
+        )
+          return;
+        const wait = { target: sendTarget, change: modelChange, document };
+        modelSendWait.current = wait;
+        setSubmittingDraft(wait);
+        await modelChange.settled;
+        if (!clearModelSendWait(wait)) return;
         if (!stillHere() || store.get(pendingUploadSendsAtom).has(textKey)) return;
         if (!modelChange.isApplied())
           return showCommandProblem({ message: t('composer.modelChangeNotConfirmed') });
-        if (document !== JSON.stringify(editor.children))
+        if (
+          document !== JSON.stringify(editor.children) ||
+          attachments.isPreparingNow() ||
+          getDraftAttachments().length > 0
+        )
           return showCommandProblem({ message: t('composer.modelChangeDraftEdited') });
         dismissLostFiles();
         dismissLostPastes();
@@ -1121,6 +1147,7 @@ export function RoomInput({
       attachments,
       buildTextContent,
       clearModelSendBlocked,
+      clearModelSendWait,
       clearReplyDraft,
       commands,
       composer,

@@ -17,6 +17,7 @@ import {
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { markClientDeactivated } from '../matrix/client/closeClient';
+import type { TUploadContent } from '../matrix/matrix';
 import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
 import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
@@ -244,6 +245,9 @@ vi.mock('./useRoomInputAttachments', () => ({
   useRoomInputAttachments: () => ({
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
+      remove: (_roomId: string, files: TUploadContent[]) => {
+        state.staged = state.staged.filter((item) => !files.includes(item.file));
+      },
       protectPasteItems: () => () => {},
       enroll: () => {},
       clearEnrollment: () => {},
@@ -380,6 +384,12 @@ const pressEnter = async () => {
   });
 };
 
+const pressSend = async () => {
+  await act(async () => {
+    void renderer!.root.findByType(ComposerSendButton).props.onSend();
+  });
+};
+
 /** Mounts the composer holding `document` and presses Enter; resolves with whether it sent. */
 const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean> => {
   await mountComposer(document);
@@ -501,6 +511,12 @@ const setupModelChange = async () => {
 importBeforeTests(() => import('./RoomInput'));
 
 describe('sending after a thread model pick', () => {
+  const modelWaitLabel = 'Sending after model change…';
+  const modelWaitStatuses = () =>
+    renderer!.root
+      .findAllByType('span')
+      .filter(({ props }) => props.role === 'status' && props['aria-label'] === modelWaitLabel);
+
   it.each(['preflight', 'ack'])('holds one Enter through a delayed %s', async (delay) => {
     const { room, controller, send, getUserDeviceInfo, devices, ack } = await setupModelChange();
     await mountComposer(followUpDraft, { room, threadId: modelThread });
@@ -524,11 +540,6 @@ describe('sending after a thread model pick', () => {
       );
     };
     if (delay === 'ack') await finishPreflight();
-    const modelWaitLabel = 'Sending after model change…';
-    const modelWaitStatuses = () =>
-      renderer!.root
-        .findAllByType('span')
-        .filter(({ props }) => props.role === 'status' && props['aria-label'] === modelWaitLabel);
     expect(modelWaitStatuses()).toHaveLength(0);
     await pressEnter();
     expect(modelWaitStatuses()).toHaveLength(1);
@@ -562,9 +573,7 @@ describe('sending after a thread model pick', () => {
       const { room, controller, send, ack } = await setupModelChange();
       await mountComposer(followUpDraft, { room, threadId: modelThread });
       controller.selectModel(room, modelThread, 'new', 'high');
-      await act(async () => {
-        void renderer!.root.findByType(ComposerSendButton).props.onSend();
-      });
+      await pressSend();
       await act(async () => {
         if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
         else if (failure === 'disposal') disposeModelController(state.client!);
@@ -636,6 +645,7 @@ describe('sending after a thread model pick', () => {
       expect.any(String)
     );
     expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(state.staged).toHaveLength(0);
     expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
   });
 
@@ -732,6 +742,85 @@ describe('sending after a thread model pick', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(state.resetEditor).not.toHaveBeenCalled();
   });
+
+  it('sends only the revised text once when Send is pressed again before confirmation', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const draft = structuredClone(followUpDraft);
+    await mountComposer(draft, { room, threadId: modelThread });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    state.plainText = 'A revised follow-up';
+    draft[0]!.children[0]!.text = state.plainText;
+    await pressSend();
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+
+    await act(async () => {
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        body: 'A revised follow-up',
+        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+      }),
+      expect.any(String)
+    );
+  });
+
+  it.each([false, true])(
+    'keeps a new attachment and its held caption for manual retry (pressed Send again: %s)',
+    async (pressedAgain) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      expect(modelWaitStatuses()).toHaveLength(1);
+
+      const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+      const mxc = 'mxc://example.org/notes';
+      state.staged = [
+        { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+      ];
+      state.uploads = [{ file, status: UploadStatus.Success, mxc }];
+      if (pressedAgain) {
+        await pressSend();
+        expect(modelWaitStatuses()).toHaveLength(0);
+        expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+          'Wait for the model change'
+        );
+      }
+      await act(async () => {
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(state.staged.map((item) => item.file)).toEqual([file]);
+      expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+        pressedAgain ? 'Wait for the model change' : 'The draft changed'
+      );
+
+      await pressSend();
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenNthCalledWith(
+        2,
+        room.roomId,
+        expect.objectContaining({ msgtype: 'm.file', url: mxc }),
+        expect.any(String)
+      );
+      expect(send).toHaveBeenLastCalledWith(
+        room.roomId,
+        expect.objectContaining({
+          body: modelFollowUp,
+          'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+        }),
+        expect.any(String)
+      );
+      expect(state.staged).toHaveLength(0);
+    }
+  );
 
   it.each(['attachment', 'voice', 'dictation'])(
     'leaves a pending %s send intact without replay',
