@@ -277,7 +277,7 @@ it('decrypts a quiet cached-sync marker even without its root or a timeline plac
     event.emit(MatrixEventEvent.Decrypted, event);
   });
 
-  await mx.startClient({ initialSyncLimit: 1 });
+  await mx.startClient({ initialSyncLimit: 1, threadSupport: true });
 
   const index = threadLinkIndex(mx);
   await vi.waitFor(() =>
