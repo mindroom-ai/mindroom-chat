@@ -32,6 +32,8 @@ import {
   getLoadedThreadSilentRuns,
   subscribeLoadedThreadSilentRuns,
 } from '../event-store/threads/loadedThreadSilentRuns';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
@@ -308,6 +310,116 @@ afterEach(() => {
   setKnownMindroomAgents(ME, new Set());
 });
 
+const liveRun = (id = '$live', body = 'Checking sample sensor', offset = 0) =>
+  run(id, offset, {
+    outcome: 'running',
+    thread_id: ROOT,
+    description: undefined,
+    ended_at_ms: undefined,
+    started_at_ms: Date.now() - 5000,
+  }, {
+    ...reference(),
+    msgtype: 'm.text',
+    body,
+    'io.mindroom.stream_status': 'streaming',
+  });
+
+const working = (room: Room, parent: MatrixEvent, active = true) => {
+  const sender = parent.getSender()!;
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...wire(event('$working', 0, MINDROOM_ACTIVE_RUNS_EVENT, {
+        version: 1,
+        updated_at: Date.now(),
+        threads: active ? [{ thread_id: ROOT }] : [],
+      })),
+      origin_server_ts: Date.now(),
+      sender,
+      state_key: sender,
+    }),
+  ]);
+};
+
+function ThreadLiveHistory({ room }: { room: Room }) {
+  const related = useThreadSilentRuns(room, ROOT);
+  const { rows, view } = projectThreadSilentRuns(
+    [event(ROOT, -100)], related, ROOT, undefined, new Set(), room
+  );
+  return (
+    <MatrixClientProvider value={room.client}>
+      {renderTimelineTiles({
+        virtualItems: rows.map((item, index) => ({
+          index, key: item.getId()!, size: 40, start: index * 40, end: (index + 1) * 40, lane: 0,
+        })),
+        threadId: ROOT,
+        threadEvents: rows,
+        silentRuns: view,
+        ignoredUsersSet: new Set(),
+        showHiddenEvents: false,
+        timelineSet: room.getUnfilteredTimelineSet(),
+        focusItem: undefined,
+        messageData,
+        renderEvent: ({ eventId }) => <span>{eventId}</span>,
+        isQuietMarkerRow: () => false,
+        measureElement: vi.fn(),
+      })}
+    </MatrixClientProvider>
+  );
+}
+
+describe('live silent replies', () => {
+  it('opens collapsed on reload and Stops the exact original without an agent reaction', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const checkpoint = event('$checkpoint', 10, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+      'm.new_content': { ...parent.getContent(), body: 'Sample checkpoint' },
+    });
+    working(room, parent);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(parent)] : [wire(checkpoint)],
+    }));
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
+    render(<ThreadLiveHistory room={room} />);
+    const pill = await screen.findByRole('button', { name: /silent run/i });
+    expect(pill.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('Sample checkpoint')).toBeNull();
+    const stop = screen.getByRole('button', { name: 'Stop reply' });
+    fireEvent.click(pill);
+    expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
+    fireEvent.click(stop);
+    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, null, 'm.reaction', {
+      'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
+    }, expect.any(String)));
+    act(() => working(room, parent, false));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
+  });
+
+  it('only displays the newest trusted, readable target under the matching Working lease', async () => {
+    const { mx, room } = fixture();
+    const stale = liveRun('$stale', 'Old progress', -10);
+    const parent = liveRun();
+    const forged = new MatrixEvent({ ...wire(liveRun('$forged')), sender: MEMBER });
+    const wrongRoot = liveRun('$wrong');
+    wrongRoot.getContent()['m.relates_to'] = reference('$other')['m.relates_to'];
+    const unreadable = cipher('$unreadable', 20, reference());
+    const redacted = liveRun('$redacted', 'Discarded', 30);
+    redacted.makeRedacted(event('$redaction', 40, 'm.room.redaction'), room);
+    working(room, parent);
+    working(room, forged);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [stale, parent, forged, wrongRoot, unreadable, redacted].map(wire) : [],
+    }));
+    render(<ThreadLiveHistory room={room} />);
+    const pill = await screen.findByRole('button', { name: /silent run/i });
+    expect(screen.getAllByRole('button', { name: 'Stop reply' })).toHaveLength(1);
+    fireEvent.click(pill);
+    expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
+    expect(screen.queryByText('Old progress')).toBeNull();
+  });
+});
+
 describe('silent scheduled audits', () => {
   it('validates the version, required fields and timestamps; routes either thread marker out of Classic', () => {
     const { room } = fixture();
@@ -376,6 +488,7 @@ describe('silent scheduled audits', () => {
       }
       const audits = [
         run('$run', 20),
+        liveRun('$live-hidden', 'Hidden progress', 25),
         event('$trigger', 30, 'io.mindroom.scheduled.trigger', silent),
         encrypted,
       ];
