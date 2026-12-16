@@ -2,7 +2,8 @@ import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, type Descendant } from 'slate';
+import { createEditor, Editor, Transforms, type Descendant } from 'slate';
+import { withHistory } from 'slate-history';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
@@ -43,6 +44,8 @@ import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSessionController';
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
+import { liveCaptureAtom } from './capture/liveCapture';
+import type { VoiceCaptureSession } from './voice/voiceCaptureSession';
 
 type EditorProps = {
   className?: string;
@@ -799,6 +802,33 @@ describe('sending after a thread model pick', () => {
     expect(state.resetEditor).not.toHaveBeenCalled();
   });
 
+  it('cancels a held send on edit even if undo restores the original text', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const editor = withHistory(createEditor());
+    editor.children = structuredClone(followUpDraft);
+    editor.onChange = () => state.editorProps?.onChange?.(editor.children);
+    await mountComposer(undefined, { editor, room, threadId: modelThread });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressSend();
+
+    await act(async () => {
+      Transforms.select(editor, Editor.end(editor, []));
+    });
+    expect(modelWaitStatuses()).toHaveLength(1);
+    await act(async () => {
+      Transforms.insertText(editor, ' in detail');
+    });
+    await act(async () => {
+      editor.undo();
+    });
+    expect(editor.children).toEqual(followUpDraft);
+    await act(async () => {
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+  });
+
   it('sends only the revised text once when Send is pressed again before confirmation', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const draft = structuredClone(followUpDraft);
@@ -875,6 +905,31 @@ describe('sending after a thread model pick', () => {
         expect.any(String)
       );
       expect(state.staged).toHaveLength(0);
+    }
+  );
+
+  it.each(['voice', 'dictation'])(
+    'does not replay held text when %s starts during the wait',
+    async (media) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      const store = createStore();
+      await mountComposer(followUpDraft, { room, store, threadId: modelThread });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressSend();
+      expect(modelWaitStatuses()).toHaveLength(1);
+
+      const voice = { kind: 'voice', session: {} as VoiceCaptureSession } as const;
+      await act(async () => {
+        if (media === 'voice') store.set(liveCaptureAtom, voice);
+        else state.dictating = true;
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      if (media === 'voice') expect(store.get(liveCaptureAtom)).toBe(voice);
+      expect(state.detachDictation).not.toHaveBeenCalled();
+      expect(state.sendAtPress).not.toHaveBeenCalled();
+      expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain('send again');
     }
   );
 

@@ -140,7 +140,7 @@ import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
-type ComposerProblem = CommandProblem & { kind?: 'model-pending' };
+type ComposerProblem = CommandProblem & { kind?: 'model-send-blocked' };
 
 const CreatePollDialog = React.lazy(async () => ({
   default: (await import('./polls/CreatePollDialog')).CreatePollDialog,
@@ -486,12 +486,22 @@ export function RoomInput({
   );
 
   const showModelSendBlocked = useCallback(
-    () => showCommandProblem({ kind: 'model-pending', message: t('composer.modelChangePending') }),
+    () =>
+      showCommandProblem({ kind: 'model-send-blocked', message: t('composer.modelChangePending') }),
+    [showCommandProblem, t]
+  );
+  const showModelDraftChanged = useCallback(
+    () =>
+      showCommandProblem({
+        kind: 'model-send-blocked',
+        message: t('composer.modelChangeDraftEdited'),
+      }),
     [showCommandProblem, t]
   );
   // A media-only retry can send without editing or resetting the draft.
   const clearModelSendBlocked = useCallback(
-    () => setCommandProblem((problem) => (problem?.kind === 'model-pending' ? undefined : problem)),
+    () =>
+      setCommandProblem((problem) => (problem?.kind === 'model-send-blocked' ? undefined : problem)),
     []
   );
 
@@ -1087,6 +1097,7 @@ export function RoomInput({
         const wait = { target: sendTarget, change: modelChange, document };
         modelSendWait.current = wait;
         setSubmittingDraft(wait);
+        clearModelSendBlocked();
         await modelChange.settled;
         if (!clearModelSendWait(wait)) return;
         if (!stillHere() || store.get(pendingUploadSendsAtom).has(textKey)) return;
@@ -1095,9 +1106,11 @@ export function RoomInput({
         if (
           document !== JSON.stringify(editor.children) ||
           attachments.isPreparingNow() ||
-          getDraftAttachments().length > 0
+          getDraftAttachments().length > 0 ||
+          dictation.getLiveStatus() !== 'idle' ||
+          (voiceActive && (voice.blocksSubmit() || store.get(liveCaptureAtom)?.kind === 'voice'))
         )
-          return showCommandProblem({ message: t('composer.modelChangeDraftEdited') });
+          return showModelDraftChanged();
         dismissLostFiles();
         dismissLostPastes();
       }
@@ -1179,6 +1192,7 @@ export function RoomInput({
       sessions,
       settlePastes,
       showCommandProblem,
+      showModelDraftChanged,
       showModelSendBlocked,
       store,
       t,
@@ -1264,6 +1278,13 @@ export function RoomInput({
     setCommandProblem((previous) =>
       previous?.document === editor.children ? previous : undefined
     );
+    const wait = modelSendWait.current;
+    if (
+      wait?.target === sendTarget &&
+      wait.document !== JSON.stringify(editor.children) &&
+      clearModelSendWait(wait)
+    )
+      showModelDraftChanged();
     attachments.onEditorChange();
     onAiEditChange();
     const empty = isEmptyEditor(editor);
@@ -1275,11 +1296,14 @@ export function RoomInput({
     if (store.get(draftAtom) !== draftBefore) sendTypingStatus(!empty);
   }, [
     attachments,
+    clearModelSendWait,
     editor,
     onAiEditChange,
     parseCommands,
     saveDraft,
+    sendTarget,
     sendTypingStatus,
+    showModelDraftChanged,
     store,
     textKey,
   ]);
