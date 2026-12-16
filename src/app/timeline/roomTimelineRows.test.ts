@@ -50,6 +50,23 @@ describe('timeline row sizing', () => {
     }
   });
 
+  it('estimates historical joins from the localized sentence, not the original body', () => {
+    const roomRowsRef = { current: [message('raw')] };
+    const opts = { compactLayout: true, chronologicalRoom: true, roomRowsRef, wrapChars: 20 };
+    const join = roomTimelineRowSizing({
+      ...opts,
+      readHistoricalActivity: () => ({
+        kind: 'join',
+        sentence: ['', 'river', ' ist dem Raum beigetreten'],
+      }),
+    });
+    const notice = roomTimelineRowSizing({
+      ...opts,
+      readHistoricalActivity: () => 'river ist dem Raum beigetreten',
+    });
+    expect(join.estimateSize(0)).toBe(notice.estimateSize(0));
+  });
+
   it.each([
     { readingLayout: false, headerPx: 60 },
     { readingLayout: true, headerPx: 68 },
