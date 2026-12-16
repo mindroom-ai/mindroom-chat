@@ -6,6 +6,7 @@ import {
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import {
   create,
   flushAsyncWork,
@@ -95,6 +96,20 @@ const renderThreadedView = async (
 
 importBeforeTests(() => import('../RoomTimeline'));
 
+const markImportedRoom = () => {
+  stateEventsByTypeMock.set('m.room.create', [
+    new MatrixEvent({
+      event_id: '$create',
+      room_id: '!room:example.org',
+      sender: '@alice:example.org',
+      origin_server_ts: 10,
+      type: 'm.room.create',
+      state_key: '',
+      content: { 'org.example.archive': true },
+    }),
+  ]);
+};
+
 describe('RoomTimeline threaded view and the filter bar', () => {
   it('sorts the threads by their latest reply under the bar in a room with agents', async () => {
     const renderer = await renderThreadedView(true);
@@ -146,17 +161,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           type: 'm.room.message',
           content: { msgtype: 'm.text', body },
         }) as unknown as ReturnType<typeof makeEvent>;
-      stateEventsByTypeMock.set('m.room.create', [
-        new MatrixEvent({
-          event_id: '$create',
-          room_id: '!room:example.org',
-          sender: '@alice:example.org',
-          origin_server_ts: 10,
-          type: 'm.room.create',
-          state_key: '',
-          content: { 'org.example.archive': true },
-        }),
-      ]);
+      markImportedRoom();
       const room = makeRoom({
         liveEvents: [
           stored('$before', 1, 'Before'),
@@ -175,6 +180,36 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       }
     }
   );
+
+  it.each([
+    ['$activity', ['$upload', '$activity']],
+    ['$caption', ['$caption']],
+  ] as const)('preserves paste visibility for %s', async (captionId, expectedRows) => {
+    markImportedRoom();
+    const fileName = 'mindroom-paste-a3f19c.txt';
+    const body = createPasteMarker({ id: 'paste-a3f19c', chars: 24000, fileName });
+    const room = makeRoom({
+      liveEvents: [
+        makeEvent('$upload', {
+          ts: 1,
+          content: { msgtype: 'm.file', body: fileName, url: 'mxc://example.org/paste' },
+        }),
+        makeEvent(captionId, { ts: 2, content: { msgtype: 'm.text', body } }),
+      ],
+    });
+    Object.assign(room.getUnfilteredTimelineSet(), {
+      relations: { getChildEventsForEvent: () => undefined },
+    });
+    const renderer = await renderThreadedView(false, undefined, { room });
+    try {
+      const caption = renderer.root.findAllByProps({ 'data-message-id': captionId })[0];
+      const historicalBody = captionId === '$activity' ? body : undefined;
+      expect(caption?.props.historicalActivityBody).toBe(historicalBody);
+      expect(getRenderedEventIds(renderer)).toEqual(expectedRows);
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
 
   it('hides ignored roots in plain Threads, but keeps a linked root and Classic visible', async () => {
     const lavender = Object.assign(makeEvent('$lavender', { isThreadRoot: true, ts: 1 }), {

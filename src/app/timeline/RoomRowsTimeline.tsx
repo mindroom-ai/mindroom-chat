@@ -450,6 +450,9 @@ export function RoomRowsTimeline({
     // Unlike thread row content, this getter has no revision for in-place SDK changes.
     getContent: (event) => getRoomRowContent(event),
     isHidden: isHiddenWithoutPastes,
+    // The notice stays visible but renders literal text, not inline files.
+    canRenderInlinePastes:
+      readHistoricalActivity && ((event) => readHistoricalActivity(event) === undefined),
     keepFile: pasteFileOwnsRow({
       pinnedIds: revealedIdsRef.current,
       forksByPoint: feature.forksByPoint,
