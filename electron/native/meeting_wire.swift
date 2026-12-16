@@ -126,13 +126,15 @@ struct MeetingEpisode {
 }
 
 struct MeetingEpisodes {
-    private var tracked: [MeetingProcessID: MeetingEpisode]?
+    private var tracked = [MeetingProcessID: MeetingEpisode]()
+    private(set) var tracking = false
     private var armed = false
 
-    var tracking: Bool { tracked != nil }
-
     mutating func configure(_ config: MeetingConfig, idle: Bool) {
-        tracked = config.enabled && !config.destinations.isEmpty ? (tracked ?? [:]) : nil
+        let enabled = config.enabled && !config.destinations.isEmpty
+        // Clear passive history on opt-out; explicit Dismiss or Stop while off can still suppress.
+        if tracking && !enabled { tracked.removeAll() }
+        tracking = enabled
         armed = idle && tracking
     }
 
@@ -140,24 +142,24 @@ struct MeetingEpisodes {
     mutating func captureStarted() { armed = false }
     func ready(_ id: MeetingProcessID, now: TimeInterval) -> Bool { armed && self[id].ready(now: now) }
 
-    subscript(id: MeetingProcessID) -> MeetingEpisode { tracked?[id] ?? MeetingEpisode() }
+    subscript(id: MeetingProcessID) -> MeetingEpisode { tracked[id] ?? MeetingEpisode() }
 
     mutating func update(users: Set<MeetingProcessID>, now: TimeInterval) {
-        guard let ids = tracked.map({ Set($0.keys).union(users) }) else { return }
-        for id in ids {
+        guard tracking else { return }
+        for id in Set(tracked.keys).union(users) {
             var episode = self[id]
             episode.update(input: users.contains(id), now: now)
-            tracked?[id] = episode.ended(now: now) ? nil : episode
+            tracked[id] = episode.ended(now: now) ? nil : episode
         }
     }
 
-    mutating func suppress(_ id: MeetingProcessID) { tracked?[id, default: MeetingEpisode()].dismissed = true }
+    mutating func suppress(_ id: MeetingProcessID) { tracked[id, default: MeetingEpisode()].dismissed = true }
 
     mutating func finish(_ id: MeetingProcessID, automatically: Bool) {
         // Auto-end has already seen a sustained mic-off. Do not dismiss the next mic episode.
-        if automatically { tracked?[id] = nil }
+        if automatically { tracked[id] = nil }
         else { suppress(id) }
     }
 
-    mutating func remove(pid: Int32) { tracked = tracked?.filter { $0.key.pid != pid } }
+    mutating func remove(pid: Int32) { tracked = tracked.filter { $0.key.pid != pid } }
 }
