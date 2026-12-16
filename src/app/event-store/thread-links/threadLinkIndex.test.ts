@@ -217,7 +217,9 @@ it('loads a cold local half and seeks its counterpart only in bounded recent mar
 
 it('keeps readable encrypted markers in both history pages when another reference lacks a key', async () => {
   vi.useFakeTimers();
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const { mx, work, notes, index } = setup();
   for (const room of [work, notes]) {
     room.currentState.setStateEvents([

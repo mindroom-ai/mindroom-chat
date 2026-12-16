@@ -13,7 +13,10 @@ import {
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { observeThreadLinks, threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import {
+  observeThreadLinks,
+  threadLinkIndex,
+} from '../../event-store/thread-links/threadLinkIndex';
 import {
   clearThreadSummarySharedState,
   storeThreadSummaryInState,
