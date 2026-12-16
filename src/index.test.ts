@@ -168,16 +168,20 @@ describe('application bootstrap', () => {
   });
 
   it.each([
-    ['MacIntel', 'Chrome/140.0 Safari/537.36', 0, false, 'filter'],
-    ['MacIntel', 'Chromium/140.0', 0, false, 'filter'],
-    ['MacIntel', 'Version/26.0 Safari/605.1.15', 0, false, ''],
-    ['MacIntel', 'Firefox/140.0', 0, false, ''],
-    ['Win32', 'Chrome/140.0', 0, false, ''],
-    ['MacIntel', 'Chrome/140.0', 5, false, ''],
-    ['MacIntel', 'Chrome/140.0 Electron/42.0', 0, true, ''],
+    ['MacIntel', 'Chrome/140.0 Safari/537.36', 0, '/', false, 'filter'],
+    ['MacIntel', 'Chromium/140.0', 0, '/', false, 'filter'],
+    ['MacIntel', 'Version/26.0 Safari/605.1.15', 0, '/', false, ''],
+    ['MacIntel', 'Firefox/140.0', 0, '/', false, ''],
+    ['Win32', 'Chrome/140.0', 0, '/', false, ''],
+    ['MacIntel', 'Chrome/140.0', 5, '/', false, ''],
+    ['MacIntel', 'Chrome/140.0 Electron/42.0', 0, '/', true, 'filter'],
+    ['MacIntel', 'Chrome/140.0 Electron/42.0', 0, '/quick-capture/', true, ''],
+    ['MacIntel', 'Chrome/140.0 Electron/42.0', 0, '/shell-approval/', true, ''],
+    ['MacIntel', 'Chrome/140.0 Safari/537.36', 0, '/quick-capture/', false, 'filter'],
+    ['Win32', 'Chrome/140.0 Electron/42.0', 0, '/', true, ''],
   ])(
-    'sets the body scroll hint before mount (%s, %s, %i touch points)',
-    async (platform, userAgent, maxTouchPoints, desktop, hint) => {
+    'sets the body compositor hint before mount (%s, %s, %i touch points, %s)',
+    async (platform, userAgent, maxTouchPoints, path, desktop, hint) => {
       vi.stubGlobal('navigator', { platform, userAgent, maxTouchPoints });
       if (desktop) vi.stubGlobal('mindroomDesktop', { onShellEvent: vi.fn(() => vi.fn()) });
       mocks.render.mockImplementationOnce(() => {
@@ -185,9 +189,14 @@ describe('application bootstrap', () => {
         expect(document.body.style.filter).toBe('');
       });
 
-      await import('./index');
-
-      expect(mocks.render).toHaveBeenCalledOnce();
+      const originalUrl = window.location.href;
+      window.history.replaceState(null, '', path);
+      try {
+        await import('./index');
+        expect(mocks.render).toHaveBeenCalledOnce();
+      } finally {
+        window.history.replaceState(null, '', originalUrl);
+      }
     }
   );
 
