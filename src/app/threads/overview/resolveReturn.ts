@@ -87,7 +87,8 @@ export function useResolveReturn(
       const left = departure.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
-      presentation ??= frame.show(list, stop, returningFocus);
+      const pendingWrite = arrived && !paused && !write.written;
+      presentation ??= frame.show(list, stop, returningFocus, pendingWrite);
       if (presentation === null && arrived && !paused) return stop();
       if (presentation && arrived && !paused && write.written) {
         played = true;

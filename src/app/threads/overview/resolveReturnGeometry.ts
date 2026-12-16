@@ -107,7 +107,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       snapshot.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
   }
 
-  return (next: HTMLElement, stop: () => void, returningFocus: boolean) => {
+  return (next: HTMLElement, stop: () => void, returningFocus: boolean, pendingWrite: boolean) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
@@ -182,7 +182,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       parts.forEach((part) => part.finish());
       parts = holdLayout(rows, bounds);
     });
-    let timer: number | undefined;
+    let timer = pendingWrite ? window.setTimeout(stop, LONGEST_PLAY_MS) : undefined;
     let raf = 0;
     let finished = false;
     const finish = () => {
@@ -199,6 +199,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     return {
       finish,
       play: () => {
+        window.clearTimeout(timer);
         const mark = () => copy.setAttribute('data-resolve-return-playing', '');
         // No intermediate paint or movement for reduced motion. The hold ends in one jump.
         if (!motionAllowed()) {

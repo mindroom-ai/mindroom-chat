@@ -27,6 +27,7 @@ import {
 } from '../../navigation/phonePageSlide';
 import { AllThreadsStage } from '../../shell/AllThreadsStage';
 import { useAllThreadsUnderLayer } from '../all/allThreadsUnderLayerContext';
+import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadLayout } from './compactRoomSections';
 import { useCompactColumnsAvailable } from './useCompactColumnsAvailable';
@@ -395,6 +396,27 @@ it('retains the first frame beyond 220 ms for the matching write acknowledgement
   act(() => acknowledge(true));
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(PLAYING)?.textContent).toContain('$a');
+  await act(() => vi.advanceTimersByTimeAsync(LONGEST_PLAY_MS - 600));
+  expect(page.container.querySelector(PLAYING)).not.toBeNull();
+});
+
+it('unblocks the live layout after a stalled write and never replays its late receipt', async () => {
+  vi.useFakeTimers();
+  const page = startReturn({ delayed: true });
+  resolveAndBack(page);
+  const departure = () => page.container.querySelector(DEPARTURE);
+  const neighbor = page.container.querySelector<HTMLElement>('[data-motion-row="$b"]')!;
+  await act(() => vi.advanceTimersByTimeAsync(LONGEST_PLAY_MS - 1));
+  expect(departure()?.textContent).toContain('$a');
+  expect(neighbor.style.translate).toBe('0px 100px');
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(departure()).toBeNull();
+  expect(neighbor.style.translate).toBe('');
+  expect(neighbor.style.transition).toBe('');
+
+  act(() => acknowledge(true));
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(departure()).toBeNull();
 });
 
 it('does not replay if Show beside already exposed the overview', async () => {
