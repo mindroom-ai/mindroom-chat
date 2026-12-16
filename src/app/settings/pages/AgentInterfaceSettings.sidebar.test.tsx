@@ -104,7 +104,7 @@ const render = (config: ClientConfig = {}, visible = true) => {
 
 const toggle = (name: string) => screen.getByRole('switch', { name });
 
-function expectReveal(container: HTMLElement, id: string) {
+async function expectReveal(container: HTMLElement, id: string, afterReveal?: () => Promise<void>) {
   const target = toggle('Reviews').closest<HTMLElement>('[data-setting-id]')!;
   const scroll = vi.fn();
   Object.defineProperty(target, 'scrollIntoView', { value: scroll });
@@ -113,6 +113,8 @@ function expectReveal(container: HTMLElement, id: string) {
   try {
     expect(scroll).toHaveBeenCalled();
     expect(document.activeElement).toBe(target);
+    expect(target.hasAttribute('data-settings-highlight')).toBe(true);
+    await afterReveal?.();
   } finally {
     clear();
   }
@@ -244,7 +246,7 @@ describe('Settings > Sidebar', () => {
       [{ key: 'example/reviews', label: 'Reviews', description: 'Review requests' }]
     );
     expect(result?.setting.page).toBe('sidebar');
-    expectReveal(container, result!.setting.id);
+    await expectReveal(container, result!.setting.id);
 
     act(() => store.set(reviewsState, { visible: true }));
     expect(toggle('Reviews').matches(':disabled')).toBe(false);
@@ -292,24 +294,42 @@ describe('Settings > Sidebar', () => {
     expect(toggle('Reviews').getAttribute('aria-checked')).toBe('false');
   });
 
-  it.each(['throws', 'suspends'] as const)('isolates a tab whose hook %s', async (failure) => {
+  it('isolates a tab whose hook throws', async () => {
     state.showPluginTabs = true;
     const { store, container } = render();
-    if (failure === 'throws') vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await act(async () => {
-      store.set(reviewsState, {
-        visible: true,
-        failure: failure === 'throws' ? new Error('not ready') : new Promise<void>(() => undefined),
-      });
-    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    act(() => store.set(reviewsState, { visible: true, failure: new Error('not ready') }));
     expect(toggle('Reviews').matches(':disabled')).toBe(true);
     expect(toggle('Builds').matches(':disabled')).toBe(false);
-    expectReveal(container, 'plugin-rail-tab:example/reviews');
-    if (failure === 'throws') {
-      expect(reportBoundaryError).toHaveBeenCalledWith(
-        expect.objectContaining({ message: '[plugin example@1.0.0] not ready' }),
-        expect.any(String)
-      );
-    }
+    await expectReveal(container, 'plugin-rail-tab:example/reviews');
+    expect(reportBoundaryError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: '[plugin example@1.0.0] not ready' }),
+      expect.any(String)
+    );
   });
+
+  it.each([false, true])(
+    'keeps search focus and highlight when a pending tab resolves as unavailable (pinned: %s)',
+    async (pinned) => {
+      state.showPluginTabs = true;
+      if (pinned) state.shownPluginRailTabs = ['example/reviews'];
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      const { store, container } = render();
+      await act(async () => store.set(reviewsState, { visible: false, failure: promise }));
+      expect(toggle('Reviews').matches(':disabled')).toBe(!pinned);
+      expect(toggle('Builds').matches(':disabled')).toBe(false);
+
+      await expectReveal(container, 'plugin-rail-tab:example/reviews', async () => {
+        await act(async () => resolve());
+        const control = toggle('Reviews');
+        expect(control.matches(':disabled')).toBe(!pinned);
+        const tile = control.closest('[data-setting-id]');
+        expect(tile?.hasAttribute('data-settings-highlight')).toBe(true);
+        expect(document.activeElement).toBe(tile);
+      });
+    }
+  );
 });

@@ -20,8 +20,6 @@ type SettingTileProps = {
    * applies (this device, the account, the room) at the end of its description line.
    */
   focusId?: string;
-  /** Let search focus the tile itself when its control is disabled. */
-  tabIndex?: number | undefined;
   /** Turn off the row label only when the containing section supplies the same scope. */
   showScope?: boolean;
 };
@@ -70,7 +68,6 @@ const useNamedToggle = (titleId: string | undefined, descriptionId: string | und
 export function SettingTile(props: SettingTileProps) {
   const {
     focusId,
-    tabIndex,
     before,
     after,
     title,
@@ -95,7 +92,6 @@ export function SettingTile(props: SettingTileProps) {
   return (
     <Box
       data-setting-id={focusId}
-      tabIndex={tabIndex}
       className={wrapAfter ? css.WrapAfter : undefined}
       gap="300"
       alignItems="Center"

@@ -22,18 +22,17 @@ type AgentInterfaceSettingsProps = {
 };
 
 type SidebarSettingSwitchProps = {
-  focusId: string;
   title: string;
   description: string;
 };
 
 function SidebarSettingSwitch({
-  focusId,
-  title,
   description,
   available = true,
   toggle: { checked, saveFailed, setChecked },
+  ...tile
 }: SidebarSettingSwitchProps & {
+  focusId?: string;
   available?: boolean;
   toggle: ReturnType<typeof useRailButtonToggle>;
 }) {
@@ -42,10 +41,8 @@ function SidebarSettingSwitch({
 
   return (
     <SettingTile
-      focusId={focusId}
-      title={title}
+      {...tile}
       description={available ? description : t('featureUi.settings.sidebar.tabUnavailable')}
-      tabIndex={disabled ? -1 : undefined}
       after={<Switch variant="Primary" value={checked} onChange={setChecked} disabled={disabled} />}
     >
       {saveFailed && (
@@ -61,24 +58,37 @@ function AccountSettingSwitch({
   button,
   ...tile
 }: SidebarSettingSwitchProps & { button: RailButton }) {
-  return <SidebarSettingSwitch {...tile} toggle={useRailButtonToggle(button)} />;
+  return (
+    <SidebarSettingSwitch
+      {...tile}
+      focusId={SIDEBAR_SWITCH_SETTINGS[button]}
+      toggle={useRailButtonToggle(button)}
+    />
+  );
 }
 
 function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
   const { t } = useTranslation();
   const toggle = usePluginRailTabToggle(tab.key);
+  // Keep the search target mounted while the tab hook suspends or fails.
   return (
-    <PluginRailTabAvailability tab={tab}>
-      {(available) => (
-        <SidebarSettingSwitch
-          focusId={pluginRailTabSettingId(tab.key)}
-          title={tab.label}
-          description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
-          toggle={toggle}
-          available={available}
-        />
-      )}
-    </PluginRailTabAvailability>
+    <div
+      data-setting-id={pluginRailTabSettingId(tab.key)}
+      tabIndex={tab.useState ? -1 : undefined}
+      role="group"
+      aria-label={tab.label}
+    >
+      <PluginRailTabAvailability tab={tab}>
+        {(available) => (
+          <SidebarSettingSwitch
+            title={tab.label}
+            description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
+            toggle={toggle}
+            available={available}
+          />
+        )}
+      </PluginRailTabAvailability>
+    </div>
   );
 }
 
@@ -179,7 +189,6 @@ export function AgentInterfaceSettings({ className }: AgentInterfaceSettingsProp
               {switches.map(([button, label, description]) => (
                 <AccountSettingSwitch
                   key={button}
-                  focusId={SIDEBAR_SWITCH_SETTINGS[button]}
                   button={button}
                   title={label}
                   description={description}
