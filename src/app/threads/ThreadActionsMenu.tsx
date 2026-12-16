@@ -602,7 +602,7 @@ export function ThreadActionsMenu({
     });
   }
 
-  if (canWriteThreadLink(mx, room)) {
+  if (isConfirmedMatrixEventId(rootId) && canWriteThreadLink(mx, room)) {
     forkItems.push({
       action: 'threadLink',
       label: t('threadLinks.choose'),
