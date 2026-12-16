@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
@@ -142,12 +142,24 @@ const makeViewModel = (
   ...overrides,
 });
 
+const roots = new Map(
+  ['$first', '$second', '$third'].map((id) => [
+    id,
+    new MatrixEvent({
+      type: 'm.room.message',
+      event_id: id,
+      room_id: '!room:server',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
 const makeProps = (): CompactRoomViewProps => ({
-  // Its thread roots are not loaded: no card holds a call's row.
   room: {
     roomId: '!room:server',
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
     getThread: () => null,
+    findEventById: (id: string) => roots.get(id),
   } as unknown as Room,
   threadRootIds: state.models.map((model) => model.id.threadRootId),
   threadRecordMap: new Map(),

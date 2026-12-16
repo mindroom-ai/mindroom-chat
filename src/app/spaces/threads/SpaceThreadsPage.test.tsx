@@ -1637,6 +1637,16 @@ describe('SpaceThreadsPage', () => {
   it('tracks pinned state in flat mode and refreshes card permissions live on power-level updates', () => {
     const eng = makeRoom(ROOM_ENG, 'Engineering', {
       hasAgent: true,
+      timelineEvents: [
+        new MatrixEvent({
+          type: 'm.room.message',
+          event_id: '$open',
+          room_id: ROOM_ENG,
+          sender: ME,
+          origin_server_ts: NOW - 20_000,
+          content: { msgtype: 'm.text', body: 'Open card' },
+        }),
+      ],
       pinnedEventIds: ['$pinned'],
     });
     const entries = [
