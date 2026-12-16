@@ -159,7 +159,6 @@ export const deploymentThemesAtom = atom(
   (_get, set, themes: DeploymentThemes) => set(liveDeploymentThemesAtom, themes)
 );
 
-export const deploymentThemeAtom = atom((get) => get(deploymentThemesAtom).deploymentTheme);
 export const customThemeAtom = atom((get) => get(deploymentThemesAtom).customTheme);
 
 export const availableThemesAtom = atom((get) => {

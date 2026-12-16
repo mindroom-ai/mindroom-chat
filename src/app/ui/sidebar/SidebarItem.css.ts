@@ -143,11 +143,8 @@ const railButtonFill = (tone: string, percent: number) =>
  */
 const pressed = `${sidebarItemRoot} &&:active`;
 
-/** A raised rail button that is hovered, focused or has its menu open, under `scope`. */
-const raisedEngaged = (dark = false) =>
-  [':hover', ':focus-visible', menuOpen]
-    .map((state) => (dark ? inDarkTheme(`&&&${state}`) : `&&&${state}`))
-    .join(', ');
+/** A raised rail button that is hovered, focused or has its menu open. */
+const raisedEngaged = `&&&:is(:hover, :focus-visible, ${menuOpen})`;
 
 /** The 42 px rounded square that a rail entry's icon or avatar fills. */
 export const SidebarAvatar = recipe({
@@ -239,14 +236,14 @@ export const SidebarAvatar = recipe({
             backdropFilter: 'none',
             WebkitBackdropFilter: 'none',
           },
-          [raisedEngaged()]: {
+          [raisedEngaged]: {
             backgroundColor: railButtonFill(color.Secondary.ContainerLine, 82),
           },
           // room-dark.png: on dark rails the button barely lifts off the rail; its rim shows it.
           [inDarkTheme('&&&')]: {
             backgroundColor: railButtonFill(color.Background.ContainerHover, 10),
           },
-          [raisedEngaged(true)]: {
+          [inDarkTheme(raisedEngaged)]: {
             backgroundColor: railButtonFill(color.Background.ContainerActive, 50),
           },
         },

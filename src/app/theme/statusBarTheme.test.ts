@@ -34,14 +34,14 @@ describe('syncNativeStatusBarTheme', () => {
   });
 
   it.each([
-    ['light', Style.Light],
-    ['dark', Style.Dark],
+    ['light', Style.Light, '#FFFFFF'],
+    ['dark', Style.Dark, '#042018'],
   ] as const)(
     'uses %s theme status icons on iOS without changing native webview geometry',
-    (scheme, style) => {
+    (scheme, style, color) => {
       vi.mocked(isNativeIOS).mockReturnValue(true);
 
-      syncNativeStatusBarTheme(scheme);
+      syncNativeStatusBarTheme(scheme, color);
 
       expect(SystemBars.setStyle).not.toHaveBeenCalled();
       expect(StatusBar.setOverlaysWebView).not.toHaveBeenCalled();
@@ -52,13 +52,13 @@ describe('syncNativeStatusBarTheme', () => {
 
   it.each([
     ['light', SystemBarsStyle.Light, Style.Light, '#FFFFFF'],
-    ['dark', SystemBarsStyle.Dark, Style.Dark, '#1A1A1A'],
+    ['dark', SystemBarsStyle.Dark, Style.Dark, '#042018'],
   ] as const)(
     'syncs SystemBars and StatusBar %s theme on Android',
     (scheme, systemBarsStyle, statusBarStyle, color) => {
       vi.mocked(isNativeAndroid).mockReturnValue(true);
 
-      syncNativeStatusBarTheme(scheme);
+      syncNativeStatusBarTheme(scheme, color);
 
       expect(SystemBars.setStyle).toHaveBeenCalledWith({
         style: systemBarsStyle,
@@ -74,7 +74,7 @@ describe('syncNativeStatusBarTheme', () => {
     vi.mocked(isNativeAndroid).mockReturnValue(true);
     vi.mocked(StatusBar.setBackgroundColor).mockRejectedValueOnce(new Error('unsupported'));
 
-    expect(() => syncNativeStatusBarTheme('dark')).not.toThrow();
+    expect(() => syncNativeStatusBarTheme('dark', '#042018')).not.toThrow();
     await Promise.resolve();
     expect(SystemBars.setStyle).toHaveBeenCalledWith({
       style: SystemBarsStyle.Dark,
@@ -83,7 +83,7 @@ describe('syncNativeStatusBarTheme', () => {
   });
 
   it('does nothing outside the native iOS and Android wrappers', () => {
-    syncNativeStatusBarTheme('light');
+    syncNativeStatusBarTheme('light', '#FFFFFF');
 
     expect(SystemBars.setStyle).not.toHaveBeenCalled();
     expect(StatusBar.setOverlaysWebView).not.toHaveBeenCalled();

@@ -3,15 +3,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 
 import { isNativeAndroid, isNativeIOS } from '../native/nativeSso';
 
-const ANDROID_STATUS_BAR_COLORS = {
-  dark: '#1A1A1A',
-  light: '#FFFFFF',
-} as const;
-
-export const syncNativeStatusBarTheme = (
-  scheme: 'light' | 'dark',
-  background: string = ANDROID_STATUS_BAR_COLORS[scheme]
-): void => {
+export const syncNativeStatusBarTheme = (scheme: 'light' | 'dark', background: string): void => {
   const style = scheme === 'dark' ? Style.Dark : Style.Light;
 
   if (isNativeIOS()) {
