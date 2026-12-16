@@ -16,6 +16,7 @@ import type { ThreadModelContent } from '../../matrix/protocol/threadModel';
 import { listSessions } from '../../matrix/session/sessions';
 import type { TUploadContent } from '../../matrix/matrix';
 import { isUploadItemReady, UploadStatus, type TUploadItem } from '../../matrix/state/upload';
+import { getPendingThreadModelChange } from '../../models/modelController';
 import type { MidTurnMode } from '../../preferences/midTurnModes';
 import type { SlashCommand } from '../commands/useCommands';
 import { composeTextMessage, withMention } from '../composeTextMessage';
@@ -162,6 +163,11 @@ export type StartDetachedDictationSendInput = {
   sendContext: RoomInputSendContext;
   composerContext: ComposerContext;
   session: DictationSession;
+  modelChange?: NonNullable<ReturnType<typeof getPendingThreadModelChange>> & {
+    threadId: string | undefined;
+    pendingMessage: string;
+    onUnconfirmed: () => void;
+  };
   docSnapshot: Descendant[];
   savedSelection: BaseRange | null;
   pendingMarks: Record<string, unknown> | null;
@@ -295,6 +301,7 @@ export const startDetachedDictationSend = (
   input: StartDetachedDictationSendInput
 ): DetachedDictationSend => {
   const { store, mx, ownerKey, sendContext, composerContext, session, ask, attachments } = input;
+  const { modelChange } = input;
   const { roomId, replyDraft } = sendContext;
   const sameAccount = captureAccountGuard(store);
   const destinationAtom =
@@ -693,6 +700,24 @@ export const startDetachedDictationSend = (
       return;
     }
 
+    // Unlike live media, dictation can finish at the press and hold only its captured text for
+    // delivery. No later draft, recording, or picker command belongs to this handoff.
+    if (modelChange) {
+      await modelChange.settled;
+      if (discarded) return;
+      if (!isLive()) {
+        settleJournal();
+        abortDetachedSend();
+        return;
+      }
+      if (!modelChange.isApplied()) {
+        restoreDraftAndCleanup(mergedFallback);
+        settleJournal();
+        modelChange.onUnconfirmed();
+        return;
+      }
+    }
+
     const liveRoom = mx.getRoom(roomId);
     if (!liveRoom || (ask && !ask.canSend(liveRoom))) {
       restoreDraftAndCleanup(mergedFallback);
@@ -728,6 +753,7 @@ export const startDetachedDictationSend = (
     clearMatchingError();
     if (textContent) input.dismissLostNotices?.();
 
+    let refusedForModel = false;
     let textOutcome: 'consumed' | 'restored' | undefined;
     const onTextConsumed = (restoredDraft?: Descendant[]) => {
       if (textOutcome) return;
@@ -745,6 +771,10 @@ export const startDetachedDictationSend = (
         if (textOutcome === 'consumed') releaseEmptyDraftDestination();
       }
       settleJournal();
+      if (restoredDraft && refusedForModel && isLive()) {
+        if (replyDraft) input.restoreReplyDraft(replyDraft);
+        modelChange?.onUnconfirmed();
+      }
     };
     // After handoff the send controller, not account-switch cleanup, owns draft restoration.
     sendSessionOwnsDraft = true;
@@ -753,8 +783,18 @@ export const startDetachedDictationSend = (
         sendCommitted = true;
         setEntryStatus('sending');
       }
+      const base = buildSendSessionBase(liveRoom, textContent);
       await input.sessions.startSendSession({
-        ...buildSendSessionBase(liveRoom, textContent),
+        ...base,
+        beforeSend: modelChange
+          ? (sentTo, actualThread) => {
+              refusedForModel =
+                !modelChange.isApplied() ||
+                sentTo.roomId !== roomId ||
+                actualThread !== modelChange.threadId;
+              return !refusedForModel && base.beforeSend(sentTo);
+            }
+          : base.beforeSend,
         rootModel: effectiveRootModel ?? null,
         batch: { fileItems: sendStaged },
         completeWithinCall: Boolean(input.prepareAttachmentsForSend && sendStaged.length > 0),
@@ -958,6 +998,9 @@ export const startDetachedDictationSend = (
 
   function sendAsVoice() {
     if (!isLive() || currentEntry.status !== 'failed') return;
+    // Voice fallback is a fresh media press, not part of the held text delivery.
+    if (modelChange && getPendingThreadModelChange(mx, roomId, modelChange.threadId))
+      return markFailed(modelChange.pendingMessage);
     clearMatchingError();
     setEntryStatus('sending');
     void runSendAsVoice().catch((error: unknown) => {

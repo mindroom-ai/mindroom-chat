@@ -494,7 +494,9 @@ export function RoomInput({
   // A media-only retry can send without editing or resetting the draft.
   const clearModelSendBlocked = useCallback(
     () =>
-      setCommandProblem((problem) => (problem?.kind === 'model-send-blocked' ? undefined : problem)),
+      setCommandProblem((problem) =>
+        problem?.kind === 'model-send-blocked' ? undefined : problem
+      ),
     []
   );
 
@@ -846,35 +848,47 @@ export function RoomInput({
       };
       if (
         modelChange &&
-        (liveDictation === 'sendable' ||
-          (voiceActive &&
-            !waited &&
-            (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')))
+        voiceActive &&
+        !waited &&
+        (voiceOnly || voice.hasVoice || store.get(liveCaptureAtom)?.kind === 'voice')
       )
         return refuseModelSend();
+      const getDraftAttachments = () => {
+        const { staged, enrolled } = attachments.access.snapshot();
+        return staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
+      };
       if (!waited && liveDictation === 'sendable') {
         const startKey = dictationHandoffRef.current.composerKey;
+        if (modelChange && getDraftAttachments().length > 0) return refuseModelSend();
         const settled = settlePastes();
         if (settled !== true) {
-          const ok = await settled.catch(() => false);
-          if (!ok || !mountedRef.current || dictationHandoffRef.current.composerKey !== startKey) {
-            return;
+          // A missing paste is also an attachment, not text that can wait by itself.
+          if (modelChange) {
+            void settled.catch(() => undefined);
+            return refuseModelSend();
           }
+          const document = editor.children;
+          const capture = store.get(liveCaptureAtom);
+          const ok = await settled.catch(() => false);
+          if (
+            !ok ||
+            !sameAccount() ||
+            !mountedRef.current ||
+            liveSendTarget.current !== sendTarget ||
+            dictationHandoffRef.current.composerKey !== startKey ||
+            editor.children !== document ||
+            store.get(liveCaptureAtom) !== capture
+          )
+            return;
+          if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return refuseModelSend();
           if (settlePastes() !== true) return;
         }
         const { composerKey: _composerKey, ...live } = dictationHandoffRef.current;
         if (store.get(pendingUploadSendsAtom).has(live.draftKey)) return;
         if (isLocalEchoEventId(live.threadId) || (live.ask && !live.ask.canSend())) return;
-        const targetThread = live.threadingEnabled
-          ? (getReplyThreadRootId(live.replyDraft?.relation) ?? live.threadId)
-          : undefined;
-        if (
-          (live.roomId !== roomId || targetThread !== sendThreadId) &&
-          getPendingThreadModelChange(mx, live.roomId, targetThread)
-        )
-          return refuseModelSend();
         const detached = dictation.detachForSend();
         if (!detached) return;
+        clearModelSendWait();
         clearModelSendBlocked();
         handoffComposerDictationSend({
           ...live,
@@ -884,6 +898,15 @@ export function RoomInput({
           composerContext: { roomId: live.roomId, threadId: live.draftThreadId },
           session: detached.session,
           savedSelection: detached.savedSelection,
+          modelChange: modelChange && {
+            ...modelChange,
+            threadId: sendThreadId,
+            pendingMessage: t('composer.modelChangePending'),
+            onUnconfirmed: () => {
+              if (mountedRef.current && dictationHandoffRef.current.composerKey === startKey)
+                showModelSendProblem(t('composer.modelChangeNotConfirmed'));
+            },
+          },
           preExistingContent: buildTextContent(mode),
           midTurnMode: mode,
           explicitMidTurnMode: explicitMode !== undefined,
@@ -965,10 +988,6 @@ export function RoomInput({
         return;
       if (holdForRoot({ kind: 'message', mode: explicitMode, sendAnyway })) return;
       const textContent = modelChange ? buildTextContent(mode) : takeText();
-      const getDraftAttachments = () => {
-        const { staged, enrolled } = attachments.access.snapshot();
-        return staged.filter((item) => !enrolled.some((entry) => entry.file === item.file));
-      };
       const items = getDraftAttachments();
       if (deferredDraft && !textContent && items.length === 0) return;
       const beforeSend = (sentTo: Room) => sameAccount() && (ask?.canSend(sentTo) ?? true);

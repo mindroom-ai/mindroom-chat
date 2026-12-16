@@ -2,7 +2,7 @@ import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, Editor, Transforms, type Descendant } from 'slate';
+import { createEditor, Editor, Node, Transforms, type Descendant } from 'slate';
 import { withHistory } from 'slate-history';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -36,7 +36,11 @@ import {
 } from '../navigation/conversationView';
 import { PopOut } from '../ui/directional';
 import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
-import { roomIdToReplyDraftAtomFamily, roomUploadAtomFamily } from './roomInputDrafts';
+import {
+  detachedDictationSendsAtom,
+  roomIdToReplyDraftAtomFamily,
+  roomUploadAtomFamily,
+} from './roomInputDrafts';
 import { RoomInputReplyPreview } from './RoomInputReplyPreview';
 import type { SlashCommand } from './commands/useCommands';
 import type { RoomInputProps } from './RoomInput';
@@ -45,6 +49,7 @@ import type { StartRoomInputSendSessionOptions } from './useRoomInputSendSession
 import { ComposerIconButton } from './ComposerIconButton';
 import { ComposerSendButton } from './ComposerSendButton';
 import { liveCaptureAtom } from './capture/liveCapture';
+import type { DictationFinishResult, DictationSession } from './dictation/dictationSession';
 import type { VoiceCaptureSession } from './voice/voiceCaptureSession';
 
 type EditorProps = {
@@ -111,7 +116,8 @@ vi.mock('folds', async (importOriginal) => {
     toRem,
   };
 });
-vi.mock('../editor/utils', () => ({
+vi.mock('../editor/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../editor/utils')>()),
   getMentions: () => ({ users: new Set<string>(), room: false }),
   getPrevWorldRange: () => ({}),
   isEmptyEditor: () => false,
@@ -299,8 +305,8 @@ vi.mock('./dictation/useRoomInputDictation', () => ({
   useRoomInputDictation: () => ({
     available: false,
     blocksSubmit: false,
-    canSend: false,
-    active: false,
+    canSend: state.dictating,
+    active: state.dictating,
     disabled: true,
     label: 'Dictate',
     button: null,
@@ -321,8 +327,8 @@ afterEach(() => {
   vi.useRealTimers();
   state.editorProps = undefined;
   state.startSendSession.mockClear();
-  state.resetEditor.mockClear();
-  state.restoreEditorContent.mockClear();
+  state.resetEditor.mockReset();
+  state.restoreEditorContent.mockReset();
   state.restoreSentText.mockClear();
   state.commands = {};
   state.commandThread = undefined;
@@ -331,7 +337,7 @@ afterEach(() => {
   state.uploads = [];
   state.hasVoice = false;
   state.dictating = false;
-  state.detachDictation.mockClear();
+  state.detachDictation.mockReset();
   state.isPreparing = false;
   state.sendAtPress.mockReset();
   state.sendAtPress.mockReturnValue(undefined);
@@ -944,7 +950,104 @@ describe('sending after a thread model pick', () => {
     }
   );
 
-  it.each(['attachment', 'voice', 'dictation'])(
+  it.each(['transcript first', 'confirmation first', 'rejected', 'superseded', 'cancelled'])(
+    'finishes dictation at the press and holds only delivery (%s)',
+    async (order) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      vi.spyOn(state.client!, 'getRoom').mockReturnValue(room);
+      const store = createStore();
+      // Finish from a room composer whose reply goes to the thread with the pending pick.
+      const reply = {
+        userId: modelRouter,
+        eventId: '$reply',
+        body: 'Earlier reply',
+        relation: { rel_type: RelationType.Thread, event_id: modelThread },
+      };
+      const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
+      store.set(replyAtom, reply);
+      const editor = createEditor();
+      editor.children = structuredClone(followUpDraft);
+      const { resetEditor, restoreEditorContent } =
+        await vi.importActual<typeof import('../editor/utils')>('../editor/utils');
+      state.resetEditor.mockImplementationOnce(resetEditor);
+      state.restoreEditorContent.mockImplementationOnce(restoreEditorContent);
+      let finish!: (result: DictationFinishResult) => void;
+      const transcript = new Promise<DictationFinishResult>((resolve) => {
+        finish = resolve;
+      });
+      const session = {
+        finish: vi.fn(() => transcript),
+        discard: vi.fn(async () => undefined),
+        getSnapshot: () => ({ elapsedMs: 1000 }),
+        getJournalId: () => undefined,
+      };
+      state.dictating = true;
+      state.detachDictation.mockImplementationOnce(() => {
+        state.dictating = false;
+        return { session: session as unknown as DictationSession, savedSelection: null };
+      });
+      await mountComposer(undefined, { editor, store, room });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      expect(renderer!.root.findByType(ComposerSendButton).props.label).toBe('Finish and send');
+      await pressSend();
+
+      expect(session.finish).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledTimes(1);
+      const [pending] = store.get(detachedDictationSendsAtom).values();
+      expect(pending).toMatchObject({ status: 'sending', canCancel: true });
+      const laterText = 'Another draft';
+      Transforms.insertText(editor, laterText);
+      if (order === 'confirmation first' || order === 'superseded') {
+        await act(async () => {
+          ack();
+        });
+        expect(send).toHaveBeenCalledTimes(1);
+      }
+      if (order === 'superseded') controller.resetToRoomDefault(room, modelThread);
+      await act(async () => {
+        finish({ status: 'completed', text: 'with examples' });
+      });
+      if (order === 'cancelled') await act(() => pending!.discard());
+      if (order !== 'confirmation first' && order !== 'superseded') {
+        expect(send).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          if (order === 'rejected') ack({ status: 'rejected', override: undefined });
+          else ack();
+        });
+      }
+      expect(store.get(detachedDictationSendsAtom).size).toBe(0);
+      const merged = `${modelFollowUp} with examples`;
+      if (order === 'rejected' || order === 'superseded' || order === 'cancelled') {
+        expect(send).toHaveBeenCalledTimes(order === 'superseded' ? 2 : 1);
+        expect(editor.children.map((node) => Node.string(node))).toEqual([
+          order === 'cancelled' ? modelFollowUp : merged,
+          laterText,
+        ]);
+        expect(store.get(replyAtom)).toEqual(reply);
+        if (order !== 'cancelled') {
+          expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+            'wasn’t confirmed'
+          );
+        }
+      } else {
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith(
+          room.roomId,
+          expect.objectContaining({
+            body: merged,
+            'm.relates_to': expect.objectContaining({
+              event_id: modelThread,
+              'm.in_reply_to': { event_id: reply.eventId },
+            }),
+          }),
+          expect.any(String)
+        );
+        expect(Editor.string(editor, [])).toBe(laterText);
+      }
+    }
+  );
+
+  it.each(['attachment', 'voice'])(
     'leaves a pending %s send intact without replay',
     async (media) => {
       const { room, controller, send, ack } = await setupModelChange();
@@ -956,7 +1059,6 @@ describe('sending after a thread model pick', () => {
         state.uploads = [{ file, status: UploadStatus.Success, mxc: 'mxc://example.org/chart' }];
       }
       state.hasVoice = media === 'voice';
-      state.dictating = media === 'dictation';
       await mountComposer(followUpDraft, { room, threadId: modelThread });
       controller.selectModel(room, modelThread, 'new', 'high');
       await pressEnter();
