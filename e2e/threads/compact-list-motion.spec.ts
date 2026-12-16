@@ -603,6 +603,7 @@ test.describe('the Compact cards in motion', () => {
             top: number;
             first: string | null;
             cueAboveLatest: boolean;
+            belowToolbar: boolean;
             cue: boolean;
           }>((resolve) => {
             const sample = () => {
@@ -630,11 +631,20 @@ test.describe('the Compact cards in motion', () => {
                 const cue =
                   copy?.getBoundingClientRect() ?? cards.find(({ id }) => id === root)?.rect;
                 if (cards.length || cue) {
+                  const toolbar = view.parentElement?.parentElement?.querySelector(
+                    '[data-room-thread-overview]'
+                  );
+                  const toolbarBottom = toolbar?.getBoundingClientRect().bottom;
                   resolve({
                     top: view.scrollTop,
                     first: cards[0]?.id ?? null,
                     cueAboveLatest: !!cue && !!latest && cue.top < latest.rect.bottom - 1,
                     cue: !!cue,
+                    belowToolbar:
+                      toolbarBottom !== undefined &&
+                      !!latest &&
+                      latest.rect.top >= toolbarBottom - 1 &&
+                      (!cue || cue.top >= toolbarBottom - 1),
                   });
                   return;
                 }
@@ -656,6 +666,7 @@ test.describe('the Compact cards in motion', () => {
         first: fresh,
         cueAboveLatest: false,
         cue: !offscreen,
+        belowToolbar: true,
       });
       await expect(page).toHaveURL(/\/threads\/?$/);
       await expect(source).toHaveCount(0);
