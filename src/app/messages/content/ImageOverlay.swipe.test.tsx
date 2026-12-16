@@ -12,7 +12,11 @@ import {
   finishSwipeTransitions,
 } from '../../navigation/__tests__/swipeTransitions';
 import { usePinchToZoom } from '../../theme/usePinchToZoom';
+import { MenuShield } from '../viewers/ImageViewer.css';
 import { ImageOverlay } from './ImageOverlay';
+
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
 
 const IMAGE_VIEWER_HISTORY_MARKER = '__mindroomImageViewer';
 
@@ -233,6 +237,71 @@ describe('ImageOverlay interactive edge close', () => {
     return { store, onClose, requestCloseSpy, modal, backdrop: backdrop! };
   };
 
+  it.each(['menu row', 'More button'])('dismisses only More on Escape from the %s', (from) => {
+    const { onClose, requestCloseSpy } = mountViewer();
+    const more = screen.getByRole('button', { name: 'More actions' });
+    fireEvent.click(more);
+    const row = screen.getByRole('menuitem', { name: 'Zoom In' });
+    expect(document.activeElement).toBe(row);
+    // JSDOM does not perform the default Tab action. Move focus as Shift+Tab would.
+    if (from === 'More button') more.focus();
+
+    fireEvent.keyDown(from === 'More button' ? more : row, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(requestCloseSpy).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(more, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('zooms the picture exactly one step per modifier-wheel over the More shield', () => {
+    const { modal } = mountViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const shield = modal.querySelector(`.${MenuShield}`)!;
+    const wheel = (modifiers: WheelEventInit = {}) => {
+      const event = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: -100,
+        ...modifiers,
+      });
+      fireEvent(shield, event);
+      return event.defaultPrevented;
+    };
+
+    expect(wheel()).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' })).toBeTruthy();
+    expect(wheel({ ctrlKey: true })).toBe(true);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (120%)' })).toBeTruthy();
+    expect(wheel({ metaKey: true })).toBe(true);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (140%)' })).toBeTruthy();
+  });
+
+  it.each(['loading', 'retry'])('blocks browser zoom on the dialog while %s', (state) => {
+    render(
+      <ImageOverlay
+        openWhileLoading
+        alt="harbor.jpg"
+        onRetry={state === 'retry' ? vi.fn() : undefined}
+        requestClose={vi.fn()}
+      />
+    );
+    const target =
+      state === 'retry'
+        ? screen.getByRole('button', { name: 'Retry' })
+        : screen.getByRole('dialog');
+    const event = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -100,
+    });
+    fireEvent(target, event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it('translates the modal and fades the backdrop proportionally during a left-edge drag, and restores cleanly on cancel', async () => {
     const { store, onClose, modal, backdrop } = mountViewer();
     expect(backdrop).toBeInstanceOf(HTMLElement);
@@ -347,8 +416,11 @@ describe('ImageOverlay interactive edge close', () => {
     const { onClose, modal, backdrop } = mountViewer({ onLowerBack });
 
     // Zoom to 200%.
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    for (let i = 0; i < 5; i += 1)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Zoom In' }));
+    expect(screen.getByText('200%')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     dispatchTouch(modal, 'touchstart', [{ clientX: 8, clientY: 200 }], 100);
     dispatchTouch(modal, 'touchmove', [{ clientX: 240, clientY: 200 }], 220);
@@ -412,7 +484,7 @@ describe('ImageOverlay interactive edge close', () => {
       ],
       250
     );
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    expect(screen.getByRole<HTMLImageElement>('img').style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -596,7 +668,7 @@ describe('ImageOverlay interactive edge close', () => {
     flushRaf();
 
     expect(setPageZoom).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    expect(screen.getByRole<HTMLImageElement>('img').style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 

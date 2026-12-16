@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { ImageViewer } from './ImageViewer';
 
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
+
 const downloadMedia = vi.hoisted(() => vi.fn(async (_src: string) => new Blob(['picture'])));
 vi.mock('../../matrix/matrix', () => ({ downloadMedia }));
 const saveFile = vi.hoisted(() => vi.fn(async (_blob?: Blob, _fileName?: string) => true));
@@ -42,10 +45,17 @@ class TestPointerEvent extends MouseEvent {
 beforeEach(() => vi.stubGlobal('PointerEvent', TestPointerEvent));
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 const imageArea = () => screen.getByRole('img').parentElement!;
+
+const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+const zoomIn = (steps: number) => {
+  const row = screen.getByRole('menuitem', { name: 'Zoom In' });
+  for (let i = 0; i < steps; i += 1) fireEvent.click(row);
+};
 
 it.each([
   [undefined, '500%', true],
@@ -63,12 +73,78 @@ it.each([
   );
   const downloadButton = screen.queryByRole('button', { name: 'Download' });
   expect(!!downloadButton).toBe(download);
-  expect(screen.getByRole('button', { name: 'Zoom Out' })).toBeTruthy();
-  const zoomIn = screen.getByRole('button', { name: 'Zoom In' });
-  for (let i = 0; i < 80; i += 1) fireEvent.click(zoomIn);
-  expect(screen.getByRole('button', { name: zoom })).toBeTruthy();
+  openMenu();
+  expect(screen.getByRole('menuitem', { name: 'Zoom Out' })).toBeTruthy();
+  zoomIn(80);
+  expect(screen.getByRole('menuitem', { name: `Fit image (${zoom})` })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(requestClose).toHaveBeenCalledOnce();
+});
+
+it('dismisses More without stealing focus when focus moves out to the picture', () => {
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  openMenu();
+  fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Zoom In' }), { key: 'End' });
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Fit image (100%)' }));
+
+  // JSDOM does not perform the default Tab action.
+  const controls = imageArea();
+  act(() => controls.focus());
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(controls);
+  fireEvent.click(controls);
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('handles ctrl-wheel in the lower gutter, anchored to the inset stage', () => {
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  const image = screen.getByRole('img');
+  const stage = imageArea().parentElement!.parentElement!;
+  const gestureArea = stage.parentElement!;
+  vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 60, 540, 460));
+  vi.spyOn(gestureArea, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 600));
+  vi.spyOn(image, 'offsetWidth', 'get').mockReturnValue(400);
+  vi.spyOn(image, 'offsetHeight', 'get').mockReturnValue(400);
+
+  const wheel = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+    deltaY: -100,
+    clientX: 400,
+    clientY: 580,
+  });
+  fireEvent(gestureArea, wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(image.style.transform).toBe('translate(-10px, -40px) scale(1.2)');
+});
+
+it('zooms on a native second mouse click after the first click has already toggled chrome', async () => {
+  vi.useFakeTimers();
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={vi.fn()} />);
+  const image = screen.getByRole('img');
+  const controls = imageArea();
+  const click = (detail: number) => {
+    const at = { clientX: 300, clientY: 200 };
+    const pointer = { ...at, pointerId: 1, pointerType: 'mouse', button: 0 };
+    fireEvent.pointerDown(image, pointer);
+    fireEvent.pointerUp(image, pointer);
+    fireEvent.click(image, { ...at, detail });
+  };
+
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
+  click(1);
+  await act(async () => {
+    vi.advanceTimersByTime(400);
+  });
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+
+  click(2);
+  await act(async () => {
+    vi.advanceTimersByTime(400);
+  });
+  expect(image.style.transform).toContain('scale(2)');
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
 });
 
 /** A one-finger drag over the image area, from x `fromX` (300) to `toX`. */
@@ -83,6 +159,74 @@ const swipe = (toX: number, toY = 200, fromX = 300, pointerType = 'touch') => {
   });
   fireEvent.pointerUp(area, { ...pointer, clientX: toX, clientY: toY });
 };
+
+it('restores hidden controls on a blank tap after panning the zoomed picture out of view', () => {
+  const requestClose = vi.fn();
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={requestClose} />);
+  openMenu();
+  zoomIn(5);
+  const controls = imageArea();
+  fireEvent.click(controls); // Keyboard activation hides chrome and dismisses More on focus.
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByRole('menu')).toBeNull();
+  swipe(2300, 220, 300, 'mouse');
+  expect(screen.getByRole('img').style.transform).toBe('translate(1000px, 10px) scale(2)');
+
+  const blank = controls.parentElement!.parentElement!;
+  const tapBlank = () => {
+    const pointer = { pointerId: 1, pointerType: 'mouse', button: 0 };
+    fireEvent.pointerDown(blank, pointer);
+    fireEvent.pointerUp(blank, pointer);
+    fireEvent.click(blank, { detail: 1 });
+  };
+  tapBlank();
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
+  openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image (200%)' }));
+  expect(screen.getByRole('img').style.transform).toContain('scale(1)');
+
+  fireEvent.click(controls);
+  tapBlank();
+  expect(requestClose).toHaveBeenCalledOnce();
+});
+
+it.each(['loading', 'retry'])('drops pinch and ignores zoom without a picture (%s)', (state) => {
+  const props = {
+    alt: 'a.png',
+    requestClose: vi.fn(),
+    position: { index: 0, count: 2 },
+    onStep: vi.fn(),
+  };
+  const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
+  const stage = imageArea().parentElement!.parentElement!;
+  const surface = stage.parentElement!;
+  const touch = (x: number) => ({ clientX: x, clientY: 150 });
+  fireEvent.touchStart(stage, { touches: [touch(100), touch(150)] });
+  fireEvent.touchMove(stage, { touches: [touch(100), touch(200)] });
+  expect(screen.getByRole('img').style.transform).toContain('scale(2)');
+
+  // The old pinch never gets a touchend once its picture goes away.
+  rerender(<ImageViewer {...props} onRetry={state === 'retry' ? vi.fn() : undefined} />);
+  const wheel = new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+    deltaY: -100,
+  });
+  fireEvent(surface, wheel);
+  expect(wheel.defaultPrevented).toBe(true);
+  openMenu();
+  expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' }).hasAttribute('disabled')).toBe(
+    true
+  );
+  openMenu();
+
+  rerender(<ImageViewer {...props} src="blob:b" />);
+  expect(screen.getByRole('img').style.transform).toContain('scale(1)');
+  swipe(200);
+  expect(props.onStep).toHaveBeenCalledWith(1);
+});
 
 describe('ImageViewer paging', () => {
   it.each([
@@ -114,7 +258,7 @@ describe('ImageViewer paging', () => {
         onStep={onStep}
       />
     );
-    expect(screen.getByText('1 / 5').getAttribute('aria-live')).toBe('polite');
+    expect(screen.getByRole('status').textContent).toBe('1 / 5 · a.png');
 
     const previous = screen.getByRole('button', { name: 'Previous image' });
     expect(previous.getAttribute('aria-disabled')).toBe('true');
@@ -279,7 +423,8 @@ describe('ImageViewer paging', () => {
     swipe(200, 400);
     expect(onStep).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     swipe(200);
     expect(onStep).not.toHaveBeenCalled();
   });
@@ -308,7 +453,8 @@ describe('ImageViewer paging', () => {
     render(<ImageViewer src="blob:b" alt="b.png" requestClose={vi.fn()} />);
     const area = imageArea();
     const image = screen.getByRole('img');
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     const pointer = { pointerId: 1, pointerType: 'touch', button: 0 };
     fireEvent.pointerDown(area, { ...pointer, clientX: 300, clientY: 200 });
     fireEvent.pointerMove(area, { ...pointer, clientX: 340, clientY: 230 });
@@ -338,11 +484,14 @@ describe('ImageViewer paging', () => {
       onStep: vi.fn(),
     };
     const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    const status = screen.getByRole('status');
+    openMenu();
+    zoomIn(5);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (200%)' })).toBeTruthy();
+    expect(screen.getByRole('status')).toBe(status);
 
     rerender(<ImageViewer {...props} src="blob:b" position={{ index: 1, count: 2 }} />);
-    expect(screen.getByRole('button', { name: '100%' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' })).toBeTruthy();
   });
 });
 
@@ -379,9 +528,10 @@ describe('ImageViewer left-edge close', () => {
 
   it('pans rather than closes while zoomed in', () => {
     mount(area);
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     expect(edgeSwipe.last?.enabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '200%' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image (200%)' }));
     expect(edgeSwipe.last?.enabled).toBe(true);
   });
 
@@ -499,6 +649,60 @@ describe('ImageViewer download', () => {
 
     rerender(<ImageViewer src="blob:b" alt="b.png" requestClose={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+  });
+
+  const mountUncapped = (load: () => Promise<Blob>) => {
+    const requestClose = vi.fn();
+    const large = (
+      <ImageViewer
+        alt="large.png"
+        onRetry={vi.fn()}
+        uncappedDownload={{ key: 'large', load }}
+        requestClose={requestClose}
+      />
+    );
+    const { rerender } = render(large);
+    return {
+      leave: () => rerender(<ImageViewer alt="b.png" src="blob:b" requestClose={requestClose} />),
+      returnToLarge: () => rerender(large),
+    };
+  };
+
+  it.each(['success', 'failure'])(
+    'discards uncapped bytes on paging after save %s',
+    async (outcome) => {
+      const load = vi.fn(async () => new Blob(['uncapped']));
+      if (outcome === 'failure') saveFile.mockRejectedValueOnce(new Error('disk full'));
+      const { leave, returnToLarge } = mountUncapped(load);
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await screen.findByRole('button', {
+        name: outcome === 'failure' ? 'Retry Download' : 'Download',
+      });
+
+      leave();
+      returnToLarge();
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+      expect(load).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('does not restore retry bytes from a late uncapped load on a previous visit', async () => {
+    let finishLoad!: (blob: Blob) => void;
+    const pending = new Promise<Blob>((resolve) => {
+      finishLoad = resolve;
+    });
+    const load = vi.fn(async () => new Blob(['fresh'])).mockReturnValueOnce(pending);
+    const { leave, returnToLarge } = mountUncapped(load);
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    leave();
+    returnToLarge();
+
+    saveFile.mockRejectedValueOnce(new Error('disk full'));
+    await act(async () => finishLoad(new Blob(['old'])));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it.each([

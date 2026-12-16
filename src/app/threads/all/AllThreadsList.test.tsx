@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
-import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +14,7 @@ import {
   stubVisibleCompactCard,
   tickFrames,
 } from '../overview/compactBlocks.test.shared';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import {
@@ -24,6 +25,7 @@ import {
 import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
@@ -726,6 +728,117 @@ describe('AllThreadsList', () => {
       JSON.stringify(['$shared', 'resolved'])
     );
   });
+
+  it.each([false, true])(
+    'waits for the cached card root before resolving (done: %s)',
+    async (done) => {
+      const entry = makeEntry(ROOM_B, '$cached', 'Cached thread', NOW, {
+        isResolved: done,
+        replyCount: 0,
+      });
+      const { mx, shellOf } = renderList([entry], { appWide: true, checkpointRestored: true });
+      const room = mx.getRoom(ROOM_B)!;
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          type: EventType.RoomCreate,
+          state_key: '',
+          sender: ME,
+          room_id: ROOM_B,
+          content: { room_version: '11', creator: ME },
+        }),
+      ]);
+      const send = vi.spyOn(mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+      const shell = shellOf(ROOM_B, '$cached');
+      const quickResolve = () =>
+        shell.querySelector<HTMLButtonElement>('[data-compact-thread-resolve]');
+      const track = shell.querySelector('[data-compact-card-swipe="track"]')!;
+      vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100));
+      const pointer = (type: string, clientX: number) =>
+        fireEvent(
+          track,
+          Object.assign(new MouseEvent(type, { bubbles: true, clientX }), {
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+          })
+        );
+      const revealTray = () => {
+        fireEvent.touchStart(track, { touches: [{ clientX: 400, clientY: 0, identifier: 1 }] });
+        pointer('pointerdown', 400);
+        pointer('pointermove', 380);
+        pointer('pointermove', 320);
+        expect(shell.querySelector('[data-compact-card-swipe-action="ignore"]')).not.toBeNull();
+        return shell.querySelector('[data-compact-card-swipe-action="resolve"]');
+      };
+
+      expect(room.findEventById('$cached')).toBeUndefined();
+      expect.soft(quickResolve()).toBeNull();
+      expect.soft(revealTray()).toBeNull();
+      pointer('pointercancel', 320);
+
+      const root = new MatrixEvent({
+        type: EventType.RoomMessage,
+        event_id: '$cached',
+        room_id: ROOM_B,
+        sender: ME,
+        origin_server_ts: NOW,
+        content: { msgtype: 'm.text', body: 'Cached thread' },
+      });
+      if (done) {
+        room.createThread('$cached', undefined, [], false, true);
+        const unrelated = room.createThread('$other', undefined, [], false, true);
+        const readVersion = getThreadSignalChangeReader(mx);
+        const version = readVersion(ROOM_B);
+        const find = vi.spyOn(room, 'findEventById');
+        // The first SDK Thread.Update for a different root should touch neither
+        // this card nor the workflow/checkpoint reader.
+        act(() =>
+          unrelated.adoptCachedRoot(new MatrixEvent({ ...root.event, event_id: '$other' }))
+        );
+        expect(find).not.toHaveBeenCalledWith('$cached');
+        expect(readVersion(ROOM_B)).toBe(version);
+        act(() => adoptCachedThreadRoot(room, root));
+        expect(room.getKnownEvent('$cached')).toBeUndefined();
+        expect(readVersion(ROOM_B)).toBe(version);
+      } else {
+        act(() => {
+          room.addKnownEvent(root);
+        });
+        expect(quickResolve()?.disabled).toBe(false);
+        expect(revealTray()?.textContent).toBe('Resolve');
+        pointer('pointercancel', 320);
+        act(() => {
+          room.forgetKnownEvent('$cached');
+        });
+        expect(quickResolve()).toBeNull();
+        expect(revealTray()).toBeNull();
+        pointer('pointercancel', 320);
+        act(() => room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false }));
+      }
+      const trayResolve = revealTray();
+      expect(trayResolve?.textContent).toBe(done ? 'Reopen thread' : 'Resolve');
+      if (done) {
+        await act(async () => {
+          pointer('pointermove', 120);
+          pointer('pointerup', 120);
+        });
+      } else {
+        pointer('pointercancel', 320);
+        const quick = quickResolve();
+        expect(quick?.disabled).toBe(false);
+        await act(async () => {
+          fireEvent.click(quick!);
+        });
+      }
+      expect(send).toHaveBeenCalledExactlyOnceWith(
+        ROOM_B,
+        MINDROOM_THREAD_TAGS_EVENT,
+        done ? {} : expect.objectContaining({ set_by: ME }),
+        JSON.stringify(['$cached', 'resolved'])
+      );
+    }
+  );
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
     const today = makeEntry(ROOM_B, '$today', 'Today thread', NOW);

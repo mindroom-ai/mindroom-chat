@@ -207,6 +207,7 @@ export function RoomRowsTimeline({
     room,
     forkTargetRoom: props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined,
     editor: props.editor,
+    onOpenThread: state.openThread,
     scrollRef,
     showThreadRepliesInRoom,
     recommendationShortcut: state.liveTimelineLinked,
@@ -893,7 +894,7 @@ export function RoomRowsTimeline({
   // Automatic fill calls this after the hidden rows are mounted and measured.
   function settleInitialGeometry() {
     if (
-      !showThreadRepliesInRoom ||
+      !chronologicalRoom ||
       opensAtLatest ||
       !timelineAtLiveEnd ||
       eventId ||
@@ -905,11 +906,25 @@ export function RoomRowsTimeline({
       return false;
     const root = getScrollElement();
     if (!root) return false;
-    return settleShortUnreadOpening(root, unreadMarkerNodeRef.current, () => {
-      // Ending the opening stops future jumps; cancel the current alignment before scrolling.
+    const divider = unreadMarkerNodeRef.current;
+    const endMarkerAlignment = () => {
       endMarkerOpening();
       cancelRowJump();
-    });
+    };
+    if (
+      hasOlderRoomHistory &&
+      root.clientHeight > 0 &&
+      root.scrollHeight <= root.clientHeight &&
+      root.contains(divider)
+    ) {
+      // The marker and latest are both visible. Transfer to the live-end owner before
+      // the older page (possibly including the room intro) gives this viewport a scroll range.
+      endMarkerAlignment();
+      requestBottomPin(state.scrollToBottomRef, false, { followGrowth: true });
+      return false;
+    }
+    // Preserve Classic's pre-reveal correction when the list is already scrollable.
+    return showThreadRepliesInRoom && settleShortUnreadOpening(root, divider, endMarkerAlignment);
   }
   // Publish live viewport operations to RoomSurface's persistent data controllers.
   state.atLiveEndRef.current = timelineAtLiveEnd;

@@ -234,7 +234,8 @@
       "close": "Kapat",
       "previous": "Önceki görsel",
       "next": "Sonraki görsel",
-      "wheelZoomHint": "Yakınlaştırmak için {{key}} + kaydırma"
+      "controls": "Görüntü kontrolleri",
+      "fit": "Görüntüyü sığdır"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} davet edildi.",
@@ -2205,6 +2206,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Kompakt görünüm",
+        "useRoomDefault": "Odanın varsayılan görünümünü kullan",
         "threadFiltersActive": "Konu filtreleri (etkin)",
         "mindroomSettings": "MindRoom ayarları"
       },
@@ -2544,6 +2546,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Odanın modelini kullan",
+        "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
         "effortFor": "{{model}} için çaba",
         "effortLevel": "Çaba: {{level}}",
@@ -2970,6 +2974,10 @@
     "close": "Konuyu kapat",
     "resizeSecond": "İkinci konuyu yeniden boyutlandır",
     "second": "İkinci konu",
+    "keepOnSide": "Yanda tut",
+    "swapSides": "Yer değiştir",
+    "expandSide": "Genişlet",
+    "restoreSide": "Yandaki konuyu aç: {{name}}",
     "dropSecond": "İkinci sütunda açmak için bırakın",
     "newUnknown": "Yeni",
     "newAndReplies": "{{news}} · {{replies}}",

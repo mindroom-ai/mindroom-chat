@@ -239,7 +239,8 @@
       "close": "Fechar",
       "previous": "Imagem anterior",
       "next": "Próxima imagem",
-      "wheelZoomHint": "{{key}} + rolar para ampliar"
+      "controls": "Controlos da imagem",
+      "fit": "Ajustar imagem"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} foi convidado.",
@@ -2259,6 +2260,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vista compacta",
+        "useRoomDefault": "Usar a vista predefinida da sala",
         "threadFiltersActive": "Filtros de tópicos (ativos)",
         "mindroomSettings": "Definições do MindRoom"
       },
@@ -2635,6 +2637,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usar o modelo da sala",
+        "currentChoiceUnknown": "Ainda não se sabe qual modelo esta conversa está usando.",
         "effort": "Esforço",
         "effortFor": "Esforço de {{model}}",
         "effortLevel": "Esforço: {{level}}",
@@ -3067,6 +3071,10 @@
     "close": "Fechar o tópico",
     "resizeSecond": "Redimensionar o segundo tópico",
     "second": "Segundo tópico",
+    "keepOnSide": "Manter ao lado",
+    "swapSides": "Trocar de lado",
+    "expandSide": "Expandir",
+    "restoreSide": "Abrir tópico lateral: {{name}}",
     "dropSecond": "Solte para abrir na segunda coluna",
     "newUnknown": "Novo",
     "newAndReplies": "{{news}} · {{replies}}",

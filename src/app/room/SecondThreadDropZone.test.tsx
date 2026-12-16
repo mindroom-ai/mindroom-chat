@@ -104,7 +104,7 @@ describe('the drop zone of the second column', () => {
     render(<SecondThreadDropZone widthKey={WIDTH_KEY} onOpen={vi.fn()} />);
     startDrag(threadDrag());
     expect(zone()?.style.width).toBe('4440px');
-    expect(zone()?.style.maxWidth).toBe('max(min(200px, 100%), 100% - 360px)');
+    expect(zone()?.style.maxWidth).toBe('calc(100% - 360px - var(--mr-panel-row-end-gap, 0px))');
   });
 
   it('lights up under the drag and opens the dropped thread in the second column', () => {
@@ -162,20 +162,20 @@ describe('the drop zone of the second column', () => {
     expect(zone()).toBeNull();
   });
 
-  it('opens the thread a drop names, not one whose drag the page did not hear end', () => {
+  it('rejects a drop that does not match the local drag that armed the target', () => {
     const onOpen = vi.fn();
     render(<SecondThreadDropZone widthKey={WIDTH_KEY} onOpen={onOpen} />);
     // Thread $c's end went unheard; thread $d comes in from another window, starting none here.
     startDrag(threadDrag('$c'));
     fireEvent.dragEnter(zone()!, { dataTransfer: threadDrag('$d') });
     fireEvent.drop(zone()!, { dataTransfer: threadDrag('$d') });
-    expect(onOpen.mock.calls).toEqual([['!room:example.org', '$d']]);
+    expect(onOpen).not.toHaveBeenCalled();
     // A drop that shows the thread type but names no thread opens nothing.
     startDrag(threadDrag('$c'));
     const broken = dragData({ [THREAD_DRAG_TYPE]: 'not json' });
     fireEvent.dragEnter(zone()!, { dataTransfer: broken });
     fireEvent.drop(zone()!, { dataTransfer: broken });
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('takes no drop from a drag that started where the zone shows until it left the zone', () => {

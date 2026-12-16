@@ -2,13 +2,25 @@
 
 import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventType,
+  MatrixEvent,
+  Room,
+  type IEvent,
+  type MatrixClient,
+} from 'matrix-js-sdk';
+import { logger } from 'matrix-js-sdk/lib/logger';
+import { SyncApi } from 'matrix-js-sdk/lib/sync';
+import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create } from 'react-test-renderer';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import { allInvitesAtom } from '../../matrix/state/inviteList';
+import { allInvitesAtom, useBindAllInvitesAtom } from '../../matrix/state/inviteList';
+import { useBindMDirectAtom } from '../../matrix/state/mDirectList';
+import { useBindAllRoomsAtom } from '../../matrix/state/roomList';
 import { hasBadWords, InviteCard, Invites, makeInviteData, safeMakeInviteData } from './Invites';
 
 vi.mock('../../avatars/RoomAvatar', () => ({ RoomAvatar: () => null }));
@@ -120,6 +132,19 @@ it('keeps the room ID when reading the name throws', () => {
   expect(safeMakeInviteData(mx, room)).toMatchObject({ roomName: room.roomId, incomplete: true });
 });
 
+const renderInvites = (
+  client: MatrixClient,
+  store: ReturnType<typeof createStore>,
+  page = <Invites />
+) =>
+  render(
+    <Provider store={store}>
+      <MatrixClientProvider value={client}>
+        <MemoryRouter>{page}</MemoryRouter>
+      </MatrixClientProvider>
+    </Provider>
+  );
+
 it('keeps incomplete invites declinable but out of Accept All', async () => {
   const client = createClient({ baseUrl: 'https://matrix.example', userId: myUserId });
   const pending = (id: string, name: string, incomplete = false) => {
@@ -146,15 +171,7 @@ it('keeps incomplete invites declinable but out of Accept All', async () => {
     type: 'INITIALIZE',
     rooms: [spam.roomId, fallback.roomId, first.roomId],
   });
-  const { getByRole, queryByRole, unmount } = render(
-    <Provider store={store}>
-      <MatrixClientProvider value={client}>
-        <MemoryRouter>
-          <Invites />
-        </MemoryRouter>
-      </MatrixClientProvider>
-    </Provider>
-  );
+  const { getByRole, queryByRole, unmount } = renderInvites(client, store);
 
   expect(getByRole('heading', { name: 'Public', level: 2 })).toBeDefined();
   expect(queryByRole('heading', { name: 'NSFW pics' })).toBeNull();
@@ -175,6 +192,134 @@ it('keeps incomplete invites declinable but out of Accept All', async () => {
   await waitFor(() => expect(forget).toHaveBeenCalledWith(fallback.roomId));
   expect(leave).toHaveBeenCalledWith(fallback.roomId);
   unmount();
+});
+
+it('keeps invitation categories, selection and bulk acceptance current while open', async () => {
+  const client = createClient({ baseUrl: 'https://matrix.example', userId: myUserId });
+  const api = new SyncApi(client, { lazyLoadMembers: true }, { logger });
+  function BoundInvites() {
+    useBindAllInvitesAtom(client);
+    useBindAllRoomsAtom(client);
+    useBindMDirectAtom(client);
+    return <Invites />;
+  }
+  const sender = '@maya:matrix.localhost';
+  const other = '@ima:matrix.localhost';
+  const invite = '!invite:matrix.localhost';
+  const control = '!control:matrix.localhost';
+  const third = '!third:matrix.localhost';
+  const shared = '!shared:matrix.localhost';
+  let seq = 0;
+  const member = (id: string, membership: string, from = id) => ({
+    event_id: `$member-${++seq}`,
+    origin_server_ts: seq,
+    type: EventType.RoomMember,
+    sender: from,
+    state_key: id,
+    content: { membership },
+  });
+  const sync = async (updates: {
+    rooms?: Partial<ISyncResponse['rooms']>;
+    account_data?: ISyncResponse['account_data'];
+  }) => {
+    const next_batch = `batch-${++seq}`;
+    await act(async () => {
+      await api['processSyncResponse'](
+        { catchingUp: false, nextSyncToken: next_batch },
+        {
+          next_batch,
+          rooms: { join: {}, invite: {}, leave: {}, knock: {}, ...updates.rooms },
+          account_data: updates.account_data ?? { events: [] },
+        }
+      );
+    });
+  };
+  const direct = (content: Record<string, string[]>) =>
+    sync({ account_data: { events: [{ type: EventType.Direct, content }] } });
+  const membership = (id: string, value: 'join' | 'leave') => {
+    const rooms = {
+      [shared]: {
+        timeline: { events: [member(id, value)], limited: false, prev_batch: null },
+        state: { events: [] },
+        account_data: { events: [] },
+        ephemeral: { events: [] },
+        summary: { 'm.heroes': [] },
+        unread_notifications: {},
+      },
+    };
+    const left = id === myUserId && value === 'leave';
+    return sync({ rooms: left ? { leave: rooms } : { join: rooms } });
+  };
+  const invitation = (from: string) => ({
+    invite_state: { events: [member(from, 'join'), member(myUserId, 'invite', from)] },
+  });
+  await sync({
+    rooms: {
+      invite: {
+        [invite]: invitation(sender),
+        [control]: invitation(other),
+        [third]: invitation('@li:matrix.localhost'),
+      },
+    },
+  });
+  await membership(myUserId, 'join');
+  const join = vi.spyOn(client, 'joinRoom').mockResolvedValue(client.getRoom(invite)!);
+  const store = createStore();
+  const { getByRole, queryByRole, container, unmount } = renderInvites(
+    client,
+    store,
+    <BoundInvites />
+  );
+  onTestFinished(unmount);
+  const pending = store.get(allInvitesAtom);
+  expect(pending).toHaveLength(3);
+  const primary = getByRole('button', { name: /^Primary/ });
+  const publicChip = getByRole('button', { name: /^Public/ });
+  const card = () => container.querySelector(`[data-invite-room-id="${invite}"]`);
+  const expectInPublic = (shown: boolean) => {
+    expect(publicChip.getAttribute('aria-pressed')).toBe('true');
+    expect(publicChip.textContent).toBe(shown ? 'Public3' : 'Public2');
+    expect(Boolean(card())).toBe(shown);
+  };
+
+  expectInPublic(true);
+  await direct({ [sender]: [shared] });
+  expect(primary.getAttribute('aria-pressed')).toBe('true');
+  expect(primary.textContent).toBe('Primary1');
+  expect(queryByRole('button', { name: 'Accept All' })).toBeNull();
+  expect(card()).not.toBeNull();
+  await direct({ [other]: [shared] });
+  expect(primary.getAttribute('aria-pressed')).toBe('true');
+  expect(card()).toBeNull();
+  await direct({});
+  expectInPublic(true);
+
+  fireEvent.click(publicChip);
+  await membership(sender, 'join');
+  expectInPublic(false);
+  await act(async () => {
+    fireEvent.click(getByRole('button', { name: 'Accept All' }));
+  });
+  expect(join.mock.calls.map(([id]) => id).sort()).toEqual([control, third]);
+  await membership(sender, 'leave');
+  expectInPublic(true);
+
+  await membership(sender, 'join');
+  await direct({ [sender]: [shared] });
+  await membership(sender, 'leave');
+  expectInPublic(false);
+  await direct({});
+  expectInPublic(true);
+
+  await membership(sender, 'join');
+  await membership(myUserId, 'leave');
+  expectInPublic(true);
+  await membership(myUserId, 'join');
+  expectInPublic(false);
+  vi.spyOn(client.http, 'authedRequest').mockResolvedValue({});
+  await act(async () => void (await client.forget(shared)));
+  expectInPublic(true);
+  expect(store.get(allInvitesAtom)).toBe(pending);
 });
 
 it('checks the whole display name for bad words, not the shortened label', () => {

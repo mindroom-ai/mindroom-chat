@@ -130,7 +130,25 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID, myUserId: ME } as unknown as Room;
+const roots = new Map(
+  ['$a', '$job'].map((id) => [
+    id,
+    new MatrixEvent({
+      type: EventType.RoomMessage,
+      event_id: id,
+      room_id: ROOM_ID,
+      sender: ME,
+      origin_server_ts: NOW,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
+const room = {
+  roomId: ROOM_ID,
+  myUserId: ME,
+  getThread: () => undefined,
+  findEventById: (id: string) => roots.get(id),
+} as unknown as Room;
 const viewMemory: ScrollAnchorMemory = new Map();
 const view = (
   threadRootIds: string[],

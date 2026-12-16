@@ -1,10 +1,11 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
-const { space, radii, borderWidth } = config;
+const { space, borderWidth } = config;
 /** A flex column, and a flex row centred across, the two layouts the list is built of. */
 const stack = { display: 'flex', flexFlow: 'column nowrap' } as const;
 const strip = { display: 'flex', flexFlow: 'row nowrap', alignItems: 'center' } as const;
@@ -66,7 +67,7 @@ export const AuditLink = style({
   marginBlock: space.S100,
   marginInline: space.S200,
   paddingInline: space.S200,
-  borderRadius: radii.R300,
+  borderRadius: corner.control,
   color: 'inherit',
   textDecoration: 'none',
   overflowWrap: 'anywhere',
@@ -92,7 +93,7 @@ export const Row = style({
   display: 'flex',
   columnGap: space.S300,
   padding: `${space.S200} ${space.S300}`,
-  borderRadius: radii.R400,
+  borderRadius: corner.row,
   selectors: { '&:hover': { backgroundColor: color.Background.ContainerHover } },
 });
 
@@ -109,7 +110,7 @@ export const OpenButton = style({
   font: 'inherit',
   textAlign: 'start',
   cursor: 'pointer',
-  borderRadius: radii.R300,
+  borderRadius: corner.control,
   ':focus-visible': {
     outline: `${borderWidth.B400} solid ${color.Primary.Main}`,
     outlineOffset: borderWidth.B400,

@@ -28,24 +28,10 @@ vi.mock('folds', async () => {
     Icon: () => null,
     Overlay: passThrough,
     OverlayBackdrop: () => null,
-    OverlayCenter: passThrough,
     Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
   };
 });
 vi.mock('focus-trap-react', () => ({ FocusTrap: passThrough }));
-vi.mock('../../ui/glass/GlassPrimitives', () => ({
-  Header: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
-  IconButton: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button type="button" {...props}>
-      {children}
-    </button>
-  ),
-  Modal: ({ children, ref, ...props }: React.ComponentPropsWithRef<'div'>) => (
-    <div ref={ref} {...props}>
-      {children}
-    </div>
-  ),
-}));
 const edgeSwipe = vi.hoisted(() => ({
   last: undefined as { enabled?: boolean; onSwipe: () => void; within?: unknown } | undefined,
 }));
@@ -54,10 +40,6 @@ vi.mock('../../navigation/useEdgeSwipe', () => ({
   useEdgeSwipe: (options: NonNullable<typeof edgeSwipe.last>) => {
     edgeSwipe.last = options;
   },
-}));
-vi.mock('./viewerFrame', () => ({
-  useViewerFrame: () => ({}),
-  viewerTrapOptions: () => ({}),
 }));
 vi.mock('../../matrix/matrix', () => ({ downloadMedia: async () => new Blob(['picture']) }));
 vi.mock('../../native/nativeFileSave', () => ({ saveFile }));
@@ -161,15 +143,9 @@ it('names the picture viewer with the direction controls of its name as code poi
   const dialog = renderer.root.find((node) => node.props.role === 'dialog');
   expect(dialog.props['aria-label']).toBe(TITLE_SHOWN);
   expect(renderer.root.findByType('img').props.alt).toBe(TITLE_SHOWN);
-  expect(renderer.root.findByType('header').findAllByType('span')[0]?.props.children).toBe(
-    TITLE_SHOWN
-  );
-
-  const download = renderer.root
-    .findAll((node) => node.type === 'button' && node.props['aria-label'] === undefined)
-    .at(-1);
+  const download = renderer.root.findByProps({ 'aria-label': 'Download' });
   await act(async () => {
-    download?.props.onClick();
+    download.props.onClick();
     await Promise.resolve();
   });
   expect(saveFile).toHaveBeenCalledWith(expect.any(Blob), TITLE);
@@ -254,7 +230,7 @@ describe('ImageOverlay history', () => {
     expect(mockWindow.history.back).not.toHaveBeenCalled();
   });
 
-  it('consumes its history entry when it closes from its back button', () => {
+  it('consumes its history entry when it closes from its Close button', () => {
     const { tree, store } = mount();
     open(tree);
     close(tree);

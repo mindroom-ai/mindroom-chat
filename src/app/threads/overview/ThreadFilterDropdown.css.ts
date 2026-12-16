@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { menuItemRadius } from '../../ui/glass/Surface.css';
 import { VerticalScrollFade } from '../../ui/verticalScrollFade.css';
 
@@ -66,7 +67,7 @@ export const ExcludeButton = style({
   width: toRem(26),
   height: toRem(26),
   border: `${config.borderWidth.B300} solid transparent`,
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   background: 'transparent',
   color: color.SurfaceVariant.OnContainer,
   cursor: 'pointer',
@@ -167,7 +168,7 @@ export const Clear = style({
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,
   border: 'none',
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   background: 'none',
   color: color.SurfaceVariant.OnContainer,
   font: 'inherit',

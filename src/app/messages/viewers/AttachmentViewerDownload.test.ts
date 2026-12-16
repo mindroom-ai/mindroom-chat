@@ -65,16 +65,6 @@ vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children?: React.ReactNode }) => children,
 }));
 
-vi.mock('./ImageViewer.css', () => ({
-  ImageViewer: 'ImageViewer',
-  ImageViewerContent: 'ImageViewerContent',
-  ImageViewerHeader: 'ImageViewerHeader',
-  ImageViewerImg: 'ImageViewerImg',
-  ImageViewerStage: 'ImageViewerStage',
-  ImageViewerStep: 'ImageViewerStep',
-  ImageViewerZoomHint: 'ImageViewerZoomHint',
-}));
-
 vi.mock('./PdfViewer.css', () => ({
   PdfViewer: 'PdfViewer',
   PdfViewerContent: 'PdfViewerContent',
@@ -92,25 +82,6 @@ vi.mock('../../ui/page/PageScroll', async () => {
 });
 
 vi.mock('../MessageControls.css', () => ({}));
-
-vi.mock('../../lib/hooks/useZoom', () => ({
-  useZoom: () => ({
-    zoom: 1,
-    zoomIn: vi.fn(),
-    zoomOut: vi.fn(),
-    setZoom: vi.fn(),
-    zoomTargetRef: { current: null },
-    isZooming: false,
-  }),
-}));
-
-vi.mock('../../lib/hooks/usePan', () => ({
-  usePan: () => ({
-    pan: { translateX: 0, translateY: 0 },
-    cursor: 'default',
-    isPanning: false,
-  }),
-}));
 
 vi.mock('../../event-store/cache/attachmentRepository', () => ({
   downloadCachedAttachment: downloadMediaMock,
@@ -183,21 +154,23 @@ describe('attachment viewer downloads', () => {
       );
     });
 
+    const action = (label: string) => renderer.root.findByProps({ 'aria-label': label });
+
     await act(async () => {
-      findButtonByText(renderer, 'Download')?.props.onClick();
+      action('Download').props.onClick();
       await flushAsyncState();
     });
 
-    expect(findButtonByText(renderer, 'Retry Download')).toBeDefined();
+    expect(action('Retry Download')).toBeDefined();
     expect(downloadMediaMock).toHaveBeenCalledTimes(1);
     expect(saveFileMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      findButtonByText(renderer, 'Retry Download')?.props.onClick();
+      action('Retry Download').props.onClick();
       await flushAsyncState();
     });
 
-    expect(findButtonByText(renderer, 'Download')).toBeDefined();
+    expect(action('Download')).toBeDefined();
     expect(downloadMediaMock).toHaveBeenCalledTimes(1);
     expect(saveFileMock).toHaveBeenCalledTimes(2);
   });

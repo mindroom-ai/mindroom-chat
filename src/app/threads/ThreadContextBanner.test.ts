@@ -25,6 +25,7 @@ import {
   pendingIgnoredThreadsAtom,
 } from '../preferences/roamingIgnoredThreads';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
+import { keepActionForDrag, readThreadDragData } from '../navigation/secondThread';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 
@@ -437,7 +438,10 @@ describe('ThreadContextBanner rendering', () => {
   const bannerElement = (
     summaryText?: string,
     threadId = '$root',
-    columnProps?: Pick<ThreadContextBannerProps, 'onShowBeside' | 'onShowFull' | 'onClose'>
+    columnProps?: Pick<
+      ThreadContextBannerProps,
+      'onShowBeside' | 'onShowFull' | 'onClose' | 'onKeepOnSide'
+    >
   ) =>
     React.createElement(
       ScreenSizeProvider,
@@ -481,6 +485,65 @@ describe('ThreadContextBanner rendering', () => {
     });
     return renderer;
   };
+
+  it('only starts a Keep drag from a live header pressed with the mouse outside its controls', () => {
+    const onKeepOnSide = vi.fn();
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(bannerElement(undefined, '$root', { onKeepOnSide }));
+    });
+    const banner = () => renderer.root.findByProps({ 'data-thread-context-banner': 'true' });
+    let selection = '';
+    const currentTarget = {
+      contains: () => true,
+      ownerDocument: { getSelection: () => selection },
+    };
+    const press = (pointerType: string, control = false) =>
+      void act(() =>
+        banner().props.onPointerDown({
+          currentTarget,
+          pointerType,
+          button: 0,
+          target: { closest: () => (control ? {} : null) },
+        })
+      );
+    for (const pointer of ['touch', 'pen']) {
+      press(pointer);
+      expect(banner().props.draggable).toBeUndefined();
+    }
+    press('mouse', true);
+    expect(banner().props.draggable).toBeUndefined();
+    selection = 'selected title text';
+    press('mouse');
+    expect(banner().props.draggable).toBeUndefined();
+    selection = '';
+    press('mouse');
+    expect(banner().props.draggable).toBe(true);
+    const data = new Map<string, string>();
+    const dataTransfer = {
+      setData: (key: string, value: string) => {
+        data.set(key, value);
+      },
+      getData: (key: string) => data.get(key) ?? '',
+    } as DataTransfer;
+    banner().props.onDragStart({ currentTarget, target: currentTarget, dataTransfer });
+    expect(readThreadDragData(dataTransfer)).toEqual({
+      roomId: '!room:example.org',
+      rootId: '$root',
+      keep: true,
+    });
+    const drop = keepActionForDrag(dataTransfer);
+    expect(drop).toBeTypeOf('function');
+    expect(onKeepOnSide).not.toHaveBeenCalled();
+    drop?.();
+    expect(onKeepOnSide).toHaveBeenCalledOnce();
+
+    bannerMocks.useThreadRootEvent.mockReturnValue('$different');
+    act(() => renderer.update(bannerElement(undefined, '$different', { onKeepOnSide })));
+    drop?.();
+    expect(onKeepOnSide).toHaveBeenCalledOnce();
+    act(() => renderer.unmount());
+  });
 
   it('opens actions for the active thread and current summary without offering navigation', async () => {
     const renderer = renderBanner('Current summary');

@@ -115,10 +115,11 @@ const prepareDocument = (): void => {
   runSafely('desktop history buttons', () => {
     walkHistoryOnMouseButtons(window);
   });
-  runSafely('browser scroll flash workaround', () => {
-    if (!isDesktopApp() && isMacOS() && /(?:Chrome|Chromium)\/\d/.test(navigator.userAgent)) {
-      // Work around scroll flashes: https://issues.chromium.org/issues/524030512
-      // Hint on body, the common ancestor of #root and portalled dialogs, without applying a filter.
+  runSafely('foreground compositor hint', () => {
+    if (isMacOS() && /(?:Chrome|Chromium)\/\d/.test(navigator.userAgent)) {
+      if (isDesktopApp() && isAuxiliaryWindowPath(window.location.pathname)) return;
+      // Mitigate foreground flashes: https://issues.chromium.org/issues/524030512
+      // Hint on body to group #root and portalled dialogs without applying a filter.
       document.body.style.willChange = 'filter';
     }
   });

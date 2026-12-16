@@ -132,7 +132,7 @@ it('quick-switches ranked destinations inside the editor frame and keeps the dra
   const picker = () => frame.getByRole('button', { name: /^Post to /, expanded: false });
   const recent = () => within(frame.getByRole('group', { name: 'Recent' })).getAllByRole('button');
   expect(picker().textContent).toBe('!studio:example.org');
-  expect(recent().map((button) => button.textContent)).toEqual(['!gamma', '!alpha', '!beta']);
+  expect(recent().map((button) => button.title)).toEqual(['!gamma', '!alpha', '!beta']);
 
   const draft = frame.getByRole<HTMLTextAreaElement>('textbox', { name: 'Draft' });
   fireEvent.change(draft, { target: { value: 'Carry this note forward' } });
@@ -161,7 +161,7 @@ it('quick-switches ranked destinations inside the editor frame and keeps the dra
   expect(document.activeElement).toBe(picker());
   fireEvent.click(picker());
   fireEvent.click(screen.getByRole('menuitemradio', { name: '!zebra' }));
-  expect(recent().map((button) => button.textContent)).toEqual([
+  expect(recent().map((button) => button.title)).toEqual([
     '!studio:example.org',
     '!gamma',
     '!workshop',

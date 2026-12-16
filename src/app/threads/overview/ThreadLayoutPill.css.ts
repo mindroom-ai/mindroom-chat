@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import {
   FilterButtonBase,
@@ -17,7 +18,7 @@ export const Track = style({
   height: TOOLBAR_CONTROL_SIZE,
   // Draw the rim inside the track without shrinking or shifting the measured segments.
   boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.SurfaceVariant.ContainerLine}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   backgroundColor: color.SurfaceVariant.Container,
 });
 
@@ -28,7 +29,7 @@ export const Pill = style({
   left: 0,
   boxSizing: 'border-box',
   pointerEvents: 'none',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   // Surface steps alone can be nearly identical; give the selected segment a neutral edge.
   border: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.SurfaceVariant.OnContainer} 67%, ${color.Surface.Container})`,
   backgroundColor: color.Surface.Container,
@@ -39,7 +40,6 @@ export const Option = style([
   touchTarget('0px', '', { blockReach: `calc(${toRem(8)} + ${config.borderWidth.B300})` }),
   {
     position: 'relative',
-    borderRadius: config.radii.R400,
     borderColor: 'transparent',
     backgroundColor: 'transparent',
     '@container': {

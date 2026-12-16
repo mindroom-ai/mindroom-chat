@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 
 // Measured from the members panel of docs/design/reference/room-light.png (1x): the header is
 // folds Header size 600 (54 px) with the count 12 px in; the filter and sort row, the search
@@ -51,7 +52,7 @@ export const MembersHeaderInvited = style({
     '&:focus-visible': {
       outline: `${config.borderWidth.B400} solid ${color.Primary.Main}`,
       outlineOffset: config.borderWidth.B400,
-      borderRadius: config.radii.R300,
+      borderRadius: corner.control,
     },
   },
 });
@@ -92,7 +93,7 @@ export const MemberRow = style({
   paddingBlock: config.space.S100,
   paddingInline: config.space.S200,
   border: 0,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.row,
   background: 'none',
   color: 'inherit',
   textAlign: 'start',
@@ -122,7 +123,7 @@ export const MemberText = style({
 
 export const JoinRequestItem = style({
   padding: config.space.S200,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.row,
 });
 
 export const JoinRequestMessage = style({

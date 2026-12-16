@@ -43,10 +43,14 @@ export const CONVERSATION_MIN_WIDTH = 360;
 export const SIDE_PANEL_MAX_WIDTH = Number.POSITIVE_INFINITY;
 const clamp = (width: number, max: number, min = MIN_WIDTH) =>
   Math.min(Math.max(Math.min(min, max), width), max);
-const readWidth = (key: string, max: number): number | undefined => {
+export const readPanelWidth = (
+  key: string,
+  min = MIN_WIDTH,
+  max = Infinity
+): number | undefined => {
   const value = getLocalStorageItem<unknown>(key, undefined);
   return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? clamp(value, max)
+    ? clamp(value, max, min)
     : undefined;
 };
 
@@ -77,6 +81,7 @@ export function ResizablePanel({
   passthrough = false,
   openStrip = false,
   side = 'start',
+  minPanelWidth = MIN_WIDTH,
   minContentWidth = 320,
   maxPanelWidth = MAX_WIDTH,
   resizeLabel,
@@ -105,6 +110,7 @@ export function ResizablePanel({
   /** Keep the 40 px Fill/Fold strip while open (for legacy `title: 'own'` plugins). */
   openStrip?: boolean;
   side?: 'start' | 'end';
+  minPanelWidth?: number;
   minContentWidth?: number;
   /** The widest the panel may be dragged; the content beside it keeps minContentWidth. */
   maxPanelWidth?: number;
@@ -125,7 +131,11 @@ export function ResizablePanel({
 }) {
   const widthAtom = useMemo(
     () =>
-      atomWithLocalStorage(storageKey, (key) => readWidth(key, maxPanelWidth), setLocalStorageItem),
+      atomWithLocalStorage(
+        storageKey,
+        (key) => readPanelWidth(key, MIN_WIDTH, maxPanelWidth),
+        setLocalStorageItem
+      ),
     [storageKey, maxPanelWidth]
   );
   const [preferredWidth, setPreferredWidth] = useAtom(widthAtom);
@@ -158,7 +168,7 @@ export function ResizablePanel({
   const resizable = !full && !folded && !passthrough;
   // Folded, only the frame's edge tab shows; open, only legacy `openStrip` panels reserve a strip.
   const strip = folded || (openStrip && frame) ? STRIP_WIDTH : 0;
-  const smallest = MIN_WIDTH + strip;
+  const smallest = minPanelWidth + strip;
   // Beside the content a panel opens and closes by moving its width; phones, full-width and
   // folded panels switch at once.
   const moves = resizable && !mobile;
@@ -366,7 +376,7 @@ export function ResizablePanel({
         next = width + 20 * resizeDirection();
         break;
       case 'Home':
-        next = MIN_WIDTH;
+        next = minPanelWidth;
         break;
       case 'End':
         next = maxWidth;
@@ -378,7 +388,7 @@ export function ResizablePanel({
         return;
     }
     event.preventDefault();
-    setPreferredWidth(Math.round(clamp(next, maxWidth)));
+    setPreferredWidth(Math.round(clamp(next, maxWidth, minPanelWidth)));
   };
 
   let contentStyle: CSSProperties = { display: 'contents' };

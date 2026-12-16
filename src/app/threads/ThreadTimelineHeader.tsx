@@ -5,7 +5,9 @@ import {
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
+  THREAD_HEADER_HEIGHT,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  threadHeaderInsetOwner,
 } from '../ui/styles/threadHeaderInset';
 import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 import * as css from './ThreadTimelineHeader.css';
@@ -33,6 +35,7 @@ export function ThreadTimelineHeader({
     const content = contentRef.current;
     const scroll = scrollRef.current;
     if (!header || !content || !scroll) return undefined;
+    const insetOwner = threadHeaderInsetOwner(scroll);
     const previousPadding = scroll.style.scrollPaddingTop;
     let height: number | undefined;
     const updatePadding = () => {
@@ -59,7 +62,7 @@ export function ThreadTimelineHeader({
       if (height !== undefined) onResize(next - height, scrollTop);
       height = next;
       scroll.style.scrollPaddingTop = `calc(${headerInset} + ${next}px)`;
-      scroll.parentElement?.style.setProperty('--room-thread-header-height', `${next}px`);
+      insetOwner?.style.setProperty(THREAD_HEADER_HEIGHT, `${next}px`);
     };
     updatePadding();
     scroll.setAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE, '');
@@ -81,7 +84,7 @@ export function ThreadTimelineHeader({
       scroll.removeAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE);
       scroll.removeAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE);
       scroll.style.removeProperty(THREAD_HEADER_BOTTOM_GAP_VAR);
-      scroll.parentElement?.style.removeProperty('--room-thread-header-height');
+      insetOwner?.style.removeProperty(THREAD_HEADER_HEIGHT);
     };
   }, [onResize, scrollRef]);
 

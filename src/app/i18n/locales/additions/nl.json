@@ -234,7 +234,8 @@
       "close": "Sluiten",
       "previous": "Vorige afbeelding",
       "next": "Volgende afbeelding",
-      "wheelZoomHint": "{{key}} + scrollen om te zoomen"
+      "controls": "Afbeeldingsbediening",
+      "fit": "Afbeelding passend maken"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} is uitgenodigd.",
@@ -2205,6 +2206,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Compacte weergave",
+        "useRoomDefault": "Standaardweergave van de kamer gebruiken",
         "threadFiltersActive": "Threadfilters (actief)",
         "mindroomSettings": "MindRoom-instellingen"
       },
@@ -2544,6 +2546,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Kamermodel gebruiken",
+        "currentChoiceUnknown": "Het huidige model van deze thread is nog niet bekend.",
         "effort": "Inspanning",
         "effortFor": "Inspanning voor {{model}}",
         "effortLevel": "Inspanning: {{level}}",
@@ -2970,6 +2974,10 @@
     "close": "Thread sluiten",
     "resizeSecond": "Breedte van de tweede thread wijzigen",
     "second": "Tweede thread",
+    "keepOnSide": "Aan de zijkant houden",
+    "swapSides": "Van kant wisselen",
+    "expandSide": "Uitvouwen",
+    "restoreSide": "Discussie aan de zijkant openen: {{name}}",
     "dropSecond": "Loslaten om in tweede kolom te openen",
     "newUnknown": "Nieuw",
     "newAndReplies": "{{news}} · {{replies}}",

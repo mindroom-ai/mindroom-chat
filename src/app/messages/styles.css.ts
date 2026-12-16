@@ -1,5 +1,6 @@
 import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import { motion } from '../ui/styles/Motion.css';
@@ -171,7 +172,7 @@ const toolbarButtonRadius = config.radii.R400;
 
 // The message hover toolbar's compact buttons are 26 px square inside 2 px of padding, 2 px apart.
 const compactToolbarButtonSize = toRem(26);
-const compactToolbarButtonRadius = config.radii.R300;
+const compactToolbarButtonRadius = corner.control;
 const compactToolbarPadding = toRem(2);
 
 /**

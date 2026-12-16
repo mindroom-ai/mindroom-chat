@@ -234,7 +234,8 @@
       "close": "बंद करें",
       "previous": "पिछली छवि",
       "next": "अगली छवि",
-      "wheelZoomHint": "ज़ूम करने के लिए {{key}} + स्क्रॉल"
+      "controls": "छवि के नियंत्रण",
+      "fit": "छवि को स्क्रीन में फ़िट करें"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} को आमंत्रित किया गया।",
@@ -2205,6 +2206,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "सघन दृश्य",
+        "useRoomDefault": "कमरे का डिफ़ॉल्ट दृश्य इस्तेमाल करें",
         "threadFiltersActive": "थ्रेड फ़िल्टर (सक्रिय)",
         "mindroomSettings": "MindRoom सेटिंग्स"
       },
@@ -2544,6 +2546,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "रूम का मॉडल इस्तेमाल करें",
+        "currentChoiceUnknown": "इस थ्रेड का मौजूदा मॉडल अभी पता नहीं है।",
         "effort": "प्रयास",
         "effortFor": "{{model}} के लिए प्रयास",
         "effortLevel": "प्रयास: {{level}}",
@@ -2970,6 +2974,10 @@
     "close": "थ्रेड बंद करें",
     "resizeSecond": "दूसरे थ्रेड का आकार बदलें",
     "second": "दूसरा थ्रेड",
+    "keepOnSide": "बगल में रखें",
+    "swapSides": "जगह बदलें",
+    "expandSide": "बड़ा करें",
+    "restoreSide": "बगल का थ्रेड खोलें: {{name}}",
     "dropSecond": "दूसरे कॉलम में खोलने के लिए छोड़ें",
     "newUnknown": "नया",
     "newAndReplies": "{{news}} · {{replies}}",

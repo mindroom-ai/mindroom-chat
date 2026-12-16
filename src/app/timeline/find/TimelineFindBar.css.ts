@@ -1,5 +1,6 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { controlsTopInset } from '../../ui/styles/RoomOverlay.css';
 
 // Folds supplies the theme's semantic color tokens.
@@ -37,7 +38,7 @@ export const Bar = style({
   marginInlineStart: 'auto',
   inlineSize: 'max-content',
   maxInlineSize: `min(${toRem(560)}, 100%)`,
-  borderRadius: toRem(22),
+  borderRadius: `calc(${corner.field} + ${config.space.S200})`,
   padding: config.space.S200,
   display: 'flex',
   flexWrap: 'wrap',
@@ -52,6 +53,7 @@ export const Bar = style({
       alignItems: 'stretch',
       gap: config.space.S100,
       padding: toRem(6),
+      borderRadius: corner.panel,
     },
   },
 });
@@ -87,7 +89,6 @@ export const Field = style({
 });
 
 export const Input = style({
-  selectors: { '&&&': { borderRadius: config.radii.Pill } },
   '@media': { '(pointer: fine)': { selectors: { '&&': { minBlockSize: toRem(30) } } } },
 });
 globalStyle(`${Input} > input`, { flex: '1 1 0%', minInlineSize: 0 });

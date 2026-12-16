@@ -1,4 +1,4 @@
-import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
+import { AttachmentCopyLink } from '../MessageCopyLinkItem';
 import type { AttachmentSource } from './attachmentDownload';
 import { FileDownloadButton } from './FileHeader';
 
@@ -9,7 +9,7 @@ export function AttachmentActions(
   const { filename, owner, url } = props;
   return (
     <>
-      <AttachmentCopyLinkButton owner={owner} name={filename} />
+      <AttachmentCopyLink owner={owner} name={filename} />
       {url && <FileDownloadButton {...props} url={url} />}
     </>
   );

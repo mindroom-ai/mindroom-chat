@@ -234,7 +234,8 @@
       "close": "Close",
       "previous": "Previous image",
       "next": "Next image",
-      "wheelZoomHint": "{{key}} + scroll to zoom"
+      "controls": "Image controls",
+      "fit": "Fit image"
     },
     "inviteUserPrompt": {
       "invited": "Invited {{user}}.",
@@ -2205,6 +2206,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Compact view",
+        "useRoomDefault": "Use room default",
         "threadFiltersActive": "Thread filters (active)",
         "mindroomSettings": "MindRoom Settings"
       },
@@ -2544,6 +2546,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Use room model",
+        "currentChoiceUnknown": "This thread’s current model is not known yet.",
         "effort": "Effort",
         "effortFor": "Effort for {{model}}",
         "effortLevel": "Effort: {{level}}",
@@ -2970,6 +2974,10 @@
     "close": "Close thread",
     "resizeSecond": "Resize second thread",
     "second": "Second thread",
+    "keepOnSide": "Keep on the side",
+    "swapSides": "Swap sides",
+    "expandSide": "Expand",
+    "restoreSide": "Open side thread: {{name}}",
     "dropSecond": "Drop to open in second column",
     "newUnknown": "New",
     "newAndReplies": "{{news}} · {{replies}}",

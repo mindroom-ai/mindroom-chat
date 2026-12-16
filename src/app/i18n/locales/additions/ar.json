@@ -254,7 +254,8 @@
       "close": "إغلاق",
       "previous": "الصورة السابقة",
       "next": "الصورة التالية",
-      "wheelZoomHint": "⁨{{key}}⁩ + التمرير للتكبير"
+      "controls": "عناصر التحكم بالصورة",
+      "fit": "ملاءمة الصورة"
     },
     "inviteUserPrompt": {
       "invited": "تمت دعوة ⁨{{user}}⁩.",
@@ -2421,6 +2422,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "عرض مدمج",
+        "useRoomDefault": "استخدام العرض الافتراضي للغرفة",
         "threadFiltersActive": "عوامل تصفية سلاسل المحادثات (مفعّلة)",
         "mindroomSettings": "إعدادات MindRoom"
       },
@@ -2908,6 +2910,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "استخدام نموذج الغرفة",
+        "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",
         "effortFor": "الجهد لـ ⁨{{model}}⁩",
         "effortLevel": "الجهد: ⁨{{level}}⁩",
@@ -3358,6 +3362,10 @@
     "close": "إغلاق السلسلة",
     "resizeSecond": "تغيير حجم السلسلة الثانية",
     "second": "السلسلة الثانية",
+    "keepOnSide": "إبقاء على الجانب",
+    "swapSides": "تبديل الجانبين",
+    "expandSide": "توسيع",
+    "restoreSide": "فتح السلسلة الجانبية: ⁨{{name}}⁩",
     "dropSecond": "أفلِت للفتح في العمود الثاني",
     "newUnknown": "جديدة",
     "newAndReplies": "⁨{{news}}⁩ · ⁨{{replies}}⁩",

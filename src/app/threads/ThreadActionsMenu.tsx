@@ -72,8 +72,9 @@ import { latestForkPoint } from '../event-store/threads/threadFork';
 import { ForkIcon } from '../messages/ForkIcon';
 import { useStartThreadFork } from './fork/useStartThreadFork';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
+import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
-export type ThreadActionsMenuProps = {
+export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -122,6 +123,9 @@ export function ThreadActionsMenu({
   onHideDetails,
   onShowBeside,
   onShowFull,
+  onKeepOnSide,
+  onSwap,
+  onExpand,
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
@@ -597,38 +601,27 @@ export function ThreadActionsMenu({
   }
 
   const viewItems: ThreadActionMenuItem[] = [];
-  if (onShowBeside) {
-    viewItems.push({
-      action: 'showBeside',
-      label: t('thread.showBeside'),
-      icon: ShrinkIcon,
-      onSelect: () => {
-        onShowBeside();
-        onClose();
-      },
-    });
-  }
-  if (onShowFull) {
-    viewItems.push({
-      action: 'showFull',
-      label: t('thread.showFull'),
-      icon: ExpandIcon,
-      onSelect: () => {
-        onShowFull();
-        onClose();
-      },
-    });
-  }
-  if (onHideDetails) {
-    viewItems.push({
+  for (const { action, label, icon, run } of [
+    ...threadMoveActions(t, { onKeepOnSide, onSwap, onExpand }),
+    { action: 'showBeside', label: t('thread.showBeside'), icon: ShrinkIcon, run: onShowBeside },
+    { action: 'showFull', label: t('thread.showFull'), icon: ExpandIcon, run: onShowFull },
+    {
       action: 'hideDetails',
       label: t('thread.hideDetails'),
       icon: Icons.ChevronTop,
-      onSelect: () => {
-        onHideDetails();
-        onClose();
-      },
-    });
+      run: onHideDetails,
+    },
+  ]) {
+    if (run)
+      viewItems.push({
+        action,
+        label,
+        icon,
+        onSelect: () => {
+          run();
+          onClose();
+        },
+      });
   }
 
   const groups = buildThreadActionMenuGroups({

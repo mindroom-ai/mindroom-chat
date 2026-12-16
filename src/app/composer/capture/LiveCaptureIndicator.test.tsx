@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createStore, Provider } from 'jotai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
+import { ImageOverlay } from '../../messages/content/ImageOverlay';
 import { ConversationViewContext, HOME_ASK_VIEW } from '../../navigation/conversationView';
 import { phoneNavDrawerOpenAtom } from '../../navigation/phoneNavDrawer';
 import { NoticeSlot } from '../../ui/noticeSlots';
@@ -547,6 +548,38 @@ describe('LiveCaptureIndicator', () => {
     expect(screen.getByTestId('sheet').contains(voicePill())).toBe(true);
     rerender(page());
     expect(voicePill()).toBeNull();
+  });
+
+  it('keeps the live recording and its Discard control reachable inside the image viewer', async () => {
+    layOut();
+    const store = createStore();
+    const { entry, discard } = recordingSession({ elapsedMs: 9_000 });
+    const requestClose = vi.fn();
+    store.set(liveCaptureAtom, entry);
+    const page = (open: boolean) => (
+      <Provider store={store}>
+        <NoticeSlot place="page" />
+        {composer()}
+        <LiveCaptureIndicator />
+        {open && <ImageOverlay alt="Photo" src="blob:photo" requestClose={requestClose} />}
+      </Provider>
+    );
+    const { rerender } = render(page(false));
+    expect(voicePill()).toBeNull();
+
+    rerender(page(true));
+    const viewer = screen.getByRole('dialog', { name: 'Photo' });
+    expect(viewer.contains(voicePill())).toBe(true);
+    const close = within(viewer).getByRole('button', { name: 'Close' });
+    const discardButton = within(viewer).getByRole('button', { name: 'Discard voice recording' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(discardButton);
+
+    await act(async () => press(discardButton));
+    expect(discard).toHaveBeenCalledOnce();
+    expect(voicePill()).toBeNull();
+    expect(requestClose).not.toHaveBeenCalled();
   });
 
   it('lets you discard a live recording from a bottom sheet covering its composer', async () => {

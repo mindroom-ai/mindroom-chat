@@ -3,7 +3,6 @@ import {
   ReactNode,
   RefObject,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -28,7 +27,7 @@ import {
   composerUploadItemsAtom,
   type StagedList,
 } from './roomInputDrafts';
-import { ConversationViewContext } from '../navigation/conversationView';
+import { useConversationDraftView } from '../navigation/conversationView';
 import { forgetPastesOutsideDraft, keepPasteText, readKeptPasteTexts } from './keptPastes';
 import {
   createUploadFamilyObserverAtom,
@@ -187,7 +186,7 @@ export const useRoomInputAttachments = ({
   const deferUpload = stagedListKey !== undefined;
   const maxUploadSize = useMediaConfig()[MEDIA_UPLOAD_SIZE_KEY];
   // Another view of the room (a plugin's thread view) stages its own files, and keeps no names.
-  const view = useContext(ConversationViewContext);
+  const view = useConversationDraftView();
   const current = useRef({ room, roomId, draftKey, editor });
   current.current = { room, roomId, draftKey, editor };
   const listKey = useCallback(
