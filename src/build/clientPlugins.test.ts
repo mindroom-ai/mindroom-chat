@@ -133,7 +133,7 @@ describe('readClientPlugins', () => {
     expect(readClientPlugins(' , ')).toEqual([]);
   });
 
-  it.each([86, 87, 88])('accepts a plugin that requires SDK v%s', (apiVersion) => {
+  it.each([86, 87, 88, 89])('accepts a plugin that requires SDK v%s', (apiVersion) => {
     expect(readClientPlugins(pluginDir(declaring({ apiVersion })))).toHaveLength(1);
   });
 

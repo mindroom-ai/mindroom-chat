@@ -23,9 +23,9 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 `core` has the plugin types (`ClientPlugin`, `MessageRenderer`, `MessageRendererGroup`, `MessageBodyFormatter`, `PluginEvent`, `PluginPage`, `PluginPageProps`, `PluginRailTab`, `PluginRailTabState`, `MessageLink`, `MessageLinkCardProps`, `ThreadCardBadge`, `ThreadCardBadgeProps`, `ThreadDetail`, `ThreadDetailProps`, `ThreadHeaderSlotComponent`), `usePluginConfig`, `usePluginStorage`, `usePluginTranslation`, `getPluginTranslation`, `useRoomSidePanel`, `usePanelFrame`, `pluginRoutePath`, `usePluginRouteHref`, `pluginPublicUrl`, `reloadForNewVersion()`, which reloads the page into the newest version the server has, as the app's own update notice does, also when the page has not noticed that version yet (in the Mac app with a downloaded update it restarts the app into it instead, and rejects when the app did not restart), and `commandUsage()`, the refusal a slash command's `run` throws to show its usage.
 
-`readCallRow(content)` (since version 88) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
+`readCallRow(content)` (since version 89) parses a call's current row into `CallRowContent` or returns `undefined`. `source: 'external'` and `appName` can identify the app; `ended` can carry the transcript's event ID. This is a content parser, not a sender trust check. Validate sender trust and redaction on the Matrix event before acting on it.
 
-### `desktop` (version 88)
+### `desktop` (version 89)
 
 `useMeetingCapture()` passively reads the signed-in Chat account's meeting recorder and returns `{ state, controller }`. Both are undefined without a desktop capture owner. Read `state?.status?.supported` before offering controls. The status includes support, permission states and whether the watcher is enabled. System audio permission can remain `unknown` until the user starts a capture.
 
@@ -267,7 +267,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 88), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 89), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -358,7 +358,8 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 - version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
 - version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
-- version 88 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
+- version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
+- version 89 `desktop`'s `useMeetingCapture` and `useMeetingWatcher`, `core`'s `readCallRow` and `CallRowContent`, and `accountSlot`
 
 ## Page zoom
 
@@ -458,7 +459,7 @@ The first enabled key with a non-blank string value identifies a send only among
 
 ## Historical activity notices (API v87)
 
-An import plugin can provide `matchHistoricalActivity(event: HistoricalActivityEvent): boolean` on its default `ClientPlugin` export, for example:
+Since API v87, a plugin can provide a `matchHistoricalActivity(event: HistoricalActivityEvent): boolean` predicate on its default `ClientPlugin` export, for example:
 
 ```ts
 import type { ClientPlugin } from '@mindroom/client-sdk/core';
@@ -472,9 +473,11 @@ export default {
 
 Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Plugins must not mutate either content object or its nested values; the host does not freeze them at runtime. The timestamps come from the server events, not their message content or `unsigned` metadata.
 
-The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown predicate, or a result other than `true` leaves the normal rendering unless another enabled plugin matches.
+The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown matcher, or an unsupported result leaves the normal rendering unless another enabled plugin matches.
 
-A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Compact thread cards do not show notices. The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
+Returning `true` shows the original text as a muted **Historical activity** notice. Since API v88, the return type is `HistoricalActivityMatch`: returning `{ kind: 'join', handle: 'river' }` instead shows the native localized join line, with the handle as literal text. Pass a non-blank handle exactly as it should appear: the client does not add `@` or look up a user. Find matches the displayed sentence rather than the original body.
+
+Both forms appear only in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Neither produces plugin HTML or a state change. The event keeps its original sender, source and message actions. Compact thread cards, the thread view, permissions and notifications are unchanged.
 
 ## Message body formatters
 
@@ -543,7 +546,7 @@ A plugin's module runs once, before the strings of the language in use have load
 
 ## Account slot
 
-`accountSlot` (since version 88) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
+`accountSlot` (since version 89) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
 
 ## Room header slot
 

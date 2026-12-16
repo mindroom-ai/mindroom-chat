@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
+import { memberJoinSentence } from '../i18n/memberJoinSentence';
 import { isRecord } from '../lib/isRecord';
 import { isEventId, isUserId } from '../lib/matrixIds';
 import { getSyncedEdit } from '../matrix/client/syncedEdits';
@@ -25,7 +27,17 @@ export type HistoricalActivityEvent = Readonly<{
   }>;
 }>;
 
-type Reader = (event: MatrixEvent) => string | undefined;
+/** `true` keeps the original notice; a join supplies a literal display handle. */
+export type HistoricalActivityMatch = boolean | Readonly<{ kind: 'join'; handle: string }>;
+
+export type HistoricalActivity =
+  string | Readonly<{ kind: 'join'; sentence: ReturnType<typeof memberJoinSentence> }>;
+
+export type HistoricalActivityReader = (event: MatrixEvent) => HistoricalActivity | undefined;
+
+export const historicalActivityText = (activity: HistoricalActivity | undefined) =>
+  typeof activity === 'string' ? activity : activity?.sentence.join('');
+
 const validTs = (ts: unknown): ts is number =>
   typeof ts === 'number' && Number.isSafeInteger(ts) && Math.abs(ts) <= 8.64e15;
 
@@ -35,7 +47,8 @@ export const useHistoricalActivity = (
   timelineSet: EventTimelineSet,
   viewerId: string | undefined,
   config: ClientConfig | undefined
-): Reader | undefined => {
+): HistoricalActivityReader | undefined => {
+  const { t } = useTranslation();
   const matchers = useMemo(
     () =>
       registeredPlugins.flatMap(({ id, matchHistoricalActivity }) =>
@@ -96,23 +109,30 @@ export const useHistoricalActivity = (
       const { body } = content;
       for (const match of matchers) {
         try {
-          if (
-            match({
-              eventId,
-              roomId,
-              sender,
-              type: 'm.room.message',
-              originServerTs: ts,
-              content,
-              roomCreate,
-            }) === true
-          )
-            return revealDirectionControls(body);
+          const result: unknown = match({
+            eventId,
+            roomId,
+            sender,
+            type: 'm.room.message',
+            originServerTs: ts,
+            content,
+            roomCreate,
+          });
+          if (result === true) return revealDirectionControls(body);
+          if (isRecord(result) && result.kind === 'join') {
+            const { handle } = result;
+            if (typeof handle === 'string' && handle.trim()) {
+              return {
+                kind: 'join',
+                sentence: memberJoinSentence(t, revealDirectionControls(handle)),
+              };
+            }
+          }
         } catch {
           // A plugin that cannot classify this event leaves it alone.
         }
       }
       return undefined;
     };
-  }, [create, redacted, room.roomId, timelineSet, matchers, viewerId]);
+  }, [create, redacted, room.roomId, timelineSet, matchers, viewerId, t]);
 };

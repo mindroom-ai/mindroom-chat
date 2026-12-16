@@ -1,3 +1,4 @@
+/** Desktop meeting capture and watcher hooks (SDK v89). */
 export {
   useMeetingCapture,
   useMeetingWatcher,
