@@ -11,8 +11,9 @@ export function AccountUsagePage() {
   const { t } = useTranslation();
   const { servers, pending, retry } = usePersonalCodexAvailability();
   const [choice, setChoice] = useState<{ client: typeof mx; key: string }>();
-  const selected = choice?.client === mx ? choice.key : servers[0]?.targetKey;
-  const server = servers.find(({ targetKey }) => targetKey === selected);
+  // Select the authenticated origin or Matrix user, not its current room-bound target.
+  const selected = choice?.client === mx ? choice.key : servers[0]?.label;
+  const server = servers.find(({ label }) => label === selected);
   const usage = usePersonalCodexUsage(server);
   useEffect(() => {
     if (choice?.client !== mx && selected) setChoice({ client: mx, key: selected });
@@ -33,7 +34,7 @@ export function AccountUsagePage() {
             selected={selected}
             select={(key) => setChoice({ client: mx, key })}
             options={servers.map(({ label, targetKey }) => ({
-              value: targetKey,
+              value: label,
               label:
                 targetKey === label
                   ? label

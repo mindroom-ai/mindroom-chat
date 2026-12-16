@@ -49,15 +49,16 @@ function route(
     available = true,
     report = () => fixture,
     probeStatus = () => 200,
+    room = `!room:${host}`,
     direct,
   }: {
     available?: boolean | (() => boolean | Promise<boolean>);
     report?: () => unknown;
     probeStatus?: () => number;
+    room?: string;
     direct?: ClientSessions;
   } = {}
 ) {
-  const room = `!room:${host}`;
   const target = matrixPeerKey(room, `@mindroom_agent:${host}`);
   const send = vi.fn(async (url: string) => {
     const response =
@@ -192,6 +193,44 @@ it('pins the chosen server and drops late results after changing route and clien
   view.open({} as MatrixClient);
   await screen.findByTestId('usage-unavailable');
   expect(newIdentity.send).toHaveBeenCalledOnce();
+});
+
+it('keeps the same Matrix agent selected when its representative room changes', async () => {
+  let finish: (body: typeof fixture) => void = () => undefined;
+  const late = new Promise<typeof fixture>((resolve) => {
+    finish = resolve;
+  });
+  const old = route('agent.test', { report: () => late });
+  const replacement = route('agent.test', {
+    room: '!replacement:agent.test',
+    report: () => ({ ...fixture, accounts: [{ ...fixture.accounts[0]!, connection: 'current' }] }),
+  });
+  const other = route('other.test');
+  const view = app([old.server, other.server]);
+  await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+  view.open();
+  await waitFor(() =>
+    expect(old.send).toHaveBeenLastCalledWith(
+      path,
+      expect.objectContaining({ method: 'GET', targetKey: old.target })
+    )
+  );
+
+  vi.mocked(usePersonalCodexTransports).mockReturnValue({
+    matrixRoutes: [other.server, replacement.server],
+    directRoutes: [],
+    discoveryPending: false,
+  });
+  view.open();
+  await screen.findByRole('article', { name: 'current' });
+  expect(replacement.send).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({ method: 'GET', targetKey: replacement.target })
+  );
+  expect(other.send).toHaveBeenCalledOnce();
+  await act(async () => finish(fixture));
+  expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
+  expect(screen.getByRole('article', { name: 'current' })).toBeTruthy();
 });
 
 it('covers a multi-minute pending scan, then bounds further retries and offers manual refresh', async () => {
