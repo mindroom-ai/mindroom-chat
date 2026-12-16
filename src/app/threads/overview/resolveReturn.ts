@@ -84,7 +84,7 @@ export function useResolveReturn(
       const left = departure.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
-      presentation ??= frame.show(list);
+      presentation ??= frame.show(list, stop);
       if (presentation === null && arrived && !paused) return stop();
       if (presentation && arrived && !paused && write.written) {
         played = true;

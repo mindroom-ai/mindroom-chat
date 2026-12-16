@@ -11,6 +11,7 @@ import {
   setupCompactMotion,
   state,
   stubResolveReturnLayout,
+  stubBarInset,
 } from './CompactRoomView.motion.test.shared';
 import { prepareResolveReturn, useResolveReturnVisit } from './resolveReturnVisit';
 import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
@@ -241,16 +242,26 @@ it.each(['list', 'group', 'columns'] as const)(
   }
 );
 
-it.each([false, true])('only folds into expanded Done if the slot moves (Later: %s)', (later) => {
-  state.working = ['$a'];
-  state.lastInBucket = later;
-  state.done = ['$c'];
-  const page = startReturn({ layout: 'group' });
+it.each([
+  ['group', false],
+  ['group', true],
+  ['columns', false],
+  ['columns', true],
+] as const)('%s Done folds only when its slot moves (Later: %s)', async (layout, later) => {
+  vi.useFakeTimers();
+  Object.assign(state, { working: ['$a'], lastInBucket: later, done: ['$c'] });
+  let toolbarMeasured = false;
+  const page = startReturn({ layout, delayed: true }, (host) => {
+    if (layout === 'group') stubBarInset(motion, host, () => toolbarMeasured);
+  });
   resolveAndBack(page);
+  toolbarMeasured = true;
+  await act(() => vi.advanceTimersByTimeAsync(32));
   const live = page.container.querySelector<HTMLElement>('[data-motion-row="$a"]')!;
-  expect(live.querySelector('[data-compact-card-resolved-badge]')).not.toBeNull();
-  expect(page.container.querySelector(DEPARTURE) !== null).toBe(later);
   expect(live.style.opacity).toBe(later ? '0' : '');
+  act(() => acknowledge(true));
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.container.querySelector(PLAYING) !== null).toBe(later);
 });
 
 it('holds then glides the old Done card below a newly resolved card in Columns', async () => {
@@ -291,6 +302,7 @@ it('holds a static acknowledgement, then puts the live neighbor in its final slo
   const cue = page.container.querySelector(PLAYING);
   expect(cue?.textContent).toContain('$a');
   expect(neighbor.style.translate).toMatch(/^0px 100px$/);
+  motion.stubStaleReducedRect(neighbor);
   await act(() => vi.advanceTimersByTimeAsync(500));
   expect(page.container.querySelector(PLAYING)).toBe(cue);
   expect(neighbor.style.translate).toMatch(/^0px 100px$/);
@@ -344,20 +356,10 @@ it('holds the old card through a cancelled phone swipe and the live Back slide',
 
 it('retains the first frame beyond 220 ms for the matching write acknowledgement', async () => {
   vi.useFakeTimers();
-  let toolbarMeasured = false;
-  const page = startReturn({ delayed: true }, (host) => {
-    const origin = host.querySelector('[data-compact-room-list]')!;
-    const rect = motion.rects.getMockImplementation()!;
-    motion.rects.mockImplementation(function (this: HTMLElement) {
-      const box = rect.call(this);
-      if (this.matches('[data-motion-row]') && (toolbarMeasured || origin.contains(this))) {
-        return new DOMRect(box.x, box.y + 66, box.width, box.height);
-      }
-      return box;
-    });
-  });
+  let measured = false;
+  const page = startReturn({ delayed: true }, (host) => stubBarInset(motion, host, () => measured));
   resolveAndBack(page);
-  toolbarMeasured = true;
+  measured = true;
   await act(() => vi.advanceTimersByTimeAsync(600));
   const neighbor = page.container.querySelector<HTMLElement>('[data-motion-row="$b"]')!;
   expect(neighbor.style.translate).toMatch(/^0px 100px$/);

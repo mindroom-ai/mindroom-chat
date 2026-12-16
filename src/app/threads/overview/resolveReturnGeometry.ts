@@ -36,7 +36,8 @@ const hold = (element: HTMLElement, first: Styles, final: Styles, glide: string)
   Object.assign(element.style, first, { transition: 'none' });
   return {
     play: () => Object.assign(element.style, final, { transition: glide }),
-    finish: () => Object.assign(element.style, initial),
+    finish: (transition = initial.transition) =>
+      Object.assign(element.style, { ...initial, transition }),
   };
 };
 
@@ -102,50 +103,42 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     snapshot.style.clipPath = `inset(${insets.map((inset) => `${Math.max(0, inset)}px`).join(' ')})`;
   }
 
-  return (next: HTMLElement) => {
+  return (next: HTMLElement, stop: () => void) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
     const board = next.querySelector<HTMLElement>(BOARD);
-    const rows = read(next, ROW);
-    const live = !board && rows.find((element) => element.getAttribute(ROW) === id);
-    if (live) {
-      const { left, top } = relativeRect(live, viewport);
-      // Grouped can replace the Working header with Done without moving the card at all.
-      if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return null;
-    }
     const rtl = board && getComputedStyle(board).direction === 'rtl';
-    const columnsHeld: ReturnType<typeof hold>[] = [];
-    for (const { element, rect } of measure(read(next, COLUMN), viewport)) {
-      const was = columnsBefore.get(element.getAttribute(COLUMN));
-      if (!was) {
-        columnsHeld.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
-        continue;
-      }
-      // Let CSS keep the destination's flex footprint while the visible width interpolates.
-      // The last open column in a bucket can disappear and another column become full-width.
-      const dx = rtl ? was.right - rect.right : was.left - rect.left;
-      const dw = rect.width - was.width;
-      if (Math.abs(dx) < 0.5 && Math.abs(dw) < 0.5) continue;
-      columnsHeld.push(
-        hold(
-          element,
-          {
-            translate: `${dx}px 0px`,
-            inlineSize: `${was.width}px`,
-            marginInlineEnd: `${dw}px`,
-            flex: 'none',
-            minInlineSize: '0',
-            maxInlineSize: 'none',
-          },
-          { translate: 'none', inlineSize: `${rect.width}px`, marginInlineEnd: '0px' },
-          columnTransition
-        )
-      );
-    }
-    const holdRows = (nodes: HTMLElement[], bounds: DOMRect) => {
+    const holdLayout = (rows: HTMLElement[], bounds: DOMRect) => {
       const parts: ReturnType<typeof hold>[] = [];
-      for (const { element, rect } of measure(nodes, bounds)) {
+      for (const { element, rect } of measure(read(next, COLUMN), bounds)) {
+        const was = columnsBefore.get(element.getAttribute(COLUMN));
+        if (!was) {
+          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+          continue;
+        }
+        // Let CSS keep the destination's flex footprint while the visible width interpolates.
+        // The last open column in a bucket can disappear and another column become full-width.
+        const dx = rtl ? was.right - rect.right : was.left - rect.left;
+        const dw = rect.width - was.width;
+        if (Math.abs(dx) < 0.5 && Math.abs(dw) < 0.5) continue;
+        parts.push(
+          hold(
+            element,
+            {
+              translate: `${dx}px 0px`,
+              inlineSize: `${was.width}px`,
+              marginInlineEnd: `${dw}px`,
+              flex: 'none',
+              minInlineSize: '0',
+              maxInlineSize: 'none',
+            },
+            { translate: 'none', inlineSize: `${rect.width}px`, marginInlineEnd: '0px' },
+            columnTransition
+          )
+        );
+      }
+      for (const { element, rect } of measure(rows, bounds)) {
         const key = element.getAttribute(ROW);
         const was = rowsBefore.get(key);
         if (key === id)
@@ -161,14 +154,23 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       }
       return parts;
     };
-    let rowsHeld = holdRows(rows, viewport);
+    let parts = holdLayout(read(next, ROW), viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
     // Remounts settle toolbar insets and fill the first virtual window before this frame.
-    // Refresh the hold even when a slow write or a phone slide is still preventing playback.
     const measureFrame = window.requestAnimationFrame(() => {
-      rowsHeld.forEach((part) => part.finish());
-      rowsHeld = holdRows(read(next, ROW), next.getBoundingClientRect());
+      // Keep transitions off through the layout read, including the global 0.01ms reduced reset.
+      parts.forEach((part) => part.finish('none'));
+      const bounds = next.getBoundingClientRect();
+      const rows = read(next, ROW);
+      const live = rows.find((element) => element.getAttribute(ROW) === id);
+      if (live) {
+        // Read the real destination before holding columns at their source positions again.
+        const { left, top } = relativeRect(live, bounds);
+        if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return stop();
+      }
+      parts.forEach((part) => part.finish());
+      parts = holdLayout(rows, bounds);
     });
     let timer: number | undefined;
     let raf = 0;
@@ -180,7 +182,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       window.cancelAnimationFrame(measureFrame);
       window.cancelAnimationFrame(raf);
       copy.remove();
-      [...columnsHeld, ...rowsHeld].forEach((part) => part.finish());
+      parts.forEach((part) => part.finish());
     };
     return {
       finish,
@@ -196,7 +198,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
           if (!motionAllowed()) return finish();
           void getComputedStyle(copy).opacity;
           mark();
-          [...columnsHeld, ...rowsHeld].forEach((part) => part.play());
+          parts.forEach((part) => part.play());
           timer = window.setTimeout(finish, LONGEST_PLAY_MS);
         });
       },

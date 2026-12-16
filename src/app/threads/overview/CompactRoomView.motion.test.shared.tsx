@@ -117,7 +117,22 @@ export const setupCompactMotion = () => {
   state.lastInBucket = false;
   state.working = ['$a', '$b'];
   state.done = [];
-  return standInForListMotion();
+  const motion = standInForListMotion();
+  return {
+    ...motion,
+    stubStaleReducedRect: (row: HTMLElement) => {
+      const rect = motion.rects.getMockImplementation()!;
+      const { x, y, width, height } = rect.call(row);
+      const dy = Number.parseFloat(row.style.translate.split(' ')[1] ?? '0');
+      const painted = new DOMRect(x, y + dy, width, height);
+      let flushed = false;
+      // Reading layout with transitions off commits the release, even under the 0.01ms reset.
+      motion.rects.mockImplementation(function (this: HTMLElement) {
+        if (!row.style.translate && row.style.transition === 'none') flushed = true;
+        return this === row && !flushed ? painted : rect.call(this);
+      });
+    },
+  };
 };
 
 export const stubResolveReturnLayout = (
@@ -146,22 +161,45 @@ export const stubResolveReturnLayout = (
   }
   const rect = motion.rects.getMockImplementation()!;
   motion.rects.mockImplementation(function (this: HTMLElement) {
+    const row = this.closest('[data-motion-row]');
+    const column =
+      columns && state.done.length && this.closest<HTMLElement>('[data-compact-column]');
+    if (column) {
+      const slots = [...column.parentElement!.querySelectorAll('[data-compact-column]')];
+      const x = slots.indexOf(column) * 320 + (Number.parseFloat(column.style.translate) || 0);
+      if (this === column)
+        return new DOMRect(x, 0, Number.parseFloat(column.style.inlineSize) || 300, 600);
+      if (row) {
+        const index = [...column.querySelectorAll('[data-motion-row]')].indexOf(row);
+        return new DOMRect(x, 50 + index * 100, 300, 100);
+      }
+    }
     if (state.lastInBucket && this.hasAttribute('data-compact-column')) {
       const id = this.dataset.compactColumn;
       if (id === 'done') return new DOMRect(660, 0, 40, 600);
       if (id === 'later' && state.resolved) return new DOMRect(0, 0, 650, 600);
       return new DOMRect(id === 'working' ? 0 : 355, 0, 345, 600);
     }
-    const row = this.closest('[data-motion-row]');
-    const done = row?.closest('[data-compact-column-body="done"]');
-    if (done && row) {
-      const index = [...done.querySelectorAll('[data-motion-row]')].indexOf(row);
-      return new DOMRect(320, index * 100, 300, 100);
-    }
     return this.matches(
       '[data-compact-room-view], [data-compact-room-list], [data-compact-columns-board], [data-compact-column-body], [data-all-threads-stage]'
     )
       ? new DOMRect(0, 0, state.lastInBucket || state.done.length ? 700 : 300, 600)
       : rect.call(this);
+  });
+};
+
+// The remounted All Threads toolbar applies its measured inset after the list's first layout read.
+export const stubBarInset = (
+  motion: ReturnType<typeof setupCompactMotion>,
+  host: HTMLElement,
+  measured: () => boolean
+) => {
+  const origin = host.querySelector('[data-compact-room-list]')!;
+  const rect = motion.rects.getMockImplementation()!;
+  motion.rects.mockImplementation(function (this: HTMLElement) {
+    const box = rect.call(this);
+    return this.matches('[data-motion-row]') && (measured() || origin.contains(this))
+      ? new DOMRect(box.x, box.y + 66, box.width, box.height)
+      : box;
   });
 };
