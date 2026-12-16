@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -8,10 +9,18 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { modelCatalogStorageKey } from '../../src/app/preferences/accountStorageKeys';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
-import { joinRoom, matrixFetch, sendRoomMessage, setDirectAccountData } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  registerAgentAccount,
+  sendRoomMessage,
+  sendStateEvent,
+  setDirectAccountData,
+} from '../helpers/matrix';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -92,8 +101,10 @@ const seed = async (section: 'home' | 'direct' = 'home') => {
 
 type World = Awaited<ReturnType<typeof seed>>;
 
-const textBox = (page: Page) => page.locator('[data-room-footer] [data-editable-name="RoomInput"]');
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const roomFooter = (page: Page) => page.locator('[data-room-footer][data-footer-of="room"]');
+const textBox = (page: Page) => roomFooter(page).locator('[data-editable-name="RoomInput"]');
+const button = (page: Page, name: string) =>
+  roomFooter(page).getByRole('button', { name, exact: true });
 const composer = (page: Page) => page.locator('[data-composer-expanded]');
 
 const signIn = async (
@@ -129,7 +140,7 @@ const shot = async (page: Page, name: string) => {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
   const viewport = page.viewportSize();
-  const box = await page.locator('[data-room-footer] [data-editor-layout]').boundingBox();
+  const box = await roomFooter(page).locator('[data-editor-layout]').boundingBox();
   if (!viewport || !box) return;
   const top = Math.max(0, box.y - 260);
   await page.screenshot({
@@ -140,14 +151,13 @@ const shot = async (page: Page, name: string) => {
 
 /** Where the composer's parts are, and what lies under the gap below it. */
 const geometry = (page: Page) =>
-  page.evaluate(() => {
-    const footer = document.querySelector<HTMLElement>('[data-room-footer]');
-    const grid = footer?.querySelector<HTMLElement>('[data-editor-layout]');
-    const editable = footer?.querySelector('[data-editable-name="RoomInput"]');
-    const send = footer?.querySelector('button[aria-label="Send message"]');
-    const area = footer?.offsetParent;
+  roomFooter(page).evaluate((footer) => {
+    const grid = footer.querySelector<HTMLElement>('[data-editor-layout]');
+    const editable = footer.querySelector('[data-editable-name="RoomInput"]');
+    const send = footer.querySelector('button[aria-label="Send message"]');
+    const area = (footer as HTMLElement).offsetParent;
     const frame = grid?.parentElement;
-    if (!footer || !grid || !editable || !send || !area || !frame) throw new Error('no composer');
+    if (!grid || !editable || !send || !area || !frame) throw new Error('no composer');
     const box = frame.getBoundingClientRect();
     const text = editable.getBoundingClientRect();
     const sendAt = send.getBoundingClientRect();
@@ -161,6 +171,7 @@ const geometry = (page: Page) =>
       textHeight: text.height,
       sendBelowText: sendAt.top >= text.bottom - 1,
       sendAtEnd: box.right - sendAt.right < 16,
+      sendInside: sendAt.left >= box.left && sendAt.right <= box.right,
       // The conversation, not the footer, takes what lies under the gap.
       underIsConversation: !!under && !under.closest('[data-room-footer]') && area.contains(under),
       areaRight: area.getBoundingClientRect().right,
@@ -313,8 +324,11 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     const menu = page.getByRole('menu', { name: 'More actions' });
     await expect(menu, 'the tap reached More actions').toBeVisible();
     await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'true');
+    // The tap can focus the trigger. Start unfocused so Escape has to restore focus.
+    await more.blur();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
 
     // Expanded exactly while focus is in the empty composer, a moment after a change settles.
     const expectExpandedWithFocus = async (what: string) => {
@@ -334,7 +348,7 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
 
     // An empty composer whose menu is open stays expanded under it, past the press's hold,
     // although iOS took focus from the text and the menu opened without focus.
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await more.blur();
     await expect(composer(page)).toHaveAttribute('data-composer-expanded', 'false');
     await tap(more);
     await expect(menu).toBeVisible();
@@ -346,7 +360,8 @@ test('a desktop room keeps text above the controls, while a phone expands on foc
     );
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(more).toBeFocused();
+    await more.blur();
     await expect(composer(page), 'closed and unfocused, it folds').toHaveAttribute(
       'data-composer-expanded',
       'false'
@@ -415,23 +430,35 @@ const boxOf = async (what: string, locator: Locator) => {
   return box;
 };
 
-const formattingToolbar = (page: Page) => page.getByRole('toolbar', { name: 'Formatting' });
+const formattingToolbar = (page: Page) =>
+  roomFooter(page).getByRole('toolbar', { name: 'Formatting' });
 
-// The widths the threshold in Editor.css.ts sums: the frame, its slots and the toolbar's content.
 const widths = (page: Page) =>
-  page.evaluate(() => {
-    const grid = document.querySelector<HTMLElement>('[data-room-footer] [data-editor-layout]');
-    const width = (element: Element | null | undefined) =>
-      element ? Math.round(element.getBoundingClientRect().width * 10) / 10 : 0;
+  roomFooter(page).evaluate((footer) => {
+    const frame = footer.querySelector('[data-editor-layout]')?.parentElement;
     return {
-      frame: width(grid?.parentElement),
+      frame: frame?.getBoundingClientRect().width ?? 0,
       rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
-      slots: Array.from(grid?.children ?? []).map(width),
-      toolbar: grid?.querySelector('[role="toolbar"]')?.scrollWidth ?? 0,
-      area:
-        document.querySelector<HTMLElement>('[data-room-footer]')?.offsetParent?.clientHeight ?? 0,
+      viewport: window.innerWidth,
+      area: (footer as HTMLElement).offsetParent?.clientHeight ?? 0,
     };
   });
+
+// The sidebar and gutters take some of the window width. Resize the window, not the editor.
+const resizeComposer = (page: Page, target: number, unit: 'px' | 'rem' = 'px') =>
+  expect
+    .poll(
+      async () => {
+        const { frame, rem, viewport } = await widths(page);
+        const shift = Math.round(target * (unit === 'rem' ? rem : 1) - frame);
+        if (Math.abs(shift) > 1) {
+          await page.setViewportSize({ width: viewport + shift, height: 900 });
+        }
+        return Math.abs(shift);
+      },
+      { message: `the composer frame is within 1 px of ${target}${unit}` }
+    )
+    .toBeLessThanOrEqual(1);
 
 /** A frame wide enough for the toolbar beside the controls, logged for the threshold. */
 const expectWideFrame = async (page: Page, what: string) => {
@@ -511,18 +538,10 @@ test('the formatting toolbar shares the controls row where the composer is wide 
     await page.keyboard.press('Tab');
     await expect(toolbar.getByRole('button').first()).toBeFocused();
 
-    // Too narrow for one controls row: the toolbar has a row of its own above the controls.
-    await page.setViewportSize(DESKTOP.viewport ?? { width: 1180, height: 800 });
-    await expect(button(page, 'Send message')).toBeVisible();
+    await resizeComposer(page, 42, 'rem');
     await expect(toolbar).toBeVisible();
-    const narrowWidths = await widths(page);
-    console.log(`narrow desktop widths: ${JSON.stringify(narrowWidths)}`);
-    expect(
-      narrowWidths.frame / narrowWidths.rem,
-      'the composer frame is under 46rem wide'
-    ).toBeLessThan(46);
     expect((await geometry(page)).sendBelowText).toBe(true);
-    await expectOwnRow(page, 'narrow desktop', formatting);
+    await expectOwnRow(page, '42rem desktop', formatting);
     await shot(page, 'desktop-formatting-row');
 
     // A short room area keeps one row, wide frame or not.
@@ -581,4 +600,125 @@ test('the formatting toolbar shares the controls row where the composer is wide 
   } finally {
     await phone.context.close();
   }
+});
+
+test('an agent room keeps all composer controls reachable at narrow and wide widths', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const reader = await registerDisposableUser(`format_reader_${Date.now()}`, randomUUID());
+  const agent = await registerAgentAccount(HOMESERVER, 'format_helper');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Sketch planning',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'io.mindroom.thread_mode', '', {
+    mode: 'thread',
+  });
+  const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Meet in the studio.',
+  });
+
+  // Use the real model chip from a cached catalog; no live model or edit request is needed.
+  const catalog = {
+    runtime: { userId: agent.userId, deviceId: 'FIXTURE', curveKey: 'fixture' },
+    agentUserIds: [agent.userId],
+    supportsRootModel: true,
+    models: [{ key: 'sketch', id: 'sketch', provider: 'sample' }],
+    inherited: [],
+  };
+  await page.addInitScript(
+    ({ key, value }) => {
+      localStorage.setItem('mindroom.threadColumn.layout', '"beside"');
+      localStorage.setItem(key, value);
+    },
+    {
+      key: modelCatalogStorageKey(reader.userId),
+      value: JSON.stringify({ version: 1, rooms: { [roomId]: [catalog] } }),
+    }
+  );
+  // An inert, distinct origin keeps these status routes out of the app's service worker.
+  const api = 'http://127.0.0.1:29597';
+  await context.route('**/config.json', async (route) => {
+    const response = await route.fetch();
+    const config = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...config, mindroom: { computers: { apiUrl: api } } } });
+  });
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  };
+  const responses = new Map([
+    ['/api/client-sessions/health', { status: 'ok', service: 'mindroom' }],
+    ['/api/client-sessions', { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 }],
+    ['/api/composer/v1/status', { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 }],
+    ['/api/dictation/v1/status', { enabled: true }],
+  ]);
+  await context.route(`${api}/**`, (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const json = responses.get(new URL(request.url()).pathname);
+    return route.fulfill({ status: json ? 200 : 404, headers: cors, json: json ?? {} });
+  });
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  const roomPath = `/home/${encodeURIComponent(roomId)}/`;
+  const navigate = (path: string) =>
+    page.evaluate((route) => {
+      window.history.pushState(null, '', route);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+  await navigate(roomPath);
+  await page
+    .locator('[data-room-view-switch][aria-pressed="true"]')
+    .filter({ visible: true })
+    .click();
+
+  const text = textBox(page);
+  const draft = 'Bring a sketch.';
+  const formatting = button(page, 'Formatting');
+  const toolbar = formattingToolbar(page);
+  const expectFullControls = () =>
+    Promise.all([
+      expect(button(page, 'AI edit')).toBeVisible({ timeout: 20_000 }),
+      expect(button(page, 'Create poll')).toBeVisible(),
+      expect(button(page, 'Dictate')).toBeVisible(),
+      expect(
+        roomFooter(page).getByRole('button', { name: /^Choose model for the next thread/ })
+      ).toBeVisible(),
+    ]);
+  await text.fill(draft);
+  await expectFullControls();
+  await formatting.click();
+  await expect(toolbar).toBeVisible();
+
+  await resizeComposer(page, 648);
+  await expectOwnRow(page, 'crowded desktop', formatting);
+
+  await resizeComposer(page, 740);
+  const lastFormat = toolbar.getByRole('button').last();
+  const last = await boxOf('the last formatting action', lastFormat);
+  const emoji = await boxOf('Emoji', button(page, 'Emoji'));
+  expect(Math.abs(last.y - emoji.y), 'formatting shares the controls row').toBeLessThan(5);
+  expect(last.x + last.width, 'formatting stops before Emoji').toBeLessThan(emoji.x);
+  await lastFormat.click({ trial: true });
+
+  await formatting.click();
+  await expect(toolbar).toBeHidden();
+  await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
+  await page.getByTestId('thread-column').getByRole('separator').press('End');
+  await expect
+    .poll(async () => (await roomFooter(page).boundingBox())?.width, { message: 'minimum room pane' })
+    .toBe(360);
+  await expect(text).toHaveText(draft);
+  await expectFullControls();
+
+  const { sendBelowText, sendInside } = await geometry(page);
+  expect(sendBelowText, 'the draft stays above Send').toBe(true);
+  expect(sendInside, 'both edges of Send fit inside the composer').toBe(true);
+  await button(page, 'Send message').click({ trial: true });
 });
