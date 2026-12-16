@@ -90,8 +90,23 @@ const personWord = (word: string): string => {
 export const commandPaletteSearchConfig = {
   actions: {
     fields: [
-      { key: 'title', get: (item) => item.title, weight: 1, name: true },
+      // For a scoped destination, search the command words and the space name separately, so
+      // the name is found in either order but on its own still finds the ordinary space row.
+      {
+        key: 'title',
+        get: (item) => (item.spaceName ? undefined : item.title),
+        weight: 1,
+        name: true,
+      },
       { key: 'keywords', get: (item) => item.keywords, weight: 0.7 },
+      { key: 'spaceName', get: (item) => item.spaceName, weight: 1, name: true, context: true },
+      // Words like "in" are useful in the full label, but never find a destination on their own.
+      {
+        key: 'title',
+        get: (item) => (item.spaceName ? item.title : undefined),
+        weight: 0.5,
+        context: true,
+      },
       { key: 'description', get: (item) => item.description, weight: 0.5 },
       // A choice's page or "Settings": "theme dracula" finds the theme, "theme" only the page.
       { key: 'tag', get: (item) => item.tag, weight: 0.5, context: true },

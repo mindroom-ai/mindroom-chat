@@ -6,11 +6,15 @@ import {
   getHomeSearchPath,
   getActivityPath,
   getAuditPath,
+  getSpaceLobbyPath,
+  getSpaceThreadsPath,
+  getThreadsPath,
 } from '../routes/pathUtils';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { MindroomIcon } from '../ui/branding/MindroomIcon';
+import { revealDirectionControls } from '../ui/directional';
 import { COMMAND_PALETTE_PAGE_ICONS } from './commandPalettePages';
-import type { CommandPaletteActionItem } from './commandPaletteTypes';
+import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
 
 export type CommandPaletteQuickActionId =
   | 'open-settings'
@@ -22,6 +26,7 @@ export type CommandPaletteQuickActionId =
   | 'go-agent-actions'
   | 'go-saved'
   | 'go-reminders'
+  | 'go-threads'
   | 'create-room'
   | 'create-space'
   | 'mark-current-room-read'
@@ -141,6 +146,7 @@ export const getCommandPaletteQuickActions = (
       keywords: splitLocalizedKeywords(t('commandPalette.actions.goRemindersKeywords')),
       icon: Icons.Clock,
     }),
+    actionItem('go-threads', t('home.recent.allThreads'), 76, { icon: Icons.Thread }),
     actionItem('page-theme', t('settings.general.appearance.theme'), 25, {
       keywords: ['appearance', 'dark', 'light', 'colors'],
       icon: COMMAND_PALETTE_PAGE_ICONS.theme,
@@ -264,6 +270,42 @@ export const getCommandPaletteQuickActions = (
   return actions;
 };
 
+/** Typed-only destinations, using the same labels and routes as the space sidebar. */
+export const getCommandPaletteSpaceCommands = (
+  space: { roomId: string; name: string; idOrAlias: string; current: boolean },
+  navigate: (path: string) => void,
+  t: TFunction
+): Executable<CommandPaletteActionItem>[] => {
+  const spaceName = space.name || space.roomId;
+  const name = revealDirectionControls(spaceName);
+  const destinations = [
+    [
+      'threads',
+      'featureUi.spaceNav.allThreadsIn',
+      'home.recent.allThreads',
+      Icons.Thread,
+      getSpaceThreadsPath,
+    ],
+    [
+      'overview',
+      'featureUi.spaceNav.overviewOf',
+      'featureUi.spaceNav.overview',
+      Icons.Category,
+      getSpaceLobbyPath,
+    ],
+  ] as const;
+  return destinations.map(([id, label, shortLabel, icon, path]) => ({
+    id: `space-${id}:${space.roomId}`,
+    kind: 'action',
+    title: t(label, { name }),
+    keywords: [t(shortLabel)],
+    spaceName,
+    boost: space.current ? 1 : 0,
+    icon,
+    onSelect: () => navigate(path(space.idOrAlias)),
+  }));
+};
+
 /** The message search page for `term` across every room, with its filters and every result. */
 export const getCommandPaletteSearchPagePath = (term: string): string =>
   buildPathWithSearch(getHomeSearchPath(), { term: term.trim(), global: 'true' });
@@ -275,4 +317,5 @@ export const commandPaletteStaticActionPaths = {
   goSaved: getActivityPath('saved'),
   goReminders: getActivityPath('reminders'),
   goAgentActions: getAuditPath(),
+  goThreads: getThreadsPath(),
 } as const;
