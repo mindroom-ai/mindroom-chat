@@ -710,7 +710,10 @@ describe('useCrossRoomThreadIndex', () => {
         indexed: resolved,
       });
     };
-    const flushIndex = () => act(() => vi.advanceTimersByTimeAsync(200));
+    const flushIndex = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
     const metadata = { set_by: '@me:example.org', set_at: '2026-09-21T00:00:00Z' };
     const makeEcho = (
       tagName: string,
