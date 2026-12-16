@@ -46,7 +46,8 @@ import { desktopBridge, hasCustomTitlebar, isDesktopApp } from '../lib/nativeShe
 import { useErrorReporting } from '../bug-reports/error-reporting/errorReporting';
 import { ConfigConfigError, ConfigConfigLoading } from './ConfigConfig';
 import { AUTH_ROUTE_ID, createRouter } from './Router';
-import { isInitialAuthRoute } from '../theme/themeBootstrap';
+import { isInitialBrandedRoute } from '../theme/themeBootstrap';
+import { CONNECT_PATH } from '../routes/paths';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
 import { deploymentBranding } from '../ui/branding/deploymentBranding';
@@ -86,21 +87,21 @@ setImperativeJotaiStore(appJotaiStore);
 type RouterInstance = ReturnType<typeof createRouter>;
 
 /**
- * Applies the reading and workspace themes. Auth screens use deployment branding even while
- * adding another account with an active session.
+ * Applies the reading and workspace themes. Auth and pairing use deployment branding even
+ * with an active session.
  */
 export function AppTheme({ children, router }: { children: ReactNode; router?: RouterInstance }) {
   const subscribe = useCallback(
     (changed: () => void) => router?.subscribe(changed) ?? (() => undefined),
     [router]
   );
-  const authRoute = useSyncExternalStore(subscribe, () =>
-    router
-      ? router.state.matches.some(({ route }) => route.id === AUTH_ROUTE_ID)
-      : isInitialAuthRoute()
+  const brandedRoute = useSyncExternalStore(subscribe, () =>
+    router?.state.matches.some(
+      ({ route }) => route.id === AUTH_ROUTE_ID || route.path === CONNECT_PATH
+    ) ?? isInitialBrandedRoute()
   );
   const session = useActiveSession();
-  const theme = useAppTheme(!!session && !authRoute);
+  const theme = useAppTheme(!!session && !brandedRoute);
   usePageZoom();
 
   useLayoutEffect(() => {

@@ -1,4 +1,5 @@
 import { configClass, varsClass } from 'folds';
+import { matchRoutes } from 'react-router-dom';
 import {
   DarkTheme,
   THEMES,
@@ -8,6 +9,8 @@ import {
   resolveDeploymentThemes,
 } from './useTheme';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
+import { getAppBasePath } from '../lib/basePath';
+import { CONNECT_PATH } from '../routes/paths';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
@@ -29,10 +32,16 @@ const isUnauthRoute = (raw: string | undefined): boolean => {
 };
 
 /** The startup address, until the mounted router can supply the actual matched route. */
-export const isInitialAuthRoute = (
+export const isInitialBrandedRoute = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
-): boolean => isUnauthRoute(pathname) || isUnauthRoute(hash);
+): boolean => {
+  if (isUnauthRoute(pathname) || isUnauthRoute(hash)) return true;
+  const hashRouter = readCachedClientConfig()?.hashRouter;
+  const path = hashRouter?.enabled ? hash?.replace(/^#?\/?/, '/') : pathname;
+  const basename = hashRouter?.enabled ? hashRouter.basename : getAppBasePath();
+  return !!path && matchRoutes([{ path: CONNECT_PATH }], path, basename) !== null;
+};
 
 const hasActiveStoredSession = (): boolean => {
   try {
@@ -72,12 +81,12 @@ const setMetaContent = (name: string, content: string): void => {
 };
 
 // Before the app renders, resolve the same default and Custom theme as the app's cached snapshot.
-// Signed-out routes use the deployment default or the system theme, not the user's saved picks.
+// Branded routes use the deployment default or the system theme, not the user's saved picks.
 export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): Theme => {
-  const signedIn = !isInitialAuthRoute(pathname, hash) && hasActiveStoredSession();
+  const signedIn = !isInitialBrandedRoute(pathname, hash) && hasActiveStoredSession();
   return resolveAppTheme(
     signedIn ? getSettings() : undefined,
     resolveDeploymentThemes(readCachedClientConfig())
