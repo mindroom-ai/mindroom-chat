@@ -18,6 +18,7 @@ import {
 } from '../lib/mindroomHttp';
 import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { PersonalCodexUsageAvailable } from '../usage/personalCodexUsageAvailable';
 import type { MindroomTransport } from './mindroomTransport';
 import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 
@@ -126,7 +127,7 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
         },
       }}
     >
-      {children}
+      <PersonalCodexUsageAvailable value={servers.size > 0}>{children}</PersonalCodexUsageAvailable>
     </Availability>
   );
 }

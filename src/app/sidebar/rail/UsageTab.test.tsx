@@ -30,8 +30,8 @@ vi.mock('../../usage/useProviderUsage', () => ({
   }),
 }));
 
-vi.mock('../../computer/PersonalCodexAvailability', () => ({
-  usePersonalCodexAvailability: () => ({ servers: state.personal ? [{}] : [] }),
+vi.mock('../../usage/personalCodexUsageAvailable', () => ({
+  useHasPersonalCodexUsage: () => state.personal,
 }));
 
 vi.mock('../../ui/sidebar/SidebarItem', () => ({

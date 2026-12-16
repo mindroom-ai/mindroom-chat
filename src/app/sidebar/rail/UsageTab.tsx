@@ -11,7 +11,7 @@ import {
   SidebarItemBadge,
   SidebarItemTooltip,
 } from '../../ui/sidebar/SidebarItem';
-import { usePersonalCodexAvailability } from '../../computer/PersonalCodexAvailability';
+import { useHasPersonalCodexUsage } from '../../usage/personalCodexUsageAvailable';
 import { useProviderUsage } from '../../usage/useProviderUsage';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
@@ -26,8 +26,8 @@ const LOW_QUOTA_DOT_STYLE: CSSProperties = {
 
 const useUsageNavigation = () => {
   const { available, hasLowQuota } = useProviderUsage();
-  const { servers } = usePersonalCodexAvailability();
-  return { available: available || servers.length > 0, hasLowQuota };
+  const hasPersonalUsage = useHasPersonalCodexUsage();
+  return { available: available || hasPersonalUsage, hasLowQuota };
 };
 
 export const useHasUsage = (): boolean => useUsageNavigation().available;
