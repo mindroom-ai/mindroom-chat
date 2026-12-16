@@ -832,15 +832,13 @@ describe('useMutateThreadTags', () => {
     const room = makeRoom(events);
     const mx = makeClient(room);
     await writeThreadTag(mx, room, '$root', 'resolved', true, { set_at: ISO_1 });
-    const reply = Promise.withResolvers<void>();
-    if (outcome === 'rejection') sendStateEvent.mockReturnValueOnce(reply.promise);
+    if (outcome === 'rejection') sendStateEvent.mockRejectedValueOnce(new Error('Reopen failed'));
     const reopening = setThreadResolved(mx, room, '$root', false);
     events.push(
       makePerTagEvent('$root', 'resolved', { set_by: '@alice:example.org', set_at: ISO_1 })
     );
     expect(pendingTags(room, '$root')).toEqual({ tags: {} });
     if (outcome === 'rejection') {
-      reply.reject(new Error('Reopen failed'));
       await expect(reopening).rejects.toThrow('Reopen failed');
     } else {
       await reopening;
