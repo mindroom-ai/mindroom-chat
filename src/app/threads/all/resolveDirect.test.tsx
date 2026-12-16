@@ -438,13 +438,21 @@ it.each([
   }
 );
 
-it.each(['touch', 'trackpad', 'parked tray'])(
-  'folds a Columns card at rest after Resolve by %s',
-  async (via) => {
-    const page = setup('columns');
+it.each([
+  ['compact', 'touch'],
+  ['columns', 'touch'],
+  ['columns', 'trackpad'],
+  ['columns', 'parked tray'],
+] as const)(
+  'folds a %s card at rest after Resolve by %s',
+  async (layout, via) => {
+    const page = setup(layout);
     const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+    const result = deferred<{ event_id: string }>();
     const track = page.row('$a').querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
     if (via === 'touch') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      send.mockReturnValue(result.promise);
       const pointer = (type: string, clientX: number) =>
         fireEvent(
           track,
@@ -486,12 +494,25 @@ it.each(['touch', 'trackpad', 'parked tray'])(
     }
     expect(send).toHaveBeenCalledTimes(1);
     page.project();
-    await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $a'));
+    if (via === 'touch') {
+      // The optimistic projection must hold the departing slot even before the release timer.
+      expect(page.container.querySelector('[data-order-held]')).not.toBeNull();
+      expect(page.departure()?.textContent).toContain('$a');
+      if (layout === 'compact') {
+        const neighbor = page.row('$b').querySelector<HTMLElement>('[data-motion-row]');
+        expect(neighbor?.style.translate).toBe('0px 100px');
+      }
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      vi.useRealTimers();
+      await act(async () => result.resolve({ event_id: '$saved' }));
+    }
+    await waitFor(() => expect(page.playing()?.textContent).toContain('$a'));
     expect(page.playing()?.querySelector('[data-compact-card-swipe="action"]')).toBeNull();
     expect(
       page.playing()?.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')?.style.transform
     ).toBe('');
-    expect(page.card('$a').closest('[data-compact-column="done"]')).not.toBeNull();
+    if (layout === 'columns')
+      expect(page.card('$a').closest('[data-compact-column="done"]')).not.toBeNull();
     expect(page.onOpenThread).not.toHaveBeenCalled();
   }
 );
