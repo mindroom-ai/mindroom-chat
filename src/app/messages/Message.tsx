@@ -1017,7 +1017,7 @@ export function Message({
   const menuOpener = useRef<{
     element: HTMLElement;
     fromTap: boolean;
-    fromToolbarFit: boolean;
+    fromToolbarFit?: boolean;
     retainForReaction?: boolean;
     keyboardReaction?: boolean;
   }>(undefined);
