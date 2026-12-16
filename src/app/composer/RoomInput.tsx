@@ -61,6 +61,7 @@ import {
   homeAskDestinationAtomFamily,
   type IReplyDraft,
   keepReplyDraft,
+  parseSpaceThreadsDraftKey,
   restoreTextToDraft,
   roomIdToMsgDraftAtomFamily,
   composerReplyDraftAtom,
@@ -334,6 +335,7 @@ export function RoomInput({
     roomThreadMode === 'thread';
   const roomName = revealDirectionControls(useRoomName(room) || t('composer.roomFallback'));
   const direct = useAtomValue(mDirectAtom).has(roomId);
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   let placeholder = t('composer.placeholder');
   if (forkFrom) {
     placeholder =
@@ -343,9 +345,12 @@ export function RoomInput({
   } else if (hasExplicitThreadContext(threadId, replyDraft, threadingEnabled))
     placeholder = t('composer.replyInThread');
   else if (newThread)
-    placeholder = direct
-      ? t('composer.newThreadWith', { name: roomName })
-      : t('composer.newThreadIn', { room: roomName });
+    placeholder =
+      phone && top && stagedDraftKey && parseSpaceThreadsDraftKey(stagedDraftKey) !== undefined
+        ? t('composer.newThread')
+        : direct
+          ? t('composer.newThreadWith', { name: roomName })
+          : t('composer.newThreadIn', { room: roomName });
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   // Typing in Home's ask field tells no room: the room it would go to is not open.
   const sendTypingStatus = useTypingStatusUpdater(mx, roomId, hideActivity || !!ask);
@@ -385,9 +390,6 @@ export function RoomInput({
     [pollDestination]
   );
   useEffect(() => setPollRequest(null), [pollDestination]);
-  // A phone row keeps voice and Send beside the text; Attach, Formatting and Emoji move into a
-  // "More actions" menu, so the text gets their width.
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   // A thread's model button starts the row, on phones too: its provider's logo, and a menu.
   const modelPicker = (
     <ThreadModelPicker
@@ -1480,6 +1482,7 @@ export function RoomInput({
           ask ? (
             ask.pickers
           ) : phone ? (
+            // Attach, Formatting and Emoji share a menu to leave room for text, voice and Send.
             <>
               {modelPicker}
               <ComposerActionsMenu

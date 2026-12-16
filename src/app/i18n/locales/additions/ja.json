@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "ワークスペースのテーマ",
+        "conversations": "会話",
+        "applyThemeToConversations": "会話にテーマを適用",
+        "applyThemeDescription": "会話を含むアプリ全体でワークスペースの配色を使います。",
+        "conversationAppearance": "会話の外観"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "パーソナルパック",
@@ -2681,6 +2688,7 @@
       "settingDescription": "送信を長押しすると、1 件ごとに選べます。"
     },
     "replyInThread": "スレッドに返信…",
+    "newThread": "新しいスレッド…",
     "newThreadIn": "{{room}} に新しいスレッド…",
     "newThreadWith": "{{name}} との新しいスレッド…",
     "aiEdit": {

@@ -619,6 +619,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema do espaço de trabalho",
+        "conversations": "Conversas",
+        "applyThemeToConversations": "Aplicar tema às conversas",
+        "applyThemeDescription": "Usa as cores do espaço de trabalho em toda a aplicação, incluindo nas conversas.",
+        "conversationAppearance": "Aspeto das conversas"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Pacote pessoal",
@@ -2867,6 +2874,7 @@
       "settingDescription": "Mantenha Enviar pressionado para escolher em uma só mensagem."
     },
     "replyInThread": "Responder no tópico…",
+    "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {

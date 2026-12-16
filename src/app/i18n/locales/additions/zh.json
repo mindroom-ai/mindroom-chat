@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作区主题",
+        "conversations": "对话",
+        "applyThemeToConversations": "将主题应用到对话",
+        "applyThemeDescription": "在整个应用中使用工作区配色，包括对话。",
+        "conversationAppearance": "对话外观"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "个人包",
@@ -2681,6 +2688,7 @@
       "settingDescription": "长按发送可为单条消息另选方式。"
     },
     "replyInThread": "在讨论串中回复…",
+    "newThread": "新话题…",
     "newThreadIn": "在 {{room}} 中新建讨论串…",
     "newThreadWith": "与 {{name}} 新建讨论串…",
     "aiEdit": {

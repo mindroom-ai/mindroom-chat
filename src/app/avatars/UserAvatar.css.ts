@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset } from 'folds';
-import { DARK_THEMES } from '../preferences/themeNames';
+import { DARK_THEMES, LIGHT_THEMES } from '../preferences/themeNames';
 import {
   AVATAR_INK_PROPERTY,
   AVATAR_SWATCHES,
@@ -19,8 +19,7 @@ export const UserAvatar = style([
   },
 ]);
 
-// The fallback palette (avatarSwatches.ts). Light values apply everywhere; the dark
-// themes (src/app/theme/useTheme.ts) put theirs on <body>.
+// The fallback palette (avatarSwatches.ts) follows the document or the local workspace frame.
 const swatchVars = (kind: 'light' | 'dark'): Record<string, string> => {
   const vars: Record<string, string> = { [AVATAR_INK_PROPERTY]: AVATAR_SWATCH_INKS[kind] };
   AVATAR_SWATCHES.forEach((swatch, index) => {
@@ -29,5 +28,5 @@ const swatchVars = (kind: 'light' | 'dark'): Record<string, string> => {
   return vars;
 };
 
-globalStyle(':root', { vars: swatchVars('light') });
+globalStyle(`:root, ${LIGHT_THEMES}`, { vars: swatchVars('light') });
 globalStyle(DARK_THEMES, { vars: swatchVars('dark') });

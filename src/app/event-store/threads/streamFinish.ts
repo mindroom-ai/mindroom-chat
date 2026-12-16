@@ -1,5 +1,4 @@
 import { MatrixEvent } from 'matrix-js-sdk';
-import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { hasOwnTerminalStreamMetadata, readOwnReplyPhase } from '../../matrix/protocol/aiRun';
 import {
@@ -33,13 +32,13 @@ export const getFinishingEdit = (
   return lifecycle && hasOwnTerminalStreamMetadata(lifecycle.getContent()) ? lifecycle : undefined;
 };
 
-/** Both revisions can be named by a receipt, even when absent from the SDK timeline. */
-export const collectThreadReceiptEdits = (
-  replies: Iterable<{ edit?: MatrixEvent; finish?: MatrixEvent }>
+/** Include the parent so detached edits can prove their thread ownership. */
+export const collectThreadReceiptEvents = (
+  replies: Iterable<{ event: MatrixEvent; edit?: MatrixEvent; finish?: MatrixEvent }>
 ): Map<string, MatrixEvent> => {
   const edits = new Map<string, MatrixEvent>();
-  for (const { edit, finish } of replies) {
-    for (const target of [edit, finish]) {
+  for (const { event, edit, finish } of replies) {
+    for (const target of [event, edit, finish]) {
       const id = target?.getId();
       if (target && id) edits.set(id, target);
     }
@@ -50,12 +49,3 @@ export const collectThreadReceiptEdits = (
 /** Ordinary edits revise the preview without making their replies newer than other rows. */
 export const getThreadReplyActivityTs = (reply: MatrixEvent, finish?: MatrixEvent): number =>
   Math.max(reply.getTs(), finish?.getTs() ?? -Infinity);
-
-/** Whether the user's receipt in the thread, public or private, names `eventId`. */
-export const threadReceiptNamesEvent = (thread: Thread, userId: string, eventId: string) =>
-  [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) =>
-    [false, true].some(
-      (ignoreSynthesized) =>
-        thread.getReadReceiptForUserId(userId, ignoreSynthesized, type)?.eventId === eventId
-    )
-  );

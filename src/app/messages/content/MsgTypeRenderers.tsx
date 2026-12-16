@@ -1,4 +1,4 @@
-import { CSSProperties, ReactNode, useState } from 'react';
+import { type ComponentPropsWithRef, type CSSProperties, type ReactNode, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
@@ -88,6 +88,7 @@ type TextMessageProps = {
   renderAfterBody?: ReactNode;
   renderUrlsPreview?: (urls: string[]) => ReactNode;
   wrapBody?: (body: ReactNode) => ReactNode;
+  bodyProps?: ComponentPropsWithRef<'div'>;
   style?: CSSProperties;
 };
 
@@ -101,6 +102,7 @@ function TextMessage({
   renderAfterBody,
   renderUrlsPreview,
   wrapBody,
+  bodyProps,
   style,
   prefix,
   notice,
@@ -120,6 +122,7 @@ function TextMessage({
   // Text follows its own direction; UI inside it keeps the interface direction (index.css).
   const text = (
     <MessageTextBody
+      {...bodyProps}
       priority={notice ? '300' : '400'}
       jumboEmoji={jumboEmoji}
       dir={direction ?? 'auto'}

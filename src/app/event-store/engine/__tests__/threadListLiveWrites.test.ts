@@ -14,7 +14,11 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { _createAndReEmitRoom } from 'matrix-js-sdk/lib/sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSyncEngine } from '../syncEngine';
-import { createEngineWriteThrough, type EngineWriteThrough } from '../engineWriteThrough';
+import {
+  createEngineWriteThrough,
+  type EngineWriteThrough,
+  type EngineWriteThroughOptions,
+} from '../engineWriteThrough';
 import type { EngineGapTracker } from '../engineGapTracker';
 import { loadRoomThreads } from '../../threads/roomThreadList';
 
@@ -217,6 +221,48 @@ describe('engine live writes and the SDK thread lists', () => {
     expect(persisted.filter((id) => id === '$edit-reply')).toHaveLength(1);
     expect(persisted.filter((id) => id === '$edit-plain')).toHaveLength(1);
     engine.stop();
+  });
+
+  it('compacts confirmed edits without letting a cancelled local edit displace them', async () => {
+    const { client, room } = roomWithListedThreads(0);
+    const target = new MatrixEvent(message('$plain', 1_000));
+    await room.addLiveEvents([target], { addToState: false });
+    const persist = vi.fn<EngineWriteThroughOptions['persist']>();
+    const writer = createEngineWriteThrough({ sessionId: 's', persist });
+    const { engine } = startEngine(client, writer);
+    const savedIds = () =>
+      persist.mock.calls.map(([, events]) => events.map((event) => event.getId()));
+    const addLocalEdit = (txnId: string, ts: number) => {
+      const local = edit(`~${txnId}`, '$plain', ts);
+      local.setTxnId(txnId);
+      local.setStatus(EventStatus.SENDING);
+      room.addPendingEvent(local, txnId);
+      return local;
+    };
+
+    try {
+      await room.addLiveEvents([edit('$confirmed', '$plain', 1_001)], { addToState: false });
+      const rejected = addLocalEdit('rejected', 1_002);
+      room.updatePendingEvent(rejected, EventStatus.NOT_SENT);
+      room.updatePendingEvent(rejected, EventStatus.CANCELLED);
+      writer.flush();
+      expect(savedIds()).toEqual([['$plain', '$confirmed']]);
+      persist.mockClear();
+
+      const local = addLocalEdit('accepted', 1_003);
+      room.updatePendingEvent(local, EventStatus.SENT, '$accepted');
+      writer.flush();
+      expect(savedIds()).toEqual([]);
+
+      const remote = edit('$accepted', '$plain', 1_003);
+      remote.setUnsigned({ transaction_id: 'accepted' });
+      await room.addLiveEvents([remote], { addToState: false });
+      writer.flush();
+      expect(local.status).toBeNull();
+      expect(savedIds()).toEqual([['$plain', '$accepted']]);
+    } finally {
+      engine.stop();
+    }
   });
 
   it("saves the newest edit of a summarized reply to its unfetched thread's cache once edits pause", async () => {

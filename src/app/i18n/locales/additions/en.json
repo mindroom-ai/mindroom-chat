@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Workspace theme",
+        "conversations": "Conversations",
+        "applyThemeToConversations": "Apply theme to conversations",
+        "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
+        "conversationAppearance": "Conversation appearance"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Personal Pack",
@@ -2774,6 +2781,7 @@
       "settingDescription": "Hold Send to choose for one message."
     },
     "replyInThread": "Reply in thread…",
+    "newThread": "New thread…",
     "newThreadIn": "New thread in {{room}}…",
     "newThreadWith": "New thread with {{name}}…",
     "aiEdit": {

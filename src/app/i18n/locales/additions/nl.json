@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Werkruimtethema",
+        "conversations": "Gesprekken",
+        "applyThemeToConversations": "Thema toepassen op gesprekken",
+        "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
+        "conversationAppearance": "Weergave van gesprekken"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persoonlijk pakket",
@@ -2774,6 +2781,7 @@
       "settingDescription": "Houd Verzenden ingedrukt om per bericht te kiezen."
     },
     "replyInThread": "Antwoorden in thread…",
+    "newThread": "Nieuwe thread…",
     "newThreadIn": "Nieuwe thread in {{room}}…",
     "newThreadWith": "Nieuwe thread met {{name}}…",
     "aiEdit": {

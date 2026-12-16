@@ -633,6 +633,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Тема рабочего пространства",
+        "conversations": "Беседы",
+        "applyThemeToConversations": "Применять тему к беседам",
+        "applyThemeDescription": "Использовать цвета рабочего пространства во всём приложении, в том числе в беседах.",
+        "conversationAppearance": "Внешний вид бесед"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Личный набор",
@@ -2960,6 +2967,7 @@
       "settingDescription": "Удерживайте «Отправить», чтобы выбрать для одного сообщения."
     },
     "replyInThread": "Ответить в ветке…",
+    "newThread": "Новая ветка…",
     "newThreadIn": "Новая ветка в {{room}}…",
     "newThreadWith": "Новая ветка с {{name}}…",
     "aiEdit": {

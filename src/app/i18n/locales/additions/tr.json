@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Çalışma alanı teması",
+        "conversations": "Sohbetler",
+        "applyThemeToConversations": "Temayı sohbetlere uygula",
+        "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
+        "conversationAppearance": "Sohbet görünümü"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Kişisel paket",
@@ -2774,6 +2781,7 @@
       "settingDescription": "Tek bir mesaj için seçmek üzere Gönder'e basılı tutun."
     },
     "replyInThread": "Konuda yanıtla…",
+    "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {

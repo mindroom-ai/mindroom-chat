@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "कार्यस्थल की थीम",
+        "conversations": "बातचीत",
+        "applyThemeToConversations": "बातचीत पर थीम लागू करें",
+        "applyThemeDescription": "बातचीत समेत पूरे ऐप में कार्यस्थल के रंग इस्तेमाल करें।",
+        "conversationAppearance": "बातचीत का रूप"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "व्यक्तिगत पैक",
@@ -2774,6 +2781,7 @@
       "settingDescription": "किसी एक संदेश के लिए चुनने को भेजें दबाकर रखें।"
     },
     "replyInThread": "थ्रेड में जवाब दें…",
+    "newThread": "नया थ्रेड…",
     "newThreadIn": "{{room}} में नया थ्रेड…",
     "newThreadWith": "{{name}} के साथ नया थ्रेड…",
     "aiEdit": {

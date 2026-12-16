@@ -1,7 +1,7 @@
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomResponder } from '../matrix/protocol/agentTrustStore';
 import { useCallback, useMemo } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { EventTimeline, Room } from 'matrix-js-sdk';
@@ -15,14 +15,13 @@ import { useHomeSelected } from '../routes/useHomeSelected';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useSelectedSpace } from '../navigation/useSelectedSpace';
-import { DarkTheme, LightTheme, ThemeKind, useTheme } from '../theme/useTheme';
+import { DarkTheme, LightTheme, themeSettingsAtom, ThemeKind, useTheme } from '../theme/useTheme';
 import { getMatrixToRoom } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
 import { useOpenCreateRoomModal } from '../navigation/useCreateRoomModal';
 import { useOpenCreateSpaceModal } from '../navigation/useCreateSpaceModal';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
-import { useSetting } from '../preferences/useSetting';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
@@ -148,8 +147,7 @@ export const useCommandPaletteSource = ({
   const openCreateSpace = useOpenCreateSpaceModal();
   const openRoomSettings = useOpenRoomSettings();
   const markRoomsRead = useMarkRoomsRead();
-  const [, setUseSystemTheme] = useSetting(settingsAtom, 'useSystemTheme');
-  const [, setThemeId] = useSetting(settingsAtom, 'themeId');
+  const store = useStore();
   const theme = useTheme();
   const myUserId = client.getSafeUserId();
   const recentThreads = useAtomValue(makeRecentThreadsAtom(myUserId));
@@ -311,8 +309,14 @@ export const useCommandPaletteSource = ({
     const run: Record<CommandPaletteQuickActionId, (() => void) | undefined> = {
       logout: onLogout,
       'toggle-theme': () => {
-        setUseSystemTheme(false);
-        setThemeId(theme.kind === ThemeKind.Dark ? LightTheme.id : DarkTheme.id);
+        const settings = store.get(settingsAtom);
+        const next = theme.kind === ThemeKind.Dark ? LightTheme : DarkTheme;
+        store.set(
+          settingsAtom,
+          store.get(themeSettingsAtom).applyThemeToConversations
+            ? { ...settings, useSystemTheme: false, themeId: next.id }
+            : { ...settings, conversationAppearance: next.kind }
+        );
       },
       'go-direct': goTo(commandPaletteStaticActionPaths.goDirect),
       'go-home': goTo(commandPaletteStaticActionPaths.goHome),
@@ -367,9 +371,8 @@ export const useCommandPaletteSource = ({
     selectedSpaceId,
     setSettingsModal,
     setResolved,
-    setThemeId,
     setTour,
-    setUseSystemTheme,
+    store,
     t,
     theme.kind,
   ]);

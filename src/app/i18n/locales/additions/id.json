@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema ruang kerja",
+        "conversations": "Percakapan",
+        "applyThemeToConversations": "Terapkan tema pada percakapan",
+        "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
+        "conversationAppearance": "Tampilan percakapan"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paket pribadi",
@@ -2681,6 +2688,7 @@
       "settingDescription": "Tahan Kirim untuk memilih bagi satu pesan."
     },
     "replyInThread": "Balas di utas…",
+    "newThread": "Utas baru…",
     "newThreadIn": "Utas baru di {{room}}…",
     "newThreadWith": "Utas baru dengan {{name}}…",
     "aiEdit": {
