@@ -3,7 +3,16 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { Provider, createStore } from 'jotai';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mocked } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+  type Mocked,
+} from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import {
