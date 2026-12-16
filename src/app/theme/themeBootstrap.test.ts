@@ -105,6 +105,26 @@ describe('themeBootstrap', () => {
       }
     );
 
+    it.each([
+      ['/connect?code=ABCD-EFGH', '', GreenTheme.id],
+      ['/mindroom/connect/', '', GreenTheme.id, '/mindroom'],
+      ['/', '#/connect/', GreenTheme.id],
+      ['/', '#/pairing/connect?code=ABCD-EFGH', GreenTheme.id, '/pairing'],
+      ['/connections/', '', LightTheme.id],
+      ['/home/room/connect', '', LightTheme.id],
+      ['/connect/extra/', '', LightTheme.id],
+      ['/', '#/pairing/home/room/connect', LightTheme.id, '/pairing'],
+    ])('brands only the pairing route at %s%s', (pathname, hash, expected, basename = '/') => {
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setCachedConfig({ defaultTheme: 'green', hashRouter: { enabled: !!hash, basename } });
+      vi.stubGlobal('__APP_BASE_PATH__', hash ? '/' : basename);
+      try {
+        expectInitialTheme(expected, pathname, hash);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('does not query the system when a deployment or fixed theme takes precedence', () => {
       const matchMedia = vi.fn(() => ({ matches: true }));
       Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });

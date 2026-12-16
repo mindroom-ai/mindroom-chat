@@ -20,6 +20,7 @@ import {
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { applyAppTheme } from '../theme/appliedTheme';
+import { CONNECT_PATH } from '../routes/paths';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
 import { AUTH_ROUTE_ID } from './Router';
@@ -272,7 +273,7 @@ describe('AppTheme', () => {
     expect(lastApplied()).toBe(DarkTheme);
   });
 
-  it('keeps deployment branding for Add account before and after the router mounts', async () => {
+  it('keeps deployment branding on Add account and pairing with an active session', async () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
@@ -281,6 +282,7 @@ describe('AppTheme', () => {
     const router = createMemoryRouter(
       [
         { id: AUTH_ROUTE_ID, path: '/login/', element: null },
+        { path: CONNECT_PATH, element: null },
         { path: '/home/', element: null },
       ],
       { initialEntries: ['/login/?addAccount=1'] }
@@ -293,6 +295,10 @@ describe('AppTheme', () => {
       expect(providedTheme(renderer)).toBe(GreenTheme.id);
 
       // The router, not a second listener on window.location, owns navigation after startup.
+      await act(() => router.navigate('/home/'));
+      expect(providedTheme(renderer)).toBe(LightTheme.id);
+      await act(() => router.navigate('/connect?code=ABCD-EFGH'));
+      expect(lastApplied()).toBe(GreenTheme);
       await act(() => router.navigate('/home/'));
       expect(providedTheme(renderer)).toBe(LightTheme.id);
       await act(() => router.navigate('/login/?addAccount=1'));
