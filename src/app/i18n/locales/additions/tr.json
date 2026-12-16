@@ -2807,6 +2807,10 @@
     "replyInThread": "Konuda yanıtla…",
     "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
+    "modelChangeDraftEdited": "Model değişikliği beklenirken taslak değişti. Taslağı gözden geçirip yeniden gönderin.",
+    "modelChangePending": "Mesaj gönderilmedi. Model değişikliği tamamlanınca yeniden gönderin.",
+    "modelChangeNotConfirmed": "Model değişikliği onaylanmadığı için mesajınız gönderilmedi.",
+    "modelChangeSending": "Model değişince gönderilecek…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {
       "actions": {

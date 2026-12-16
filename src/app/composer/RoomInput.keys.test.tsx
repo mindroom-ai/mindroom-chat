@@ -86,7 +86,8 @@ vi.mock('./polls/CreatePollDialog', () => ({
 vi.mock('./PendingSubmissionPane', () => ({ PendingSubmissionPane: () => null }));
 
 vi.mock('folds', async (importOriginal) => {
-  const { DefaultReset, color, config, toRem } = await importOriginal<typeof import('folds')>();
+  const { DefaultReset, Text, color, config, toRem } =
+    await importOriginal<typeof import('folds')>();
   const passthrough = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
   return {
     Box: passthrough,
@@ -95,7 +96,8 @@ vi.mock('folds', async (importOriginal) => {
     IconButton: passthrough,
     Icons: {},
     PopOut: () => null,
-    Text: passthrough,
+    Text: (props: React.ComponentProps<typeof Text>) =>
+      props.role === 'status' ? <Text {...props} /> : <>{props.children}</>,
     DefaultReset,
     color,
     config,
@@ -213,9 +215,10 @@ vi.mock('../matrix/protocol/pasteAttachmentMarker', () => ({
 vi.mock('../models/ModelPicker', () => ({ ThreadModelPicker: () => null }));
 vi.mock('../ui/IconTooltip', () => ({ IconTooltip: () => null }));
 vi.mock('./commands/agentCommandQuery', () => ({ getAgentCommandQuery: () => undefined }));
-vi.mock('./RoomInputExtensions', () => ({
+vi.mock('../messages/ThreadIndicator', () => ({ ThreadIndicator: () => null }));
+vi.mock('./RoomInputExtensions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./RoomInputExtensions')>()),
   isRoomInputAutocompleteQuery: () => false,
-  RoomInputReplyContext: () => null,
 }));
 vi.mock('./useRoomInputSendSessionController', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./useRoomInputSendSessionController')>();
@@ -521,7 +524,15 @@ describe('sending after a thread model pick', () => {
       );
     };
     if (delay === 'ack') await finishPreflight();
+    const modelWaitLabel = 'Sending after model change…';
+    const modelWaitStatuses = () =>
+      renderer!.root
+        .findAllByType('span')
+        .filter(({ props }) => props.role === 'status' && props['aria-label'] === modelWaitLabel);
+    expect(modelWaitStatuses()).toHaveLength(0);
     await pressEnter();
+    expect(modelWaitStatuses()).toHaveLength(1);
+    expect(modelWaitStatuses()[0]!.children).toContain(modelWaitLabel);
     expect(send).toHaveBeenCalledTimes(delay === 'ack' ? 1 : 0);
     expect(state.resetEditor).not.toHaveBeenCalled();
     if (delay === 'preflight') await finishPreflight();
@@ -533,6 +544,7 @@ describe('sending after a thread model pick', () => {
       ack();
       ack();
     });
+    expect(modelWaitStatuses()).toHaveLength(0);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith(
       room.roomId,

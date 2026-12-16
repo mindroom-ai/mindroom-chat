@@ -3179,6 +3179,10 @@
     "replyInThread": "الرد في سلسلة المحادثة…",
     "newThread": "سلسلة جديدة…",
     "newThreadIn": "سلسلة محادثة جديدة في ⁨{{room}}⁩…",
+    "modelChangeDraftEdited": "عُدّلت المسودة أثناء انتظار تغيير النموذج. راجعها ثم أعد إرسالها.",
+    "modelChangePending": "لم تُرسَل الرسالة. انتظر اكتمال تغيير النموذج ثم أعد الإرسال.",
+    "modelChangeNotConfirmed": "لم تُرسَل رسالتك لأن تغيير النموذج لم يُؤكَّد.",
+    "modelChangeSending": "سيتم الإرسال بعد تغيير النموذج…",
     "newThreadWith": "سلسلة محادثة جديدة مع ⁨{{name}}⁩…",
     "aiEdit": {
       "actions": {

@@ -3029,6 +3029,45 @@ describe('useRoomInputSendSessionController detached handoff invariants', () => 
     expect(api.hasActiveSendSession()).toBe(false);
   });
 
+  it('sends a released text without retrying an earlier batch’s failed attachment', async () => {
+    const { api, mx } = renderHarness({ threadId: '$thread' });
+    const first = createFile('first.txt');
+    const failed = createFile('failed.txt');
+    const items = [createUploadItem(first), createUploadItem(failed)];
+    api.selectedFilesRef.current = items;
+    api.uploadsRef.current = [successUpload(first), successUpload(failed)];
+    mx.sendMessage
+      .mockResolvedValueOnce({ event_id: '$first' })
+      .mockRejectedValueOnce(new Error('attachment send failed'));
+    const pending = claimPendingUpload(
+      getDefaultStore(),
+      'thread-retry',
+      mx as never,
+      { room: { roomId: '!room:example.org' } as never, items },
+      vi.fn()
+    )!;
+    await act(async () => {
+      await api.startSendSession({ pending, batch: { fileItems: items } });
+    });
+    expect(pending.active()).toBe(false);
+    expect(api.sendSessionFilesRef.current).toEqual([failed]);
+
+    await act(async () => {
+      await api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'Follow-up' },
+        batch: { fileItems: [], retryExistingFailures: false },
+        composerContext: { roomId: '!room:example.org', threadId: '$thread' },
+      });
+    });
+    expect(sentBodies(mx)).toEqual(['first.txt', 'failed.txt', 'Follow-up']);
+    expect(api.sendSessionFilesRef.current).toEqual([failed]);
+
+    await act(async () => {
+      await api.startSendSession();
+    });
+    expect(sentBodies(mx)).toEqual(['first.txt', 'failed.txt', 'Follow-up', 'failed.txt']);
+  });
+
   it('does not grab files staged after Finish & Send when batch has an empty fileItems list', async () => {
     const { api, mx } = renderHarness();
     const laterFile = createFile('next-message.png');

@@ -229,6 +229,8 @@ export type StartRoomInputSendSessionOptions = {
   batch?: {
     fileItems: TUploadItem[];
     uploads?: Upload[];
+    /** False admits only this batch, without retrying an earlier session’s failed files. */
+    retryExistingFailures?: boolean;
   };
   context?: RoomInputSendContext;
   completeWithinCall?: boolean;
@@ -977,7 +979,11 @@ export const useRoomInputSendSessionController = ({
           restoreResetFallback();
           throw new Error(LIFECYCLE_COMPLETE_ACTIVE_SESSION_ERROR);
         }
-        if (hasRoomInputSendFailures(existingSession) && !composerAlreadyReset) {
+        if (
+          batch?.retryExistingFailures !== false &&
+          hasRoomInputSendFailures(existingSession) &&
+          !composerAlreadyReset
+        ) {
           // Send again: the attachments whose send failed go out again; text being sent stays
           // in the composer meanwhile. An explicit menu pick overrides the session's saved mode.
           if (explicitMidTurnMode && resolvedMidTurnMode) {

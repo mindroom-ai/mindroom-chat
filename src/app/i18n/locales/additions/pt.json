@@ -2900,6 +2900,10 @@
     "replyInThread": "Responder no tópico…",
     "newThread": "Novo tópico…",
     "newThreadIn": "Novo tópico em {{room}}…",
+    "modelChangeDraftEdited": "O rascunho foi alterado durante a mudança de modelo. Verifique o rascunho e envie novamente.",
+    "modelChangePending": "Mensagem não enviada. Aguarde até que a mudança de modelo termine e envie novamente.",
+    "modelChangeNotConfirmed": "A sua mensagem não foi enviada porque a mudança de modelo não foi confirmada.",
+    "modelChangeSending": "Envio após a mudança de modelo…",
     "newThreadWith": "Novo tópico com {{name}}…",
     "aiEdit": {
       "actions": {

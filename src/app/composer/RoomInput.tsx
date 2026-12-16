@@ -365,8 +365,6 @@ export function RoomInput({
     (hasSuggestions: boolean) => setSuggestionMenuEmpty(!hasSuggestions),
     []
   );
-  const [submittingDraft, setSubmittingDraft] = useState<string>();
-  const submitPending = submittingDraft === textKey;
   const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(textKey);
   const liveDraftKey = useLatestRef(textKey);
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
@@ -433,6 +431,10 @@ export function RoomInput({
   );
   const liveSendTarget = useLatestRef(sendTarget);
   const modelSendWait = useRef<typeof sendTarget>(undefined);
+  const [submittingDraft, setSubmittingDraft] = useState<string | typeof sendTarget>();
+  const waitingForModel = submittingDraft === sendTarget;
+  const submitPending = submittingDraft === textKey || waitingForModel;
+  const modelWaitLabel = waitingForModel ? t('composer.modelChangeSending') : undefined;
   const pollAllowed =
     !ask &&
     !forkFrom &&
@@ -1052,14 +1054,14 @@ export function RoomInput({
         // captured, not something typed or attached later or the draft of another destination.
         const document = JSON.stringify(editor.children);
         modelSendWait.current = sendTarget;
-        setSubmittingDraft(textKey);
+        setSubmittingDraft(sendTarget);
         try {
           await modelChange.settled;
         } finally {
           if (modelSendWait.current === sendTarget) {
             modelSendWait.current = undefined;
             if (mountedRef.current)
-              setSubmittingDraft((draft) => (draft === textKey ? undefined : draft));
+              setSubmittingDraft((draft) => (draft === sendTarget ? undefined : draft));
           }
         }
         if (!stillHere() || store.get(pendingUploadSendsAtom).has(textKey)) return;
@@ -1077,7 +1079,10 @@ export function RoomInput({
         let refusedForModel = false;
         const sending = sessions.startSendSession({
           ...message,
-          batch: deferredDraft || modelChange ? { fileItems: [] } : undefined,
+          batch:
+            deferredDraft || modelChange
+              ? { fileItems: [], retryExistingFailures: !modelChange }
+              : undefined,
           composerContext: modelChange ? composerContext : undefined,
           beforeSend: modelChange
             ? (sentTo, actualThread) => {
@@ -1572,13 +1577,17 @@ export function RoomInput({
               <RoomInputReplyPreview
                 room={room}
                 replyDraft={replyDraft}
-                submitPending={submitPending}
+                submitPending={modelWaitLabel ?? submitPending}
                 onCancel={() => clearReplyDraft({ roomId, replyDraft })}
               />
             ) : (
               threadId &&
               (submitPending || waitingForRoot || sessions.joinedSendPending) && (
-                <RoomInputReplyContext room={room} relation={undefined} pendingSend />
+                <RoomInputReplyContext
+                  room={room}
+                  relation={undefined}
+                  pendingSend={modelWaitLabel ?? true}
+                />
               )
             )}
           </>

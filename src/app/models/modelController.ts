@@ -127,8 +127,7 @@ type Command = {
   eventId?: string;
   generation: number;
   early: ModelSelectionResult[];
-  acknowledged?: boolean;
-  applied?: boolean;
+  outcome?: 'applied' | 'not-applied';
   confirmation: { settled: Promise<void>; isApplied: () => boolean };
   settleConfirmation: () => void;
   timer: ReturnType<typeof setTimeout>;
@@ -1063,7 +1062,8 @@ export class ModelController {
       early: [],
       confirmation: {
         settled,
-        isApplied: () => !!command.applied && scope.mutation === mutation && this.active(),
+        isApplied: () =>
+          command.outcome === 'applied' && scope.mutation === mutation && this.active(),
       },
       settleConfirmation,
       timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
@@ -1155,7 +1155,7 @@ export class ModelController {
     const { scope } = command;
     if (scope.send !== command) return;
     scope.send = undefined;
-    if (command.acknowledged) {
+    if (command.outcome) {
       this.publish(scope, { pending: false });
       return;
     }
@@ -1279,17 +1279,17 @@ export class ModelController {
     )
       return;
     clearTimeout(command.timer);
-    command.acknowledged = true;
+    const applied =
+      result.status === 'applied' &&
+      (!command.offer || sameOfferScope(command.offer, this.currentRoomOffer(scope)));
+    command.outcome = applied ? 'applied' : 'not-applied';
     scope.command = undefined;
     if (result.status === 'applied') {
       // The result echoes the command's reference; the selection keeps the key and the level apart.
       const override = command.model ?? null;
       const reasoning = command.level ?? null;
       const catalog = scope.catalogs.get(command.runtime.id);
-      const matchesOffer =
-        !command.offer || sameOfferScope(command.offer, this.currentRoomOffer(scope));
-      command.applied = matchesOffer;
-      if (catalog && matchesOffer) {
+      if (catalog && applied) {
         catalog.response = {
           ...catalog.response,
           selection: {
@@ -1299,11 +1299,11 @@ export class ModelController {
           },
         };
       }
-      if (matchesOffer) this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
+      if (applied) this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
       this.publish(scope, {
         pending: !!scope.send,
         ...(scope.snapshot.runtime?.id === command.runtime.id &&
-          (matchesOffer && (catalog || offersChoice(scope.snapshot, override, reasoning))
+          (applied && (catalog || offersChoice(scope.snapshot, override, reasoning))
             ? { override, reasoning, selectionUnknown: undefined }
             : { override: null, reasoning: null, selectionUnknown: true })),
         error: undefined,
