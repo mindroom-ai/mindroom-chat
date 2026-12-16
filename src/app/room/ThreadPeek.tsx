@@ -69,7 +69,7 @@ import { LiveReplyMessageContent } from '../timeline/message-rendering/LiveReply
 import { ownDirectionBlock, revealDirectionControls, textDirection } from '../ui/directional';
 import * as css from './ThreadPeek.css';
 
-export type ThreadPeekTarget = { room: Room; thread: Thread };
+export type ThreadPeekTarget = { room: Room; thread: Thread; linkedReplyId?: string };
 
 const cachedReplySources = (room: Room, thread: Thread, linkedId?: string) => {
   const root = thread.rootEvent;
@@ -107,13 +107,16 @@ export const resolveThreadPeek = (mx: MatrixClient, href: string): ThreadPeekTar
           reply.threadRootId === candidate.id
       );
     });
-  return thread ? { room, thread } : undefined;
+  return thread
+    ? { room, thread, linkedReplyId: eventId === thread.id ? undefined : eventId }
+    : undefined;
 };
 
 /** A single conversational reply, not an open thread session. */
 export function ThreadPeek({
   room,
   thread,
+  linkedReplyId,
   titleId,
   close,
 }: ThreadPeekTarget & {
@@ -136,11 +139,16 @@ export function ThreadPeek({
     const membershipChanged = () => {
       if (!isJoinedRoom(room)) close();
     };
+    const knownEventsChanged = (_room: Room, ids: readonly string[]) => {
+      if (linkedReplyId && ids.includes(linkedReplyId)) refresh();
+    };
     room.on(RoomEvent.MyMembership, membershipChanged);
+    if (linkedReplyId) room.on(RoomEvent.KnownEventsChanged, knownEventsChanged);
     return () => {
       room.removeListener(RoomEvent.MyMembership, membershipChanged);
+      if (linkedReplyId) room.removeListener(RoomEvent.KnownEventsChanged, knownEventsChanged);
     };
-  }, [room, close]);
+  }, [room, close, linkedReplyId, refresh]);
 
   const summaries = useThreadSummaryStateMap({ roomId, sessionId });
   const root = thread.rootEvent;
@@ -152,19 +160,22 @@ export function ThreadPeek({
   } = cachedReplySources(room, thread);
   const isTargetCopy = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
     event?.getRoomId() === roomId && event.threadRootId === threadId;
-  const detached = [sdkReply, retained, bundled].filter(isTargetCopy);
+  const loadedLink = linkedReplyId
+    ? (thread.findEventById(linkedReplyId) ?? room.findEventById(linkedReplyId))
+    : undefined;
+  const cachedCopies = [loadedLink, sdkReply, retained, bundled].filter(isTargetCopy);
   const timelineSet = thread.getUnfilteredTimelineSet();
   const resolveRevision = (event: MatrixEvent, loaded: MatrixEvent | undefined) =>
     resolveThreadRevision(
       room,
       event.getId() ?? '',
-      [isTargetCopy(loaded) ? loaded : undefined, event, ...detached],
+      [isTargetCopy(loaded) ? loaded : undefined, event, ...cachedCopies],
       undefined,
       timelineSet
     );
   const attachments = projectAttachmentSends(
     room,
-    [...(root ? [root] : []), ...thread.events.filter(isTargetCopy), ...detached],
+    [...(root ? [root] : []), ...thread.events.filter(isTargetCopy), ...cachedCopies],
     undefined,
     timelineSet,
     (event) => resolveRevision(event, thread.findEventById(event.getId() ?? ''))?.content ?? {}
@@ -194,32 +205,38 @@ export function ThreadPeek({
   };
   const resolveReply = (event: MatrixEvent) =>
     foldedReplyIds.has(event.getId() ?? '') ? undefined : resolveVisibleReply(event);
-  let newest: ReturnType<typeof resolveReply>;
-  let newestActivity = -Infinity;
-  // Retention can fill in for an ineligible SDK summary, or revise the same ID, not both.
-  const summary = sdkReply && resolveReply(sdkReply);
-  const candidates = [bundled, summary ? sdkReply : retained, ...thread.events];
-  // Prefer later timeline position on a tie; only a finishing edit adds activity.
-  for (let i = candidates.length - 1; i >= 0; i -= 1) {
-    const event = candidates[i];
-    if (!isTargetCopy(event)) continue;
-    const activity = getThreadReplyActivityTs(event, getFinishingEdit(event, thread));
-    if (activity <= newestActivity) continue;
-    const selected = event === sdkReply ? summary : resolveReply(event);
-    if (!selected) continue;
-    newest = selected;
-    newestActivity = activity;
+  let selected: ReturnType<typeof resolveReply>;
+  if (linkedReplyId) {
+    const linked = cachedCopies.find((event) => event.getId() === linkedReplyId);
+    selected = linked && resolveReply(linked);
+  } else {
+    let newestActivity = -Infinity;
+    // Retention can fill in for an ineligible SDK summary, or revise the same ID, not both.
+    const summary = sdkReply && resolveReply(sdkReply);
+    const candidates = [bundled, summary ? sdkReply : retained, ...thread.events];
+    // Prefer later timeline position on a tie; only a finishing edit adds activity.
+    for (let i = candidates.length - 1; i >= 0; i -= 1) {
+      const event = candidates[i];
+      if (!isTargetCopy(event)) continue;
+      const activity = getThreadReplyActivityTs(event, getFinishingEdit(event, thread));
+      if (activity <= newestActivity) continue;
+      const candidate = event === sdkReply ? summary : resolveReply(event);
+      if (!candidate) continue;
+      selected = candidate;
+      newestActivity = activity;
+    }
   }
-  const { reply, loaded } = newest ?? {};
+  const { reply, loaded } = selected ?? {};
   // A caption supplies the selected file reply's body, not its activity or count.
   const caption =
     reply && attachments.sends.find(({ anchor }) => anchor.getId() === reply.getId())?.caption;
   const resolvedCaption = caption && resolveVisibleReply(caption);
-  const { reply: bodyEvent, content, edited } = resolvedCaption ?? newest ?? {};
+  const { reply: bodyEvent, content, edited } = resolvedCaption ?? selected ?? {};
   const captionLoaded = resolvedCaption?.loaded;
+  const trackedReply = loadedLink ?? loaded;
   const tracked = useMemo(
-    () => [root, loaded, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle],
-    [root, loaded, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle]
+    () => [root, trackedReply, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle],
+    [root, trackedReply, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
@@ -239,7 +256,7 @@ export function ThreadPeek({
       foldedReplyIds.size,
     Number(!!reply)
   );
-  const replyUnavailable = !(bodyEvent && content) && count > 0;
+  const replyUnavailable = !(bodyEvent && content) && (!!linkedReplyId || count > 0);
   // Durable target-room changes refresh the approval snapshot, not live reply frames.
   const passiveApprovals = useMemo(() => {
     void refreshVersion;
@@ -283,7 +300,7 @@ export function ThreadPeek({
   const approvalsNow = Math.max(passiveApprovals?.now ?? 0, approvalClock);
   useApprovalDeadlineClock(passiveApprovals?.records, approvalsNow, setApprovalClock, false);
   const { roomPath, navigateRoomThread } = useRoomNavigate();
-  const openHref = useHref(withSearchParam(roomPath(roomId), { threadId }));
+  const openHref = useHref(withSearchParam(roomPath(roomId, linkedReplyId), { threadId }));
   const htmlReactParserOptions = useMemo(
     () =>
       getReactCustomHtmlParser(mx, roomId, {
@@ -395,7 +412,7 @@ export function ThreadPeek({
               return;
             event.preventDefault();
             close();
-            navigateRoomThread(roomId, threadId, undefined, { preserveOverviewOrigin: true });
+            navigateRoomThread(roomId, threadId, linkedReplyId, { preserveOverviewOrigin: true });
           }}
         >
           {t('roomSchedules.openThread')}
