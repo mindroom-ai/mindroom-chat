@@ -264,7 +264,7 @@ describe('CompactRoomView row rendering', () => {
       hostButtons.find((button) => button.props['data-compact-thread-pin'])!.props.onClick();
     });
 
-    expect(latestSetResolved).toHaveBeenCalledWith('$first', true);
+    expect(latestSetResolved).toHaveBeenCalledWith('$first', true, expect.any(Function));
     expect(latestSetPinned).toHaveBeenCalledWith('$first', true);
     expect(firstSetResolved).not.toHaveBeenCalled();
     expect(firstSetPinned).not.toHaveBeenCalled();

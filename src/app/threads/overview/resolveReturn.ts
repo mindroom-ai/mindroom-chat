@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useLayoutEffect, useReducer, useRef, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { overviewCardReturnAt } from '../../routes/historyStack';
@@ -8,7 +8,7 @@ import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
 import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
-import { compactViewOf, isVisibleCompactCard } from './compactCardKeys';
+import { compactViewOf, findCompactCard, isVisibleCompactCard } from './compactCardKeys';
 import { captureResolveDeparture } from './resolveReturnGeometry';
 import {
   isResolveReturnOrigin,
@@ -39,7 +39,7 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
 };
 
 export type PrepareCardResolve = (
-  card: HTMLElement | undefined,
+  card: HTMLElement | string | undefined,
   stillResolved: () => boolean
 ) => ReturnType<PrepareResolveWrite>;
 
@@ -56,7 +56,15 @@ export function useResolveReturn(
   const paused = usePanePaused() || passive;
   const latest = useLatestRef({ projectedDeparture, pointerPressed });
   const refreshRef = useRef<() => void>(undefined);
-  const [direct, setDirect] = useState<ReturnFrame>();
+  // The pending-tag store can commit at a higher priority than a trackpad callback's update.
+  const directRef = useRef<ReturnFrame>();
+  const [, refreshDirect] = useReducer((revision: number) => revision + 1, 0);
+  const forgetDirect = useCallback((frame: ReturnFrame) => {
+    if (directRef.current !== frame) return;
+    directRef.current = undefined;
+    refreshDirect();
+  }, []);
+  const direct = directRef.current;
   const candidate = direct ?? resolveReturnFrame();
   const returning =
     !!route &&
@@ -69,7 +77,7 @@ export function useResolveReturn(
     const frame = direct ?? resolveReturnFrame();
     if (!frame?.write || !route) return undefined;
     const forget = () => {
-      if (direct) setDirect((current) => (current === direct ? undefined : current));
+      if (direct) forgetDirect(direct);
       else if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
     };
     const { write } = frame;
@@ -99,7 +107,7 @@ export function useResolveReturn(
     const refresh = () => {
       if (
         document.visibilityState === 'hidden' ||
-        (!direct && !played && resolveReturnFrame() !== frame)
+        (!played && (direct ? directRef.current : resolveReturnFrame()) !== frame)
       )
         return stop();
       if (!write.stillResolved()) {
@@ -152,7 +160,7 @@ export function useResolveReturn(
       presentation?.finish();
     };
     return dispose;
-  }, [direct, host, latest, paused, route, scope]);
+  }, [direct, forgetDirect, host, latest, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => refreshRef.current?.());
@@ -193,16 +201,18 @@ export function useResolveReturn(
   const captureRef = useLatestRef(capture);
   const prepare = useCallback<PrepareCardResolve>(
     (card, stillResolved) => {
-      const captured = captureRef.current(card, true);
+      const captured = captureRef.current(
+        typeof card === 'string' ? findCompactCard(host.current, card) : card,
+        true
+      );
       if (!captured) return undefined;
       const frame: ReturnFrame = { ...captured, arrivalKey: captured.openingKey };
       rememberResolveReturn(undefined);
-      setDirect(frame);
-      return observeResolveWrite(frame, stillResolved, () => {
-        setDirect((current) => (current === frame ? undefined : current));
-      });
+      directRef.current = frame;
+      refreshDirect();
+      return observeResolveWrite(frame, stillResolved, () => forgetDirect(frame));
     },
-    [captureRef]
+    [captureRef, forgetDirect, host]
   );
   const remember = (card?: HTMLElement) => {
     const frame = capture(card);

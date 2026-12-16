@@ -654,7 +654,7 @@ describe('CompactRoomView', () => {
     });
 
     expect(resolveButton.props['aria-label']).toBe('Resolve');
-    expect(setResolvedMock).toHaveBeenCalledWith('$thread-resolve', true);
+    expect(setResolvedMock).toHaveBeenCalledWith('$thread-resolve', true, expect.any(Function));
     expect(onThreadClick).not.toHaveBeenCalled();
   });
 
@@ -765,9 +765,9 @@ describe('CompactRoomView', () => {
     await act(() => done!.props.onSwipe(false));
 
     expect(setResolvedMock.mock.calls).toEqual([
-      ['$open', true],
-      ['$done', false],
-      ['$done', true],
+      ['$open', true, expect.any(Function)],
+      ['$done', false, expect.any(Function)],
+      ['$done', true, expect.any(Function)],
     ]);
     expect(onThreadClick).not.toHaveBeenCalled();
     renderer.unmount();

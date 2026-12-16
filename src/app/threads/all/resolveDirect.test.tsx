@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { FocusTrap } from 'focus-trap-react';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { ComponentProps } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
+import { getSpaceThreadsPath } from '../../routes/pathUtils';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from '../overview/CompactRoomView';
 import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
 import { deferred } from '../open/test-utils/deferred';
-import { resetPendingThreadTagsForTests } from '../tags/threadTagPending';
+import { resetPendingThreadTagsForTests, usePendingThreadTagsVersion } from '../tags/threadTagPending';
 import { hasEffectiveResolvedTag } from '../tags/useMutateThreadTags';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -18,6 +21,18 @@ import {
   SPACE_THREADS_TEST_NOW as NOW,
 } from './allThreads.test.shared';
 import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
+
+vi.mock('focus-trap-react', async (original) => {
+  const { FocusTrap: RealFocusTrap } = await original<{ FocusTrap: typeof FocusTrap }>();
+  return {
+    FocusTrap: ({ focusTrapOptions, ...props }: ComponentProps<typeof FocusTrap>) => (
+      <RealFocusTrap
+        {...props}
+        focusTrapOptions={{ ...focusTrapOptions, tabbableOptions: { displayCheck: 'none' } }}
+      />
+    ),
+  };
+});
 
 const ROOM = '!room:example.org';
 const DEPARTURE = '[data-resolve-return-departure]';
@@ -111,7 +126,7 @@ function setup(layout: 'all' | 'compact' | 'group' | 'columns' = 'all') {
         mx,
         rooms: [room],
         entries,
-        initialPath: '/threads/',
+        initialPath: grouped ? getSpaceThreadsPath('!space:example.org') : '/threads/',
         props: {
           ...projection(),
           appWide: !grouped,
@@ -122,22 +137,26 @@ function setup(layout: 'all' | 'compact' | 'group' | 'columns' = 'all') {
       return { ...list, project: (retain?: boolean) => list.rerenderProps(projection(retain)) };
     }
     const memory = { current: new Map() };
-    const compact = (retain?: boolean) => {
+    function Compact({ retain }: { retain: boolean }) {
+      usePendingThreadTagsVersion(room);
       const { records, openIds } = projection(retain);
       return (
-        <MemoryRouter>
-          <MatrixClientProvider value={mx}>
-            <CompactRoomView
-              room={room}
-              threadRootIds={openIds}
-              threadRecordMap={records}
-              compactRoomScrollStateRef={memory}
-              onThreadClick={onOpenThread}
-            />
-          </MatrixClientProvider>
-        </MemoryRouter>
+        <CompactRoomView
+          room={room}
+          threadRootIds={openIds}
+          threadRecordMap={records}
+          compactRoomScrollStateRef={memory}
+          onThreadClick={onOpenThread}
+        />
       );
-    };
+    }
+    const compact = (retain = false) => (
+      <MemoryRouter>
+        <MatrixClientProvider value={mx}>
+          <Compact retain={retain} />
+        </MatrixClientProvider>
+      </MemoryRouter>
+    );
     const list = render(compact());
     return { ...list, project: (retain?: boolean) => list.rerender(compact(retain)) };
   })();
@@ -183,21 +202,19 @@ it('writes from the Compact quick action, but only acknowledges a successful dep
   const quick = (rootId: string) => page.row(rootId).querySelector('[data-compact-thread-resolve]')!;
   fireEvent.click(quick('$a'));
   expect(send).toHaveBeenCalledTimes(1);
-  page.project();
   expect(page.departure()).not.toBeNull();
   expect(page.playing()).toBeNull();
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   await act(async () => result.reject(new Error('offline')));
   expect(error).toHaveBeenCalledWith('[CompactRoomView] Resolve failed:', expect.any(Error));
-  page.project();
   expect(page.departure()).toBeNull();
   expect(page.card('$a')).toBeTruthy();
 
-  await act(async () => fireEvent.click(quick('$a')));
   page.project(true); // This filter keeps the resolved row in its original slot.
+  await act(async () => fireEvent.click(quick('$a')));
   expect(page.departure()).toBeNull();
-  await act(async () => fireEvent.click(quick('$b')));
   page.project();
+  await act(async () => fireEvent.click(quick('$b')));
   await waitFor(() => expect(page.playing()?.textContent).toContain('$b'));
   expect(page.onOpenThread).not.toHaveBeenCalled();
 });
