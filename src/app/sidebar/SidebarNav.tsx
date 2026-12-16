@@ -1,3 +1,4 @@
+import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Sidebar, SidebarStack, SidebarStackSeparator } from '../ui/sidebar/SidebarItem';
@@ -39,6 +40,7 @@ type SidebarNavProps = {
 };
 
 function SidebarNavRail({ footer, onPageNavSelect }: SidebarNavProps) {
+  const workspace = useWorkspaceThemeProps();
   const { t } = useTranslation();
   const shown = useRailButtons();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -46,7 +48,7 @@ function SidebarNavRail({ footer, onPageNavSelect }: SidebarNavProps) {
   const searchMenuProps = useRailVisibilityMenuTrigger('search', { disabled: phone });
 
   return (
-    <Sidebar aria-label={t('sharedUi.a11y.mainNavigation')} {...railMenuProps}>
+    <Sidebar aria-label={t('sharedUi.a11y.mainNavigation')} {...railMenuProps} {...workspace}>
       <SidebarContent
         scrollable={
           <RailScrollArea

@@ -52,6 +52,7 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
     mx: {
       getUserId: () => '@alice:example.org',
       getSafeUserId: () => '@alice:example.org',
+      getRoom: (id: string) => (id === state.roomId ? { ...room, roomId: id } : null),
       isInitialSyncComplete: () => true,
       getSyncState: () => 'SYNCING',
       on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
@@ -59,6 +60,8 @@ const { mx, room, state, PENDING } = vi.hoisted(() => {
     },
     room: {
       roomId: '!room:example.org',
+      getMyMembership: () => 'join',
+      isSpaceRoom: () => false,
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       // The thread of an agent's requests (makeUiEvent) and another, whose roots the room has, a
@@ -87,7 +90,13 @@ vi.mock('../navigation/useRoomRouteParams', () => ({
 vi.mock('react-router-dom', () => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
-  useLocation: () => ({}),
+  useLocation: () => ({
+    pathname: `/home/${state.roomId}/`,
+    search: state.thread ? `?threadId=${state.thread}` : '',
+    hash: '',
+    key: 'entry',
+    state: null,
+  }),
   useParams: () => ({}),
   useSearchParams: () => [new URLSearchParams(state.thread ? { threadId: state.thread } : {})],
 }));

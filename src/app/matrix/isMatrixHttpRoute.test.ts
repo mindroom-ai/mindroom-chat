@@ -94,3 +94,14 @@ it.each([
     expect(isMatrixHttpRoute(path, method), method).toBe(false);
   }
 });
+
+it.each(['/api/client/codex-usage', '/api/client/codex-usage/available'])(
+  'admits exactly GET on %s',
+  (path) => {
+    expect(isMatrixHttpRoute(path)).toBe(true);
+    for (const method of ['HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+      expect(isMatrixHttpRoute(path, method), method).toBe(false);
+    }
+    expect(isMatrixHttpRoute(`${path}/extra`)).toBe(false);
+  }
+);

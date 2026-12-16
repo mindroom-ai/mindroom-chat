@@ -9,10 +9,12 @@ const statusBarTheme = vi.hoisted(() => ({
 
 vi.mock('./statusBarTheme', () => statusBarTheme);
 
-import { DarkTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
+import { DarkTheme, GreenTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
+import { BUILTIN_DARK_THEMES, inDarkTheme } from '../preferences/themeNames';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
+import { primaryColors } from './colors.css';
 
 const ACTIVE_SESSION_STORE = {
   version: 1,
@@ -74,6 +76,56 @@ describe('themeBootstrap', () => {
       expectInitialTheme('green-theme', '/login');
     });
 
+    it.each([
+      [{ defaultApplyThemeToConversations: true }, {}, GreenTheme.id],
+      [{ defaultConversationAppearance: 'dark' }, {}, DarkTheme.id],
+      [
+        { defaultApplyThemeToConversations: true, defaultConversationAppearance: 'dark' },
+        { applyThemeToConversations: false },
+        DarkTheme.id,
+      ],
+      [
+        { defaultConversationAppearance: 'dark' },
+        { conversationAppearance: 'system' },
+        LightTheme.id,
+      ],
+      [
+        { defaultApplyThemeToConversations: 'true', defaultConversationAppearance: 'Dark' },
+        {},
+        LightTheme.id,
+      ],
+    ])(
+      'applies cached defaults %j with device values %j at startup',
+      (config, device, expected) => {
+        setCachedConfig({ defaultTheme: 'green', ...config });
+        setStoredSessionStore(ACTIVE_SESSION_STORE);
+        setStoredSettings(device);
+        expectInitialTheme(expected, '/');
+        expectInitialTheme(GreenTheme.id, '/login');
+      }
+    );
+
+    it.each([
+      ['/connect?code=ABCD-EFGH', '', GreenTheme.id],
+      ['/mindroom/connect/', '', GreenTheme.id, '/mindroom'],
+      ['/', '#/connect/', GreenTheme.id],
+      ['/', '#/connect/?code=ABCD-EFGH', GreenTheme.id, null],
+      ['/', '#/pairing/connect?code=ABCD-EFGH', GreenTheme.id, '/pairing'],
+      ['/connections/', '', LightTheme.id],
+      ['/home/room/connect', '', LightTheme.id],
+      ['/connect/extra/', '', LightTheme.id],
+      ['/', '#/pairing/home/room/connect', LightTheme.id, '/pairing'],
+    ])('brands only the pairing route at %s%s', (pathname, hash, expected, basename = '/') => {
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setCachedConfig({ defaultTheme: 'green', hashRouter: { enabled: !!hash, basename } });
+      vi.stubGlobal('__APP_BASE_PATH__', hash ? '/' : basename);
+      try {
+        expectInitialTheme(expected, pathname, hash);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('does not query the system when a deployment or fixed theme takes precedence', () => {
       const matchMedia = vi.fn(() => ({ matches: true }));
       Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });
@@ -86,11 +138,22 @@ describe('themeBootstrap', () => {
       expect(matchMedia).not.toHaveBeenCalled();
     });
 
-    it('shows it signed in until a theme is picked, though the stored switch follows the system', () => {
+    it('defaults the frame to Green without tinting signed-in reading', () => {
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: true, isPeopleDrawer: false });
 
-      expectInitialTheme('green-theme', '/');
+      expectInitialTheme('light-theme', '/');
+      expect(document.body.classList.contains('green-theme')).toBe(false);
+      expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
+        GreenTheme.pageColor
+      );
+      expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty(
+        'content',
+        'light'
+      );
+
+      setMatchMedia(true);
+      expectInitialTheme('dark-theme', '/');
     });
 
     it('keeps a picked theme, and fills the unset pick of its kind', () => {
@@ -502,6 +565,63 @@ describe('themeBootstrap', () => {
       expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it.each([
+    { frame: GreenTheme, reading: LightTheme },
+    { frame: SilverTheme, reading: DarkTheme },
+  ])(
+    'uses the $reading.name reading scheme for status icons with a $frame.name frame',
+    ({ frame, reading }) => {
+      setCachedConfig({ defaultTheme: frame.name });
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setMatchMedia(reading.kind === 'dark');
+      expectInitialTheme(reading.id, '/');
+      const { style } = document.documentElement;
+      expect(style.getPropertyValue('--app-frame-bg-color')).toBe(frame.pageColor);
+      expect(style.getPropertyValue('--app-bg-color')).toBe(reading.pageColor);
+      expect(document.querySelector('meta[name="theme-color"]')).toHaveProperty(
+        'content',
+        reading.pageColor
+      );
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(reading.kind);
+    }
+  );
+
+  it('keeps a light frame accent for the gutters while reading uses dark accents', () => {
+    setCachedConfig({ defaultTheme: 'silver' });
+    setStoredSessionStore(ACTIVE_SESSION_STORE);
+    setMatchMedia(true);
+    expectInitialTheme('dark-theme', '/');
+    const { style } = document.documentElement;
+    expect(style.getPropertyValue('--app-frame-accent-color')).toBe(primaryColors.silver);
+    expect(style.getPropertyValue('--app-primary-color')).not.toBe(primaryColors.silver);
+  });
+
+  it('matches dark controls in the nearest theme, with Custom spared built-in colors', () => {
+    applyThemeToDom(DarkTheme);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const control = document.createElement('button');
+    container.append(control);
+    const dark = inDarkTheme('button');
+    const builtIn = inDarkTheme('button', BUILTIN_DARK_THEMES);
+    try {
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(true);
+      container.dataset.workspaceTheme = '';
+      container.dataset.themeKind = 'light';
+      expect(control.matches(dark)).toBe(false);
+      container.dataset.themeKind = 'dark';
+      container.classList.add('custom-theme');
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(false);
+      applyThemeToDom(LightTheme);
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(false);
+    } finally {
+      container.remove();
     }
   });
 

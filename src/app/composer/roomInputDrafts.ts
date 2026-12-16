@@ -659,14 +659,14 @@ export const composerOfferAtom = (
   atom((get): 'empty' | 'offered' | 'busy' => {
     const [, roomId, threadId] = key;
     const owner = voiceComposerKey({ roomId, threadId, threadView: threadId !== undefined });
-    const views = threadId
+    const draftViews = threadId
       ? get(threadViewVoiceComposersAtom).flatMap((c) => (c.key === owner ? [c.view] : []))
       : [undefined];
     const voice = get(pendingVoiceSendDraftAtom)?.context;
     const parked = voice && { ...voice, threadId: confirm(voice.room, voice.threadId) };
     const busy =
       (!!parked && voiceComposerKey(parked) === owner) ||
-      views.some(
+      draftViews.some(
         (v) =>
           get(composerUploadItemsAtom(roomId, v)).length || get(composerReplyDraftAtom(roomId, v))
       );

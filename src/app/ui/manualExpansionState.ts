@@ -10,13 +10,6 @@ export const ManualExpansionStateContext = createContext<Map<string, boolean> | 
   undefined
 );
 
-// The owning timeline's expand/collapse-all baseline, scoped to that timeline instance. Newly
-// mounted rows read it render-purely as their initial expanded state (virtualized timelines mount
-// rows lazily), and mounted rows follow its changes in an effect, one commit after the timeline
-// captures its reader anchor. `undefined` means "no override, use the per-message default".
-// Long messages and finished agent work both follow it.
-export const ExpandAllInitContext = createContext<boolean | undefined>(undefined);
-
 export const MANUAL_EXPANSION_STATE_LIMIT = 4000;
 
 export const DISCLOSURE_KEY_PREFIX = 'disclosure:';
@@ -34,15 +27,6 @@ export const rememberManualExpansionState = (
     const oldestKey = state.keys().next().value;
     if (oldestKey === undefined) break;
     state.delete(oldestKey);
-  }
-};
-
-/** Clear outer message and work-fold overrides while keeping inner `disclosure:` choices. */
-export const clearBulkExpansionOverrides = (state: Map<string, boolean>): void => {
-  for (const key of [...state.keys()]) {
-    if (!key.startsWith(DISCLOSURE_KEY_PREFIX)) {
-      state.delete(key);
-    }
   }
 };
 

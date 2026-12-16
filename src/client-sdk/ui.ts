@@ -10,10 +10,10 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../app/config/useClientConfig';
 import { replaceMatrixUserIdsWithDisplayNames as replaceInApp } from '../app/event-store/threads/threadMessagePreview';
-import { ALL_THEME_NAMES, CUSTOM_THEME_NAME, type ThemeName } from '../app/preferences/themeNames';
+import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
 import { renderLive } from '../app/rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
-import { getAppliedCustomPalette, subscribeAppliedTheme } from '../app/theme/appliedTheme';
+import { getAppliedThemePalette, subscribeAppliedTheme } from '../app/theme/appliedTheme';
 import { themePalettes } from '../app/theme/colors.css';
 import type { ThemePalette } from '../app/theme/themePalette';
 import { ThemeKind } from '../app/theme/useTheme';
@@ -116,9 +116,7 @@ export const useThemeName = (): ThemeName =>
 
 // Vanilla Extract serializes data without its frozen state.
 const appliedThemePalette = (): ThemePalette =>
-  (document.documentElement.dataset.themeName === CUSTOM_THEME_NAME
-    ? getAppliedCustomPalette()
-    : undefined) ?? Object.freeze(themePalettes[appliedThemeName()]);
+  getAppliedThemePalette() ?? Object.freeze(themePalettes[appliedThemeName()]);
 
 /** The active theme's resolved colours, frozen and shared by all consumers. */
 export const useThemePalette = (): ThemePalette =>

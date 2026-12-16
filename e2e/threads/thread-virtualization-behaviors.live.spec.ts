@@ -17,7 +17,7 @@ import { blockWebKitServiceWorkers } from '../helpers/webkit';
  *  - open-at-latest lands the viewport at the newest reply
  *  - streaming edits must NOT yank a user who scrolled up back to the bottom
  *  - clicking a reply quote targeting a loaded-but-unmounted row scrolls to it
- *  - a thread has no expand-all toggle, and the room's does not unfold its replies
+ *  - long thread replies open folded
  *  - a manually expanded row stays expanded after a virtualized remount
  */
 
@@ -389,9 +389,7 @@ test.describe('virtualized thread behaviors', () => {
     await expect(earlyRow).toBeInViewport({ timeout: 10_000 });
   });
 
-  test("a thread has no expand-all, and the room's leaves its long replies folded", async ({
-    page,
-  }) => {
+  test('long thread replies open folded', async ({ page }) => {
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
     const session = await loginToMatrix(homeserver, username, password);
@@ -410,21 +408,12 @@ test.describe('virtualized thread behaviors', () => {
 
     await loginWithPassword(page, { homeserver, username, password });
     await page.goto(`/home/${encodeURIComponent(seeded.roomId)}`);
-    const expandAll = page.getByRole('button', { name: 'Expand all long messages', exact: true });
-    const bulkToggle = page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ });
-    await expandAll.click({ timeout: 60_000 });
-    await expect(
-      page.getByRole('button', { name: 'Collapse all long messages', exact: true })
-    ).toBeVisible();
-
-    // Opened in place, so the room's unfolded baseline is still set.
     await page.locator(`[data-thread-root-id="${seeded.rootId}"]`).first().click();
     await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('[data-message-item] [data-expanded="false"]').first()).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.locator('[data-message-item] [data-expanded="true"]')).toHaveCount(0);
-    await expect(bulkToggle).toHaveCount(0);
   });
 
   test('manual Show full message survives scrolling out of and back into the virtual window', async ({

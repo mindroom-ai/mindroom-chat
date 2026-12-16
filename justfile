@@ -98,7 +98,7 @@ e2e-suite *args:
 # Test workflow routing, E2E tooling, notices, plugins, iOS fixtures, bundle reports, and perf tooling.
 script-tests:
     node --test scripts/bump-desktop-helper-pin.test.mjs scripts/ci-workflows.test.mjs scripts/e2e-results-tsv.test.mjs scripts/third-party-notices.test.mjs scripts/bundled-plugins.test.mjs scripts/ios-routing-test-routes.test.mjs scripts/ios-canvas-test-fixtures.test.mjs scripts/perf/bundle-report.test.mjs scripts/perf/real-work/compare.test.mjs scripts/perf/replay/replay.test.mjs
-    python3 -m unittest scripts/test_matrix_http.py scripts/reference/test_seed.py scripts/agent-stack/test_stack.py scripts/test_e2e_plugin_dirs.py scripts/watch/test_check_sdk_licenses.py scripts/perf/real-work/test_driver.py
+    python3 -m unittest scripts/test_matrix_http.py scripts/test_serve.py scripts/reference/test_seed.py scripts/agent-stack/test_stack.py scripts/test_e2e_plugin_dirs.py scripts/watch/test_check_sdk_licenses.py scripts/perf/real-work/test_driver.py
 
 # Build the watch app's Rust SDK (matrix-sdk-ffi) into ios/Watch/MatrixRustSDK/ on a Mac with rustup; `--fetch` downloads the published build instead. Options: the scripts/watch/build-sdk.sh header.
 watch-sdk *args:

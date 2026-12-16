@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import type { RoomViewMode } from '../navigation/roomViewMode';
 import type { ShortcutId } from '../shortcuts/shortcuts';
+import { noteSecondThreadKey } from '../navigation/secondThread';
 import { runShortcut } from '../shortcuts/useShortcut';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
@@ -85,6 +86,20 @@ afterEach(() => {
 });
 
 describe('useThreadKeys', () => {
+  it('does not give the main card focus back for a key owned by the side thread', () => {
+    const { rerender } = mount('$a');
+    const side = document.createElement('button');
+    document.body.append(side);
+    side.focus();
+    const event = new KeyboardEvent('keydown');
+    noteSecondThreadKey(event, { roomId: ROOM, rootId: '$b' });
+    expect(runShortcut('leaveThread', event)).toBe(true);
+    expect(onExitThread).toHaveBeenCalledWith();
+    side.remove();
+    rerender({ threadId: undefined });
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('moves focus into the list but leaves focused-card stepping to the list itself', () => {
     mount();
     expect(press('nextThread')).toBe(true);

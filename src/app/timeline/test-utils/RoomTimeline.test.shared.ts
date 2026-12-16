@@ -692,7 +692,6 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
 }));
 
 vi.mock('../RoomTimeline.css', () => ({
-  ExpandAllToggle: 'ExpandAllToggle',
   ForkDraftPrefixRow: 'ForkDraftPrefixRow',
   FloatingAction: 'FloatingAction',
   JumpToLatestButton: 'JumpToLatestButton',
@@ -850,8 +849,6 @@ vi.mock('../CollapsibleMessage', async () => {
   const ReactImport = await import('react');
 
   return {
-    // The real provider adds context, not a DOM parent for the rows.
-    CollapsibleMessageStateProvider: ({ children }: { children: React.ReactNode }) => children,
     CollapsibleMessage: ({
       children,
       collapseMode = 'default',
