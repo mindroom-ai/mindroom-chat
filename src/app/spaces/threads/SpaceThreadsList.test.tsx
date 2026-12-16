@@ -26,7 +26,7 @@ import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
 import {
   hasPendingThreadTags,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
 } from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
@@ -148,7 +148,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  clearAllPendingThreadTags();
+  resetPendingThreadTagsForTests();
   restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -194,7 +194,7 @@ describe('AllThreadsList in a Space', () => {
       .fn()
       .mockReturnValueOnce(firstWrite.promise)
       .mockResolvedValue({ event_id: '$cleared' });
-    const { shellOf } = renderScenario({
+    const { roomsById, shellOf } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a1', '$a2', '$a-pinned', '$a-done'],
@@ -252,7 +252,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a1', 'snoozed')
     );
-    expect(hasPendingThreadTags(ROOM_A, '$a1', 'snoozed')).toBe(true);
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a1', 'snoozed')).toBe(true);
     expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
       '[SpaceThreadsList] Resolve failed:'
     );
@@ -396,7 +396,7 @@ describe('AllThreadsList in a Space', () => {
 
   it('deep-swipes to Resolve and Reopen when editable, and ignores pinned or read-only cards only on activation', async () => {
     const sendStateEvent = vi.fn().mockResolvedValue({ event_id: '$ok' });
-    const { shellOf, store } = renderScenario({
+    const { roomsById, shellOf, store } = renderScenario({
       rooms: [
         makeRoom(ROOM_A, 'Engineering', {
           knownRootIds: ['$a-open', '$a-done', '$a-pinned'],
@@ -436,7 +436,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a-done', 'resolved')
     );
-    expect(hasPendingThreadTags(ROOM_A, '$a-done', 'resolved')).toBe(true);
+    expect(hasPendingThreadTags(roomsById.get(ROOM_A)!.room, '$a-done', 'resolved')).toBe(true);
     expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
       '[SpaceThreadsList] Resolve failed:'
     );
@@ -512,7 +512,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a-snoozed', 'snoozed')
     );
-    expect(hasPendingThreadTags(ROOM_A, '$a-snoozed', 'snoozed')).toBe(true);
+    expect(hasPendingThreadTags(roomA, '$a-snoozed', 'snoozed')).toBe(true);
     expect(consoleError.mock.calls.map(([message]) => message)).not.toContain(
       '[SpaceThreadsList] Unsnooze failed:'
     );

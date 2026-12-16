@@ -50,7 +50,7 @@ import {
 import {
   getPendingThreadTagRootIds,
   hasPendingThreadTags,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from '../../tags/threadTagPending';
 import { setRoomEventPinned } from '../../../event-store/threads/threadPinning';
@@ -382,7 +382,7 @@ describe('useCrossRoomThreadIndex', () => {
   });
 
   afterEach(() => {
-    clearAllPendingThreadTags();
+    resetPendingThreadTagsForTests();
     vi.useRealTimers();
     vi.clearAllMocks();
     vi.restoreAllMocks();
@@ -675,6 +675,114 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
+  it.each(['ACK', 'rejection', 'expiry'])(
+    'does not enqueue a same-ID replacement for a late tag %s',
+    async (completion) => {
+      const { room: outgoing, root } = makeRoom();
+      const { room: incoming } = makeRoom();
+      Object.defineProperty(root, 'isThreadRoot', { value: true });
+      const { roomId } = outgoing;
+      const userId = '@me:example.org';
+      const sdk = createClient({ baseUrl: 'https://example.org', userId });
+      const sdkRoom = new SdkRoom(roomId, sdk, userId, { timelineSupport: true });
+      const replacement = new SdkRoom(roomId, sdk, userId, { timelineSupport: true });
+      outgoing.getLiveTimeline.mockImplementation(() => sdkRoom.getLiveTimeline());
+      incoming.getLiveTimeline.mockImplementation(() => replacement.getLiveTimeline());
+      outgoing.getUnfilteredTimelineSet.mockImplementation(() =>
+        sdkRoom.getUnfilteredTimelineSet()
+      );
+      const put = deferred<{ event_id: string }>();
+      const alice = {
+        ...makeClient(outgoing),
+        getSafeUserId: () => userId,
+        sendStateEvent: vi.fn().mockReturnValue(put.promise),
+      };
+      matrixClientMock.mockReturnValue(alice);
+      const store = createStore();
+      store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+      const view = React.createElement(Provider, { store }, React.createElement(HookProbe));
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(view);
+      });
+      onTestFinished(() => {
+        act(() => renderer.unmount());
+      });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      await advance(200);
+      const resolved = () =>
+        store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, '$root'))
+          ?.isResolved;
+      let reopening!: Promise<void>;
+      act(() => {
+        reopening = writeThreadTag(
+          alice as unknown as MatrixClient,
+          outgoing,
+          '$root',
+          RESOLVED_TAG,
+          false
+        );
+      });
+      await advance(200);
+
+      await act(async () => {
+        if (completion === 'expiry') {
+          // Refreshing the joined room list can replace its SDK object without changing the ID.
+          alice.getRoom.mockReturnValue(incoming);
+          store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+        } else {
+          matrixClientMock.mockReturnValue(makeClient(incoming));
+          activeSessionMock.mockReturnValue({ sessionId: 'other-session', userId });
+          renderer.update(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+        }
+      });
+      await advance(200);
+      expect(outgoing.removeListener).toHaveBeenCalledWith(
+        RoomEvent.Timeline,
+        expect.any(Function)
+      );
+      expect(incoming.on).toHaveBeenCalledWith(RoomEvent.Timeline, expect.any(Function));
+      expect(resolved()).toBe(false);
+      incoming.getThread.mockClear();
+      if (completion === 'rejection') {
+        put.reject(new Error('old PUT failed'));
+        await expect(reopening).rejects.toThrow('old PUT failed');
+      } else {
+        if (completion === 'ACK') {
+          sdkRoom.currentState.setStateEvents([
+            new StateMatrixEvent({
+              type: MINDROOM_THREAD_TAGS_EVENT,
+              state_key: buildPerTagStateKey('$root', RESOLVED_TAG),
+              room_id: roomId,
+              event_id: '$old-reopen',
+              sender: userId,
+              content: {},
+            }),
+          ]);
+        }
+        put.resolve({ event_id: '$old-reopen' });
+        await reopening;
+        if (completion === 'expiry') await advance(15_000);
+      }
+      await advance(200);
+      expect(hasPendingThreadTags(outgoing, '$root')).toBe(false);
+      expect(incoming.getThread).not.toHaveBeenCalled();
+      expect(resolved()).toBe(false);
+
+      act(() =>
+        setPendingThreadTag(incoming, '$root', RESOLVED_TAG, {
+          set_by: userId,
+          set_at: '2026-09-21T00:00:00Z',
+        })
+      );
+      await advance(200);
+      expect(resolved()).toBe(true);
+    }
+  );
+
   const reopenEchoCases = [
     'separate',
     'coalesced',
@@ -809,24 +917,24 @@ describe('useCrossRoomThreadIndex', () => {
     expectResolved(false);
     const snooze = { ...metadata, data: { until: '2099-09-22T00:00:00Z' } };
     act(() => {
-      setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, snooze);
+      setPendingThreadTag(room, threadRootId, SNOOZED_TAG, snooze);
       roomState.setStateEvents([makeEcho(SNOOZED_TAG, snooze, 290)]);
-      expect(hasPendingThreadTags(room.roomId, threadRootId, SNOOZED_TAG)).toBe(false);
+      expect(hasPendingThreadTags(room, threadRootId, SNOOZED_TAG)).toBe(false);
     });
-    expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
+    expect(hasPendingThreadTags(room, threadRootId, RESOLVED_TAG)).toBe(true);
 
     const removal = makeEcho(RESOLVED_TAG, {}, 350);
     const participant = makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org');
     if (delivery === 'separate') {
       readerCommits.length = 0;
       await publish(makeEcho(RESOLVED_TAG, {}, 295)); // An older removal, not the acknowledged ID.
-      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
+      expect(hasPendingThreadTags(room, threadRootId, RESOLVED_TAG)).toBe(true);
       await publish(makeEcho(RESOLVED_TAG, metadata, 300));
       expectResolved(false);
       await publish(removal);
       expectResolved(false);
       expect(readerCommits).not.toContain(true);
-      expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+      expect(getPendingThreadTagRootIds(room)).toEqual([]);
       await publish(participant);
     } else if (delivery.startsWith('successor')) {
       await publish(
@@ -859,7 +967,7 @@ describe('useCrossRoomThreadIndex', () => {
       await finishWrite();
     }
     expectResolved(true);
-    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+    expect(getPendingThreadTagRootIds(room)).toEqual([]);
   });
 
   it.each(['canonical', 'legacy'])(

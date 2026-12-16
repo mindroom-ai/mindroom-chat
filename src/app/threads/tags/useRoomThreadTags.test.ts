@@ -6,7 +6,7 @@ import { createClient, Room } from 'matrix-js-sdk';
 import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import {
   getPendingThreadTagRootIds,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from './threadTagPending';
 import {
@@ -33,7 +33,7 @@ const ISO_3 = '2026-04-07T00:00:03.000Z';
 
 afterEach(() => {
   vi.clearAllMocks();
-  clearAllPendingThreadTags();
+  resetPendingThreadTagsForTests();
 });
 
 const makeLegacyThreadTagsEvent = (
@@ -249,11 +249,11 @@ describe('useRoomThreadTags compatibility with threadTags parser', () => {
 
   it('applies pending custom tags before state sync arrives', () => {
     const room = makeRoom();
-    setPendingThreadTag(room.roomId, '$root', 'resolved', {
+    setPendingThreadTag(room, '$root', 'resolved', {
       set_by: '@alice:example.org',
       set_at: ISO_1,
     });
-    setPendingThreadTag(room.roomId, '$root', 'urgent', {
+    setPendingThreadTag(room, '$root', 'urgent', {
       set_by: '@alice:example.org',
       set_at: ISO_2,
     });
@@ -286,7 +286,7 @@ describe('useRoomThreadTags compatibility with threadTags parser', () => {
 
   it('clears pending content once aggregated live state matches it', () => {
     const room = makeRoom();
-    setPendingThreadTag(room.roomId, '$root', 'urgent', {
+    setPendingThreadTag(room, '$root', 'urgent', {
       set_by: '@alice:example.org',
       set_at: ISO_2,
     });
@@ -321,7 +321,7 @@ describe('useRoomThreadTags compatibility with threadTags parser', () => {
         urgent: { set_by: '@alice:example.org', set_at: ISO_2 },
       },
     });
-    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+    expect(getPendingThreadTagRootIds(room)).toEqual([]);
 
     renderer?.unmount();
   });

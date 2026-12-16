@@ -6,6 +6,7 @@ import { EventTimeline, KnownMembership, MatrixClient, MatrixEvent, Room } from 
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { createSessionId } from '../../matrix/session/sessions';
+import { forgetAccountState } from '../../shell/accountState';
 import { deferred } from '../open/test-utils/deferred';
 import {
   clearThreadSummarySharedState,
@@ -13,7 +14,7 @@ import {
 } from '../../event-store/threads/threadSummaryState';
 import {
   hasPendingThreadTags,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
   withPendingThreadTags,
 } from './threadTagPending';
@@ -168,11 +169,11 @@ const projectedTags = (room: Room, threadRootId: string) => {
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room.roomId, threadRootId, live);
+  return withPendingThreadTags(room, threadRootId, live);
 };
 
 const pendingTags = (room: Room, threadRootId: string) =>
-  hasPendingThreadTags(room.roomId, threadRootId) ? projectedTags(room, threadRootId) : undefined;
+  hasPendingThreadTags(room, threadRootId) ? projectedTags(room, threadRootId) : undefined;
 
 describe('useMutateThreadTags', () => {
   const sendStateEvent = vi.fn();
@@ -199,7 +200,7 @@ describe('useMutateThreadTags', () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.useRealTimers();
-    clearAllPendingThreadTags();
+    resetPendingThreadTagsForTests();
     clearThreadSummarySharedState();
   });
 
@@ -331,7 +332,7 @@ describe('useMutateThreadTags', () => {
         : makeRoom([makePerTagEvent('$root', 'snoozed', snooze, snooze.set_by)]);
       const store = createStore();
       const mx = makeClient(room);
-      if (own) setPendingThreadTag(room.roomId, '$root', 'snoozed', snooze);
+      if (own) setPendingThreadTag(room, '$root', 'snoozed', snooze);
       await setThreadResolved(mx, room, '$root', true, store);
       expect(store.get(threadResolveUndoStackAtom).at(-1)?.snooze?.metadata).toEqual(
         own ? snooze : undefined
@@ -848,26 +849,69 @@ describe('useMutateThreadTags', () => {
     }
   );
 
-  it('sends a late snooze clear without replacing the new pending tag', async () => {
-    const room = makeRoom();
-    const mx = makeClient(room);
+  it.each(['outgoing', 'incoming'])(
+    'clears a pending snooze during an account switch only if it belongs to the outgoing room (%s)',
+    async (snoozeOwner) => {
+      const outgoing = makeRoom();
+      const incoming = makeRoom();
+      const alice = new MatrixClient({
+        baseUrl: 'https://example.org',
+        userId: '@alice:example.org',
+      });
+      const bob = new MatrixClient({ baseUrl: 'https://example.org', userId: '@bob:example.org' });
+      const outgoingPut = vi.spyOn(alice, 'sendStateEvent').mockResolvedValue({ event_id: '$a' });
+      vi.spyOn(bob, 'sendStateEvent').mockResolvedValue({ event_id: '$b' });
+      const store = createStore();
+      if (snoozeOwner === 'outgoing') {
+        await writeThreadTag(alice, outgoing, '$root', 'snoozed', true, { set_at: ISO_1 });
+      }
+      const put = deferred<{ event_id: string }>();
+      outgoingPut.mockClear().mockReturnValueOnce(put.promise);
+      const resolving = setThreadResolved(alice, outgoing, '$root', true, store);
+      markClientDeactivated(alice);
+      forgetAccountState(store);
+      if (snoozeOwner === 'incoming') {
+        await writeThreadTag(bob, incoming, '$root', 'snoozed', true, { set_at: ISO_2 });
+      }
+      put.resolve({ event_id: '$resolve' });
+      await resolving;
+
+      expect(outgoingPut.mock.calls.map((call) => call[3])).toEqual([
+        buildPerTagStateKey('$root', 'resolved'),
+        ...(snoozeOwner === 'outgoing' ? [buildPerTagStateKey('$root', 'snoozed')] : []),
+      ]);
+      if (snoozeOwner === 'outgoing') expect(outgoingPut.mock.lastCall?.[2]).toEqual({});
+      expect(projectedTags(outgoing, '$root').tags.snoozed).toBeUndefined();
+      expect(projectedTags(incoming, '$root').tags).toEqual(
+        snoozeOwner === 'incoming' ? { snoozed: { set_by: '@bob:example.org', set_at: ISO_2 } } : {}
+      );
+      expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
+    }
+  );
+
+  it('does not skip the queued fifth Resolve because the incoming room resolved it', async () => {
+    const ids = ['$root', '$second', '$third', '$fourth', '$fifth'];
+    const roots = Object.fromEntries(ids.map((id) => [id, makeStandaloneMessageEvent(id)]));
+    const outgoing = makeRoom([], roots);
+    const incoming = makeRoom([], roots);
+    const alice = makeClient(outgoing);
+    const bob = new MatrixClient({ baseUrl: 'https://example.org', userId: '@bob:example.org' });
+    vi.spyOn(bob, 'sendStateEvent').mockResolvedValue({ event_id: '$b' });
+    const store = createStore();
     const put = deferred<{ event_id: string }>();
-    sendStateEvent.mockReturnValueOnce(put.promise);
-    const resolving = setThreadResolved(mx, room, '$root', true);
-    markClientDeactivated(mx);
-    clearAllPendingThreadTags();
-    const snoozed = { set_by: '@bob:example.org', set_at: ISO_1 };
-    setPendingThreadTag(room.roomId, '$root', 'snoozed', snoozed);
+    sendStateEvent.mockReturnValue(put.promise);
+    const resolving = resolveThreadsBatch(alice, outgoing, ids, store);
+    expect(sendStateEvent).toHaveBeenCalledTimes(4);
+    markClientDeactivated(alice);
+    forgetAccountState(store);
+    await writeThreadTag(bob, incoming, '$fifth', 'resolved', true);
     put.resolve({ event_id: '$resolve' });
-    await resolving;
-    expect(sendStateEvent).toHaveBeenNthCalledWith(
-      2,
-      room.roomId,
-      MINDROOM_THREAD_TAGS_EVENT,
-      {},
-      buildPerTagStateKey('$root', 'snoozed')
-    );
-    expect(pendingTags(room, '$root')).toEqual({ tags: { snoozed } });
+
+    await expect(resolving).resolves.toEqual({ resolvedIds: ids, failedIds: [] });
+    expect(sendStateEvent.mock.lastCall?.[3]).toBe(buildPerTagStateKey('$fifth', 'resolved'));
+    expect(projectedTags(outgoing, '$fifth').tags.resolved?.set_by).toBe('@alice:example.org');
+    expect(projectedTags(incoming, '$fifth').tags.resolved?.set_by).toBe('@bob:example.org');
+    expect(store.get(threadResolveUndoStackAtom)).toEqual([]);
   });
 
   it.each(['rejection', 'expiry'])('rolls back a pending Reopen on %s', async (outcome) => {
@@ -886,7 +930,7 @@ describe('useMutateThreadTags', () => {
     } else {
       await reopening;
       await vi.advanceTimersByTimeAsync(14_999);
-      expect(hasPendingThreadTags(room.roomId, '$root', 'resolved')).toBe(true);
+      expect(hasPendingThreadTags(room, '$root', 'resolved')).toBe(true);
       await vi.advanceTimersByTimeAsync(1);
     }
     expect(pendingTags(room, '$root')).toBeUndefined();

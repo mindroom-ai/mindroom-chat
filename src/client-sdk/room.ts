@@ -248,10 +248,10 @@ export const getResolvedThreadIds = (room: Room): ReadonlySet<string> => {
     getPendingPinnedEventIds(room) ??
       getPinnedEventIds(getStateEvent(room, StateEvent.RoomPinnedEvents)?.getContent())
   );
-  const roots = new Set([...tags.keys(), ...getPendingThreadTagRootIds(room.roomId)]);
+  const roots = new Set([...tags.keys(), ...getPendingThreadTagRootIds(room)]);
   const resolved = new Set<string>();
   for (const id of roots) {
-    const content = withPendingThreadTags(room.roomId, id, tags.get(id) ?? { tags: {} });
+    const content = withPendingThreadTags(room, id, tags.get(id) ?? { tags: {} });
     if (isThreadResolved(content, pinned.has(id))) resolved.add(id);
   }
   return resolved;

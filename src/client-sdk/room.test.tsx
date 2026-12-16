@@ -41,7 +41,7 @@ import {
   RESOLVED_TAG,
 } from '../app/event-store/threads/threadTags';
 import {
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from '../app/threads/tags/threadTagPending';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
@@ -746,7 +746,7 @@ describe('SDK thread titles and resolution', () => {
   const state = (type: string, state_key: string, content: object) =>
     new MatrixEvent({ type, state_key, content, room_id: ROOM, sender: userId });
 
-  afterEach(clearAllPendingThreadTags);
+  afterEach(resetPendingThreadTagsForTests);
 
   it('names a thread by its root preview, with member display names', async () => {
     const { mx, room } = makeRoom();
@@ -807,8 +807,8 @@ describe('SDK thread titles and resolution', () => {
     ]);
     expect(getResolvedThreadIds(room)).toEqual(new Set([THREAD, '$done']));
 
-    setPendingThreadTag(ROOM, '$new', RESOLVED_TAG, metadata);
-    setPendingThreadTag(ROOM, THREAD, RESOLVED_TAG, null);
+    setPendingThreadTag(room, '$new', RESOLVED_TAG, metadata);
+    setPendingThreadTag(room, THREAD, RESOLVED_TAG, null);
     expect(getResolvedThreadIds(room)).toEqual(new Set(['$done', '$new']));
 
     vi.spyOn(mx, 'getStateEvent')

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   MINDROOM_THREAD_TAGS_EVENT,
@@ -14,35 +14,39 @@ const PENDING_TIMEOUT_MS = 15000;
 type TagWriteReceipt = { readonly stateKey: string; eventId?: string };
 type PendingTagWrite = { metadata: TagMetadata | null; receipt?: TagWriteReceipt };
 
-/** This client's tag writes that room state does not show yet, one per tag and thread. */
-const pendingTags = new Map<string, Map<string, PendingTagWrite>>();
-const pendingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
-type PendingThreadTagsListener = (roomId: string, threadRootId: string, local: boolean) => void;
-const pendingListeners = new Set<PendingThreadTagsListener>();
-let pendingVersion = 0;
+type PendingThread = {
+  writes: Map<string, PendingTagWrite>;
+  timeout: ReturnType<typeof setTimeout>;
+};
 
-const pendingKey = (roomId: string, threadRootId: string): string => `${roomId}\0${threadRootId}`;
+/** Pending writes belong to the SDK room that sent them, not any room with the same ID. */
+const pendingTags = new Map<Room, { threads: Map<string, PendingThread>; version: number }>();
+let pendingVersion = 0;
+type PendingThreadTagsListener = (room: Room, threadRootId: string, local: boolean) => void;
+const pendingListeners = new Set<PendingThreadTagsListener>();
 
 export const hasPendingThreadTags = (
-  roomId: string,
+  room: Room,
   threadRootId: string,
   tagName?: string
 ): boolean => {
-  const writes = pendingTags.get(pendingKey(roomId, threadRootId));
+  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   return tagName === undefined ? writes !== undefined : writes?.has(tagName) === true;
 };
 
-const emitPendingChange = (roomId: string, threadRootId: string, local = true) => {
-  pendingVersion += 1;
-  pendingListeners.forEach((listener) => listener(roomId, threadRootId, local));
+const emitPendingChange = (room: Room, threadRootId: string, local = true) => {
+  const pending = pendingTags.get(room);
+  if (pending) pending.version = ++pendingVersion;
+  pendingListeners.forEach((listener) => listener(room, threadRootId, local));
 };
 
-const clearPendingTimeout = (key: string) => {
-  const timeout = pendingTimeouts.get(key);
-  if (timeout !== undefined) {
-    clearTimeout(timeout);
-    pendingTimeouts.delete(key);
-  }
+const deletePendingThread = (room: Room, threadRootId: string) => {
+  const threads = pendingTags.get(room)?.threads;
+  const pending = threads?.get(threadRootId);
+  if (!threads || !pending) return;
+  clearTimeout(pending.timeout);
+  threads.delete(threadRootId);
+  if (threads.size === 0) pendingTags.delete(room);
 };
 
 export const subscribePendingThreadTags = (listener: PendingThreadTagsListener): (() => void) => {
@@ -52,58 +56,56 @@ export const subscribePendingThreadTags = (listener: PendingThreadTagsListener):
   };
 };
 
-const getPendingVersion = () => pendingVersion;
-
-export const usePendingThreadTagsVersion = () =>
-  useSyncExternalStore(subscribePendingThreadTags, getPendingVersion, getPendingVersion);
-
-const clearPendingThreadTags = (roomId: string, threadRootId: string) => {
-  const key = pendingKey(roomId, threadRootId);
-  const had = pendingTags.delete(key);
-  clearPendingTimeout(key);
-  // Expiry is local because it rolls back this client's optimistic write.
-  if (had) emitPendingChange(roomId, threadRootId);
+export const usePendingThreadTagsVersion = (room: Room) => {
+  const subscribe = useCallback(
+    (change: () => void) =>
+      subscribePendingThreadTags((changedRoom) => {
+        if (changedRoom === room) change();
+      }),
+    [room]
+  );
+  const getVersion = useCallback(() => pendingTags.get(room)?.version ?? 0, [room]);
+  return useSyncExternalStore(subscribe, getVersion, getVersion);
 };
 
 /** Records a tag write this client is sending: the tag's metadata, or `null` to remove it. */
 export const setPendingThreadTag = (
-  roomId: string,
+  room: Room,
   threadRootId: string,
   tagName: string,
   metadata: TagMetadata | null,
   receipt?: TagWriteReceipt
 ) => {
-  const key = pendingKey(roomId, threadRootId);
-  const writes = pendingTags.get(key) ?? new Map<string, PendingTagWrite>();
+  const current = pendingTags.get(room);
+  const owner = current ?? { threads: new Map<string, PendingThread>(), version: 0 };
+  const { threads } = owner;
+  const pending = threads.get(threadRootId);
+  if (pending) clearTimeout(pending.timeout);
+  const writes = pending?.writes ?? new Map<string, PendingTagWrite>();
   writes.set(tagName, { metadata, receipt });
-  pendingTags.set(key, writes);
-  clearPendingTimeout(key);
-  pendingTimeouts.set(
-    key,
-    setTimeout(() => {
-      clearPendingThreadTags(roomId, threadRootId);
-    }, PENDING_TIMEOUT_MS)
-  );
-  emitPendingChange(roomId, threadRootId);
+  const timeout = setTimeout(() => {
+    deletePendingThread(room, threadRootId);
+    // Expiry is local because it rolls back this client's optimistic write.
+    emitPendingChange(room, threadRootId);
+  }, PENDING_TIMEOUT_MS);
+  threads.set(threadRootId, { writes, timeout });
+  pendingTags.set(room, owner);
+  emitPendingChange(room, threadRootId);
 };
 
 /** Forgets one tag write without clearing a replacement. */
 export const clearPendingThreadTag = (
-  roomId: string,
+  room: Room,
   threadRootId: string,
   tagName: string,
   expected?: TagWriteReceipt,
   local = true
 ) => {
-  const key = pendingKey(roomId, threadRootId);
-  const writes = pendingTags.get(key);
+  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   if (!writes || (expected && writes.get(tagName)?.receipt !== expected) || !writes.delete(tagName))
     return;
-  if (writes.size === 0) {
-    pendingTags.delete(key);
-    clearPendingTimeout(key);
-  }
-  emitPendingChange(roomId, threadRootId, local);
+  if (writes.size === 0) deletePendingThread(room, threadRootId);
+  emitPendingChange(room, threadRootId, local);
 };
 
 const stateConfirmsRemoval = (room: Room, stateKey: string, eventId: string) => {
@@ -122,7 +124,7 @@ export const acknowledgePendingThreadTagRemoval = (
   receipt: TagWriteReceipt,
   eventId: string
 ) => {
-  const write = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName);
+  const write = pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName);
   if (!eventId || write?.receipt !== receipt) return;
   receipt.eventId = eventId;
   const timelines = room.getUnfilteredTimelineSet();
@@ -131,7 +133,7 @@ export const acknowledgePendingThreadTagRemoval = (
     stateConfirmsRemoval(room, receipt.stateKey, eventId) ||
     (holder && timelines.isTimelineInLiveChain(holder))
   ) {
-    clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
+    clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
 };
 
@@ -143,13 +145,13 @@ export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live
   const parsed = stateKey && parsePerTagStateKey(stateKey);
   if (!eventId || !parsed) return;
   const { threadRootId, tagName } = parsed;
-  const receipt = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName)?.receipt;
+  const receipt = pendingTags.get(room)?.threads.get(threadRootId)?.writes.get(tagName)?.receipt;
   if (
     receipt?.eventId &&
     stateKey === receipt.stateKey &&
     (live ? eventId === receipt.eventId : stateConfirmsRemoval(room, stateKey, receipt.eventId))
   ) {
-    clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
+    clearPendingThreadTag(room, threadRootId, tagName, receipt, false);
   }
 };
 
@@ -158,11 +160,11 @@ const isWriteInState = (tag: TagMetadata | undefined, write: TagMetadata) =>
 
 /** The thread's live tags with this client's pending writes on top; `live` itself without any. */
 export const withPendingThreadTags = (
-  roomId: string,
+  room: Room,
   threadRootId: string,
   live: ThreadTagsContent
 ): ThreadTagsContent => {
-  const writes = pendingTags.get(pendingKey(roomId, threadRootId));
+  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   if (!writes) return live;
   const tags = { ...live.tags };
   writes.forEach(({ metadata }, tagName) => {
@@ -178,13 +180,12 @@ export const withPendingThreadTags = (
 
 /** Aggregate metadata matches additions only. Removals need proof of the acknowledged event ID. */
 export const settlePendingThreadTags = (
-  roomId: string,
+  room: Room,
   threadRootId: string,
   live: ThreadTagsContent,
   echoedTagName?: string
 ) => {
-  const key = pendingKey(roomId, threadRootId);
-  const writes = pendingTags.get(key);
+  const writes = pendingTags.get(room)?.threads.get(threadRootId)?.writes;
   if (!writes) return;
   const before = writes.size;
   writes.forEach(({ metadata }, tagName) => {
@@ -192,24 +193,16 @@ export const settlePendingThreadTags = (
     if (metadata && isWriteInState(live.tags[tagName], metadata)) writes.delete(tagName);
   });
   if (writes.size === before) return;
-  if (writes.size === 0) {
-    pendingTags.delete(key);
-    clearPendingTimeout(key);
-  }
-  emitPendingChange(roomId, threadRootId, false);
+  if (writes.size === 0) deletePendingThread(room, threadRootId);
+  emitPendingChange(room, threadRootId, false);
 };
 
 /** The threads of the room with pending tag writes. */
-export const getPendingThreadTagRootIds = (roomId: string): string[] => {
-  const prefix = `${roomId}\0`;
-  return [...pendingTags.keys()]
-    .filter((key) => key.startsWith(prefix))
-    .map((key) => key.slice(prefix.length));
-};
+export const getPendingThreadTagRootIds = (room: Room): string[] => [
+  ...(pendingTags.get(room)?.threads.keys() ?? []),
+];
 
-/** Discards an outgoing account's tags without waking its still-mounted subscribers. */
-export const clearAllPendingThreadTags = (): void => {
-  pendingTimeouts.forEach((timeout) => clearTimeout(timeout));
-  pendingTimeouts.clear();
+export const resetPendingThreadTagsForTests = (): void => {
+  pendingTags.forEach(({ threads }) => threads.forEach(({ timeout }) => clearTimeout(timeout)));
   pendingTags.clear();
 };

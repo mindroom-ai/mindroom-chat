@@ -345,9 +345,10 @@ export const useAllThreadsRooms = (
     }
     const unsubscribePendingTags = indexOnly
       ? undefined
-      : subscribePendingThreadTags((roomId) => {
+      : subscribePendingThreadTags((room) => {
+          const { roomId } = room;
           const { roomById } = latest.current;
-          if (!roomById.has(roomId)) return;
+          if (roomById.get(roomId) !== room || mx.getRoom(roomId) !== room) return;
           dirtyRoomIds.delete(roomId);
           bumpMetaVersion((version) => version + 1);
           refreshStandalone(roomById, [roomId], myUserId);

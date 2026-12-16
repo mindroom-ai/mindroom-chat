@@ -35,7 +35,7 @@ import { planSilentRunFolds } from '../../timeline/membershipFolds';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import {
   clearPendingThreadTag,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from '../tags/threadTagPending';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
@@ -46,7 +46,7 @@ const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
 afterEach(() => {
   cleanup();
-  clearAllPendingThreadTags();
+  resetPendingThreadTagsForTests();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -217,16 +217,24 @@ it('optimistically resolves and rolls back a cached standalone thread without Ma
   scans.mockClear();
 
   act(() =>
-    setPendingThreadTag(room.roomId, rootId, RESOLVED_TAG, {
+    setPendingThreadTag(room, rootId, RESOLVED_TAG, {
       set_by: USER_ID,
       set_at: '2026-09-21T00:00:00Z',
     })
   );
   expect(entry()?.isResolved).toBe(true);
-  act(() => clearPendingThreadTag(room.roomId, rootId, RESOLVED_TAG));
+  act(() => clearPendingThreadTag(room, rootId, RESOLVED_TAG));
   expect(entry()?.isResolved).toBe(false);
   expect(scans.mock.calls.map(([room]) => room.roomId)).toEqual([room.roomId, room.roomId]);
   expect(result.current.standalone.get('!first')).toBe(unaffected);
+
+  const outgoing = makeRoom(room.roomId);
+  scans.mockClear();
+  act(() => {
+    setPendingThreadTag(outgoing, rootId, RESOLVED_TAG, null);
+    clearPendingThreadTag(outgoing, rootId, RESOLVED_TAG);
+  });
+  expect(scans).not.toHaveBeenCalled();
 });
 
 it('decrypts a room audit after its sender leaves and drops out of the roster', async () => {

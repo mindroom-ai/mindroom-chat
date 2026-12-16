@@ -12,7 +12,7 @@ import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import {
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
   settlePendingThreadTags,
 } from '../tags/threadTagPending';
@@ -225,7 +225,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   restoreColumns();
-  clearAllPendingThreadTags();
+  resetPendingThreadTagsForTests();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);
@@ -252,9 +252,7 @@ describe('Compact order while scanning with the mouse', () => {
     vi.useFakeTimers();
     state.sections = [{ id: 'needsYou', rootIds: ids }];
     state.canResolve = true;
-    state.setResolved.mockImplementation(() =>
-      setPendingThreadTag(ROOM_ID, '$a', 'resolved', null)
-    );
+    state.setResolved.mockImplementation(() => setPendingThreadTag(room, '$a', 'resolved', null));
     const { rerender } = render(view(ids));
     move();
     const resolve = list().querySelector(
@@ -310,7 +308,19 @@ describe('Compact order while scanning with the mouse', () => {
     ]);
 
     move();
-    act(() => setPendingThreadTag(ROOM_ID, '$scheduled', 'snoozed', null));
+    const outgoing = { ...room };
+    act(() => setPendingThreadTag(outgoing, '$scheduled', 'snoozed', null));
+    rerender(draw(undefined, NOW - 10));
+    expect(rows()).toEqual([
+      '#needsYou 2',
+      '$a',
+      '$b',
+      '#later 2',
+      '$other-scheduled',
+      '$scheduled',
+    ]);
+
+    act(() => setPendingThreadTag(room, '$scheduled', 'snoozed', null));
     rerender(draw(undefined, NOW - 10));
     expect(list().hasAttribute('data-order-held')).toBe(true);
     expect(rows()).toEqual([
@@ -338,7 +348,7 @@ describe('Compact order while scanning with the mouse', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'threadActions.more' })[0]!);
     const dismiss = await screen.findByRole('button', { name: 'Close menu' });
     expect(list().hasAttribute('data-order-held')).toBe(true);
-    act(() => setPendingThreadTag(ROOM_ID, '$a', 'resolved', null));
+    act(() => setPendingThreadTag(room, '$a', 'resolved', null));
     regroup();
     rerender(view(ids));
     move();
@@ -351,12 +361,12 @@ describe('Compact order while scanning with the mouse', () => {
   it('does not bypass on tag settlement or on a local update in another room', () => {
     vi.useFakeTimers();
     const resolved = { set_by: '@me:example.org', set_at: '2026-09-21T00:00:00Z' };
-    setPendingThreadTag(ROOM_ID, '$a', 'resolved', resolved);
+    setPendingThreadTag(room, '$a', 'resolved', resolved);
     const { rerender } = render(view(ids, false));
     move();
     act(() => {
-      settlePendingThreadTags(ROOM_ID, '$a', { tags: { resolved } });
-      setPendingThreadTag('!other:example.org', '$c', 'resolved', null);
+      settlePendingThreadTags(room, '$a', { tags: { resolved } });
+      setPendingThreadTag({ ...room, roomId: '!other:example.org' }, '$c', 'resolved', null);
     });
     rerender(view(['$c', '$b', '$a'], false));
     expect(rows()).toEqual(ids);
@@ -367,7 +377,7 @@ describe('Compact order while scanning with the mouse', () => {
   it('starts flat from live order and discards prior bypass IDs when the filter changes', () => {
     const { rerender } = render(view(ids, false, room, 'old'));
     move();
-    act(() => setPendingThreadTag(ROOM_ID, '$a', 'resolved', null));
+    act(() => setPendingThreadTag(room, '$a', 'resolved', null));
     const filtered = ['$c', '$b', '$a'];
     rerender(view(filtered, false, room, 'new'));
     expect(rows()).toEqual(filtered);

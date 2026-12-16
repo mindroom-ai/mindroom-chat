@@ -10,7 +10,7 @@ import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import {
   getPendingThreadTagRootIds,
-  clearAllPendingThreadTags,
+  resetPendingThreadTagsForTests,
   setPendingThreadTag,
 } from './threadTagPending';
 import {
@@ -109,12 +109,37 @@ describe('useThreadTags', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    clearAllPendingThreadTags();
+    resetPendingThreadTagsForTests();
+  });
+
+  it('reads the replacement Room and stops reacting to the old Room with the same ID', () => {
+    const outgoing = makeRoom();
+    const incoming = makeRoom();
+    const onRender = vi.fn();
+    const view = (room: Room) =>
+      React.createElement(Harness, { room, threadRootId: '$root', onRender });
+    const metadata = { set_by: '@alice:example.org', set_at: ISO_1 };
+    setPendingThreadTag(outgoing, '$root', 'bug', metadata);
+    setPendingThreadTag(incoming, '$root', 'feature', metadata);
+    let renderer!: ReturnType<typeof create>;
+    act(() => {
+      renderer = create(view(outgoing));
+    });
+    expect(onRender.mock.lastCall?.[0].displayTags).toEqual(['bug']);
+    act(() => renderer.update(view(incoming)));
+    expect(onRender.mock.lastCall?.[0].displayTags).toEqual(['feature']);
+
+    onRender.mockClear();
+    act(() => setPendingThreadTag(outgoing, '$root', 'bug', null));
+    expect(onRender).not.toHaveBeenCalled();
+    act(() => setPendingThreadTag(incoming, '$root', 'bug', metadata));
+    expect(onRender.mock.lastCall?.[0].displayTags).toEqual(['bug', 'feature']);
+    act(() => renderer.unmount());
   });
 
   it('surfaces pending custom tags before the state event sync arrives', () => {
     const room = makeRoom();
-    setPendingThreadTag(room.roomId, '$root', 'bug', {
+    setPendingThreadTag(room, '$root', 'bug', {
       set_by: '@alice:example.org',
       set_at: ISO_1,
     });
@@ -235,7 +260,7 @@ describe('useThreadTags', () => {
       }),
     ]);
 
-    setPendingThreadTag(room.roomId, '$root', 'bug', {
+    setPendingThreadTag(room, '$root', 'bug', {
       set_by: '@alice:example.org',
       set_at: ISO_1,
     });
@@ -256,7 +281,7 @@ describe('useThreadTags', () => {
     });
 
     expect(snapshot?.displayTags).toEqual(['bug']);
-    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+    expect(getPendingThreadTagRootIds(room)).toEqual([]);
 
     renderer?.unmount();
   });

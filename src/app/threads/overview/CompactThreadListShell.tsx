@@ -193,15 +193,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const [localBypass, setLocalBypass] = useState(NO_BYPASS);
   useLayoutEffect(() => {
     setLocalBypass(NO_BYPASS);
-  }, [filterScopeKey, orderHeld, scopeKey]);
+  }, [filterScopeKey, orderHeld, room, scopeKey]);
   useLayoutEffect(() => {
     if (!orderHeld) return undefined;
     const markBypass = (id: string) =>
       setLocalBypass((ids) => (ids.has(id) ? ids : new Set(ids).add(id)));
     // Record through presses and menus too, but only let their changes move on soft hold.
-    const stopTags = subscribePendingThreadTags((changedRoomId, rootId, local) => {
-      if (!local || (roomId !== undefined && changedRoomId !== roomId)) return;
-      markBypass(getCardId?.(changedRoomId, rootId) ?? rootId);
+    const stopTags = subscribePendingThreadTags((changedRoom, rootId, local) => {
+      if (!local || (room ?? resolveRoom?.(changedRoom.roomId)) !== changedRoom) return;
+      markBypass(getCardId?.(changedRoom.roomId, rootId) ?? rootId);
     });
     const stopPins = subscribePendingPins((changedRoom, rootId) => {
       if (rootId === undefined || (roomId !== undefined && changedRoom.roomId !== roomId)) return;
@@ -213,7 +213,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       stopTags();
       stopPins();
     };
-  }, [getCardId, orderHeld, roomId]);
+  }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const shownRef = useRef<ShownOrder>(undefined);

@@ -41,7 +41,6 @@ import {
 } from '../event-store/threads/savedThreadViews';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import { threadIgnoreUndoAtom } from '../threads/ignore/threadIgnoreUndo';
-import { clearAllPendingThreadTags } from '../threads/tags/threadTagPending';
 import { clearThreadResolveUndo } from '../threads/tags/threadResolveUndo';
 import { createRoomModalAtom } from '../navigation/createRoomModal';
 import { createSpaceModalAtom } from '../navigation/createSpaceModal';
@@ -152,7 +151,6 @@ const ACCOUNT_STATE: readonly Forget[] = [
   toInitial(roomRouteExitTargetAtom),
   toInitial(spaceRouteExitTargetAtom),
   toInitial(threadIgnoreUndoAtom),
-  clearAllPendingThreadTags,
   clearThreadResolveUndo,
   () => skipActiveLiveSlide(),
   () => stopVoiceAudioPlayback(),

@@ -3,7 +3,6 @@ import { useStore } from 'jotai';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
-import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -101,9 +100,7 @@ export async function writeThreadTag(
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
   const receipt = { stateKey };
-  if (!isClientDeactivated(mx)) {
-    setPendingThreadTag(room.roomId, ...pending, content ?? null, receipt);
-  }
+  setPendingThreadTag(room, ...pending, content ?? null, receipt);
   let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;
   try {
     response = await mx.sendStateEvent(
@@ -114,7 +111,7 @@ export async function writeThreadTag(
       stateKey
     );
   } catch (err) {
-    clearPendingThreadTag(room.roomId, ...pending, receipt);
+    clearPendingThreadTag(room, ...pending, receipt);
     throw err;
   }
   if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
@@ -127,7 +124,7 @@ const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room.roomId, threadRootId, live);
+  return withPendingThreadTags(room, threadRootId, live);
 };
 
 const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
