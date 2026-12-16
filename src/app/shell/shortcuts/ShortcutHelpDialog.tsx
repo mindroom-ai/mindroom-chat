@@ -157,7 +157,7 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
       <Box
         direction="Column"
         grow="Yes"
-        style={{ minBlockSize: 0, minInlineSize: 0 }}
+        style={{ minBlockSize: 0, minInlineSize: 0, overflowY: 'auto' }}
         {...{ [HELP_DIALOG_ATTRIBUTE]: '' }}
       >
         <Box alignItems="Center" className={SheetTitleBar}>
@@ -192,7 +192,13 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <SheetScrollArea id={resultsId} scrollRef={scrollRef} tabIndex={0}>
+        <SheetScrollArea
+          id={resultsId}
+          scrollRef={scrollRef}
+          tabIndex={0}
+          className={css.HelpResults}
+          chainOverscroll
+        >
           <Box direction="Column" gap="300" className={css.HelpBody}>
             <div>
               <div role="status">

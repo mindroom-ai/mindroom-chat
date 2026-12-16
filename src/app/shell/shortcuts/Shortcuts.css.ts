@@ -35,6 +35,9 @@ export const HelpSearch = style({
   paddingBlockEnd: config.space.S300,
 });
 
+// If the keyboard crowds the results, the outer dialog scrolls rather than collapsing this list.
+export const HelpResults = style({ selectors: { '&&': { minBlockSize: toRem(96) } } });
+
 export const HelpBody = style({
   paddingInline: config.space.S400,
   paddingBlockEnd: config.space.S400,
