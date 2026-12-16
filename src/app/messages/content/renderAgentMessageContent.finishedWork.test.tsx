@@ -840,7 +840,9 @@ describe('finished agent work', () => {
     render(completed);
     expect(workedRow().props['aria-expanded']).toBe(false);
 
-    act(() => workedRow().props.onClick());
+    act(() => {
+      workedRow().props.onClick();
+    });
     expect(workedRow().props['aria-expanded']).toBe(true);
     act(() => {
       thoughtToggle().props.onClick();
@@ -849,7 +851,9 @@ describe('finished agent work', () => {
     expect(thoughtToggle().props['aria-expanded']).toBe(true);
     expect(searchRunButton().props['aria-expanded']).toBe(true);
 
-    act(() => workedRow().props.onClick());
+    act(() => {
+      workedRow().props.onClick();
+    });
     expect(workedRow().props['aria-expanded']).toBe(false);
 
     // Scrolling offscreen and back must keep Worked for X closed.
