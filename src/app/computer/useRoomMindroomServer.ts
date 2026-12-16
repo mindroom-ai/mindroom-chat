@@ -78,11 +78,21 @@ const roomTransport = (
   });
 };
 
+const trustedPublishedServer = (published: AgentServer[], trusted: Set<string> | undefined) =>
+  trustedServers(published, trusted)[0];
+
+/** The publication that would take precedence over the deployment with audience binding. */
+export const roomPublishedMindroomOrigin = (room: Room) =>
+  trustedPublishedServer(
+    roomAgentServers(room),
+    trustedServerOrigins(getClientConfig()?.mindroom?.computers)
+  )?.apiUrl;
+
 const publishedServer = (
   published: AgentServer[],
   bindingState: OpenIdBindingState,
   trusted: Set<string> | undefined
-) => (bindingState === 'bound' ? trustedServers(published, trusted)[0] : undefined);
+) => (bindingState === 'bound' ? trustedPublishedServer(published, trusted) : undefined);
 
 const useRoutingConfig = (enabled = true) => {
   const bindingState = useOpenIdBindingState(enabled);

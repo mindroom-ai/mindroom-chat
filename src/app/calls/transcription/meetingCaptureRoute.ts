@@ -3,10 +3,14 @@ import { getClientConfig } from '../../config/useClientConfig';
 import { resolveComputerApiUrl } from '../../computer/api';
 import { trustedServerOrigins } from '../../computer/agentServer';
 import { mindroomTransport } from '../../computer/mindroomTransport';
-import { resolveRoomMindroomTransport } from '../../computer/useRoomMindroomServer';
+import {
+  resolveRoomMindroomTransport,
+  roomPublishedMindroomOrigin,
+} from '../../computer/useRoomMindroomServer';
 import { readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
-import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
 import { isClientDeactivated } from '../../matrix/client/closeClient';
+import { readOpenIdBinding } from '../../matrix/openidAudience';
 import { createSessionId, getActiveSession } from '../../matrix/session/sessions';
 import type { ExternalCallHttp } from './externalCall';
 
@@ -67,7 +71,25 @@ export async function resolveMeetingDispatch(
   // Configuration is not deployment authority. An explicit room route can use its own proof,
   // but consent on that route is not transferable after a change in deployment policy.
   const policy = roomRoutePolicy();
-  const routeUnchanged = direct?.authorize ?? (() => roomRoutePolicy() === policy);
+  const competingOrigin = () => {
+    const origin = direct && roomPublishedMindroomOrigin(room);
+    return origin !== direct?.origin ? origin : undefined;
+  };
+  // Only a definite unbound answer rules out the competing publication. Recheck for consent,
+  // but subsequent dispatch only checks current room state, never probes for every chunk.
+  let unboundOrigin: string | undefined;
+  const checkPublication = async (signal?: AbortSignal) => {
+    const origin = competingOrigin();
+    if (origin && (await untilAborted(readOpenIdBinding(client), signal)) !== false) return false;
+    unboundOrigin = origin;
+    return true;
+  };
+  if (direct && !(await checkPublication(signal))) return undefined;
+  const routeUnchanged = () => {
+    if (!direct) return roomRoutePolicy() === policy;
+    const origin = competingOrigin();
+    return direct.authorize() && (!origin || origin === unboundOrigin);
+  };
   const route = direct
     ? {
         transport: mindroomTransport(client, { directOrigin: direct.origin }),
@@ -97,7 +119,15 @@ export async function resolveMeetingDispatch(
     http: {
       request: <T>(path: string, init?: RequestInit) =>
         guarded(async () => {
-          if (targetKey) return transport.request<T>(path, { ...init, targetKey }, authorize);
+          if (targetKey) {
+            if (
+              direct &&
+              init?.method === 'GET' &&
+              !(await checkPublication(init.signal ?? undefined))
+            )
+              throw denied();
+            return transport.request<T>(path, { ...init, targetKey }, authorize);
+          }
           if (init?.method !== 'GET') throw denied();
           return transport.withResponse(
             path,

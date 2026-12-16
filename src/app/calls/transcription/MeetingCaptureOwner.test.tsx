@@ -12,7 +12,7 @@ import { encodeBase64 } from '../../matrix/matrixHttpEncoding';
 import { P4_RESPONSE } from '../../matrix/matrixHttp.testFixtures';
 import { agent, roomId, setup } from '../../matrix/matrixHttpTransport.testHarness';
 import { afterEach, expect, it, vi } from 'vitest';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
 import { useMeetingCapture, useMeetingWatcher } from './meetingCaptureState';
 
@@ -42,18 +42,22 @@ function Start() {
       <button type="button" onClick={() => void controller.start(roomId)}>
         Start
       </button>
+      <button type="button" onClick={() => void controller.start()}>
+        Choose
+      </button>
       <output>{state.issue}</output>
     </>
   ) : null;
 }
 
 const watcher = { enabled: true, roomIds: [roomId], preferred: roomId, ignored: [] };
-function Watcher() {
-  useMeetingWatcher(watcher);
+const chooser = { ...watcher, enabled: false };
+function Watcher({ enabled }: { enabled: boolean }) {
+  useMeetingWatcher(enabled ? watcher : chooser);
   return null;
 }
 
-function rig(config?: ClientConfig, watch = false) {
+function rig(config?: ClientConfig, watch: boolean | 'chooser' = false) {
   const t = setup();
   const { mx } = t;
   const matrixRoom = mx.getRoom(roomId)!;
@@ -117,7 +121,7 @@ function rig(config?: ClientConfig, watch = false) {
       <MatrixClientProvider value={mx}>
         <MeetingCaptureOwner />
         <Start />
-        {watch && <Watcher />}
+        {watch && <Watcher enabled={watch === true} />}
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -247,6 +251,147 @@ const hostnameConfig: ClientConfig = {
   mindroom: { computers: { apiUrl: configuredOrigin, trustedApiUrls: [publishedOrigin] } },
 };
 
+const guardedConfig = { ...hostnameConfig, homeserverList: ['https://example.org'] };
+
+const publish = (mx: MatrixClient, apiOrigin: string) => {
+  const event = new MatrixEvent({
+    type: 'io.mindroom.server',
+    room_id: roomId,
+    sender: agent,
+    state_key: agent,
+    content: { api_origin: apiOrigin },
+  });
+  Object.assign(mx.getRoom(roomId)!.currentState, {
+    getStateEvents: (type: string) => (type === event.getType() ? [event] : []),
+  });
+};
+
+const directRequests = (
+  mx: MatrixClient,
+  binding: { current: 'bound' | 'unbound' | 'unavailable' }
+) => {
+  vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ access_token: 'openid-ticket' });
+  const requests: string[] = [];
+  const versions = vi.fn(() =>
+    binding.current === 'unavailable'
+      ? new Response(null, { status: 503 })
+      : Response.json({
+          versions: [],
+          unstable_features: { 'io.mindroom.openid_audience': binding.current === 'bound' },
+        })
+  );
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith('/versions')) return versions();
+      requests.push(url.href);
+      if (url.origin !== configuredOrigin) throw new Error(`Unexpected origin: ${url.origin}`);
+      if (url.pathname === '/api/client-sessions')
+        return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
+      if (url.pathname === `${API}/destination`)
+        return Response.json({ id: roomId, label: 'Project', isPersonalAssistant: false });
+      if (url.pathname === startPath)
+        return Response.json({
+          call: { id: 'meeting-1', roomId, source: 'external', endedAt: null },
+        });
+      if (url.pathname === `${API}/calls/meeting-1/speech`) return Response.json({ line: null });
+      throw new Error(`Unexpected path: ${url.pathname}`);
+    })
+  );
+  return { requests, versions };
+};
+
+it.each([
+  ['manual', 'bound'],
+  ['manual', 'unavailable'],
+  ['chooser', 'bound'],
+  ['watcher', 'bound'],
+] as const)(
+  'refuses the competing room origin in %s preflight when binding is %s',
+  async (entry, binding) => {
+    const t = rig(guardedConfig, entry === 'watcher' || (entry === 'chooser' && 'chooser'));
+    publish(t.mx, publishedOrigin);
+    const { requests, versions } = directRequests(t.mx, { current: binding });
+    const action = await screen.findByRole('button', {
+      name: entry === 'chooser' ? 'Choose' : 'Start',
+    });
+    if (entry !== 'watcher') fireEvent.click(action);
+    await waitFor(() => {
+      if (entry === 'watcher')
+        expect(
+          versions.mock.calls.length || t.host.setWatcherConfig.mock.calls.length
+        ).toBeTruthy();
+      else
+        expect(
+          screen.queryByText('destinationsUnavailable') ||
+            t.host.requestManualPrompt.mock.calls.length
+        ).toBeTruthy();
+    });
+    expect(requests).toEqual([]);
+    expect(t.requests).toEqual([]);
+    expect(t.host.setWatcherConfig).not.toHaveBeenCalled();
+    expect(t.host.requestManualPrompt).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['consent', 'speech'] as const)(
+  'rejects a newly competing publication before %s dispatch',
+  async (phase) => {
+    const t = rig(guardedConfig);
+    publish(t.mx, configuredOrigin);
+    const { requests, versions } = directRequests(t.mx, { current: 'bound' });
+    await t.start();
+    if (phase === 'speech') {
+      act(t.consent);
+      await waitFor(() =>
+        expect(requests.some((url) => new URL(url).pathname === startPath)).toBe(true)
+      );
+    }
+    const before = [...requests];
+    publish(t.mx, publishedOrigin);
+    act(phase === 'consent' ? t.consent : t.speech);
+    await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+    expect(requests).toEqual(before);
+    expect(t.requests).toEqual([]);
+    expect(versions).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  ['the configured origin', configuredOrigin, 'bound'],
+  ['an untrusted origin', 'https://untrusted.example.org', 'unavailable'],
+  ['a competing origin without bound tokens', publishedOrigin, 'unbound'],
+] as const)('keeps capture on the guarded deployment with %s', async (_name, origin, binding) => {
+  const t = rig(guardedConfig);
+  publish(t.mx, origin);
+  const { requests, versions } = directRequests(t.mx, { current: binding });
+  await t.start();
+  act(t.consent);
+  await waitFor(() =>
+    expect(requests.some((url) => new URL(url).pathname === startPath)).toBe(true)
+  );
+  act(t.speech);
+  await waitFor(() =>
+    expect(new URL(requests.at(-1)!).pathname).toBe(`${API}/calls/meeting-1/speech`)
+  );
+  expect(requests.every((url) => new URL(url).origin === configuredOrigin)).toBe(true);
+  if (origin !== publishedOrigin) expect(versions).not.toHaveBeenCalled();
+});
+
+it('rejects held consent when the competing origin can now win room routing', async () => {
+  const t = rig(guardedConfig);
+  publish(t.mx, publishedOrigin);
+  const binding = { current: 'unbound' } as { current: 'unbound' | 'bound' };
+  const { requests } = directRequests(t.mx, binding);
+  await t.start();
+  const before = [...requests];
+  binding.current = 'bound';
+  act(t.consent);
+  await waitFor(() => expect(t.host.stop).toHaveBeenCalledWith('native-1'));
+  expect(requests).toEqual(before);
+});
+
 it.each([false, true])(
   'uses the trusted published direct room, never the bare configured deployment (policy changed: %s)',
   async (changed) => {
@@ -371,6 +516,7 @@ it('keeps an explicit deployment on its guarded direct path', async () => {
     homeserverList: ['https://example.org'],
     mindroom: { computers: { apiUrl: origin } },
   });
+  t.members.delete(agent);
   vi.spyOn(t.mx.http, 'authedRequest').mockResolvedValue({ access_token: 'openid-ticket' });
   const fetch = vi.fn(async (input: URL | string) => {
     const url = new URL(input);
