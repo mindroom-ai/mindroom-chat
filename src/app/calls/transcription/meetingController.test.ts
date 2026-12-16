@@ -662,6 +662,39 @@ it.each(['verification', 'installation'] as const)(
   }
 );
 
+it.each([
+  ['observation only', {}],
+  ['withdrawal', undefined],
+  ['room list', { roomIds: [personal.id] }],
+  ['room order', { roomIds: [personal.id, shared.id] }],
+  ['preferred room', { preferred: shared.id }],
+  ['ignored apps', { ignored: ['example.changed'] }],
+] as const)('rechecks pending manual discovery when %s changes', async (change, patch) => {
+  const x = rig();
+  const options = { ...suggestedRooms, roomIds: [shared.id, personal.id] };
+  x.controller.setWatcher(options);
+  await vi.waitFor(() =>
+    expect(x.controller.get()).toMatchObject({ pending: false, status: { watcherEnabled: true } })
+  );
+  let reply!: (value: typeof shared) => void;
+  x.request.mockClear().mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    })
+  );
+  const starting = x.controller.start();
+  await vi.waitFor(() => expect(x.request).toHaveBeenCalled());
+  const off = { ...options, enabled: false, roomIds: [...options.roomIds], ignored: [] };
+  x.controller.setWatcher(); // React cleans up before re-registering the new options.
+  x.controller.setWatcher(patch && { ...off, ...patch });
+  reply(shared);
+  await starting;
+  expect(x.host.requestManualPrompt).toHaveBeenCalledTimes(change === 'observation only' ? 1 : 0);
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({ enabled: false });
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0].observeOnly).not.toBe(true);
+  expect(x.posts()).toEqual([]);
+});
+
 it('clears observation while a manual offer is still being installed', async () => {
   const x = rig();
   x.controller.setWatcher({

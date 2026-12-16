@@ -1,3 +1,4 @@
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { randomUuid } from '../../lib/randomUuid';
 import { isRecord } from '../../lib/isRecord';
 import type {
@@ -18,6 +19,15 @@ export type VerifiedChoice = {
 const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
 const WATCHER_RETRY_MS = 60_000;
 const roomIdValid = (id: string) => /^![^\s\p{Cc}\p{Cf}]{1,254}$/u.test(id);
+
+// Changing observation neither changes a pending manual choice nor grants consent.
+const sameManualIntent = (before?: MeetingWatcherOptions, after?: MeetingWatcherOptions) =>
+  before === after ||
+  (before !== undefined &&
+    after !== undefined &&
+    before.preferred === after.preferred &&
+    arePlainValuesEqual(before.roomIds, after.roomIds) &&
+    arePlainValuesEqual(before.ignored, after.ignored));
 
 export type MeetingOfferInputs = {
   host: MeetingCaptureHost;
@@ -122,11 +132,8 @@ export function createMeetingOffers(
     enabled: boolean,
     preferred: string | null
   ) => {
-    const usable = ({ destination: { id, personal }, dispatch, hints: source }: VerifiedChoice) =>
-      (!source || source === hints) &&
-      eligible(id) &&
-      dispatch.authorize() &&
-      (personal || !privateIds.has(id));
+    const usable = ({ destination: { id, personal }, dispatch }: VerifiedChoice) =>
+      eligible(id) && dispatch.authorize() && (personal || !privateIds.has(id));
     const verified = rooms.filter(usable);
     if (signal.aborted || occupied()) return false;
     if (!verified.length) {
@@ -225,7 +232,12 @@ export function createMeetingOffers(
           roomId !== undefined
             ? [await check(roomId, signal, undefined, true)]
             : await choices(current);
-        if (signal.aborted || occupied() || (roomId === undefined && current !== hints)) return;
+        if (
+          signal.aborted ||
+          occupied() ||
+          (roomId === undefined && !sameManualIntent(current, hints))
+        )
+          return;
         if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null)))
           throw new Error('No verified destinations');
         if (signal.aborted) return;
