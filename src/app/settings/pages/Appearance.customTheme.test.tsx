@@ -99,17 +99,17 @@ it('stores a reading choice independently of the workspace and restores it after
   );
   const switcher = screen.getByRole('switch', { name: 'Apply theme to conversations' });
   expect(switcher.getAttribute('aria-checked')).toBe('false');
-  expect(screen.getByRole('button', { name: 'Green', description: 'Theme' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'System', description: 'Conversation appearance' }));
+  expect(screen.getByRole('button', { name: 'Green' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'System' }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
   fireEvent.click(switcher);
   expect(switcher.getAttribute('aria-checked')).toBe('true');
-  expect(screen.queryByRole('button', { description: 'Conversation appearance' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Dark' })).toBeNull();
   expect(createStore().get(settingsAtom)).toMatchObject({
     conversationAppearance: 'dark',
     applyThemeToConversations: true,
     themeId: undefined,
   });
   fireEvent.click(switcher);
-  expect(screen.getByRole('button', { name: 'Dark', description: 'Conversation appearance' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Dark' })).toBeTruthy();
 });

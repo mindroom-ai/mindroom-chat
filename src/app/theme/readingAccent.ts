@@ -23,13 +23,17 @@ const surfaceLimit = (kind: 'light' | 'dark') => {
   );
   return kind === 'light' ? Math.min(...values) : Math.max(...values);
 };
+const cache = new WeakMap<Theme, Partial<Record<'light' | 'dark', Theme>>>();
 const limits = { light: surfaceLimit('light'), dark: surfaceLimit('dark') };
 
 /** Keep the accent's hue, but never use a neon frame colour as text on white (or ink on dark). */
 export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   const { kind } = reading;
+  const byKind = cache.get(workspace) ?? {};
+  const cached = byKind[kind];
+  if (cached) return cached;
   const palette = themePalettes[kind];
-  const source = workspace.themePalette?.primary ?? primaryColors[workspace.name as keyof typeof primaryColors];
+  const source = workspace.themePalette?.primary ?? primaryColors[workspace.name === 'custom' ? kind : workspace.name];
   const target = palette.onSurface;
   const onPrimary = palette.surface;
   const limit = limits[kind];
@@ -49,11 +53,14 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
     [color.Primary.MainLine]: mix(primary, target, 0.24),
     [color.Primary.OnMain]: onPrimary,
   };
-  return {
+  const theme: Theme = {
     ...reading,
     workspace,
     fonts: workspace.fonts,
     paletteOverrides: Object.entries(overrides).map(([ref, value]) => [ref.slice(4, -1), value]),
     themePalette: Object.freeze({ ...palette, primary, primaryHover, onPrimary }),
   };
+  byKind[kind] = theme;
+  cache.set(workspace, byKind);
+  return theme;
 };
