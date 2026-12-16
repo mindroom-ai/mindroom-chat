@@ -158,7 +158,8 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     event.getStateKey() !== undefined ||
     event.status ||
     event.isRedacted()
-  ) return undefined;
+  )
+    return undefined;
   const id = event.getId();
   const sender = event.getSender();
   const content = event.getOriginalContent();
@@ -177,7 +178,8 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     !timestamp(run.started_at_ms) ||
     readReplyPhase(content) !== 'live' ||
     (run.show_stop_button !== undefined && typeof run.show_stop_button !== 'boolean')
-  ) return undefined;
+  )
+    return undefined;
   const threadId = run.thread_id;
   const wire: unknown = event.getWireContent()['m.relates_to'];
   const clear: unknown = content['m.relates_to'];
@@ -187,9 +189,16 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     !isEventId(threadId) ||
     referenceRoot(wire) !== threadId ||
     (clear !== undefined && referenceRoot(clear) !== threadId)
-  ) return undefined;
-  return { event, id, sender, threadId: threadId ?? null, startedAt: run.started_at_ms,
-    canStop: run.show_stop_button !== false };
+  )
+    return undefined;
+  return {
+    event,
+    id,
+    sender,
+    threadId: threadId ?? null,
+    startedAt: run.started_at_ms,
+    canStop: run.show_stop_button !== false,
+  };
 };
 
 export type RunningSilentRun = NonNullable<ReturnType<typeof readRunningSilentRun>>;

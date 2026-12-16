@@ -314,28 +314,35 @@ afterEach(() => {
 });
 
 const liveRun = (id = '$live', body = 'Checking sample sensor', offset = 0) =>
-  run(id, offset, {
-    outcome: 'running',
-    thread_id: ROOT,
-    description: undefined,
-    ended_at_ms: undefined,
-    started_at_ms: Date.now() - 5000,
-  }, {
-    ...reference(),
-    msgtype: 'm.text',
-    body,
-    'io.mindroom.stream_status': 'streaming',
-  });
+  run(
+    id,
+    offset,
+    {
+      outcome: 'running',
+      thread_id: ROOT,
+      description: undefined,
+      ended_at_ms: undefined,
+      started_at_ms: Date.now() - 5000,
+    },
+    {
+      ...reference(),
+      msgtype: 'm.text',
+      body,
+      'io.mindroom.stream_status': 'streaming',
+    }
+  );
 
 const working = (room: Room, parent: MatrixEvent, active = true) => {
   const sender = parent.getSender()!;
   room.currentState.setStateEvents([
     new MatrixEvent({
-      ...wire(event('$working', 0, MINDROOM_ACTIVE_RUNS_EVENT, {
-        version: 1,
-        updated_at: Date.now(),
-        threads: active ? [{ thread_id: ROOT }] : [],
-      })),
+      ...wire(
+        event('$working', 0, MINDROOM_ACTIVE_RUNS_EVENT, {
+          version: 1,
+          updated_at: Date.now(),
+          threads: active ? [{ thread_id: ROOT }] : [],
+        })
+      ),
       origin_server_ts: Date.now(),
       sender,
       state_key: sender,
@@ -346,27 +353,37 @@ const working = (room: Room, parent: MatrixEvent, active = true) => {
 function ThreadLiveHistory({ room }: { room: Room }) {
   const related = useThreadSilentRuns(room, ROOT);
   const { rows, view } = projectThreadSilentRuns(
-    [event(ROOT, -100)], related, ROOT, undefined, new Set(), room
+    [event(ROOT, -100)],
+    related,
+    ROOT,
+    undefined,
+    new Set(),
+    room
   );
   return (
     <MatrixClientProvider value={room.client}>
       <ClientConfigProvider value={{}}>
-      {renderTimelineTiles({
-        virtualItems: rows.map((item, index) => ({
-          index, key: item.getId()!, size: 40, start: index * 40, end: (index + 1) * 40, lane: 0,
-        })),
-        threadId: ROOT,
-        threadEvents: rows,
-        silentRuns: view,
-        ignoredUsersSet: new Set(),
-        showHiddenEvents: false,
-        timelineSet: room.getUnfilteredTimelineSet(),
-        focusItem: undefined,
-        messageData,
-        renderEvent: ({ eventId }) => <span>{eventId}</span>,
-        isQuietMarkerRow: () => false,
-        measureElement: vi.fn(),
-      })}
+        {renderTimelineTiles({
+          virtualItems: rows.map((item, index) => ({
+            index,
+            key: item.getId()!,
+            size: 40,
+            start: index * 40,
+            end: (index + 1) * 40,
+            lane: 0,
+          })),
+          threadId: ROOT,
+          threadEvents: rows,
+          silentRuns: view,
+          ignoredUsersSet: new Set(),
+          showHiddenEvents: false,
+          timelineSet: room.getUnfilteredTimelineSet(),
+          focusItem: undefined,
+          messageData,
+          renderEvent: ({ eventId }) => <span>{eventId}</span>,
+          isQuietMarkerRow: () => false,
+          measureElement: vi.fn(),
+        })}
       </ClientConfigProvider>
     </MatrixClientProvider>
   );
@@ -397,13 +414,23 @@ describe('live silent replies', () => {
     expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
     latest = checkpoint('$reconnected', 20, 'Recovered progress');
-    act(() => { mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting); });
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    });
     expect(await screen.findByText('Recovered progress')).toBeTruthy();
     expect(pill.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(stop);
-    await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, null, 'm.reaction', {
-      'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
-    }, expect.any(String)));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        ROOM,
+        null,
+        'm.reaction',
+        {
+          'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
+        },
+        expect.any(String)
+      )
+    );
     act(() => working(room, parent, false));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
   });
@@ -468,14 +495,19 @@ describe('live silent replies', () => {
     delete content['m.relates_to'];
     expect(readRunningSilentRun(parent)?.threadId).toBeNull();
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
-    const state = (restriction: number) => new MatrixEvent({
-      ...wire(event('$levels', 0, 'm.room.power_levels', {
-        events: { [MINDROOM_ACTIVE_RUNS_EVENT]: restriction },
-      })),
-      state_key: '',
-    });
+    const state = (restriction: number) =>
+      new MatrixEvent({
+        ...wire(
+          event('$levels', 0, 'm.room.power_levels', {
+            events: { [MINDROOM_ACTIVE_RUNS_EVENT]: restriction },
+          })
+        ),
+        state_key: '',
+      });
     room.currentState.setStateEvents([state(50)]);
-    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([readRunningSilentRun(parent)]);
+    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([
+      readRunningSilentRun(parent),
+    ]);
     expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
     working(room, parent, false);
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);

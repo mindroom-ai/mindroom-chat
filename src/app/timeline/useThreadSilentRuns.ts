@@ -29,7 +29,12 @@ import {
   silentRunWireReference,
 } from '../matrix/protocol/silentScheduleRun';
 import { selectRunningSilentRuns } from './silentRunPresentation';
-import { liveSilentRunFold, planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
+import {
+  liveSilentRunFold,
+  planSilentRunFolds,
+  projectRoomRows,
+  viewMembershipFolds,
+} from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
@@ -354,7 +359,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     };
   }, [mx, room, threadId]);
   // Retain candidates independently of trust and Working; either can arrive after the parent.
-  const events = snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
+  const events =
+    snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
   return useMemo(() => {
     void trustVersion;
     if (!threadId || !events.length) return events;

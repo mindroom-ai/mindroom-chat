@@ -2,7 +2,11 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import type { TimelineRange } from '../event-store/timeline/timelinePagination';
-import { readSilentRun, type RunningSilentRun, type SilentRun } from '../matrix/protocol/silentScheduleRun';
+import {
+  readSilentRun,
+  type RunningSilentRun,
+  type SilentRun,
+} from '../matrix/protocol/silentScheduleRun';
 import { getMemberEventKindForEvent, type MemberEventKind } from '../messages/useMemberEventParser';
 
 /** Fewer consecutive membership events than this stay ungrouped. */
@@ -37,7 +41,11 @@ export type SilentRunFold = FoldSpan & { runs: readonly SilentRun[] };
 export type LiveSilentRunFold = FoldSpan & { live: RunningSilentRun; room: Room };
 
 export const liveSilentRunFold = (live: RunningSilentRun, room: Room): LiveSilentRunFold => ({
-  key: live.id, eventIds: [live.id], spanIds: [live.id], live, room,
+  key: live.id,
+  eventIds: [live.id],
+  spanIds: [live.id],
+  live,
+  room,
 });
 
 export type MembershipFoldRules = {
@@ -48,7 +56,10 @@ export type MembershipFoldRules = {
   pinnedIds: ReadonlySet<string>;
 };
 
-export type MembershipFoldState = { fold: MembershipFold | SilentRunFold | LiveSilentRunFold; open: boolean };
+export type MembershipFoldState = {
+  fold: MembershipFold | SilentRunFold | LiveSilentRunFold;
+  open: boolean;
+};
 
 /** Timeline folds keyed by their first event. Audit folds always project to one row. */
 export type MembershipFoldView = {

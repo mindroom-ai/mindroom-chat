@@ -33,18 +33,30 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   const [stopState, setStopState] = useState<'idle' | 'pending' | 'failed'>('idle');
   const now = useLiveClock(phase === 'live');
   const useAuthentication = useMediaAuthentication();
-  const parser = useMemo(() => getReactCustomHtmlParser(mx, room.roomId, {
-    linkifyOpts: LINKIFY_OPTS,
-    useAuthentication,
-  }), [mx, room.roomId, useAuthentication]);
+  const parser = useMemo(
+    () =>
+      getReactCustomHtmlParser(mx, room.roomId, {
+        linkifyOpts: LINKIFY_OPTS,
+        useAuthentication,
+      }),
+    [mx, room.roomId, useAuthentication]
+  );
 
   if (event.isRedacted() || phase !== 'live') return null;
   const viewerId = mx.getUserId();
-  const permitted = !!viewerId && room.getMyMembership() === KnownMembership.Join &&
+  const permitted =
+    !!viewerId &&
+    room.getMyMembership() === KnownMembership.Join &&
     getRoomStatePermissions(room).event(EventType.Reaction, viewerId);
   const stopping = stopState === 'pending';
   const stop = () => {
-    if (!permitted || stopping || event.isRedacted() || !isRunningSilentRun(room, live, roomActiveRuns(room).runs)) return;
+    if (
+      !permitted ||
+      stopping ||
+      event.isRedacted() ||
+      !isRunningSilentRun(room, live, roomActiveRuns(room).runs)
+    )
+      return;
     setStopState('pending');
     void toggleReaction(mx, {
       room,
@@ -75,18 +87,26 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
             {!!toolCount && <> · {t('activity.toolCount', { count: toolCount })}</>}
           </span>
         }
-        action={canStop && (
-          <button
-            type="button"
-            className={css.SilentStop}
-            aria-label={t('mindroomUi.messages.stopReply.label')}
-            aria-disabled={stopping || !permitted}
-            disabled={!permitted}
-            onClick={stop}
-          >
-            <span role="status">{t(stopping ? 'mindroomUi.messages.stopReply.stopping' : 'mindroomUi.workflowRun.stop')}</span>
-          </button>
-        )}
+        action={
+          canStop && (
+            <button
+              type="button"
+              className={css.SilentStop}
+              aria-label={t('mindroomUi.messages.stopReply.label')}
+              aria-disabled={stopping || !permitted}
+              disabled={!permitted}
+              onClick={stop}
+            >
+              <span role="status">
+                {t(
+                  stopping
+                    ? 'mindroomUi.messages.stopReply.stopping'
+                    : 'mindroomUi.workflowRun.stop'
+                )}
+              </span>
+            </button>
+          )
+        }
       />
       {stopState === 'failed' && (
         <div role="status" className={css.AuditMeta}>

@@ -61,8 +61,11 @@ export const isRenderableEvent = (
   if (isPollRelationEventType(type)) return false;
   // Thread audits have their own reference history, not normal reply or Classic-room rows.
   if (type === SILENT_SCHEDULE_RUN_EVENT_TYPE)
-    return !threadId && (readRunningSilentRun(mEvent)?.threadId === null ||
-      (silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent)));
+    return (
+      !threadId &&
+      (readRunningSilentRun(mEvent)?.threadId === null ||
+        (silentRunTargets(mEvent).length === 0 && !!readSilentRun(mEvent)))
+    );
   if (isSilentScheduledEvent(mEvent, room)) return false;
   if (mEvent.isRedacted() && !showHiddenEvents) return false;
   if (reactionOrEditEvent(mEvent)) return false;

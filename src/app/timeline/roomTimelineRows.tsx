@@ -208,7 +208,8 @@ const estimateDayDivider = (
   startsTimelineDay(event, above, chronologicalRoom)
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
-const isDatedFold = (state: MembershipFoldState | undefined) => !!state && ('runs' in state.fold || 'live' in state.fold);
+const isDatedFold = (state: MembershipFoldState | undefined) =>
+  !!state && ('runs' in state.fold || 'live' in state.fold);
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
 
@@ -384,8 +385,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
-    const extraPx =
-      breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
+    const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
     if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
@@ -915,7 +915,8 @@ export const renderTimelineTiles = (p: {
     const context = rowContexts.get(eventIndex);
     const turnBreak = turnFolds?.view.breaks.get(id);
     const fold = foldAt(event);
-    const silentRunFold = fold && ('runs' in fold.fold || 'live' in fold.fold) ? fold.fold : undefined;
+    const silentRunFold =
+      fold && ('runs' in fold.fold || 'live' in fold.fold) ? fold.fold : undefined;
     const membershipFold = fold && 'summary' in fold.fold ? fold.fold : undefined;
     let row: TimelineMessageRow | undefined;
     if (fold?.open !== false && context && !context.inQuietRun && !isRowlessTimelineEvent(event)) {

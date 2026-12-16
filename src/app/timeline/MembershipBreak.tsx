@@ -78,31 +78,37 @@ export function DashedTimelineDisclosure({
   const silent = variant === 'silent';
   const Control = onToggle ? 'button' : 'span';
   const pill = (
-      <Control
-        type={onToggle ? 'button' : undefined}
-        className={
-          silent ? (action ? css.SilentLivePill : css.SilentPill) : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
-        }
-        aria-expanded={onToggle ? open : undefined}
-        onClick={onToggle}
-      >
-        {silent ? (
-          <span className={css.PillLabelText}>
-            <span className={css.SilentLabel}>{label}</span>
-            {suffix}
-          </span>
-        ) : (
-          <span className={css.PillLabel}>{label}</span>
-        )}
-        {onToggle && (
-          <Icon
-            className={css.Chevron}
-            size="50"
-            src={open ? Icons.ChevronTop : Icons.ChevronBottom}
-            aria-hidden
-          />
-        )}
-      </Control>
+    <Control
+      type={onToggle ? 'button' : undefined}
+      className={
+        silent
+          ? action
+            ? css.SilentLivePill
+            : css.SilentPill
+          : variant === 'pins'
+            ? css.PinBatchPill
+            : css.MembershipPill
+      }
+      aria-expanded={onToggle ? open : undefined}
+      onClick={onToggle}
+    >
+      {silent ? (
+        <span className={css.PillLabelText}>
+          <span className={css.SilentLabel}>{label}</span>
+          {suffix}
+        </span>
+      ) : (
+        <span className={css.PillLabel}>{label}</span>
+      )}
+      {onToggle && (
+        <Icon
+          className={css.Chevron}
+          size="50"
+          src={open ? Icons.ChevronTop : Icons.ChevronBottom}
+          aria-hidden
+        />
+      )}
+    </Control>
   );
   return (
     <div
@@ -111,7 +117,14 @@ export function DashedTimelineDisclosure({
       data-silent-run-break={silent ? '' : undefined}
     >
       <span className={css.Line} />
-      {action ? <div className={css.SilentActions}>{pill}{action}</div> : pill}
+      {action ? (
+        <div className={css.SilentActions}>
+          {pill}
+          {action}
+        </div>
+      ) : (
+        pill
+      )}
       <span className={css.Line} />
     </div>
   );

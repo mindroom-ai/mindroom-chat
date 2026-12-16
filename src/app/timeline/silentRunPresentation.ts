@@ -6,7 +6,11 @@ import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
 import { readRunningSilentRun, type RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
 import { getRoomStatePermissions, getStateEvent } from '../matrix/room';
 
-export const isRunningSilentRun = (room: Room, run: RunningSilentRun, leases: readonly ActiveRun[]) =>
+export const isRunningSilentRun = (
+  room: Room,
+  run: RunningSilentRun,
+  leases: readonly ActiveRun[]
+) =>
   run.event.getRoomId() === room.roomId &&
   isTrustedMindroomAgent(run.sender, room.myUserId, room) &&
   isMemberJoinedOrUnloaded(room, run.sender) &&

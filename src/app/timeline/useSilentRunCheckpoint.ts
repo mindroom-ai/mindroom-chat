@@ -9,11 +9,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
-import {
-  getSyncedEdit,
-  getSyncedReplyPhase,
-  onSyncedEdit,
-} from '../matrix/client/syncedEdits';
+import { getSyncedEdit, getSyncedReplyPhase, onSyncedEdit } from '../matrix/client/syncedEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { isSilentRunCheckpoint } from '../matrix/protocol/silentScheduleRun';
 import { collectMessageEdits, getLatestEdit, resolveMessageEdits } from '../matrix/room';
