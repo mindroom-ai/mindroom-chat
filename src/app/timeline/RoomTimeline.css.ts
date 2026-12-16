@@ -7,14 +7,14 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
-  THREAD_HEADER_SCROLLER_ATTRIBUTE,
-  THREAD_STICKY_PROMPT_ATTRIBUTE,
   THREAD_STICKY_PROMPT_HEIGHT,
+  scrollerWithStickyPrompt,
 } from '../ui/styles/threadHeaderInset';
 import {
   THREAD_BANNER_BOTTOM_MARGIN,
   THREAD_BANNER_PROMPT_EXTENSION,
   THREAD_HEADER_BOTTOM_GAP,
+  THREAD_PROMPT_CONTROL_CLEARANCE,
 } from '../ui/styles/threadHeaderSpacing';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { corner } from '../ui/styles/corners';
@@ -125,13 +125,15 @@ export const FloatingAction = style([
 const threadHeaderGap = `var(${THREAD_HEADER_BOTTOM_GAP_VAR}, calc(${THREAD_HEADER_BOTTOM_GAP} + ${THREAD_BANNER_BOTTOM_MARGIN}))`;
 // Keep the pinned activity offset the same. The row also borrows some of the banner's padding.
 const stickyPromptHeight = toRem(20);
-globalStyle(
-  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] > [${THREAD_STICKY_PROMPT_ATTRIBUTE}])`,
-  { vars: { [THREAD_STICKY_PROMPT_HEIGHT]: stickyPromptHeight } }
-);
+globalStyle(scrollerWithStickyPrompt, {
+  vars: { [THREAD_STICKY_PROMPT_HEIGHT]: stickyPromptHeight },
+});
 
 const expandedBanner = `[${THREAD_HEADER_ATTRIBUTE}]:has(> div > [data-thread-context-banner][${THREAD_HEADER_BANNER_ATTRIBUTE}=""])`;
 const reclaim = createVar();
+// A pixel of slack covers the rounding of the measured header edge.
+const touchReclaim = (padding: string) =>
+  `calc(${padding} - ${THREAD_PROMPT_CONTROL_CLEARANCE} - 1px)`;
 const promptTint = (alpha: number) => `color-mix(in srgb, currentColor ${alpha}%, transparent)`;
 export const StickyPrompt = style([
   DefaultReset,
@@ -142,7 +144,7 @@ export const StickyPrompt = style([
     insetInlineStart: config.space.S300,
     blockSize: stickyPromptHeight,
     maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
-    display: 'flex',
+    display: 'none',
     alignItems: 'center',
     gap: toRem(6),
     paddingInline: config.space.S300,
@@ -153,6 +155,7 @@ export const StickyPrompt = style([
     cursor: 'pointer',
     pointerEvents: 'auto',
     selectors: {
+      [`${scrollerWithStickyPrompt} > [${THREAD_HEADER_ATTRIBUTE}] > &`]: { display: 'flex' },
       [`${expandedBanner} > &`]: {
         insetBlockStart: `calc(100% - ${threadHeaderGap} - ${reclaim})`,
         insetBlockEnd: `calc(${threadHeaderGap} - ${THREAD_BANNER_PROMPT_EXTENSION} + 1px)`,
@@ -174,12 +177,13 @@ export const StickyPrompt = style([
       '(hover: hover)': {
         selectors: { '&&&&:hover:not(:active)': { backgroundColor: promptTint(6) } },
       },
-      // Keep the banner actions' 44px touch targets clear, even with stacked actions or zoom.
       '(pointer: coarse)': {
-        vars: { [reclaim]: `min(${toRem(6)}, calc(${config.space.S300} + 1rem - 22px))` },
+        vars: { [reclaim]: touchReclaim(config.space.S300) },
+        // The collapsed row has less bottom padding than the Back button's overhang.
+        insetBlockStart: `calc(100% - ${threadHeaderGap} - ${touchReclaim(config.space.S100)})`,
       },
       [shortViewport]: {
-        vars: { [reclaim]: `min(${toRem(2)}, calc(${config.space.S200} + 1rem - 22px))` },
+        vars: { [reclaim]: touchReclaim(config.space.S200) },
       },
     },
   },

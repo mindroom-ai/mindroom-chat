@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -46,6 +46,54 @@ async function atReadableTop(row: Locator, overlap = 16, edge: 'top' | 'bottom' 
     { overlap, edge }
   );
   expect(Math.abs(distance + overlap)).toBeLessThan(2);
+}
+
+async function expectOwnHit(button: Locator, x: number, y: number) {
+  const hits = await button.evaluate(
+    (el, { x, y }) => {
+      const stack = el.ownerDocument.elementsFromPoint(x, y);
+      return (
+        el.contains(stack[0] ?? null) &&
+        stack.every((hit) => !hit.closest('button') || el.contains(hit))
+      );
+    },
+    { x, y }
+  );
+  expect(hits).toBe(true);
+}
+
+async function expectSeparateTargets(preview: Locator, ...controls: Locator[]) {
+  const prompt = (await preview.boundingBox())!;
+  for (const control of controls) {
+    const box = (await control.boundingBox())!;
+    const x = box.x + box.width / 2;
+    expect(prompt.y).toBeGreaterThanOrEqual(box.y + box.height - 0.5);
+    await expectOwnHit(control, x, box.y + box.height / 2);
+    await expectOwnHit(preview, x, prompt.y + 1);
+  }
+}
+
+async function atLowPageZoom(page: Page, scroll: Locator, check: (zoom: number) => Promise<void>) {
+  const html = page.locator('html');
+  const original = await html.evaluate((el) => el.style.fontSize);
+  const gap = Number(await scroll.getAttribute('data-thread-header-bottom-gap'));
+  try {
+    for (const zoom of [50, 75]) {
+      await html.evaluate((el, zoom) => {
+        el.style.fontSize = `${zoom}%`;
+      }, zoom);
+      await expect(scroll).toHaveAttribute(
+        'data-thread-header-bottom-gap',
+        `${Math.round((gap * zoom) / 100)}`
+      );
+      await check(zoom);
+    }
+  } finally {
+    await html.evaluate((el, original) => {
+      el.style.fontSize = original;
+    }, original);
+    await expect(scroll).toHaveAttribute('data-thread-header-bottom-gap', `${gap}`);
+  }
 }
 
 for (const phone of [false, true]) {
@@ -129,6 +177,7 @@ for (const phone of [false, true]) {
       await page.goto(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
       const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
       const scroll = page.locator('[data-thread-header-scroller]');
+      const offset = () => scroll.evaluate((el) => el.scrollTop);
       const banner = scroll.locator('[data-thread-header-banner]');
       const header = scroll.locator('[data-thread-header]');
       const preview = page.getByRole('button', { name: /^Jump to your prompt:/ });
@@ -193,23 +242,9 @@ for (const phone of [false, true]) {
       expect(you.x).toBeCloseTo(title.x, 0);
       expect(prompt.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
       // At the prompt's top edge, even under an action, no invisible touch target shares the hit.
-      const options = (await banner.getByRole('button', { name: 'Thread options' }).boundingBox())!;
-      const back = (await banner.getByRole('button', { name: 'Back', exact: true }).boundingBox())!;
-      expect(
-        await preview.evaluate(
-          (el, points) => {
-            const y = el.getBoundingClientRect().top + 1;
-            return points.every((x) => {
-              const hits = el.ownerDocument.elementsFromPoint(x, y);
-              return (
-                el.contains(hits[0] ?? null) &&
-                hits.every((hit) => !hit.closest('button') || el.contains(hit))
-              );
-            });
-          },
-          [back.x + back.width / 2, options.x + options.width / 2]
-        )
-      ).toBe(true);
+      const options = banner.getByRole('button', { name: 'Thread options', exact: true });
+      const back = banner.getByRole('button', { name: 'Back', exact: true });
+      await expectSeparateTargets(preview, back, options);
       expect(headerBox.height).toBeCloseTo(headerHeight, 0);
       await expect(scroll).toHaveAttribute('data-thread-header-bottom-gap', originalGap!);
       await shot('edge');
@@ -237,8 +272,29 @@ for (const phone of [false, true]) {
         expect(rtlBanner.x + rtlBanner.width - rtlPrompt.x - rtlPrompt.width).toBeCloseTo(4, 0);
         expect(rtlLabel.x + rtlLabel.width).toBeGreaterThan(rtlPrompt.x + rtlPrompt.width / 2);
         await scroll.evaluate((el) => el.removeAttribute('dir'));
+
+        // A real selection drag restores the readable gap and still scrolls at the old edge.
+        const answer = (await midAnswer.boundingBox())!;
+        const top = await offset();
+        await page.mouse.move(answer.x + 24, answer.y + 8);
+        await page.mouse.down();
+        try {
+          await expect(scroll).toHaveAttribute('data-timeline-selection-drag', '');
+          await expect(preview).toBeHidden();
+          expect((await banner.boundingBox())!.height).toBeCloseTo(originalBanner.height, 0);
+          expect((await header.boundingBox())!.height).toBeCloseTo(headerHeight, 0);
+          await page.mouse.move(answer.x + 88, originalBanner.y + originalBanner.height - 20, {
+            steps: 8,
+          });
+          await expect.poll(offset).toBeLessThan(top - 20);
+        } finally {
+          await page.mouse.up();
+          await page.evaluate(() => window.getSelection()?.removeAllRanges());
+        }
+        await atReadableTop(midAnswer, 0);
+        await expect(preview).toBeVisible();
       }
-      await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+      await options.click();
       await page.getByRole('menuitem', { name: 'Hide thread details' }).click();
       const showDetails = banner.getByRole('button', { name: 'Show thread details' });
       await expect(showDetails).toBeVisible();
@@ -251,9 +307,27 @@ for (const phone of [false, true]) {
       expect(text.x + text.width).toBeGreaterThan(narrowBanner.x + narrowBanner.width);
       expect(text.y + text.height).toBeGreaterThan(narrowHeader.y);
       await expect(preview).toHaveCount(0, { timeout: 1_000 });
+      if (phone) {
+        // Without a neighboring preview, the collapsed button retains its normal touch overhang.
+        const details = (await showDetails.boundingBox())!;
+        await expectOwnHit(
+          showDetails,
+          details.x + details.width / 2,
+          details.y + details.height + 4
+        );
+      }
       await atReadableTop(midAnswer, 0);
       await expect(preview).toHaveText(`You ${SECOND}`);
       await shot('collapsed-details');
+      if (phone) {
+        await expectSeparateTargets(preview, back, showDetails);
+        await atLowPageZoom(page, scroll, async (zoom) => {
+          await atReadableTop(midAnswer, 0);
+          await expect(preview).toHaveText(`You ${SECOND}`);
+          expect((await preview.boundingBox())!.height).toBeGreaterThanOrEqual(zoom / 5);
+          await expectSeparateTargets(preview, back, showDetails);
+        });
+      }
       await showDetails.click();
       await atReadableTop(row(firstAnswer));
       await expect(preview).toHaveText(`You ${FIRST}`);
@@ -261,8 +335,13 @@ for (const phone of [false, true]) {
       await expect(preview).toHaveText(`You ${SECOND}`);
       await expect(page.getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
 
-      const offset = () => scroll.evaluate((el) => el.scrollTop);
       if (phone) {
+        await atLowPageZoom(page, scroll, async (zoom) => {
+          await atReadableTop(midAnswer, 0);
+          await expect(preview).toHaveText(`You ${SECOND}`);
+          expect((await preview.boundingBox())!.height).toBeGreaterThanOrEqual(zoom / 5);
+          await expectSeparateTargets(preview, back, options);
+        });
         // A pan beginning on the preview scrolls the same timeline without activating the jump.
         await atReadableTop(midAnswer, 0);
         const { x, y, width, height } = (await preview.boundingBox())!;

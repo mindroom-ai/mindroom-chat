@@ -17,6 +17,9 @@ export const ROOM_OVERVIEW_HEIGHT = '--room-overview-height';
 export const THREAD_HEADER_HEIGHT = '--room-thread-header-height';
 export const THREAD_STICKY_PROMPT_HEIGHT = '--thread-sticky-prompt-height';
 
+// During mouse selection, leave the gap readable and keep both edge scrollers on the old edge.
+export const scrollerWithStickyPrompt = `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:not([${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]):has(> [${THREAD_HEADER_ATTRIBUTE}] > [${THREAD_STICKY_PROMPT_ATTRIBUTE}])`;
+
 /** The sticky header's inset is shared with its conversation's floating uploads. */
 export const threadHeaderInsetOwner = (scroller: Element): HTMLElement | null =>
   scroller.closest<HTMLElement>(`[${ROOM_AREA_ATTRIBUTE}]`) ?? scroller.parentElement;
