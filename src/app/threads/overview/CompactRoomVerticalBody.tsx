@@ -55,6 +55,7 @@ export type CompactListBodyProps = {
 
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
+  returningFromResolve: boolean;
   groupDescriptors: readonly CompactBlockGroup[];
   shownRows: readonly string[];
   pinnedIds: readonly string[];
@@ -76,6 +77,7 @@ export function CompactRoomVerticalBody({
   scopeKey,
   cards,
   passive,
+  returningFromResolve,
   quietStaleAction,
   groupDescriptors,
   folded,
@@ -142,7 +144,8 @@ export function CompactRoomVerticalBody({
     visibleIds: blocks.liveIds,
   });
 
-  const motionEnabled = !passive && shownRows.length <= MOST_ROWS_IN_MOTION;
+  const motionEnabled =
+    !passive && !returningFromResolve && shownRows.length <= MOST_ROWS_IN_MOTION;
   const offWindow = useMemo(() => {
     if (!motionEnabled || blocks.liveIds.length >= blocks.ids.length) return undefined;
     // Cards represented by a spacer are still in the list, not leaving it.

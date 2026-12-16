@@ -219,9 +219,10 @@ function CompactThreadCardBase({
 
   // Unread threads carry an accent edge and an accented time rather than a
   // dot, so no card reserves a leading gutter that most of them never use.
+  const plainAlert = isPlainHookAlert && !pinned && !attachment;
   const cardClassName = [
     css.Card,
-    isPlainHookAlert && !pinned && !attachment && css.AlertCard,
+    plainAlert && css.AlertCard,
     isResolved && css.CardResolved,
     snoozedText && css.CardSnoozed,
     restingLater && css.CardLater,
@@ -244,6 +245,7 @@ function CompactThreadCardBase({
         }
         onClick(id.threadRootId, primarySummaryText);
       }}
+      data-compact-card-surface={attachment ? undefined : plainAlert ? 'alert' : 'card'}
       data-thread-root-id={id.threadRootId}
       data-thread-later-resting={restingLater ? 'true' : undefined}
       data-attention-state={attentionState}
@@ -251,7 +253,7 @@ function CompactThreadCardBase({
       data-thread-unread={isUnread ? 'true' : undefined}
       aria-label={ariaLabel}
     >
-      <Box className={css.TitleRow}>
+      <Box className={css.TitleRow} data-compact-card-title="">
         <Text className={css.TitleText} size="B300" title={titleText} {...ownDirectionBlock}>
           {isResolved ? (
             <span className={css.ResolvedBadge} data-compact-card-resolved-badge="true">
@@ -436,7 +438,7 @@ function CompactThreadCardBase({
   );
   if (!attachment) return card;
   return (
-    <div ref={cardRef} className={cardClassName}>
+    <div ref={cardRef} className={cardClassName} data-compact-card-surface="card">
       {card}
       {attachment}
     </div>

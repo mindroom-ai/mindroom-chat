@@ -42,7 +42,7 @@ import {
 export type UseMutateThreadTagsResult = {
   addTag: (threadRootId: string, tagName: string) => Promise<void>;
   removeTag: (threadRootId: string, tagName: string) => Promise<void>;
-  setResolved: (threadRootId: string, resolved: boolean) => Promise<void>;
+  setResolved: (threadRootId: string, resolved: boolean, onWritten?: () => void) => Promise<void>;
   /**
    * Snoozes the thread until a later time and resolves whether the snooze was written; a past
    * time or a pinned thread sets `error`.
@@ -114,7 +114,7 @@ export async function writeThreadTag(
   }
 }
 
-const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
+export const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
@@ -196,12 +196,14 @@ export async function setThreadResolved(
   room: Room,
   threadRootId: string,
   resolved: boolean,
-  store?: ReturnType<typeof useStore>
+  store?: ReturnType<typeof useStore>,
+  onWritten?: () => void
 ): Promise<void> {
   const sameAccount = store && threadResolveUndoAccountGuard(store);
   const shouldPushUndo =
     !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
   const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved);
+  onWritten?.();
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
@@ -352,9 +354,9 @@ export const useMutateThreadTags = (room: Room): UseMutateThreadTagsResult => {
   );
 
   const setResolved = useCallback(
-    async (threadRootId: string, resolved: boolean) => {
+    async (threadRootId: string, resolved: boolean, onWritten?: () => void) => {
       await runPending(threadRootId, () =>
-        setThreadResolved(mx, room, threadRootId, resolved, store)
+        setThreadResolved(mx, room, threadRootId, resolved, store, onWritten)
       );
     },
     [mx, room, runPending, store]

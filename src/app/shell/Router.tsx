@@ -11,6 +11,7 @@ import {
 } from 'react-router-dom';
 import type { ClientConfig } from '../config/useClientConfig';
 import { setAfterLoginRedirectPath } from '../routes/afterLoginRedirectPath';
+import { useResolveReturnVisit } from '../threads/overview/resolveReturnVisit';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { decodeRouteParam, getSpaceLobbyPath } from '../routes/pathUtils';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -254,7 +255,9 @@ function ProtectedRoutes({ hashRouter }: { hashRouter: ClientConfig['hashRouter'
 
 /** Follows the history entries the signed-in pages show, for their back buttons. */
 function HistoryStackRecorder() {
-  useHistoryStackRecorder(useActiveSession()?.sessionId);
+  const sessionId = useActiveSession()?.sessionId;
+  useHistoryStackRecorder(sessionId);
+  useResolveReturnVisit(sessionId);
   return null;
 }
 

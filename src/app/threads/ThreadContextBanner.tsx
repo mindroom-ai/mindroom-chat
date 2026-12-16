@@ -40,10 +40,12 @@ import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWak
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadTags } from './tags/useThreadTags';
-import { useMutateThreadTags } from './tags/useMutateThreadTags';
+import { getEffectiveThreadTags, useMutateThreadTags } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { prepareResolveReturn } from './overview/resolveReturnVisit';
+import { isThreadResolved } from '../event-store/threads/threadTags';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import { LinkedThreadsChip } from './links/LinkedThreadsChip';
 import * as css from './ThreadContextBanner.css';
@@ -97,6 +99,7 @@ export interface ThreadContextBannerProps extends ThreadMoveActions {
   room: Room;
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
+  fillsPage?: boolean;
   onExitThread: () => void;
   /** Takes the thread's column beside the room's messages from filling the page (More menu). */
   onShowBeside?: () => void;
@@ -292,6 +295,7 @@ export function ThreadContextBanner({
   room,
   threadId,
   summaryInfo,
+  fillsPage = false,
   onExitThread,
   onShowBeside,
   onShowFull,
@@ -481,8 +485,23 @@ export function ThreadContextBanner({
 
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
-    void setResolved(mutableThreadRootId, !headerModel.isResolved);
-  }, [mutableThreadRootId, headerModel.isResolved, setResolved, isPinned]);
+    const onWritten =
+      !headerModel.isResolved &&
+      !onClose &&
+      prepareResolveReturn(room, mutableThreadRootId, fillsPage, () =>
+        isThreadResolved(getEffectiveThreadTags(room, mutableThreadRootId))
+      );
+    if (onWritten) void setResolved(mutableThreadRootId, true, onWritten);
+    else void setResolved(mutableThreadRootId, !headerModel.isResolved);
+  }, [
+    mutableThreadRootId,
+    headerModel.isResolved,
+    setResolved,
+    isPinned,
+    onClose,
+    room,
+    fillsPage,
+  ]);
   const handleUnsnooze = useCallback(() => {
     if (!mutableThreadRootId) return;
     void unsnooze(mutableThreadRootId);
@@ -917,6 +936,7 @@ export function ThreadContextBanner({
             rootId={threadRootId}
             threadRecord={headerRecord}
             summaryText={headerModel.summaryText}
+            onToggleResolve={handleToggleResolve}
             onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
             onShowBeside={onShowBeside}
             onShowFull={onShowFull}

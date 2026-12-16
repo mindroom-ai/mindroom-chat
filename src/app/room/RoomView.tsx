@@ -624,6 +624,7 @@ export function RoomView(props: RoomViewProps) {
             room={room}
             threadId={renderedThreadId}
             summaryInfo={summaryInfo}
+            fillsPage={columnFills}
             onExitThread={peekingForwardOnly ? NOOP : exitThreadColumn}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
@@ -648,6 +649,7 @@ export function RoomView(props: RoomViewProps) {
       onSwapThreads,
       renderedThreadId,
       summaryInfo,
+      columnFills,
       peekingForwardOnly,
     ]
   );

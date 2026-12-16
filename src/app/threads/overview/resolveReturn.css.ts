@@ -1,0 +1,61 @@
+import { globalStyle, keyframes, style } from '@vanilla-extract/css';
+import { color } from 'folds';
+import { motion } from '../../ui/styles/Motion.css';
+
+const fold = keyframes({
+  from: { clipPath: 'inset(0)' },
+  '92%': { clipPath: 'inset(49% 0)', opacity: 1 },
+  to: { clipPath: 'inset(50% 0)', opacity: 0 },
+});
+const wash = keyframes({ from: { backgroundColor: color.SurfaceVariant.Container } });
+const draw = keyframes({ from: { clipPath: 'inset(0 100% 0 0)' }, to: { clipPath: 'inset(0)' } });
+const gleam = keyframes({
+  from: { opacity: 0, scale: '0.98 1' },
+  '30%': { opacity: 0.8 },
+  to: { opacity: 0, scale: '0.7 1' },
+});
+
+export const LEAVE_DELAY_MS = 710;
+export const Departure = style({
+  zIndex: 2,
+  overflow: 'hidden',
+  overflowAnchor: 'none',
+  '::after': {
+    content: "''",
+    position: 'absolute',
+    insetInline: '2%',
+    insetBlockStart: '50%',
+    blockSize: 2,
+    borderRadius: 2,
+    background: color.Success.ContainerLine,
+    boxShadow: `0 0 8px ${color.Success.Main}`,
+    opacity: 0,
+    animation: `${gleam} 150ms ${motion.easing.Decelerate} 640ms`,
+  },
+  '@media': { '(prefers-reduced-motion: reduce)': { display: 'none' } },
+});
+globalStyle(`${Departure} > *`, {
+  animation: `${fold} 254ms ${motion.easing.Standard} 456ms forwards`,
+});
+const surface = `${Departure} [data-compact-card-surface]`;
+globalStyle(surface, {
+  backgroundColor: `color-mix(in srgb, ${color.Success.Container} 78%, ${color.SurfaceVariant.Container})`,
+  borderColor: color.Success.ContainerLine,
+  animation: `${wash} 180ms ease-out`,
+});
+globalStyle(`${Departure} [data-compact-card-preview]`, { paddingInlineEnd: '1.5em' });
+globalStyle(`${Departure} [data-compact-card-surface="alert"] [data-compact-card-title]`, {
+  paddingInlineEnd: '1.5em',
+});
+globalStyle(`${surface}::before`, {
+  content: "''",
+  position: 'absolute',
+  insetInlineEnd: 10,
+  insetBlockStart: '50%',
+  translate: '0 -50%',
+  inlineSize: 18,
+  blockSize: 18,
+  background: color.Success.OnContainer,
+  maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M3.5 9l3.6 3.6 7.4-7.4' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
+  animation: `${draw} 190ms ${motion.easing.Decelerate} 68ms both`,
+});

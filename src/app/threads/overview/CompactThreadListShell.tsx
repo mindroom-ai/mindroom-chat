@@ -23,6 +23,8 @@ import {
   listedTimeBandBlockGroups,
   type CompactStaleBoundary,
 } from './compactBlockGroups';
+import { findCompactCard } from './compactCardKeys';
+import { useResolveReturn } from './resolveReturn';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
@@ -336,6 +338,19 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       flatGroups,
     });
 
+  const { returning, remember } = useResolveReturn(
+    resolvedHostRef,
+    JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
+    passive,
+    (id) =>
+      !itemIds.includes(id) ||
+      !!heldSections?.find((section) => section.id === 'done')?.rootIds.includes(id)
+  );
+  const rememberCard = (card?: HTMLElement) => {
+    const root = card?.dataset.threadRootId;
+    const id = card?.closest<HTMLElement>('[data-room-id][data-scroll-anchor]')?.dataset.roomId;
+    if (root && id) remember(card, room ?? resolveRoom?.(id), root);
+  };
   useImperativeHandle(props.findListRef, () => (preferred) => {
     const ids = groupDescriptors
       .flatMap(({ rootIds }) => rootIds)
@@ -345,7 +360,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       (props.getRowId?.(preferred.closest('[data-scroll-anchor]') ?? preferred) ??
         preferred.dataset.threadRootId);
     const match = focusedId && ids.includes(focusedId) ? focusedId : ids[0];
-    if (match) props.onOpenFindCard?.(match);
+    if (match) {
+      rememberCard(findCompactCard(resolvedHostRef.current, match));
+      props.onOpenFindCard?.(match);
+    }
   });
 
   const sharedInteractionProps = {
@@ -369,6 +387,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ref={resolvedHostRef}
       className={props.hostClassName ?? css.Host}
       data-compact-room-list={variant === 'room' ? '' : undefined}
+      onClickCapture={(event) => {
+        if (event.metaKey || event.ctrlKey || !(event.target instanceof Element)) return;
+        rememberCard(event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined);
+      }}
     >
       {columnsShown && heldSections ? (
         <CompactRoomColumnsBody
@@ -409,6 +431,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
+          returningFromResolve={returning}
           indexPending={loading}
           deferRestore={deferArrivals === true}
           onViewport={props.onViewport}
@@ -452,7 +475,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           initialDialog={menu.initialDialog}
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
-            if (clearMenu(menu)) props.onOpenThread(menu);
+            if (clearMenu(menu)) {
+              rememberCard(findCompactCard(resolvedHostRef.current, menuKey));
+              props.onOpenThread(menu);
+            }
           }}
         />
       )}

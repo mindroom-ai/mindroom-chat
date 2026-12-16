@@ -78,6 +78,7 @@ import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
 import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
 export type ThreadActionsMenuProps = ThreadMoveActions & {
+  onToggleResolve?: () => void;
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -116,6 +117,7 @@ type OpenDialog = 'tags' | 'editSummary' | 'regenerate' | 'snooze' | 'forkToRoom
  * (tool calls, layout, hide details).
  */
 export function ThreadActionsMenu({
+  onToggleResolve,
   room,
   rootId,
   threadRecord,
@@ -670,9 +672,11 @@ export function ThreadActionsMenu({
     onTags: () => openDialog('tags'),
     onEditSummary: () => openDialog('editSummary'),
     onRegenerate: () => openDialog('regenerate'),
-    onResolve: () => {
-      void mutations.setResolved(rootId, !tags.isResolved);
-    },
+    onResolve:
+      onToggleResolve ??
+      (() => {
+        void mutations.setResolved(rootId, !tags.isResolved);
+      }),
     onSnooze: () => {
       if (snoozed) void mutations.unsnooze(rootId);
       else openDialog('snooze');
