@@ -333,6 +333,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
   const incompleteOpening = bottomFollow.hasThreadOpeningGap(visit);
+  const blocksOpeningRead = bottomFollow.blocksThreadOpeningRead(visit);
   const mayHaveOpeningUnread =
     !!unreadOpening || openingDestination === 'pending' || openingDestination === 'gap';
   const opensAtLatest = openingAtLatest && !forkAt;
@@ -1320,6 +1321,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hasRows: threadEvents.length > 0,
       scrollThreadToEnd,
       setAtBottom,
+      onReaderReachedEdge: () => {
+        if (readerScrolledRef.current.value && bottomFollow.reachRecoveredThreadEdge(visit))
+          forceLayoutRender();
+      },
       unread: unreadOpening && {
         divider: unreadMarkerRef,
         provisional: coldUnread,
@@ -1373,8 +1378,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
   useLayoutEffect(() => {
     if (hideOpeningThreadRows || !incompleteOpening || !openingHistory?.tailComplete) return;
-    // Rows can fill the gap after the opening. Retire the read lock without selecting a new
-    // anchor or relabelling the approximate boundary as the true first unread.
+    // Retire the warning without selecting a new anchor. Coverage is not evidence that
+    // the reader reached the end of the now-connected history.
     if (
       !readThreadOpeningEvidence(openingHistory).incomplete &&
       bottomFollow.confirmThreadOpeningCoverage(visit)
@@ -1400,14 +1405,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       !hideOpeningThreadRows &&
       !hasProvisionalTextInView() &&
       (bottomFollow.allowsThreadGapRead() ||
-        (!incompleteOpening &&
+        (!blocksOpeningRead &&
           (openingDestination !== 'pending' ||
             session.snapshot.history.backwardBoundaryConfirmed))),
     [
       bottomFollow,
       hasProvisionalTextInView,
       hideOpeningThreadRows,
-      incompleteOpening,
+      blocksOpeningRead,
       openingDestination,
       session.snapshot.history.backwardBoundaryConfirmed,
     ]
@@ -1754,7 +1759,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
-      atBottom={atBottom && (!incompleteOpening || bottomFollow.allowsThreadGapRead())}
+      atBottom={atBottom && (!blocksOpeningRead || bottomFollow.allowsThreadGapRead())}
       replyAbove={
         replyAbove.shown && (
           <ReplyAboveAction

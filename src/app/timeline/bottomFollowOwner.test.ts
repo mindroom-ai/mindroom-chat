@@ -33,7 +33,7 @@ describe('bottom follow requests', () => {
     expect(owner.allowsThreadGapRead()).toBe(true);
   });
 
-  it('retires a confirmed gap without re-opening or moving the visit anchor', () => {
+  it('retires the gap warning without granting reads at an inherited edge', () => {
     const owner = createBottomFollowOwner();
     const edge = { scrollTop: 10, scrollHeight: 110, clientHeight: 100 };
     owner.commitThreadVisit('a', 'pending');
@@ -41,12 +41,18 @@ describe('bottom follow requests', () => {
     expect(owner.resolveThreadOpening('a', choice)).toBe(true);
     owner.disarm(); // Load Older takes over.
     expect(owner.hasThreadOpeningGap('a')).toBe(true);
+    expect(owner.reachRecoveredThreadEdge('a')).toBe(false);
     expect(owner.isFollowing(edge)).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('b')).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
     expect(owner.hasThreadOpeningGap('a')).toBe(false);
     expect(owner.threadDestination('a')).toBe(choice);
     expect(owner.isOpeningThread('a')).toBe(false);
+    expect(owner.blocksThreadOpeningRead('a')).toBe(true);
+    expect(owner.isFollowing(edge)).toBe(false);
+    expect(owner.reachRecoveredThreadEdge('b')).toBe(false);
+    expect(owner.reachRecoveredThreadEdge('a')).toBe(true);
+    expect(owner.blocksThreadOpeningRead('a')).toBe(false);
     expect(owner.isFollowing({ ...edge, scrollTop: 0 })).toBe(false);
     expect(owner.isFollowing(edge)).toBe(true);
   });

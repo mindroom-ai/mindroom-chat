@@ -272,6 +272,7 @@ export interface TimelineLiveEndOptions {
     };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
+    onReaderReachedEdge?: () => void;
   };
   recordReaderChoice?: TimelineScrollLedgerController['recordReaderChoice'];
   hasThreadReaderChoice?: TimelineScrollLedgerController['hasThreadReaderChoice'];
@@ -739,6 +740,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       }
       if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll) release();
       else if (atEdge || pendingShrink) {
+        if (atEdge && top > lastTop && !layoutScroll && !grew && atLiveEndRef?.current)
+          latestRef.current.threadOpening?.onReaderReachedEdge?.();
         markPinned(scrollElement);
       }
       if (!grew && (top !== lastTop || !heldByContact())) atObservedEdge = atEdge;

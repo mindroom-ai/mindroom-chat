@@ -35,7 +35,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let threadVisit: string | undefined;
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
-  let threadOpeningGap = false;
+  let threadReadBlock: 'gap' | 'unreached' | undefined;
   let deliberateLatest = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
@@ -55,7 +55,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   const allowsThreadGapRead = () => deliberateLatest;
   const mayFollowThreadEdge = () =>
     deliberateLatest ||
-    (!threadOpeningGap &&
+    (!threadReadBlock &&
       !(opening && (typeof destination === 'object' || destination === 'pending')));
   return {
     commitThreadVisit: (visit: string, initialDestination: InitialDestination) => {
@@ -64,7 +64,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       cancelPins();
       destination = initialDestination;
       opening = automaticallyPlaced(initialDestination);
-      threadOpeningGap = false;
+      threadReadBlock = undefined;
       deliberateLatest = false;
       contact = undefined;
       rowLayers.clear();
@@ -76,13 +76,21 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
       if (threadVisit !== visit || !opening || destination !== 'pending') return false;
       destination = choice;
-      threadOpeningGap = choice === 'gap' || (typeof choice === 'object' && choice.incomplete);
+      if (choice === 'gap' || (typeof choice === 'object' && choice.incomplete))
+        threadReadBlock = 'gap';
       return true;
     },
-    hasThreadOpeningGap: (visit: string) => threadVisit === visit && threadOpeningGap,
+    hasThreadOpeningGap: (visit: string) => threadVisit === visit && threadReadBlock === 'gap',
+    blocksThreadOpeningRead: (visit: string) => threadVisit === visit && !!threadReadBlock,
     confirmThreadOpeningCoverage: (visit: string) => {
-      if (threadVisit !== visit || opening || !threadOpeningGap) return false;
-      threadOpeningGap = false;
+      if (threadVisit !== visit || opening || threadReadBlock !== 'gap') return false;
+      // A prepend can preserve the fallback's edge, leaving recovered unread rows above it.
+      threadReadBlock = 'unreached';
+      return true;
+    },
+    reachRecoveredThreadEdge: (visit: string) => {
+      if (threadVisit !== visit || threadReadBlock !== 'unreached') return false;
+      threadReadBlock = undefined;
       return true;
     },
     completeUnreadPlacement: (visit: string) => {
