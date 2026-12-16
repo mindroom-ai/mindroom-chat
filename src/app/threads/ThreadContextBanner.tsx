@@ -49,7 +49,10 @@ import * as css from './ThreadContextBanner.css';
 import * as toolbarCss from '../messages/styles.css';
 import { IconTooltip } from '../ui/IconTooltip';
 import { iconSizeStyle } from '../ui/iconSize';
-import { THREAD_HEADER_BANNER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import {
+  THREAD_HEADER_BANNER_ATTRIBUTE,
+  THREAD_HEADER_EDGE_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
 import { ThreadApprovalPermissions } from '../approvals/ThreadApprovalControls';
 import { AutoApproveChip } from '../approvals/auto-approve/AutoApproveChip';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
@@ -626,6 +629,7 @@ export function ThreadContextBanner({
           openMenu(event.currentTarget.getBoundingClientRect(), event.target as HTMLElement);
         }}
       >
+        <span aria-hidden className={css.BannerEdge} {...{ [THREAD_HEADER_EDGE_ATTRIBUTE]: '' }} />
         {collapsed ? (
           // Collapsed to back and Show details; the tint still says resolved or snoozed, and
           // auto-approval and an active permissions grant stay in view.

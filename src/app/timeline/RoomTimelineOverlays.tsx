@@ -13,6 +13,7 @@ import { getEventElementById } from '../event-store/timeline/timelineScrollUtils
 import * as css from './RoomTimeline.css';
 import { overviewInsetStyle } from '../ui/FilterBarSlot';
 import * as overlay from '../ui/styles/RoomOverlay.css';
+import { THREAD_STICKY_PROMPT_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
 import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
 
@@ -196,24 +197,20 @@ export const focusReplyAboveTarget = (scroll: HTMLElement | null, replyId: strin
 export function StickyPrompt({ text, onView }: { text: string; onView: () => void }) {
   const { t } = useTranslation();
   return (
-    <div className={css.StickyPromptSlot}>
-      <Chip
-        className={css.StickyPrompt}
-        data-timeline-overlay=""
-        onClick={onView}
-        aria-label={t('threadPreview.jumpToPrompt', { prompt: text })}
-        variant="SurfaceVariant"
-        radii="Pill"
-        before={<Icon src={Icons.ArrowTop} size="50" aria-hidden />}
-      >
-        <Text as="span" size="L400" className={css.StickyPromptLabel}>
-          {t('threadPreview.you')}
-        </Text>{' '}
-        <Text as="span" size="L400" className={css.StickyPromptText}>
-          <bdi>{text}</bdi>
-        </Text>
-      </Chip>
-    </div>
+    <button
+      type="button"
+      className={css.StickyPrompt}
+      data-timeline-overlay=""
+      {...{ [THREAD_STICKY_PROMPT_ATTRIBUTE]: '' }}
+      onClick={onView}
+      aria-label={t('threadPreview.jumpToPrompt', { prompt: text })}
+    >
+      <span className={css.StickyPromptLabel}>{t('threadPreview.you')}</span>{' '}
+      <span className={css.StickyPromptText}>
+        <bdi>{text}</bdi>
+      </span>
+      <Icon className={css.StickyPromptArrow} src={Icons.ArrowTop} size="50" aria-hidden />
+    </button>
   );
 }
 

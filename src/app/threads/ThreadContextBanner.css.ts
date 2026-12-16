@@ -1,4 +1,4 @@
-import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
+import { createVar, globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -9,6 +9,8 @@ import {
   HEADER_OUT_OF_PADDING,
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_STICKY_PROMPT_ATTRIBUTE,
+  THREAD_STICKY_PROMPT_HEIGHT,
   TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import { THREAD_BANNER_BOTTOM_MARGIN } from '../ui/styles/threadHeaderSpacing';
@@ -36,23 +38,40 @@ const whenCompact = (compact: CSSProperties) => ({
   '@media': { [shortViewport]: { selectors: { '&&': compact } } },
 });
 
+const bannerPadding = createVar();
+const promptExtension = createVar();
+
 // No top margin: under the room header, a strip between them would show the scrolled messages, cut
 // in half. Beside the messages, with no room header, its header draws the gap (`GapAbove`).
 const BannerLayout = style({
-  margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
-  padding: config.space.S300,
+  vars: { [bannerPadding]: config.space.S300, [promptExtension]: '0px' },
+  margin: `0 ${config.space.S300} calc(${THREAD_BANNER_BOTTOM_MARGIN} - ${promptExtension})`,
+  padding: bannerPadding,
+  paddingBlockEnd: `calc(${bannerPadding} + ${promptExtension})`,
   borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
   selectors: {
     [`&${Collapsed}`]: {
+      vars: { [bannerPadding]: config.space.S100 },
       width: 'fit-content',
-      padding: config.space.S100,
       borderRadius: corner.card,
     },
+    [`[${THREAD_HEADER_ATTRIBUTE}]:has(> [${THREAD_STICKY_PROMPT_ATTRIBUTE}]) &:not(${Collapsed})`]:
+      {
+        vars: { [promptExtension]: `var(${THREAD_STICKY_PROMPT_HEIGHT}, 0px)` },
+      },
   },
-  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
+  '@media': {
+    [shortViewport]: {
+      vars: { [bannerPadding]: config.space.S200 },
+      borderRadius: corner.composer,
+    },
+  },
 });
+
+// The glass extends into the gap, but the header measures the original edge.
+export const BannerEdge = style({ position: 'absolute', insetBlockEnd: promptExtension });
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
 

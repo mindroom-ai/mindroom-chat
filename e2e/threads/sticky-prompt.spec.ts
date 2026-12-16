@@ -164,31 +164,58 @@ for (const phone of [false, true]) {
       const headerHeight = (await header.boundingBox())!.height;
       expect(headerHeight).toBeCloseTo(initialHeaderHeight, 0);
       const promptRow = row(secondPrompt);
-      const bannerBox = (await banner.boundingBox())!;
+      const originalBanner = (await banner.boundingBox())!;
+      const originalGap = await scroll.getAttribute('data-thread-header-bottom-gap');
       await atReadableTop(row(secondAnswer));
       await expect(preview).toHaveText(`You ${SECOND}`);
-      const pill = (await preview.boundingBox())!;
+      const prompt = (await preview.boundingBox())!;
+      const bannerBox = (await banner.boundingBox())!;
       const headerBox = (await header.boundingBox())!;
-      const avatar = (await row(secondAnswer)
-        .locator('[data-avatar-fallback-id]')
-        .boundingBox())!;
+      const avatar = (await row(secondAnswer).locator('[data-avatar-fallback-id]').boundingBox())!;
       const heading = (await row(secondAnswer).getByRole('heading').boundingBox())!;
       const senderName = (await row(secondAnswer)
         .locator('[data-find-searchable="sender"] span')
         .first()
         .boundingBox())!;
-      expect(pill.y - (bannerBox.y + bannerBox.height)).toBeGreaterThanOrEqual(0);
-      expect.soft(pill.y - (bannerBox.y + bannerBox.height)).toBeLessThanOrEqual(8);
-      expect.soft(pill.y + pill.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
+      const bottom = prompt.y + prompt.height;
+      const bannerBottom = bannerBox.y + bannerBox.height;
+      expect(prompt.x - bannerBox.x).toBeCloseTo(4, 0);
+      expect(bannerBox.x + bannerBox.width - prompt.x - prompt.width).toBeCloseTo(4, 0);
+      expect(prompt.y).toBeLessThan(originalBanner.y + originalBanner.height);
+      expect(prompt.height).toBeGreaterThanOrEqual(22);
+      expect(bannerBottom - bottom).toBeCloseTo(1, 0);
+      expect(bannerBottom).toBeLessThan(headerBox.y + headerBox.height);
       expect
-        .soft(pill.y + pill.height)
+        .soft(bannerBottom)
         .toBeLessThanOrEqual(Math.min(avatar.y, heading.y, senderName.y) + 1);
+      const title = (await banner.getByText(FIRST, { exact: true }).boundingBox())!;
+      const you = (await preview.getByText('You').boundingBox())!;
+      expect(you.x).toBeCloseTo(title.x, 0);
+      expect(prompt.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+      // At the prompt's top edge, even under an action, no invisible touch target shares the hit.
+      const options = (await banner.getByRole('button', { name: 'Thread options' }).boundingBox())!;
+      expect(
+        await preview.evaluate(
+          (el, x) => {
+            const y = el.getBoundingClientRect().top + 1;
+            const hits = el.ownerDocument.elementsFromPoint(x, y);
+            return (
+              el.contains(hits[0] ?? null) &&
+              hits.every((hit) => !hit.closest('button') || el.contains(hit))
+            );
+          },
+          options.x + options.width / 2
+        )
+      ).toBe(true);
       expect(headerBox.height).toBeCloseTo(headerHeight, 0);
+      await expect(scroll).toHaveAttribute('data-thread-header-bottom-gap', originalGap!);
       await shot('edge');
       await atReadableTop(promptRow, 16, 'bottom');
       const promptBox = (await promptRow.boundingBox())!;
-      expect(promptBox.y + promptBox.height).toBeGreaterThan(bannerBox.y + bannerBox.height);
-      // Scrolling back exposes a strip of the prompt below the title, so the pill must go away.
+      expect(promptBox.y + promptBox.height).toBeGreaterThan(
+        originalBanner.y + originalBanner.height
+      );
+      // The preview still uses the original visibility threshold, not the extended glass edge.
       await expect.soft(preview).toHaveCount(0, { timeout: 1_000 });
       await atReadableTop(midAnswer, 0);
       await expect(preview).toHaveText(`You ${SECOND}`);
@@ -201,9 +228,11 @@ for (const phone of [false, true]) {
       }
       if (!phone) {
         await scroll.evaluate((el) => el.setAttribute('dir', 'rtl'));
-        const rtlPill = (await preview.boundingBox())!;
+        const rtlPrompt = (await preview.boundingBox())!;
         const rtlBanner = (await banner.boundingBox())!;
-        expect(rtlPill.x + rtlPill.width).toBeCloseTo(rtlBanner.x + rtlBanner.width, 0);
+        const rtlLabel = (await preview.getByText('You').boundingBox())!;
+        expect(rtlBanner.x + rtlBanner.width - rtlPrompt.x - rtlPrompt.width).toBeCloseTo(4, 0);
+        expect(rtlLabel.x + rtlLabel.width).toBeGreaterThan(rtlPrompt.x + rtlPrompt.width / 2);
         await scroll.evaluate((el) => el.removeAttribute('dir'));
       }
       await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
@@ -230,7 +259,7 @@ for (const phone of [false, true]) {
 
       const offset = () => scroll.evaluate((el) => el.scrollTop);
       if (phone) {
-        // A pan beginning on the pill scrolls the same timeline without activating the jump.
+        // A pan beginning on the preview scrolls the same timeline without activating the jump.
         await atReadableTop(midAnswer, 0);
         const { x, y, width, height } = (await preview.boundingBox())!;
         const touch = await fingersOn(page);
@@ -249,7 +278,7 @@ for (const phone of [false, true]) {
         await touch('touchMove', [[0, startX, startY + panDistance]]);
         await expect.poll(offset).toBeLessThan(beforePan - 10);
         expect(await offset()).toBeGreaterThanOrEqual(beforePan - panDistance - 2);
-        // A tap during momentum can stop the pan instead of activating the pill.
+        // A tap during momentum can stop the pan instead of activating the preview.
         await scroll.evaluate((el) => {
           el.addEventListener('scrollend', () => el.setAttribute('data-pan-ended', ''), {
             once: true,

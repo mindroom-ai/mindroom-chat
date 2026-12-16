@@ -1,12 +1,14 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
-import { color, config, toRem } from 'folds';
+import { DefaultReset, color, config, toRem } from 'folds';
 import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
 import {
   THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_STICKY_PROMPT_ATTRIBUTE,
   THREAD_STICKY_PROMPT_HEIGHT,
 } from '../ui/styles/threadHeaderInset';
 import {
@@ -14,7 +16,8 @@ import {
   THREAD_HEADER_BOTTOM_GAP,
 } from '../ui/styles/threadHeaderSpacing';
 import { touchTarget } from '../ui/styles/touchTarget';
-import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
+import { corner } from '../ui/styles/corners';
+import { shortViewport } from '../ui/styles/shortViewport';
 import { rowSpacingScale } from '../messages/layout/layout.css';
 import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
@@ -117,36 +120,61 @@ export const FloatingAction = style([
   },
 ]);
 
-// Float in the transparent space just under the banner, without adding to the header height.
 const threadHeaderGap = `var(${THREAD_HEADER_BOTTOM_GAP_VAR}, calc(${THREAD_HEADER_BOTTOM_GAP} + ${THREAD_BANNER_BOTTOM_MARGIN}))`;
-export const StickyPromptSlot = style({
-  position: 'absolute',
-  insetBlockStart: `calc(100% - ${threadHeaderGap} + ${toRem(1)})`,
-  insetInlineStart: config.space.S300,
-  maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
-});
-
-// Sticky activity lines also use this gap. Clear the chip only while it occupies the gap.
+// Keep the pinned activity offset the same. The row also borrows some of the banner's padding.
 const stickyPromptHeight = toRem(20);
 globalStyle(
-  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] > .${StickyPromptSlot})`,
+  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] > [${THREAD_STICKY_PROMPT_ATTRIBUTE}])`,
   { vars: { [THREAD_STICKY_PROMPT_HEIGHT]: stickyPromptHeight } }
 );
 
+const expandedBanner = `[${THREAD_HEADER_ATTRIBUTE}]:has(> div > [data-thread-context-banner][${THREAD_HEADER_BANNER_ATTRIBUTE}=""])`;
+const reclaim = createVar();
+const promptTint = (alpha: number) => `color-mix(in srgb, currentColor ${alpha}%, transparent)`;
 export const StickyPrompt = style([
-  // Do not extend the touch layer onto the title or answer.
-  touchTarget('4px', '', { blockReach: toRem(1) }),
-  glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
-  glassFloating,
-  glassDenseOverBackdrop,
+  DefaultReset,
   {
-    maxInlineSize: '100%',
+    vars: { [reclaim]: toRem(11) },
+    position: 'absolute',
+    insetBlockStart: `calc(100% - ${threadHeaderGap} + ${toRem(1)})`,
+    insetInlineStart: config.space.S300,
+    blockSize: stickyPromptHeight,
+    maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
+    display: 'flex',
+    alignItems: 'center',
+    gap: toRem(6),
+    paddingInline: config.space.S300,
+    borderRadius: corner.control,
+    backgroundColor: color.SurfaceVariant.Container,
+    color: `color-mix(in srgb, ${color.SurfaceVariant.OnContainer} 82%, ${color.SurfaceVariant.Container})`,
+    fontSize: toRem(13),
+    cursor: 'pointer',
     pointerEvents: 'auto',
     selectors: {
-      '&&': {
-        height: `var(${THREAD_STICKY_PROMPT_HEIGHT}, ${stickyPromptHeight})`,
-        paddingBlock: 0,
-        columnGap: toRem(6),
+      [`${expandedBanner} > &`]: {
+        insetBlockStart: `calc(100% - ${threadHeaderGap} - ${reclaim})`,
+        insetBlockEnd: `calc(${threadHeaderGap} - ${stickyPromptHeight} + 1px)`,
+        insetInline: `calc(${config.space.S300} + ${config.space.S100})`,
+        blockSize: 'auto',
+        maxInlineSize: 'none',
+        paddingInlineStart: toRem(52),
+        paddingInlineEnd: toRem(17),
+        backgroundColor: 'transparent',
+      },
+      [`[data-phone-stage] ${expandedBanner} > &`]: { paddingInlineStart: toRem(56) },
+      '&&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+      '&&&&:active': { backgroundColor: promptTint(11) },
+    },
+    '@media': {
+      '(hover: hover)': {
+        selectors: { '&&&&:hover:not(:active)': { backgroundColor: promptTint(6) } },
+      },
+      // Keep the banner actions' 44px touch targets clear, even with stacked actions or zoom.
+      '(pointer: coarse)': {
+        vars: { [reclaim]: `min(${config.space.S100}, calc(${config.space.S300} + 1rem - 22px))` },
+      },
+      [shortViewport]: {
+        vars: { [reclaim]: `min(0px, calc(${config.space.S200} + 1rem - 22px))` },
       },
     },
   },
@@ -154,6 +182,7 @@ export const StickyPrompt = style([
 
 export const StickyPromptLabel = style({
   flexShrink: 0,
+  fontWeight: config.fontWeight.W500,
   color: `color-mix(in srgb, ${color.Primary.Main} 50%, ${color.SurfaceVariant.OnContainer})`,
 });
 
@@ -163,8 +192,9 @@ export const StickyPromptText = style({
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
-  selectors: { '&&': { fontWeight: 400 } },
 });
+
+export const StickyPromptArrow = style({ marginInlineStart: 'auto', flexShrink: 0, opacity: 0.72 });
 
 export const ReplyAboveFloat = style({
   bottom: `calc(${footerInset} + ${config.space.S400})`,

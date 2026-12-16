@@ -10,6 +10,8 @@ export const THREAD_HEADER_BOTTOM_GAP_VAR = '--thread-header-bottom-gap';
 export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 /** Marks the painted banner; `partial` means rows can show beside it. */
 export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
+export const THREAD_HEADER_EDGE_ATTRIBUTE = 'data-thread-header-edge';
+export const THREAD_STICKY_PROMPT_ATTRIBUTE = 'data-thread-sticky-prompt';
 export const ROOM_AREA_ATTRIBUTE = 'data-room-area';
 export const ROOM_OVERVIEW_HEIGHT = '--room-overview-height';
 export const THREAD_HEADER_HEIGHT = '--room-thread-header-height';
