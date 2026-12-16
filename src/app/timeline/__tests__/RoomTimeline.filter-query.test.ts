@@ -15,6 +15,7 @@ import {
   parseThreadFilterQuery,
   serializeThreadFilterQuery,
 } from '../../event-store/threads/threadFilterDsl';
+import type { RoomViewMode } from '../../navigation/roomViewMode';
 import {
   create,
   flushAsyncWork,
@@ -61,34 +62,36 @@ vi.mock('../SilentRunLiveCard', () => ({
     React.createElement('div', { 'data-quiet-target': fold.live.id }),
 }));
 
-const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[]) => {
+const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: boolean) => {
   const streaming = makeEvent('$streaming-root', { isThreadRoot: true, ts: 1 });
   const scheduled = makeEvent('$scheduled-root', { isThreadRoot: true, ts: 2 });
   const plain = makeEvent('$plain-root', { isThreadRoot: true, ts: 3 });
   threadStreamingStateMock.set(streaming.getId(), true);
-  scheduledEventsByType.set(MINDROOM_SCHEDULED_TASK_EVENT, [
-    makeEvent('$scheduled-task', {
-      type: MINDROOM_SCHEDULED_TASK_EVENT,
-      stateKey: 'task-1',
-      content: {
-        status: 'pending',
-        thread_id: scheduled.getId(),
-        new_thread: false,
-        execute_at: '2999-01-01T00:00:00Z',
-      },
-    }),
-  ]);
+  scheduledEventsByType.set(
+    MINDROOM_SCHEDULED_TASK_EVENT,
+    noRoots
+      ? []
+      : [
+          makeEvent('$scheduled-task', {
+            type: MINDROOM_SCHEDULED_TASK_EVENT,
+            stateKey: 'task-1',
+            content: {
+              status: 'pending',
+              thread_id: scheduled.getId(),
+              new_thread: false,
+              execute_at: '2999-01-01T00:00:00Z',
+            },
+          }),
+        ]
+  );
   stateEventsByTypeMock.set(
     MINDROOM_SCHEDULED_TASK_EVENT,
     scheduledEventsByType.get(MINDROOM_SCHEDULED_TASK_EVENT)!
   );
+  const roots = noRoots ? [] : [streaming, scheduled, plain];
   const room = makeRoom({
-    liveEvents: [streaming, scheduled, plain, ...extraEvents],
-    threads: [
-      { id: streaming.getId(), rootEvent: streaming },
-      { id: scheduled.getId(), rootEvent: scheduled },
-      { id: plain.getId(), rootEvent: plain },
-    ],
+    liveEvents: [...roots, ...extraEvents],
+    threads: roots.map((rootEvent) => ({ id: rootEvent.getId(), rootEvent })),
   });
   (
     room.getUnfilteredTimelineSet() as ReturnType<typeof room.getUnfilteredTimelineSet> & {
@@ -106,7 +109,8 @@ const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[]) => {
 const setup = async (
   hasMindroomAgents = true,
   isAgentDm = false,
-  extraEvents: ReturnType<typeof makeEvent>[] = []
+  extraEvents: ReturnType<typeof makeEvent>[] = [],
+  options: { viewMode?: RoomViewMode; noRoots?: boolean } = {}
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
@@ -135,13 +139,13 @@ const setup = async (
             applyParsedThreadFilterQuery(prev, parseThreadFilterQuery(searchQuery))
           ),
         hasMindroomAgents,
-        viewMode: hasMindroomAgents ? 'threaded' : 'compact',
+        viewMode: options.viewMode ?? (hasMindroomAgents ? 'threaded' : 'compact'),
         isAgentDm,
         editor: {} as never,
       })
     );
   };
-  const roomState = makeThreadRoom(extraEvents);
+  const roomState = makeThreadRoom(extraEvents, !!options.noRoots);
   let renderer: ReturnType<typeof create>;
   await act(async () => {
     renderer = create(React.createElement(Harness, { room: roomState.room }));
@@ -179,36 +183,46 @@ describe('RoomTimeline filter query wiring', () => {
     vi.useRealTimers();
   });
 
-  it('keeps one live room disclosure outside ordered Threads results', async () => {
-    const live = makeEvent('$room-live', {
-      ts: 4,
-      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
-      content: {
-        'io.mindroom.silent_scheduled': true,
-        'io.mindroom.suppress_push': true,
-        'io.mindroom.stream_status': 'streaming',
-        'io.mindroom.scheduled_run': {
-          version: 1,
-          outcome: 'running',
-          task_id: 'plants',
-          trigger_event_id: 'opaque-trigger',
-          agent_name: 'gardener',
-          started_at_ms: 4,
+  it.each(['threaded', 'compact', 'classic'] as const)(
+    'keeps one live room disclosure outside ordered %s rows',
+    async (viewMode) => {
+      const live = makeEvent('$room-live', {
+        ts: 4,
+        type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+        content: {
+          'io.mindroom.silent_scheduled': true,
+          'io.mindroom.suppress_push': true,
+          'io.mindroom.stream_status': 'streaming',
+          'io.mindroom.scheduled_run': {
+            version: 1,
+            outcome: 'running',
+            task_id: 'plants',
+            trigger_event_id: 'opaque-trigger',
+            agent_name: 'gardener',
+            started_at_ms: 4,
+          },
         },
-      },
-    });
-    const { renderer, update, streamingId } = await setup(true, false, [live]);
-    try {
-      const progress = () => renderer.root.findAllByProps({ 'data-quiet-target': '$room-live' });
-      await update((prev) => ({ ...prev, sortBy: 'lastReply', sortDirection: 'desc' }));
-      expect(getRenderedEventIds(renderer)).toContain(streamingId);
-      expect(progress()).toHaveLength(1);
-      await update((prev) => ({ ...prev, sortDirection: 'asc', streaming: 'include' }));
-      expect(progress()).toHaveLength(1);
-    } finally {
-      act(() => renderer.unmount());
+      });
+      const note = makeEvent('$room-note', { ts: 5 });
+      const noRoots = viewMode === 'compact';
+      const { renderer, update, streamingId } = await setup(true, false, [live, note], {
+        viewMode,
+        noRoots,
+      });
+      try {
+        const progress = () => renderer.root.findAllByProps({ 'data-quiet-target': '$room-live' });
+        await update((prev) => ({ ...prev, sortBy: 'lastReply', sortDirection: 'desc' }));
+        expect(renderer.root.findAllByProps({ 'data-compact-room-view': 'true' })).toHaveLength(0);
+        expect(getRenderedEventIds(renderer)).not.toContain(note.getId());
+        if (!noRoots) expect(getRenderedEventIds(renderer)).toContain(streamingId);
+        expect(progress()).toHaveLength(1);
+        await update((prev) => ({ ...prev, sortDirection: 'asc', streaming: 'include' }));
+        expect(progress()).toHaveLength(1);
+      } finally {
+        act(() => renderer.unmount());
+      }
     }
-  });
+  );
 
   it('passes the For me action to the bar so it can render the button', async () => {
     const { overview, onToggleForMe, renderer } = await setup();
