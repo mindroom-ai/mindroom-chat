@@ -498,10 +498,9 @@ export function RoomRowsTimeline({
     entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
-    overviewLive:
-      viewMode === 'threaded' && threadIndex.roomOverviewOrderActive
-        ? { room, events: renderableEvents }
-        : undefined,
+    overviewLive: threadIndex.roomOverviewOrderActive
+      ? { room, events: renderableEvents }
+      : undefined,
     openState: state.membershipOpenState,
   });
   const { loadedWindowRows } = state;
