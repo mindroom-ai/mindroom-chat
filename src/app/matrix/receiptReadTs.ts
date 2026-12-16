@@ -82,7 +82,8 @@ const rememberReceipts = (
           thread?.findEventById?.(id) ?? (id === eventId ? held : room.findEventById?.(id))
         )
       );
-      targets.push({ threadId, raw: find(eventId), find });
+      const raw = find(eventId);
+      targets.push({ threadId, raw, find, alreadyHeld: !!raw && raw === held?.event });
     }
     const receipt = { eventId, ts, threadId };
     kept.seen.set(key, receipt);

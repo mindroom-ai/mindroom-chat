@@ -11,7 +11,13 @@ import { receiptTargetThreadId, type TargetLookup } from './receiptTargets';
 // receipt can still name one, including after saved sync replays only the unthreaded receipt.
 type Target = [roomId: string, threadId: string, eventId: string, ts: number];
 type Targets = Map<string, Target>;
-type Evidence = { threadId: string; raw: Record<string, unknown> | undefined; find: TargetLookup };
+type Evidence = {
+  threadId: string;
+  raw: Record<string, unknown> | undefined;
+  find: TargetLookup;
+  /** Copying an already readable target to storage does not hydrate this tab. */
+  alreadyHeld?: boolean;
+};
 const MAX_PER_ROOM = 200;
 const MAX_PER_ACCOUNT = 1000;
 const storageKey = (userId: string) =>
@@ -93,12 +99,15 @@ export const onThreadReceiptTargetsChange = (
 };
 
 const sameTarget = (a: Target | undefined, b: Target) => a?.[1] === b[1] && a[3] === b[3];
-const replace = (userId: string, before: Targets, after: Targets) => {
+const replace = (userId: string, before: Targets, after: Targets, alreadyHeld?: Set<string>) => {
   cache.set(userId, after);
   const changed = new Set<string>();
   for (const [key, target] of before) if (!after.has(key)) changed.add(target[0]);
-  for (const [key, target] of after)
-    if (!sameTarget(before.get(key), target)) changed.add(target[0]);
+  for (const [key, target] of after) {
+    const previous = before.get(key);
+    if (!previous && alreadyHeld?.has(key)) continue;
+    if (!sameTarget(previous, target)) changed.add(target[0]);
+  }
   changed.forEach((roomId) => listeners.forEach((notify) => notify(userId, roomId)));
 };
 
@@ -120,14 +129,17 @@ export const rememberThreadReceiptTargets = (
 ) => {
   const before = cached(userId);
   const facts: Target[] = [];
-  for (const { threadId, raw, find } of evidence) {
+  const held = new Set<string>();
+  for (const { threadId, raw, find, alreadyHeld } of evidence) {
     const fact = [roomId, threadId, raw?.event_id, raw?.origin_server_ts];
     if (
       validTarget(fact) &&
       !sameTarget(before.get(targetKey(roomId, fact[2])), fact) &&
       receiptTargetThreadId(roomId, raw, find) === threadId
-    )
+    ) {
       facts.push(fact);
+      if (alreadyHeld) held.add(targetKey(roomId, fact[2]));
+    }
   }
   if (!facts.length) return;
   const storage = getSafeLocalStorage();
@@ -136,7 +148,7 @@ export const rememberThreadReceiptTargets = (
   const after = newest([...facts, ...parse(stored), ...before.values()]);
   const value = JSON.stringify([...after.values()]);
   if (value !== stored) setStorageItemSafe(storage, key, value);
-  replace(userId, before, after);
+  replace(userId, before, after, held);
 };
 
 export const clearThreadReceiptTargets = (userId: string): void => {

@@ -282,11 +282,17 @@ const sendThreadReceipt = (
   const type = receiptTypeFor(hideActivity);
   const userId = mx.getUserId();
   if (userId) {
+    const raw = confirmedReceiptTarget(event);
     const find = threadTargetLookup(room.getThread?.(rootId), (id) =>
       confirmedReceiptTarget(parent?.getId() === id ? parent : room.findEventById?.(id))
     );
     rememberThreadReceiptTargets(userId, room.roomId, [
-      { threadId: rootId, raw: confirmedReceiptTarget(event), find },
+      {
+        threadId: rootId,
+        raw,
+        find,
+        alreadyHeld: !!raw && raw === room.findEventById?.(event.getId() ?? '')?.event,
+      },
     ]);
   }
   return mx.sendReceipt(forThreadReceipt(event, room.roomId, rootId), type, { thread_id: rootId });
