@@ -139,7 +139,7 @@ const BLOCK_END = /<\/(p|li|h[1-6]|blockquote|div|dt|dd)>|<br\s*\/?>/gi;
 const ANY_TAG = /<[^>]+>/g;
 const BLANK_LINE_BREAK = /<br\s*\/?>\s*(?=<br\s*\/?>)/gi;
 const PARAGRAPH_BREAK_RUN =
-  /<\/p[\t\n\f\r ]*>(?:[\t\n\f\r ]*<br[\t\n\f\r ]*\/?>){2,}[\t\n\f\r ]*(?=<p[\t\n\f\r />])/gi;
+  /<\/p[\t\n\f\r ]*>(?:[\t\n\f\r ]*<br(?=[\t\n\f\r />])(?:[^<>"']|"[^"]*"|'[^']*')*>){2,}[\t\n\f\r ]*(?=<p[\t\n\f\r />])/gi;
 
 const decodeEntities = (s: string) => s.replace(/&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/gi, 'x');
 const stripHtml = (s: string) => decodeEntities(s.replace(BLOCK_END, '\n').replace(ANY_TAG, ''));

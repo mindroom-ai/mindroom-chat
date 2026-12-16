@@ -345,6 +345,10 @@ describe('formatted HTML body estimation', () => {
     expect(continuedH(breaks)).toBe(roomHeight);
     expect(continuedH(breaks, { ...FINE, chronologicalRoom: true })).toBe(roomHeight - 4);
 
+    const withAttributes = ev({ content: html('<p>one</p><br><br><br class="x"><p>two</p>') });
+    expect(continuedH(withAttributes)).toBe(roomHeight - 22);
+    expect(continuedH(withAttributes, thread)).toBe(continuedH(paragraphs, thread));
+
     const inline = ev({ content: html('<p>one<br><br>two</p>') });
     expect(continuedH(inline, thread)).toBe(4 + 3 * 22);
     const nested = ev({ content: html('<blockquote><p>one</p><br><br><p>two</p></blockquote>') });
