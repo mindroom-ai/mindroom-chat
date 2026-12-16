@@ -22,7 +22,8 @@ vi.mock('../../threads/open/threadOpenCacheFirst', async (importOriginal) => {
 
 const refreshGates = new Map<string, Promise<void>>();
 vi.mock('../../threads/open/threadOpenCacheController', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../threads/open/threadOpenCacheController')>();
+  const actual =
+    await importOriginal<typeof import('../../threads/open/threadOpenCacheController')>();
   return {
     ...actual,
     refreshLatestThreadSlice: async (

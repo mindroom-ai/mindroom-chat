@@ -1797,7 +1797,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         const target = session.targets.getPending();
         if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
         readingPlace.current?.finish();
-        if (eventId && !forkAt) bottomFollow.carryLatestTo(JSON.stringify([viewKey, undefined, forkAt]));
+        if (eventId && !forkAt)
+          bottomFollow.carryLatestTo(JSON.stringify([viewKey, undefined, forkAt]));
         handleJumpToLatestTap();
         forceLayoutRender();
       }}
