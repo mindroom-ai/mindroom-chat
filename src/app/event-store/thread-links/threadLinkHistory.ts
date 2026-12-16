@@ -75,6 +75,7 @@ export async function discoverThreadLinks(
   if (!isJoinedRoom(room) || signal.aborted) return;
   const index = threadLinkIndex(mx);
   const source = { roomId: room.roomId, threadId };
+  const sourceTimeline = room.getLiveTimeline();
   const lifetime = combineAbortSignals(signal, index.roomSignal(room.roomId));
   const deadline = abortDeadline(9_000, lifetime.signal);
   try {
@@ -86,7 +87,7 @@ export async function discoverThreadLinks(
       { dir: Direction.Backward, limit: PAGE_SIZE, abortSignal: deadline.signal }
     );
     const markers = await readMarkerPage(mx, room, page.chunk, lifetime.signal);
-    if (lifetime.signal.aborted) return;
+    if (lifetime.signal.aborted || room.getLiveTimeline() !== sourceTimeline) return;
     markers.forEach((event) => {
       if (event.getRelation()?.event_id === threadId) index.record(event);
     });
@@ -100,6 +101,7 @@ export async function discoverThreadLinks(
       .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp());
     await Promise.allSettled(
       [room, ...recent.slice(0, ROOM_LIMIT - 1)].map(async (candidate) => {
+        const candidateTimeline = candidate.getLiveTimeline();
         const candidateLifetime = combineAbortSignals(
           lifetime.signal,
           index.roomSignal(candidate.roomId)
@@ -117,7 +119,13 @@ export async function discoverThreadLinks(
             { abortSignal: candidateRequest.signal }
           );
           const events = await readMarkerPage(mx, candidate, chunk, candidateLifetime.signal);
-          if (candidateLifetime.signal.aborted) return;
+          // Do not republish a page read across a limited-sync gap in either room.
+          if (
+            candidateLifetime.signal.aborted ||
+            room.getLiveTimeline() !== sourceTimeline ||
+            candidate.getLiveTimeline() !== candidateTimeline
+          )
+            return;
           events.forEach((event) => {
             const record = readLinkRecord(event.getOriginalContent());
             if (record && ids.has(record.id)) index.record(event);

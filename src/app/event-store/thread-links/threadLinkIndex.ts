@@ -13,6 +13,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { onClientClose } from '../../matrix/client/closeClient';
 import {
+  isThreadLinkMarker,
   MINDROOM_THREAD_LINK,
   readLinkRecord,
   type LinkRecord,
@@ -157,6 +158,12 @@ function createIndex(mx: MatrixClient) {
         redact(roomId, id);
       }
     },
+    invalidate: (roomId: string) => {
+      const markers = rooms.get(roomId)?.markers;
+      if (!markers?.size) return;
+      markers.clear();
+      refresh();
+    },
     refresh,
     forget,
     clear: () => [...rooms.keys()].forEach(forget),
@@ -193,9 +200,24 @@ export function observeThreadLinks(mx: MatrixClient) {
     const id = event.getAssociatedId();
     if (!event.status && isEventId(id)) index.redact(room.roomId, id);
   };
+  const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (room, timelineSet) => {
+    // A gap can hide an unlink. The old halves are no longer evidence of a current pair.
+    if (room && timelineSet === room.getUnfilteredTimelineSet()) index.invalidate(room.roomId);
+  };
   const onSyncEvent = (event: MatrixEvent) => {
     if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) index.redactDetached(event);
     else record(event);
+    if (
+      !event.isState() &&
+      isEventId(event.getId()) &&
+      isThreadLinkMarker(event) &&
+      event.shouldAttemptDecryption() &&
+      isJoinedRoom(mx.getRoom(event.getRoomId()))
+    ) {
+      // Cached sync may deliver a reference without placing it on a timeline. The mapped
+      // event still emits Decrypted (including when a key arrives later).
+      void mx.decryptEventIfNeeded(event).catch(() => {});
+    }
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);
@@ -205,6 +227,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   };
   mx.on(ClientEvent.Event, onSyncEvent);
   mx.on(RoomEvent.Timeline, onTimeline);
+  mx.on(RoomEvent.TimelineReset, onReset);
   mx.on(RoomEvent.Redaction, onRedaction);
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(ClientEvent.DeleteRoom, forget);
@@ -213,6 +236,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   const stop = () => {
     mx.removeListener(ClientEvent.Event, onSyncEvent);
     mx.removeListener(RoomEvent.Timeline, onTimeline);
+    mx.removeListener(RoomEvent.TimelineReset, onReset);
     mx.removeListener(RoomEvent.Redaction, onRedaction);
     mx.removeListener(RoomEvent.MyMembership, membership);
     mx.removeListener(ClientEvent.DeleteRoom, forget);
