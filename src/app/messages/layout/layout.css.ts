@@ -3,6 +3,7 @@ import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../../ui/styles/corners';
 import { inDarkTheme } from '../../preferences/themeNames';
+import { readingPalettes } from '../../theme/colors.css';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
 
@@ -223,6 +224,8 @@ export const Username = recipe({
 /** The name itself: medium weight, so it reads as a label rather than a heading. */
 export const UsernameName = style({ fontWeight: 500 });
 
+const readingTheme = `:is(.${readingPalettes.light.className}, .${readingPalettes.dark.className})`;
+
 export const MessageTextBody = recipe({
   base: {
     wordBreak: 'break-word',
@@ -233,6 +236,13 @@ export const MessageTextBody = recipe({
     jumboEmoji: { true: { fontSize: toRem(32), lineHeight: toRem(44) } },
     emote: { true: { fontStyle: 'italic' } },
     notice: { true: { opacity: config.opacity.P500 } },
+    defaultPriority: {
+      true: {
+        selectors: {
+          [`${readingTheme} &:not(:where([data-workspace-theme] *))`]: { opacity: 1 },
+        },
+      },
+    },
   },
 });
 

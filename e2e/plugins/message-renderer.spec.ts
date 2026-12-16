@@ -237,7 +237,9 @@ test("an agent's reply renders through the plugin, a person's message as the app
     await expect(reply.locator('[data-example-plugin]')).toHaveText(`From config: ${GREETING}`);
     await expect(reply).not.toContainText(AGENT_BODY);
     await shot(page, 'plugin');
-    await expect(row(page, data.personMessageId).locator('[data-example-plugin]')).toHaveCount(0);
+    const person = row(page, data.personMessageId);
+    await expect(person.locator('[data-example-plugin]')).toHaveCount(0);
+    await expect(person.locator('[data-find-searchable="body"]')).toHaveCSS('opacity', '1');
   }));
 
 test('?plugins=off shows the reply as the app renders it', ({ browser }) =>
