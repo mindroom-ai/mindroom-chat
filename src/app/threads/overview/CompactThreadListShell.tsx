@@ -225,7 +225,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     if (!record.status.isResolved) return undefined;
     return absent || !!sections?.find((section) => section.id === 'done')?.rootIds.includes(id);
   };
-  const { returning, remember: rememberCard, prepare: prepareWrite, directId } = useResolveReturn(
+  const { ownsMotion, remember: rememberCard, prepare: prepareWrite, directId } = useResolveReturn(
     resolvedHostRef,
     // A remount can render temporary vertical sections before measuring for Columns.
     props.columnsMode === null
@@ -244,13 +244,12 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     prepareResolve: props.prepareResolve,
     prepareWrite,
   });
-  // A projected menu Resolve can move its card, but not the other cards the menu holds.
+  // Let the resolved card move without releasing the order of the other cards.
+  const softBypass = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const bypassIds =
-    directId && directId === menuKey && !pointerPressed && projectedDeparture(directId)
-      ? new Set([directId])
-      : hoverHeld && !hardHeld && localBypass.size
-        ? localBypass
-        : undefined;
+    orderHeld && !pointerPressed && directId && projectedDeparture(directId)
+      ? new Set(softBypass).add(directId)
+      : softBypass;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -447,7 +446,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           focusScope={props.focusScope}
           pinError={props.pinError}
           passive={passive}
-          returningFromResolve={returning}
+          resolveOwnsMotion={ownsMotion}
           indexPending={loading}
           deferRestore={deferArrivals === true}
           onViewport={props.onViewport}

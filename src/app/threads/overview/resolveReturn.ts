@@ -66,7 +66,7 @@ export function useResolveReturn(
   }, []);
   const direct = directRef.current;
   const candidate = direct ?? resolveReturnFrame();
-  const returning =
+  const ownsMotion =
     !!route &&
     !!candidate?.write &&
     (scope === undefined || candidate.scope === scope) &&
@@ -218,5 +218,5 @@ export function useResolveReturn(
     const frame = capture(card);
     if (frame) rememberResolveReturn(frame);
   };
-  return { returning, remember, prepare, directId: returning ? direct?.id : undefined };
+  return { ownsMotion, remember, prepare, directId: ownsMotion ? direct?.id : undefined };
 }
