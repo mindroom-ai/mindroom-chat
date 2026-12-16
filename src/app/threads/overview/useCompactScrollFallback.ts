@@ -270,6 +270,7 @@ export const usePointerPressOverCards = () => {
 
   return {
     pointerPressed,
+    pressRef: releaseRef,
     mouseHovering,
     onPointerEnter: holdHover,
     onPointerMove: holdHover,

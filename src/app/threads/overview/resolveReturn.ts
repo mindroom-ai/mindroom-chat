@@ -66,18 +66,20 @@ export type PrepareCardResolve = (
   stillResolved: () => boolean
 ) => ReturnType<PrepareResolveWrite>;
 
+type DirectFrame = ReturnFrame & { press: (() => void) | undefined };
+
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
   scope: string | undefined,
   passive: boolean,
-  pointerPressed: boolean,
+  pressRef: RefObject<(() => void) | undefined>,
   getRoom: (roomId: string) => Room | undefined,
   // Undefined until the list has projected the resolve; false if the card stays.
   projectedDeparture: (id: string) => boolean | undefined
 ) {
   const route = useContext(UNSAFE_LocationContext);
   const paused = usePanePaused() || passive;
-  const latest = useLatestRef({ projectedDeparture, pointerPressed });
+  const latest = useLatestRef(projectedDeparture);
   const activeRef = useRef<{
     refresh: () => void;
     acceptAnchorScroll: (view: HTMLElement, previousTop: number) => void;
@@ -88,7 +90,7 @@ export function useResolveReturn(
     []
   );
   // The pending-tag store can commit at a higher priority than a trackpad callback's update.
-  const directRef = useRef<ReturnFrame>(undefined);
+  const directRef = useRef<DirectFrame>(undefined);
   const [, refreshDirect] = useReducer((revision: number) => revision + 1, 0);
   const forgetDirect = useCallback((frame: ReturnFrame) => {
     if (directRef.current !== frame) return;
@@ -146,11 +148,12 @@ export function useResolveReturn(
         return;
       }
       const list = host.current;
-      const pressed = arrived && !paused && latest.current.pointerPressed;
+      const press = pressRef.current;
+      const pressed = arrived && !paused && !!press && press !== direct?.press;
       if (presentation?.holdPress(pressed, played) || played || !list) return;
-      // The Resolve click or swipe's own press is not a press on a gliding neighbor.
+      // Wait for a later press, not the touch or click that requested this fold.
       if (direct && !presentation && pressed) return;
-      const left = latest.current.projectedDeparture(frame.id);
+      const left = latest.current(frame.id);
       if (left === false) return stop();
       if (left === undefined) return;
       const pendingWrite = arrived && !paused && !write.written;
@@ -199,7 +202,7 @@ export function useResolveReturn(
     };
     // Activity disconnects layout effects but retains refs. Only the Back frame can survive it.
     return direct ? stop : dispose;
-  }, [direct, forgetDirect, host, latest, paused, route, scope]);
+  }, [direct, forgetDirect, host, latest, paused, pressRef, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.
   useLayoutEffect(() => activeRef.current?.refresh());
@@ -245,13 +248,13 @@ export function useResolveReturn(
         true
       );
       if (!captured) return undefined;
-      const frame: ReturnFrame = { ...captured, arrivalKey: captured.openingKey };
+      const frame: DirectFrame = { ...captured, arrivalKey: captured.openingKey, press: pressRef.current };
       rememberResolveReturn(undefined);
       directRef.current = frame;
       refreshDirect();
       return observeResolveWrite(frame, stillResolved, () => forgetDirect(frame));
     },
-    [captureRef, forgetDirect, host]
+    [captureRef, forgetDirect, host, pressRef]
   );
   const remember = (card?: HTMLElement) => {
     const frame = capture(card);
@@ -262,6 +265,7 @@ export function useResolveReturn(
     remember,
     prepare,
     directId: ownsMotion ? direct?.id : undefined,
+    originPressed: !!direct?.press && direct.press === pressRef.current,
     acceptAnchorScroll,
   };
 }

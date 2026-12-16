@@ -184,7 +184,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
 
-  const { pointerPressed, mouseHovering, ...pointerHandlers } = usePointerPressOverCards();
+  const { pointerPressed, pressRef, mouseHovering, ...pointerHandlers } =
+    usePointerPressOverCards();
   const hardHeld = !passive && (pointerPressed || !!menu);
   const hoverHeld = !passive && mouseHovering;
   const orderHeld = hardHeld || hoverHeld;
@@ -236,6 +237,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     remember: rememberCard,
     prepare,
     directId,
+    originPressed,
     acceptAnchorScroll,
   } = useResolveReturn(
     resolvedHostRef,
@@ -244,7 +246,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ? undefined
       : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
     passive,
-    pointerPressed,
+    pressRef,
     (id) => (room?.roomId === id ? room : resolveRoom?.(id)),
     projectedDeparture
   );
@@ -261,7 +263,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const departingId = directId && projectedDeparture(directId) ? directId : undefined;
   const softBypass = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const bypassIds =
-    orderHeld && !pointerPressed && departingId ? new Set(softBypass).add(departingId) : softBypass;
+    orderHeld && (!pointerPressed || originPressed) && departingId
+      ? new Set(softBypass).add(departingId)
+      : softBypass;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
