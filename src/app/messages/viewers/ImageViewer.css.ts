@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { DefaultReset, config } from 'folds';
+import { DefaultReset, color, config } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
@@ -76,6 +76,8 @@ export const ImageViewerImg = style([
     maxInlineSize: '100cqw',
     maxBlockSize: '100cqh',
     objectFit: 'contain',
+    // Keep transparent art legible with a backing that pans and zooms with the picture.
+    backgroundColor: color.SurfaceVariant.Container,
     userSelect: 'none',
     '@media': {
       '(prefers-reduced-motion: no-preference)': {

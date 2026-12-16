@@ -246,6 +246,14 @@ test('tabbing from More to the picture closes the menu without moving focus', as
   await expect(controls).toBeFocused();
 });
 
+test('transparent art has a light theme backing on the picture itself', async ({ page }) => {
+  await page.goto('/e2e/fixtures/image-viewer.html?theme=light&transparent');
+  const image = page.getByRole('img', { name: 'Test image' });
+  await image.evaluate((element: HTMLImageElement) => element.decode());
+  // Light palette's SurfaceVariant.Container.
+  await expect(image).toHaveCSS('background-color', 'rgb(244, 244, 248)');
+});
+
 test('the desktop viewer is unframed and its chrome never moves the picture', async ({ page }) => {
   await page.goto('/e2e/fixtures/image-viewer.html?theme=dark');
   const dialog = page.getByRole('dialog', { name: 'Test image' });

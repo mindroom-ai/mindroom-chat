@@ -18,7 +18,9 @@ applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 // A 4:3 picture drawn inline, so the viewer needs no homeserver.
 const picture = [
   '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">',
-  '<rect width="800" height="600" fill="#2f6fd6"/>',
+  params.has('transparent')
+    ? '<path d="M80 120h320" stroke="#000" stroke-width="12"/>'
+    : '<rect width="800" height="600" fill="#2f6fd6"/>',
   '<circle cx="400" cy="300" r="180" fill="#ffd166"/>',
   '<rect x="80" y="420" width="640" height="100" rx="24" fill="#06d6a0"/>',
   '</svg>',
