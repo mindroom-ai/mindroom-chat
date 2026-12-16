@@ -1416,7 +1416,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     showLoadOlder: showThreadLoadOlder && !hideOpeningThreadRows && !find.open,
     hasUserScrollIntent: threadUserScrolled,
     readerTookOver,
-    openingSettled: session.snapshot.open.settled,
+    allowShortWheel: visitOpensAtLatest && !forkAt && session.snapshot.open.settled,
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });

@@ -349,7 +349,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         showLoadOlder: !hideRows && (paginatable || (empty && keys.length > 0)),
         hasUserScrollIntent: readerScrolledRef.current.value,
         readerTookOver,
-        openingSettled: coldStub !== 'preview',
+        allowShortWheel: opensAtLatest && coldStub !== 'preview',
         paginateBack,
       });
       const followRepairedEdits = useTimelineLiveEnd({
@@ -1332,7 +1332,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it('pages older replies on an upward wheel after opening settles even with no scroll range', async () => {
+  it('pages and retries on an upward wheel, but not a pinch, on a settled short list', async () => {
     const { scrollElement, paginateBack, render, acceptPage, bottomFollow } = await mountThread(
       undefined,
       true,
@@ -1340,14 +1340,21 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     );
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
-    paginateBack.mockImplementationOnce(async () => {
+    paginateBack.mockImplementation(async () => {
       acceptPage();
     });
+    fireEvent.wheel(scrollElement, { deltaY: -1, ctrlKey: true });
+    expect(paginateBack).not.toHaveBeenCalled();
     fireEvent.wheel(scrollElement, { deltaY: -1 });
     expect(paginateBack).toHaveBeenCalledOnce();
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
 
+    // The accepted page added no rows. The next wheel can retry without a scroll event.
+    fireEvent.wheel(scrollElement, { deltaY: -1 });
+    expect(paginateBack).toHaveBeenCalledTimes(2);
     render(['$root', ...PAGE_ONE, '$latest']);
+    fireEvent.wheel(scrollElement, { deltaY: -1, ctrlKey: true });
+    expect(paginateBack).toHaveBeenCalledTimes(2);
     expect(scrollElement.scrollTop).toBe(0);
   });
 
@@ -1356,7 +1363,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const { scrollElement, paginateBack, render, acceptPage, bottomFollow } = await mountThread(
       undefined,
       true,
-      'spinner'
+      'spinner',
+      'link'
     );
     paginateBack.mockImplementation(async () => {
       acceptPage();
@@ -1370,6 +1378,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render(cached);
     expect(scrollElement.scrollTop).toBeGreaterThan(0);
     expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    render(); // Let the reveal inspect the now-mounted last tile.
+    expect(getComputedStyle(within(scrollElement).getByRole('link')).visibility).toBe('visible');
     fireEvent.scroll(scrollElement); // The browser reports the opening pin's own scroll.
     expect(paginateBack).not.toHaveBeenCalled();
     expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
