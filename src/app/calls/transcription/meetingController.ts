@@ -1,11 +1,7 @@
-import { randomUuid } from '../../lib/randomUuid';
-import { isRecord } from '../../lib/isRecord';
 import {
   MEETING_CAPTURE_PENDING_EVENT,
   type ActiveMeetingSession,
   type MeetingCaptureEvent,
-  type MeetingCaptureHost,
-  type MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
 import {
   AUDIO_QUEUE_LIMIT,
@@ -13,22 +9,13 @@ import {
   type ExternalCall,
   type ExternalCallReceipt,
 } from './externalCall';
-import type { MeetingDispatch } from './meetingCaptureRoute';
-import type {
-  CaptureProblem,
-  CaptureView,
-  Destination,
-  MeetingWatcherOptions,
-} from './meetingCaptureState';
+import type { CaptureProblem, CaptureView, Destination } from './meetingCaptureState';
+import { createMeetingOffers, type MeetingOfferInputs, type VerifiedChoice } from './meetingOffers';
 
 type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
 type End = Extract<MeetingCaptureEvent, { type: 'session-ended' }>;
-type Choice = {
-  destination: Destination;
-  dispatch: MeetingDispatch;
-  hints?: MeetingWatcherOptions;
-};
-type Session = Choice & {
+type Session = {
+  choice: VerifiedChoice;
   native: ActiveMeetingSession;
   check: AbortController;
   held: Record<Stretch['source'], Stretch[]>;
@@ -37,7 +24,7 @@ type Session = Choice & {
 };
 
 const recording = (
-  { native: { appName, paused }, destination }: Session,
+  { native: { appName, paused }, choice: { destination } }: Session,
   phase: NonNullable<CaptureView['recording']>['phase']
 ): CaptureView['recording'] => ({
   appName,
@@ -46,19 +33,7 @@ const recording = (
   phase: phase === 'checking' || phase === 'starting' ? phase : paused ? 'paused' : 'live',
 });
 
-const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
-const WATCHER_RETRY_MS = 60_000;
-const roomIdValid = (id: string) => /^![^\s\p{Cc}\p{Cf}]{1,254}$/u.test(id);
-
-type Options = {
-  host: MeetingCaptureHost;
-  resolveDispatch: (
-    roomId: string,
-    signal: AbortSignal,
-    explicit: boolean
-  ) => Promise<MeetingDispatch | undefined>;
-  eligible: (roomId: string) => boolean;
-  roomName?: (roomId: string) => string | undefined;
+type Options = MeetingOfferInputs & {
   open: (roomId: string, threadId?: string) => void;
   showLive: (roomId: string, callId: string) => void;
   confirmDelivery: (
@@ -69,24 +44,15 @@ type Options = {
 };
 
 export function createMeetingController({
-  host,
-  resolveDispatch,
-  eligible,
-  roomName,
   open,
   showLive,
   confirmDelivery,
+  ...inputs
 }: Options) {
+  const { host, eligible } = inputs;
   const scope = new AbortController();
   const changes = new Set<() => void>();
   let view: CaptureView = { pending: false, finishing: false, gap: false };
-  let hints: MeetingWatcherOptions | undefined;
-  let configured = new Map<string, Choice>();
-  // A stale personal choice may never be represented as shared on this account.
-  const privateIds = new Set<string>();
-  let nativeConfig: MeetingWatcherConfig | undefined;
-  let dirty = false;
-  let retry: ReturnType<typeof setTimeout> | undefined;
   let active: Session | undefined;
   let draining: ExternalCall | undefined;
   let release: Promise<void> | undefined;
@@ -96,192 +62,13 @@ export function createMeetingController({
     view = { ...view, ...patch };
     changes.forEach((change) => change());
   };
-  const cancelRetry = () => {
-    clearTimeout(retry);
-    retry = undefined;
-  };
-  const status = ({
-    supported,
-    unsupportedReason,
-    watcherEnabled,
-    permissions,
-  }: Awaited<ReturnType<MeetingCaptureHost['getStatus']>>) => {
-    update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
-    if (watcherEnabled) cancelRetry();
-    else if (hints?.enabled && !occupied()) scheduleRetry();
-  };
-  const check = async (
-    id: string,
-    caller: AbortSignal,
-    dispatch?: MeetingDispatch,
-    explicit = false
-  ): Promise<Choice> => {
-    if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
-    const signal = AbortSignal.any([scope.signal, caller, AbortSignal.timeout(12_000)]);
-    const route = dispatch ?? (await resolveDispatch(id, signal, explicit));
-    signal.throwIfAborted();
-    if (!route?.authorize()) throw new Error('No trusted destination route');
-    const result = await route.http.request(
-      `/api/call-transcripts/v1/destination?${new URLSearchParams({ roomId: id })}`,
-      { method: 'GET', signal, cache: 'no-store', redirect: 'error' }
-    );
-    signal.throwIfAborted();
-    if (
-      !route.authorize() ||
-      !eligible(id) ||
-      !isRecord(result) ||
-      result.id !== id ||
-      typeof result.label !== 'string' ||
-      typeof result.isPersonalAssistant !== 'boolean'
-    ) {
-      throw new Error('Unverified destination');
-    }
-    const name = result.label === id ? (roomName?.(id) ?? id) : result.label;
-    const label = Array.from(name.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim())
-      .slice(0, 80)
-      .join('');
-    return {
-      destination: { id, label: label || id.slice(0, 80), personal: result.isPersonalAssistant },
-      dispatch: route,
-    };
-  };
-  const choices = async (ids: readonly string[]) => {
-    const offeredHints = hints;
-    const checks = await Promise.allSettled(
-      [...new Set(ids)].slice(0, 20).map((id) => check(id, scope.signal))
-    );
-    return checks.flatMap((result) =>
-      result.status === 'fulfilled' ? [{ ...result.value, hints: offeredHints }] : []
-    );
-  };
-  const turnOff = () => {
-    configured.clear();
-    nativeConfig = undefined;
-    return host.setWatcherConfig(OFF);
-  };
-  const configure = async (
-    rooms: readonly Choice[],
-    enabled: boolean,
-    preferred: string | null
-  ) => {
-    const usable = ({ destination: { id, personal }, dispatch, hints: source }: Choice) =>
-      (!source || source === hints) &&
-      eligible(id) &&
-      dispatch.authorize() &&
-      (personal || !privateIds.has(id));
-    const verified = rooms.filter(usable);
-    if (scope.signal.aborted || occupied()) return false;
-    if (!verified.length) {
-      if (configured.size) status(await turnOff());
-      return false;
-    }
-    const ignored = hints?.ignored ?? [];
-    const observeOnly =
-      !enabled && hints?.enabled && hints.roomIds.some((id) => roomIdValid(id) && eligible(id));
-    const destinations = verified.map(({ destination }) => destination);
-    // The offer ID fences consent, not the native process or its opted-in episode history.
-    const draft: MeetingWatcherConfig = {
-      offerId: randomUuid(),
-      enabled,
-      ...(observeOnly && { observeOnly: true }),
-      destinations,
-      defaultDestinationId:
-        destinations.find(
-          ({ id, personal }) => personal && (preferred === null || id === preferred)
-        )?.id ?? null,
-      ...(ignored.length > 0 && { ignoredBundleIds: ignored }),
-    };
-    configured = new Map(verified.map((choice) => [choice.destination.id, choice]));
-    destinations.forEach(({ id, personal }) => {
-      if (personal) privateIds.add(id);
-    });
-    nativeConfig = draft;
-    try {
-      status(await host.setWatcherConfig(draft));
-    } catch (error) {
-      await turnOff().catch(() => undefined);
-      throw error;
-    }
-    return true;
-  };
   const occupied = () => !!active || view.finishing;
-  const busy = () => view.pending || occupied() || view.prompting || scope.signal.aborted;
-  const scheduleRetry = () => {
-    if (retry || scope.signal.aborted || view.status?.supported === false) return;
-    retry = setTimeout(() => {
-      retry = undefined;
-      dirty = true;
-      void refreshWatcher();
-    }, WATCHER_RETRY_MS);
-  };
-  const refreshWatcher = async (afterSession = false) => {
-    if (scope.signal.aborted) return;
-    if ((nativeConfig?.enabled || nativeConfig?.observeOnly) && !hints?.enabled) {
-      // Stop observing immediately, without dropping active consent or the saved-session IDs.
-      const offered = configured;
-      const disabled = {
-        ...nativeConfig,
-        enabled: false,
-        ...(nativeConfig.observeOnly && { observeOnly: false }),
-      };
-      nativeConfig = disabled;
-      dirty = false;
-      try {
-        status(await host.setWatcherConfig(disabled));
-      } catch {
-        if (!scope.signal.aborted && configured === offered) await turnOff().catch(() => undefined);
-      }
-      return;
-    }
-    if ((!dirty && !(afterSession && nativeConfig?.enabled)) || busy()) return;
-    dirty = false;
-    if (view.status?.supported === false || (!configured.size && !hints?.enabled)) return;
-    update({ pending: true });
-    try {
-      const current = hints;
-      const rooms = current?.enabled ? await choices(current.roomIds) : [];
-      if (!scope.signal.aborted && current === hints) {
-        if (occupied()) {
-          dirty = true;
-          return;
-        }
-        const ok = await configure(rooms, !!current?.enabled, current?.preferred ?? null);
-        if (!ok && hints?.enabled) scheduleRetry();
-      }
-    } catch {
-      if (hints?.enabled) scheduleRetry();
-    } finally {
-      update({ pending: false });
-      void refreshWatcher();
-    }
-  };
-
-  const start = async (roomId?: string) => {
-    if (busy() || view.status?.supported === false) return;
-    const current = hints;
-    update({ roomId, pending: true, issue: undefined, result: undefined, gap: false });
-    try {
-      const rooms =
-        roomId !== undefined
-          ? [await check(roomId, scope.signal, undefined, true)]
-          : await choices(current?.roomIds ?? []);
-      if (scope.signal.aborted || occupied() || (roomId === undefined && current !== hints)) return;
-      if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null)))
-        throw new Error('No verified destinations');
-      if (scope.signal.aborted) return;
-      if ([...configured.values()].some(({ dispatch }) => !dispatch.authorize())) {
-        throw new Error('Destination changed before the prompt');
-      }
-      update({ prompting: true });
-      await host.requestManualPrompt();
-    } catch {
-      update({ issue: 'destinationsUnavailable', prompting: false });
-      dirty = true;
-    } finally {
-      update({ pending: false });
-      void refreshWatcher();
-    }
-  };
+  const offers = createMeetingOffers(inputs, {
+    signal: scope.signal,
+    occupied,
+    get: () => view,
+    update,
+  });
 
   const fail = (item: Session, issue: CaptureProblem) => {
     if (active !== item || scope.signal.aborted) return;
@@ -291,54 +78,52 @@ export function createMeetingController({
     item.held = { self: [], remote: [] };
     update({ issue });
     // Replacing a healthy watcher would drop native suppression for this mic episode.
-    if (issue !== 'roomBusy' || !item.dispatch.authorize()) dirty = true;
+    if (issue !== 'roomBusy' || !item.choice.dispatch.authorize()) offers.invalidate();
     if (item.ended) {
       void end(item, item.ended);
       return;
     }
     void host.stop(item.native.sessionId).catch(async () => {
       if (active !== item) return;
-      dirty = true;
-      const stopped = await turnOff().catch(() => undefined);
+      offers.invalidate();
+      const stopped = await offers.reset().catch(() => undefined);
       if (active !== item) return;
       active = undefined;
-      if (stopped) status(stopped);
+      if (stopped) offers.status(stopped);
       update({ recording: undefined, stopping: false, issue: 'hostFailed' });
-      void refreshWatcher();
+      void offers.refresh();
     });
   };
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
-    const choice = configured.get(native.destinationId);
-    const stale = native.offerId !== nativeConfig?.offerId;
-    if (
-      stale ||
-      occupied() ||
-      !choice ||
-      (!view.prompting && !(nativeConfig?.enabled && hints?.enabled)) ||
-      hints?.ignored.includes(native.bundleId) ||
-      nativeConfig?.ignoredBundleIds?.includes(native.bundleId)
-    ) {
+    const choice = offers.match(native, !!view.prompting);
+    const stale = native.offerId !== offers.offerId();
+    if (occupied() || !choice) {
       const incumbent = active;
-      const offered = configured;
       if (!stale && view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
         await host.stop(native.sessionId);
       } catch {
-        if (!scope.signal.aborted && active === incumbent && configured === offered) {
-          if (hints?.enabled) dirty = true;
+        // Never let a stale start (including a rejected Stop) consume a newer offer.
+        if (
+          !stale &&
+          !scope.signal.aborted &&
+          active === incumbent &&
+          offers.offerId() === native.offerId
+        ) {
+          offers.invalidate('watching');
           if (view.prompting) update({ prompting: false, issue: 'hostFailed' });
-          await turnOff().catch(() => undefined);
+          await offers.reset().catch(() => undefined);
         }
       }
       // Native has consumed its prompt even if Chat rejects the session before admission.
-      if (!stale && hints?.enabled && !occupied()) dirty = true;
-      void refreshWatcher();
+      if (!stale && !occupied()) offers.invalidate('watching');
+      void offers.refresh();
       return;
     }
     const { destination, dispatch } = choice;
     const item: Session = {
-      ...choice,
+      choice,
       native,
       check: new AbortController(),
       held: { self: [], remote: [] },
@@ -354,7 +139,7 @@ export function createMeetingController({
     });
     let fresh: Destination;
     try {
-      ({ destination: fresh } = await check(destination.id, item.check.signal, dispatch));
+      fresh = await offers.reverify(choice, item.check.signal);
     } catch {
       if (!item.check.signal.aborted) fail(item, 'destinationsUnavailable');
       return;
@@ -363,9 +148,7 @@ export function createMeetingController({
     if (
       destination.personal !== fresh.personal ||
       destination.label !== fresh.label ||
-      (item.ended &&
-        (configured.get(destination.id)?.destination !== destination ||
-          (item.hints && item.hints !== hints)))
+      (item.ended && !offers.isCurrentChoice(choice, true))
     ) {
       fail(item, 'destinationChanged');
       return;
@@ -400,6 +183,7 @@ export function createMeetingController({
               ? 'CAPTURE_FAILED'
               : undefined));
     const call = item.call;
+    const { destination, dispatch } = item.choice;
     // A clean native end may flush speech before the existing admission check answers.
     if (
       !error &&
@@ -407,8 +191,8 @@ export function createMeetingController({
       !item.check.signal.aborted &&
       !item.native.paused &&
       (item.held.self.length || item.held.remote.length) &&
-      configured.get(item.destination.id)?.destination === item.destination &&
-      item.dispatch.authorize()
+      offers.isCurrentChoice(item.choice) &&
+      dispatch.authorize()
     ) {
       item.ended = event;
       update({ recording: undefined, stopping: false, finishing: true });
@@ -436,16 +220,16 @@ export function createMeetingController({
         update({ issue: 'callFailed' });
         return;
       }
-      const { id, label } = item.destination;
-      const eventId = item.dispatch.authorize()
+      const { id, label } = destination;
+      const eventId = dispatch.authorize()
         ? await confirmDelivery(id, receipt, scope.signal)
         : undefined;
       if (scope.signal.aborted) return;
-      if (!eventId || !item.dispatch.authorize()) {
+      if (!eventId || !dispatch.authorize()) {
         update({ issue: 'deliveryUnconfirmed' });
         return;
       }
-      update({ result: { destination: item.destination, eventId } });
+      update({ result: { destination, eventId } });
       await host
         .notifySaved(event.sessionId, { roomId: id, destinationLabel: label, eventId })
         .catch(() => undefined);
@@ -453,14 +237,14 @@ export function createMeetingController({
       update({ issue: 'deliveryUnconfirmed' });
     } finally {
       if (call && !error) update({ finishing: false });
-      void refreshWatcher(event.reason !== 'helper-crashed');
+      void offers.refresh(event.reason !== 'helper-crashed');
     }
   };
 
   const listener = (event: MeetingCaptureEvent) => {
     if (scope.signal.aborted) return;
     if (event.type === 'status') {
-      status(event.status);
+      offers.status(event.status);
       return;
     }
     if (event.type === 'open-destination') {
@@ -468,16 +252,16 @@ export function createMeetingController({
       return;
     }
     if (event.type === 'prompt-dismissed') {
-      if (view.prompting && event.offerId === nativeConfig?.offerId) {
+      if (view.prompting && event.offerId === offers.offerId()) {
         update({ prompting: false, issue: event.errorCode });
-        if (hints?.enabled) dirty = true;
-        void refreshWatcher();
+        offers.invalidate('watching');
+        void offers.refresh();
       }
       return;
     }
     if (event.type === 'session-started') {
-      if (view.prompting && hints?.enabled && event.session.offerId === nativeConfig?.offerId)
-        dirty = true;
+      if (view.prompting && event.session.offerId === offers.offerId())
+        offers.invalidate('watching');
       void admit(event.session);
       return;
     }
@@ -514,7 +298,7 @@ export function createMeetingController({
     .getStatus()
     .then(async (snapshot) => {
       if (scope.signal.aborted) return;
-      status(snapshot.activeSession && !active ? await host.setWatcherConfig(OFF) : snapshot);
+      offers.status(snapshot.activeSession && !active ? await offers.reset() : snapshot);
     })
     .catch(() => update({ issue: 'hostFailed' }));
 
@@ -526,21 +310,9 @@ export function createMeetingController({
         changes.delete(change);
       };
     },
-    setWatcher: (options?: MeetingWatcherOptions) => {
-      hints = options;
-      cancelRetry();
-      dirty = true;
-      queueMicrotask(() => void refreshWatcher());
-    },
-    recheckRoom: (id: string) => {
-      // Installed automatic offers must follow local eligibility, even if preferences did not change.
-      if (scope.signal.aborted) return;
-      const offer = nativeConfig?.enabled && configured.get(id);
-      if (!offer || (eligible(id) && offer.dispatch.authorize())) return;
-      dirty = true;
-      void refreshWatcher();
-    },
-    start,
+    setWatcher: offers.setWatcher,
+    recheckRoom: offers.recheckRoom,
+    start: offers.start,
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;
       if (!item || item.ended || view.stopping) return;
@@ -557,7 +329,6 @@ export function createMeetingController({
     dispose: () => {
       if (release) return release;
       scope.abort();
-      cancelRetry();
       unsubscribe();
       globalThis.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, warnBeforeShutdown);
       active?.check.abort();
@@ -565,12 +336,8 @@ export function createMeetingController({
       draining?.dispose();
       active = undefined;
       draining = undefined;
-      configured.clear();
       changes.clear();
-      release = host.setWatcherConfig(OFF).then(
-        () => undefined,
-        () => undefined
-      );
+      release = offers.dispose();
       return release;
     },
   };

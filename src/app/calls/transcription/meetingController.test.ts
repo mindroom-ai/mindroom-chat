@@ -568,6 +568,50 @@ it.each(['restore', 'prompt', 'recording', 'delivery'] as const)(
   }
 );
 
+it.each(['verification', 'installation'] as const)(
+  'discards an opt-in result that arrives after opt-out during %s',
+  async (stage) => {
+    vi.useFakeTimers();
+    try {
+      const x = rig();
+      const initial = await x.host.getStatus();
+      let complete: (() => void) | undefined;
+      if (stage === 'verification') {
+        x.request.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              complete = () => resolve(shared);
+            })
+        );
+      } else {
+        x.host.setWatcherConfig.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              complete = () => resolve({ ...initial, watcherEnabled: true });
+            })
+        );
+      }
+      x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(complete).toBeTypeOf('function');
+      x.controller.setWatcher();
+      await vi.advanceTimersByTimeAsync(0);
+      complete?.();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(x.controller.get()).toMatchObject({
+        pending: false,
+        status: { watcherEnabled: false },
+      });
+      expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual(
+        stage === 'verification' ? [] : [true, false]
+      );
+      expect(x.request).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
 it('clears observation while a manual offer is still being installed', async () => {
   const x = rig();
   x.controller.setWatcher({
@@ -663,24 +707,28 @@ it('restores automatic consent after a blank manual cancel without releasing the
   expect(new Set(configs().map(({ offerId }) => offerId)).size).toBe(3);
 });
 
-it('does not consume a new same-room manual chooser on a stale outcome or start', async () => {
-  const x = rig();
-  x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
-  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledOnce());
-  const old = x.host.setWatcherConfig.mock.lastCall![0].offerId!;
-  x.changeAuthority();
-  x.setDestination({ ...shared, isPersonalAssistant: true });
-  await x.controller.start(shared.id);
-  const next = x.host.setWatcherConfig.mock.lastCall![0].offerId!;
-  x.emit({ type: 'prompt-dismissed', offerId: old, errorCode: 'CAPTURE_FAILED' });
-  expect(x.controller.get().prompting).toBe(true);
-  x.consent(shared.id, 'stale', old);
-  await vi.waitFor(() => expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale'));
-  expect(x.controller.get().prompting).toBe(true);
-  expect(x.posts()).toEqual([]);
-  x.consent(shared.id, 'current', next);
-  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
-});
+it.each([false, true])(
+  'does not consume a new same-room manual chooser on stale events (stop fails: %s)',
+  async (stopFails) => {
+    const x = rig();
+    x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledOnce());
+    const old = x.host.setWatcherConfig.mock.lastCall![0].offerId!;
+    x.changeAuthority();
+    x.setDestination({ ...shared, isPersonalAssistant: true });
+    await x.controller.start(shared.id);
+    const next = x.host.setWatcherConfig.mock.lastCall![0].offerId!;
+    x.emit({ type: 'prompt-dismissed', offerId: old, errorCode: 'CAPTURE_FAILED' });
+    expect(x.controller.get().prompting).toBe(true);
+    if (stopFails) x.host.stop.mockRejectedValueOnce(new Error('Stale stop failed'));
+    x.consent(shared.id, 'stale', old);
+    await vi.waitFor(() => expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('stale'));
+    expect(x.controller.get().prompting).toBe(true);
+    expect(x.posts()).toEqual([]);
+    x.consent(shared.id, 'current', next);
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  }
+);
 
 it('rechecks the whole automatic offer in place on a policy-only edit', async () => {
   const x = rig();

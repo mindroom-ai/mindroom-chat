@@ -198,28 +198,58 @@ function fixture(primary: boolean, { realMainWindow = false } = {}) {
   };
 }
 
+function fakeMeetingCapture() {
+  const helper = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    kill: vi.fn(() => true),
+  });
+  const commands: string[] = [];
+  helper.stdin.setEncoding('utf8').on('data', (command: string) => commands.push(command));
+  const spawn = vi.fn(() => helper);
+  const create: typeof createMeetingCapture = (_directory, _version, io) =>
+    new MeetingCaptureManager(undefined, { ...io, spawn });
+  const createCapture = vi.fn(create);
+  vi.doMock('./meetingCapture', () => ({ createMeetingCapture: createCapture }));
+  const write = (type: string, fields: object) =>
+    helper.stdout.write(`${JSON.stringify({ type, ...fields })}\n`);
+  const offerId = '10000000-0000-4000-8000-000000000001';
+  const destination = { id: '!meeting:example.test', label: 'Test room' };
+  const configure = () => {
+    const created = createCapture.mock.results[0];
+    if (created?.type !== 'return') throw new Error('Meeting manager was not created');
+    const capture = created.value;
+    capture.configure({
+      offerId,
+      enabled: true,
+      destinations: [destination],
+      defaultDestinationId: null,
+    });
+    return capture;
+  };
+  const start = (sessionId: string) =>
+    write('session-started', {
+      offerId,
+      manual: false,
+      sessionId,
+      destinationId: destination.id,
+      appName: 'Example meeting',
+      bundleId: 'example.test.meeting',
+      pid: 123,
+      startedAtMs: 1000,
+    });
+  const stop = (sessionId: string) => write('session-ended', { sessionId, reason: 'user-stop' });
+  return { helper, commands, spawn, configure, write, start, stop };
+}
+
 it.each([false, true])(
   'warns before quitting with capture paused=%s and keeps it alive on a veto',
   async (paused) => {
     const { app, contents, page, showMessageBox, close } = fixture(true, { realMainWindow: true });
-    const helper = Object.assign(new EventEmitter(), {
-      stdin: new PassThrough(),
-      stdout: new PassThrough(),
-      kill: vi.fn(() => true),
-    });
-    const commands: string[] = [];
-    helper.stdin.setEncoding('utf8').on('data', (command: string) => commands.push(command));
-    const spawn = vi.fn(() => helper);
-    const create: typeof createMeetingCapture = (_directory, _version, io) =>
-      new MeetingCaptureManager(undefined, { ...io, spawn });
-    const createCapture = vi.fn(create);
-    vi.doMock('./meetingCapture', () => ({ createMeetingCapture: createCapture }));
+    const { helper, commands, spawn, configure, write, start, stop } = fakeMeetingCapture();
     try {
       await import('./index');
       const { isQuitting } = await import('./mainWindow');
-      const created = createCapture.mock.results[0];
-      if (created?.type !== 'return') throw new Error('Meeting manager was not created');
-      const capture = created.value;
       // A busy renderer with no prior meeting is irrelevant, even when the helper is supported.
       const execute = contents.mainFrame.executeJavaScript.getMockImplementation()!;
       contents.mainFrame.executeJavaScript.mockReturnValue(new Promise(() => undefined));
@@ -229,26 +259,8 @@ it.each([false, true])(
       expect(contents.mainFrame.executeJavaScript).not.toHaveBeenCalled();
       contents.mainFrame.executeJavaScript.mockImplementation(execute);
       contents.emit('will-prevent-unload');
-      const destination = { id: '!meeting:example.test', label: 'Test room' };
-      const offerId = '10000000-0000-4000-8000-000000000001';
-      capture.configure({
-        offerId,
-        enabled: true,
-        destinations: [destination],
-        defaultDestinationId: null,
-      });
-      const write = (type: string, fields: object) =>
-        helper.stdout.write(`${JSON.stringify({ type, ...fields })}\n`);
-      write('session-started', {
-        offerId,
-        manual: false,
-        sessionId: 'fake-session',
-        destinationId: destination.id,
-        appName: 'Example meeting',
-        bundleId: 'example.test.meeting',
-        pid: 123,
-        startedAtMs: 1000,
-      });
+      const capture = configure();
+      start('fake-session');
       if (paused) write('session-paused', { sessionId: 'fake-session', paused: true });
       const active = capture.status();
       expect(active.activeSession?.paused).toBe(paused);
@@ -337,7 +349,7 @@ it.each([false, true])(
       // The native session ends immediately, but the renderer still owns transport work.
       const draining = (event: Event) => event.preventDefault();
       page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, draining);
-      write('session-ended', { sessionId: 'fake-session', reason: 'user-stop' });
+      stop('fake-session');
       expect(capture.status().activeSession).toBeNull();
       await expect(release('if-idle', contents)).resolves.toEqual({ ok: true, value: false });
       ask(0);
@@ -358,6 +370,19 @@ it.each([false, true])(
       }
 
       page.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, draining);
+      const frame = contents.mainFrame;
+      let finishProbe!: (allowed: boolean) => void;
+      frame.executeJavaScript.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishProbe = resolve;
+        })
+      );
+      const releaseOldFrame = release('if-idle', contents);
+      contents.mainFrame = { ...frame };
+      finishProbe(true);
+      await expect(releaseOldFrame).resolves.toEqual({ ok: true, value: false });
+      expect(helper.stdin.writableEnded).toBe(false);
+
       expect(beforeQuit().preventDefault).toHaveBeenCalledOnce();
       await setImmediate();
       expect(app.quit).toHaveBeenCalledTimes(2);
@@ -368,6 +393,46 @@ it.each([false, true])(
       app.emit('will-quit', { preventDefault: vi.fn() });
       expect(capture.status()).toMatchObject({ watcherEnabled: false, activeSession: null });
       expect(commands.filter((line) => line === '{"type":"quit"}\n')).toHaveLength(1);
+    } finally {
+      close();
+      helper.emit('close');
+      vi.doUnmock('./meetingCapture');
+    }
+  }
+);
+
+it.each([false, true])(
+  'does not apply a quit approval to a later session (already draining: %s)',
+  async (draining) => {
+    const { app, page, showMessageBox, close } = fixture(true, { realMainWindow: true });
+    const { helper, configure, start, stop } = fakeMeetingCapture();
+    try {
+      await import('./index');
+      const capture = configure();
+      start('first');
+      expect(capture.status().activeSession?.sessionId).toBe('first');
+
+      let approve!: (value: Electron.MessageBoxReturnValue) => void;
+      showMessageBox.mockReturnValueOnce(
+        new Promise((resolve) => {
+          approve = resolve;
+        })
+      );
+      const event = { preventDefault: vi.fn() };
+      app.emit('before-quit', event);
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(showMessageBox).toHaveBeenCalledOnce();
+      stop('first');
+      start('second');
+      expect(capture.status().activeSession?.sessionId).toBe('second');
+      if (draining) {
+        stop('second');
+        page.addEventListener(MEETING_CAPTURE_PENDING_EVENT, (pending) => pending.preventDefault());
+      }
+      approve({ response: 1, checkboxChecked: false });
+      await setImmediate();
+      expect(app.quit).not.toHaveBeenCalled();
+      expect(helper.stdin.writableEnded).toBe(false);
     } finally {
       close();
       helper.emit('close');

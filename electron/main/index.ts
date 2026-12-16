@@ -33,13 +33,7 @@ import {
   showMainWindow,
   updateWindowTitle,
 } from './mainWindow';
-import { createMeetingCapture, type MeetingCaptureManager } from './meetingCapture';
-import {
-  meetingTransportPending,
-  registerMeetingCaptureHandlers,
-  sendMeetingCaptureEvent,
-  watchMeetingOwner,
-} from './meetingCaptureIpc';
+import { createMeetingOwner } from './meetingOwner';
 import { buildMenuTemplate, toggleWindowDevTools } from './menu';
 import {
   autoLaunchProfiles,
@@ -227,44 +221,9 @@ const notifyAppUrl = (): void => getMainWindow()?.webContents.send('desktop:app-
 
 const authCallback = createAuthCallback(notifyAppUrl, focusMainWindow);
 let primaryServices: ReturnType<typeof createPrimaryServices> | undefined;
-let meetingCapture: MeetingCaptureManager | undefined;
 let desktopProfiles: ReturnType<typeof createDesktopProfiles> | undefined;
 let appInitialized = false;
 let linuxProfileLauncher: ReturnType<typeof createLinuxProfileLauncher> | undefined;
-
-// Only an owner that received an end event could still have a drain after native capture stops.
-const meetingHistory = new WeakSet<Electron.WebContents>();
-const possibleDrainOwner = () => mainOwners().find((owner) => meetingHistory.has(owner));
-const capturePending = async (): Promise<boolean> =>
-  Boolean(meetingCapture?.status().activeSession) ||
-  (await meetingTransportPending(possibleDrainOwner())) ||
-  Boolean(meetingCapture?.status().activeSession);
-
-let confirmingCaptureQuit = false;
-const confirmCaptureQuit = async (): Promise<boolean> => {
-  if (confirmingCaptureQuit) return false;
-  confirmingCaptureQuit = true;
-  try {
-    const active = meetingCapture?.status().activeSession;
-    if (!active && !(await capturePending())) return true;
-    // A native warning works even if Stop came from the helper and the page has no user gesture.
-    const { response } = await dialog.showMessageBox({
-      type: 'warning',
-      message: 'Meeting transcription is still in progress.',
-      detail:
-        'Quitting now can discard unsaved audio. Cancel, then stop any active transcription and wait for it to finish.',
-      buttons: ['Cancel', 'Quit Anyway'],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    const current = meetingCapture?.status().activeSession;
-    return response === 1 && (!current || current.sessionId === active?.sessionId);
-  } catch {
-    return false;
-  } finally {
-    confirmingCaptureQuit = false;
-  }
-};
 
 const prepareForQuit = (): void => {
   if (isQuitting()) return;
@@ -302,6 +261,15 @@ const openUrl = async (url: string): Promise<void> => {
   if (telemetry) telemetry.externalOpens.push(url);
   else await shell.openExternal(url);
 };
+const meeting = createMeetingOwner({
+  isPrimaryProfile,
+  isTest,
+  mainOwners,
+  openSettings: openUrl,
+  focus: focusMainWindow,
+  isQuitting,
+  warn: (options) => dialog.showMessageBox(options),
+});
 const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
 const registerWindowHandlers = (screenShare: boolean): void => {
   const appWindows = isTest
@@ -454,30 +422,6 @@ const initializeApp = (): void => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate));
   };
 
-  // Only the primary profile owns this system-wide input watcher. Creating the manager is passive.
-  const meetingBlocked = new WeakSet<Electron.WebContents>();
-  // Quit is still vetoable in before-quit. Preserve the live owner's IPC and audio until teardown.
-  const meetingOwners = () => mainOwners().filter((owner) => !meetingBlocked.has(owner));
-  const releaseMeeting = (owner: Electron.WebContents) => {
-    meetingBlocked.add(owner);
-    meetingHistory.delete(owner);
-    meetingCapture?.release();
-  };
-  const releaseIdleMeeting = async (owner = mainOwners()[0]): Promise<boolean> => {
-    if (!owner || !meetingCapture || meetingBlocked.has(owner)) return true;
-    const frame = owner.mainFrame;
-    if (await capturePending()) return false;
-    if (
-      owner !== mainOwners()[0] ||
-      frame !== owner.mainFrame ||
-      isQuitting() ||
-      meetingCapture.status().activeSession
-    ) {
-      return false;
-    }
-    releaseMeeting(owner);
-    return true;
-  };
   if (isPrimaryProfile) {
     primaryServices = createPrimaryServices({
       isTest,
@@ -487,8 +431,8 @@ const initializeApp = (): void => {
       focusMainWindow,
       openDesktopAccessSettings: () => openMainWindowSurface('open-desktop-access-settings'),
       prepareForQuit,
-      capturePending,
-      releaseIdleMeeting,
+      capturePending: meeting.capturePending,
+      releaseIdleMeeting: meeting.releaseIdle,
       closeSecondaries: profiles?.closeSecondaries,
       hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
@@ -498,37 +442,16 @@ const initializeApp = (): void => {
     });
   }
   const activeDesktopAccess = primaryServices?.desktopAccess;
-  if (isPrimaryProfile && !isTest) {
-    meetingCapture = createMeetingCapture(
-      app.isPackaged ? process.resourcesPath : __dirname,
-      systemVersion,
-      {
-        openSettings: openUrl,
-        focus: focusMainWindow,
-        emit: (event) => {
-          const owner = meetingOwners()[0];
-          if (owner && event.type === 'session-ended') meetingHistory.add(owner);
-          sendMeetingCaptureEvent(owner, event);
-        },
-      }
-    );
-    registerMeetingCaptureHandlers(
-      mainOwners,
-      meetingCapture,
-      releaseMeeting,
-      releaseIdleMeeting,
-      meetingBlocked
-    );
-  }
+  const meetingCapture = meeting.initialize(
+    app.isPackaged ? process.resourcesPath : __dirname,
+    systemVersion
+  );
   configureMainWindow({
     screenShare,
     updater: Boolean(primaryServices?.updates),
     desktopAccess: activeDesktopAccess?.isAvailable(),
-    meetingCapture: Boolean(meetingCapture),
-    onMainContents: (contents) => {
-      if (meetingCapture)
-        watchMeetingOwner(contents, releaseMeeting, (owner) => meetingBlocked.delete(owner));
-    },
+    meetingCapture,
+    onMainContents: meeting.watch,
     profile: profiles?.active,
     onQuitCancelled: () => primaryServices?.updates?.cancelInstall(),
     onWindowFocus: () => {
@@ -603,12 +526,12 @@ if (gotLock) {
   });
 
   app.on('before-quit', (event) => {
-    if (isQuitting() || (!meetingCapture?.status().activeSession && !possibleDrainOwner())) {
+    if (isQuitting() || !meeting.needsQuitCheck()) {
       prepareForQuit();
       return;
     }
     event.preventDefault();
-    void confirmCaptureQuit().then((confirmed) => {
+    void meeting.confirmQuit().then((confirmed) => {
       if (!confirmed || isQuitting()) return;
       prepareForQuit();
       app.quit();
@@ -616,8 +539,7 @@ if (gotLock) {
   });
   void app.whenReady().then(initializeApp);
   app.on('will-quit', (event) => {
-    // Owner destruction usually released capture already. The renderer can no longer veto quit.
-    meetingCapture?.release();
+    meeting.release();
     if (primaryServices?.holdQuit(event)) return;
     stopClipboardSource();
     primaryServices?.close();
