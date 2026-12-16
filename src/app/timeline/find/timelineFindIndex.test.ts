@@ -380,50 +380,56 @@ it('indexes sender names visible in the layout or after an inserted notice', () 
       'alice'
     ).map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
-  const withNotice = { ...options, hasContentAfter: (event: MatrixEvent) => event.getId() === '$a' };
+  const withNotice = {
+    ...options,
+    hasContentAfter: (event: MatrixEvent) => event.getId() === '$a',
+  };
   expect(
     buildTimelineFindIndex(timelineFindEntries(withNotice), 'alice').map((m) => m.eventId)
   ).toEqual(['$a', '$b']);
 });
 
-it.each(['no_report', 'running'])('skips a %s silent fold in Find and unread positions', (outcome) => {
-  const room = { getMember: () => null } as unknown as Room;
-  const fold = message(
-    '$silent',
-    {
-      body: 'Silent detail',
-      'io.mindroom.silent_scheduled': true,
-      'io.mindroom.suppress_push': true,
-      'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.scheduled_run': {
-        version: 1,
-        outcome,
-        task_id: 'sample',
-        trigger_event_id: '$trigger',
-        agent_name: 'sample-agent',
-        started_at_ms: 0,
-        ...(outcome === 'no_report' && { ended_at_ms: 1 }),
+it.each(['no_report', 'running'])(
+  'skips a %s silent fold in Find and unread positions',
+  (outcome) => {
+    const room = { getMember: () => null } as unknown as Room;
+    const fold = message(
+      '$silent',
+      {
+        body: 'Silent detail',
+        'io.mindroom.silent_scheduled': true,
+        'io.mindroom.suppress_push': true,
+        'io.mindroom.stream_status': 'streaming',
+        'io.mindroom.scheduled_run': {
+          version: 1,
+          outcome,
+          task_id: 'sample',
+          trigger_event_id: '$trigger',
+          agent_name: 'sample-agent',
+          started_at_ms: 0,
+          ...(outcome === 'no_report' && { ended_at_ms: 1 }),
+        },
       },
-    },
-    { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }
-  );
-  const getAbsoluteIndex = vi.fn((index: number) => index);
-  const entries = timelineFindEntries({
-    events: [message('$a', { body: 'One' }), fold, message('$b', { body: 'Two' })],
-    isSkipped: (event) => event === fold,
-    isFoldBreak: (event) => event === fold,
-    roomFor: () => room,
-    timelineSetFor: () => undefined,
-    voiceEchoes: new Map(),
-    getAbsoluteIndex,
-  });
-  expect(getAbsoluteIndex).not.toHaveBeenCalledWith(1);
-  expect(entries.map(({ event }) => event.getId())).toEqual(['$a', '$b']);
-  expect(buildTimelineFindIndex(entries, 'alice').map(({ eventId }) => eventId)).toEqual([
-    '$a',
-    '$b',
-  ]);
-});
+      { type: SILENT_SCHEDULE_RUN_EVENT_TYPE }
+    );
+    const getAbsoluteIndex = vi.fn((index: number) => index);
+    const entries = timelineFindEntries({
+      events: [message('$a', { body: 'One' }), fold, message('$b', { body: 'Two' })],
+      isSkipped: (event) => event === fold,
+      isFoldBreak: (event) => event === fold,
+      roomFor: () => room,
+      timelineSetFor: () => undefined,
+      voiceEchoes: new Map(),
+      getAbsoluteIndex,
+    });
+    expect(getAbsoluteIndex).not.toHaveBeenCalledWith(1);
+    expect(entries.map(({ event }) => event.getId())).toEqual(['$a', '$b']);
+    expect(buildTimelineFindIndex(entries, 'alice').map(({ eventId }) => eventId)).toEqual([
+      '$a',
+      '$b',
+    ]);
+  }
+);
 
 it('searches the preview until the sidecar is hydrated, then the cached full body without downloading', async () => {
   const file = (id: string) =>
