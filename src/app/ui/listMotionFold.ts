@@ -44,16 +44,13 @@ export const findListFold = (
   )
     return undefined;
 
-  // A visible entering row (such as Done's new toggle) doesn't wait for the fold.
-  // Ignore overlaps outside the screen, including rows entering only the measurement range.
-  if (
-    entering.some(
-      ({ rect }) =>
-        overlapsOnScreen(rect, place.rect) ||
-        moving.some(({ from }) => overlapsOnScreen(rect, from))
-    )
-  )
-    return undefined;
+  // Entering rows and marked static dividers don't wait for the fold.
+  const obstructs = (rect: DOMRect) =>
+    overlapsOnScreen(rect, place.rect) || moving.some(({ from }) => overlapsOnScreen(rect, from));
+  if (entering.some(({ rect }) => obstructs(rect))) return undefined;
+  for (const divider of list.querySelectorAll('[data-motion-fold-obstacle]')) {
+    if (obstructs(divider.getBoundingClientRect())) return undefined;
+  }
 
   // A virtual column clips at its new extent, which must still contain each visible mover.
   const viewport = clipped && list.parentElement?.getBoundingClientRect();
