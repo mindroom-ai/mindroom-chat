@@ -95,6 +95,10 @@ export function createMeetingController({
     view = { ...view, ...patch };
     changes.forEach((change) => change());
   };
+  const cancelRetry = () => {
+    clearTimeout(retry);
+    retry = undefined;
+  };
   const status = ({
     supported,
     unsupportedReason,
@@ -102,7 +106,8 @@ export function createMeetingController({
     permissions,
   }: Awaited<ReturnType<MeetingCaptureHost['getStatus']>>) => {
     update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
-    if (!watcherEnabled && hints?.enabled) scheduleRetry();
+    if (watcherEnabled) cancelRetry();
+    else if (hints?.enabled) scheduleRetry();
   };
   const check = async (
     id: string,
@@ -482,8 +487,7 @@ export function createMeetingController({
     },
     setWatcher: (options?: MeetingWatcherOptions) => {
       hints = options;
-      clearTimeout(retry);
-      retry = undefined;
+      cancelRetry();
       dirty = true;
       queueMicrotask(() => void refreshWatcher());
     },
@@ -504,7 +508,7 @@ export function createMeetingController({
     dispose: () => {
       if (release) return release;
       scope.abort();
-      clearTimeout(retry);
+      cancelRetry();
       unsubscribe();
       globalThis.removeEventListener(MEETING_CAPTURE_PENDING_EVENT, warnBeforeShutdown);
       active?.check.abort();

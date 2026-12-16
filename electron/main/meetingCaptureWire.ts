@@ -69,7 +69,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     ignoredBundleIds: [
       ...new Set(
         ignored
-          .slice(0, 64)
+          .slice(0, 100)
           .filter(
             (id): id is string =>
               typeof id === 'string' && id.length <= 255 && /^[A-Za-z0-9._-]+$/.test(id)

@@ -28,7 +28,7 @@ const config = {
   destinations: [{ id: '!test:example.test', label: 'Private notes' }],
   defaultDestinationId: null,
 };
-const ignoredBundleIds = Array.from({ length: 64 }, (_, i) => String(i).padEnd(255, 'x'));
+const ignoredBundleIds = Array.from({ length: 100 }, (_, i) => String(i).padEnd(255, 'x'));
 const [destination] = config.destinations;
 if (!destination) throw new Error('Missing test destination');
 const session = {
@@ -114,6 +114,19 @@ describe('meeting capture host', () => {
     });
     expect(parsed?.defaultDestinationId).toBeNull();
     expect(parseMeetingConfig(config)?.defaultDestinationId).toBeNull();
+  });
+
+  it('preserves 100 ignored app IDs through the native configure command', () => {
+    const { helper, manager } = fixture();
+    const parsed = parseMeetingConfig({
+      ...config,
+      ignoredBundleIds: [...ignoredBundleIds, 'example.test.overflow'],
+    });
+    if (!parsed) throw new Error('Invalid test config');
+    expect(manager.configure(parsed).watcherEnabled).toBe(true);
+    expect(helper.commands).toEqual([
+      expect.objectContaining({ type: 'configure', ignoredBundleIds }),
+    ]);
   });
 
   it('preserves verified audience flags and never defaults a known shared room', () => {

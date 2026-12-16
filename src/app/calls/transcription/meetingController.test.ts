@@ -406,6 +406,42 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
   }
 );
 
+it.each([false, true])(
+  'keeps a healthy watcher after replacement (failed first: %s)',
+  async (fails) => {
+    vi.useFakeTimers();
+    try {
+      const { controller, emit, host } = rig();
+      const initial = await host.getStatus();
+      let fail = false;
+      host.setWatcherConfig.mockImplementation(async ({ enabled }) => {
+        const status = { ...initial, watcherEnabled: enabled && !fail };
+        // Electron publishes OFF on release and the new status before configure returns.
+        emit({ type: 'status', status });
+        return status;
+      });
+      const options = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
+      controller.setWatcher(options);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(controller.get().status?.watcherEnabled).toBe(true);
+
+      fail = fails;
+      controller.setWatcher({ ...options, ignored: ['example.test.ignored'] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.setWatcherConfig).toHaveBeenCalledTimes(3);
+      expect(controller.get().status?.watcherEnabled).toBe(!fails);
+
+      fail = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(controller.get().status?.watcherEnabled).toBe(true);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(host.setWatcherConfig).toHaveBeenCalledTimes(fails ? 5 : 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
 it('retries a failed optional watcher lookup only while opted in and idle', async () => {
   vi.useFakeTimers();
   try {
