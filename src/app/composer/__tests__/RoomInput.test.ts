@@ -5137,6 +5137,7 @@ describe('RoomInput placeholder', () => {
     // The room's agents answer in the main timeline, some of them may, or the room names no mode.
     for (const mode of ['room', 'mixed', undefined] as const) {
       threadModeState.mode = mode;
+      expect(await placeholderFor(), String(mode)).toBe('Send a message...');
       expect(await placeholderFor(spaceComposer, undefined, ScreenSize.Mobile), String(mode)).toBe(
         'Send a message...'
       );
