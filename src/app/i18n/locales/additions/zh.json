@@ -618,6 +618,7 @@
       },
       "sidebar": {
         "title": "侧边栏",
+        "tabUnavailable": "暂不可用。",
         "navigation": "导航",
         "direct": "在侧边栏显示私信",
         "directDescription": "在侧边栏单独的标签页中显示私信。隐藏后，可从首页或首页的 ⋮ 菜单打开。",

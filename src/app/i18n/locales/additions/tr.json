@@ -633,6 +633,7 @@
       },
       "sidebar": {
         "title": "Kenar çubuğu",
+        "tabUnavailable": "Şu anda kullanılamıyor.",
         "navigation": "Gezinme",
         "direct": "Doğrudan mesajları kenar çubuğunda göster",
         "directDescription": "Doğrudan mesajlar kendi kenar çubuğu sekmesinde. Gizlendiğinde, Ana sayfadan veya Ana sayfadaki ⋮ menüsünden açın.",

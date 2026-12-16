@@ -648,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barra lateral",
+        "tabUnavailable": "Indisponível de momento.",
         "navigation": "Navegação",
         "direct": "Mostrar Mensagens diretas na barra lateral",
         "directDescription": "As mensagens diretas no seu próprio separador lateral. Se as ocultar, abra-as no Início ou no menu ⋮ do Início.",

@@ -648,6 +648,7 @@
       },
       "sidebar": {
         "title": "Barre latérale",
+        "tabUnavailable": "Actuellement indisponible.",
         "navigation": "Navigation",
         "direct": "Afficher Messages directs dans la barre latérale",
         "directDescription": "Les messages directs dans leur propre onglet latéral. Masqués, ouvrez-les depuis l’accueil ou depuis le menu ⋮ de l’accueil.",
