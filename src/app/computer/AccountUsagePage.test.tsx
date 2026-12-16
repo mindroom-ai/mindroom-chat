@@ -114,7 +114,11 @@ function app(matrixRoutes: MindroomTransport[], directRoutes: MindroomTransport[
     </QueryClientProvider>
   );
   const view = render(tree(false));
-  return { client, open: (mx?: MatrixClient) => view.rerender(tree(true, mx)) };
+  return {
+    client,
+    open: (mx?: MatrixClient) => view.rerender(tree(true, mx)),
+    leave: () => view.rerender(tree(false)),
+  };
 }
 
 it('shares an encrypted capability probe and shows a non-admin breakdown only after opening Usage', async () => {
@@ -141,7 +145,7 @@ it('shares an encrypted capability probe and shows a non-admin breakdown only af
   expect(within(card).getByText('Quota readings (UTC)')).toBeTruthy();
 });
 
-it('can retry initially unavailable organization usage from personal Refresh', async () => {
+it('retries organization discovery without forcing provider checks from personal Refresh', async () => {
   const backend = route('personal.test');
   const view = app([backend.server]);
   view.open();
@@ -149,7 +153,7 @@ it('can retry initially unavailable organization usage from personal Refresh', a
   expect(screen.queryByTestId('usage-unavailable')).toBeNull();
   expect(refreshOrg).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
-  expect(refreshOrg).toHaveBeenCalledExactlyOnceWith(true);
+  expect(refreshOrg).toHaveBeenCalledExactlyOnceWith(false);
   await waitFor(() => expect(backend.send).toHaveBeenCalledTimes(4));
 });
 
@@ -193,6 +197,50 @@ it('pins the chosen server and drops late results after changing route and clien
   view.open({} as MatrixClient);
   await screen.findByTestId('usage-unavailable');
   expect(newIdentity.send).toHaveBeenCalledOnce();
+});
+
+it('remembers only the selected identity on page reentry and resets it for a new client', async () => {
+  let finish: (body: typeof fixture) => void = () => undefined;
+  const late = new Promise<typeof fixture>((resolve) => {
+    finish = resolve;
+  });
+  const first = route('one.test');
+  const report = vi
+    .fn<() => unknown>(() => ({
+      ...fixture,
+      accounts: [{ ...fixture.accounts[0]!, connection: 'selected' }],
+    }))
+    .mockReturnValueOnce(late);
+  const second = route('two.test', { report });
+  const view = app([first.server, second.server]);
+  view.open();
+  await screen.findByRole('article', { name: 'fictional-work' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Server' }));
+  fireEvent.click(await screen.findByText('@mindroom_agent:two.test (Matrix)'));
+  await waitFor(() => expect(report).toHaveBeenCalledOnce());
+
+  view.leave();
+  expect(screen.queryByTestId('usage-view')).toBeNull();
+  view.open();
+  await screen.findByRole('article', { name: 'selected' });
+  expect(second.send).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({ method: 'GET', targetKey: second.target })
+  );
+  expect(first.send).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    finish({
+      ...fixture,
+      accounts: [{ ...fixture.accounts[0]!, connection: 'obsolete' }],
+    })
+  );
+  expect(screen.queryByRole('article', { name: 'obsolete' })).toBeNull();
+  expect(screen.getByRole('article', { name: 'selected' })).toBeTruthy();
+
+  view.open({} as MatrixClient);
+  await screen.findByRole('article', { name: 'fictional-work' });
+  expect(report).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('article', { name: 'selected' })).toBeNull();
 });
 
 it('keeps the same Matrix agent selected when its representative room changes', async () => {

@@ -133,7 +133,7 @@ export function UsagePage({
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
   const personal = renderPersonal?.(() => {
-    if (!snapshot && !usage.available && !usage.loading) usage.refresh(true);
+    if (!snapshot && !usage.available && !usage.loading) usage.refresh(false);
   });
 
   useEffect(() => {

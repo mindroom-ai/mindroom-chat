@@ -1,4 +1,11 @@
-import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { queryOptions, useQueries } from '@tanstack/react-query';
 import { isRecord } from '../lib/isRecord';
@@ -22,7 +29,9 @@ const Availability = createContext<{
   servers: PersonalCodexServer[];
   pending?: boolean;
   retry?: () => void;
-}>({ servers: [] });
+  selectedLabel?: string;
+  select: (label: string) => void;
+}>({ servers: [], select: () => undefined });
 export const usePersonalCodexAvailability = () => useContext(Availability);
 
 function probeOptions(
@@ -68,6 +77,8 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
   const mx = useMatrixClient();
   const scope = scopes.get(mx) ?? ++lastScope;
   scopes.set(mx, scope);
+  const [choice, setChoice] = useState<{ scope: number; label: string }>();
+  const select = useCallback((label: string) => setChoice({ scope, label }), [scope]);
   const closed = useSyncExternalStore(
     (notify) => onClientClose(mx, notify),
     () => isClientDeactivated(mx)
@@ -89,6 +100,8 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
     <Availability
       value={{
         servers: [...servers.values()],
+        selectedLabel: choice?.scope === scope ? choice.label : undefined,
+        select,
         pending:
           !closed &&
           (discoveryPending || probes.some((probe) => !probe.isFetched && probe.isLoading)),
