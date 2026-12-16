@@ -1,4 +1,4 @@
-import { expect, test, type ElementHandle, type Locator, type Page } from '@playwright/test';
+import { expect, test, type ElementHandle, type Locator } from '@playwright/test';
 import { getRequiredEnv, hasRequiredEnv } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
