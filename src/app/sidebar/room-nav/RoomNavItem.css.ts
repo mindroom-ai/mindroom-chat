@@ -1,12 +1,38 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
+import {
+  ListNavigation,
+  menuFill,
+  quietNavInk,
+  roomFill,
+  roomListContainer,
+  roomNotch,
+} from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
 export const roomLeadingInset = createVar();
 export const roomSpacing = createVar();
-export const roomGlyphSize = toRem(20);
+const glyphSize = createVar();
+export const roomGlyphSize = fallbackVar(glyphSize, toRem(20));
 const disclosureWidth = createVar();
+
+/** Leave space for names beside status and the disclosure, including at larger page zoom. */
+export const RoomListLayout = style({
+  '@container': {
+    [`${roomListContainer} (inline-size < ${toRem(190)})`]: {
+      selectors: {
+        '&&': {
+          vars: {
+            [roomLeadingInset]: roomSpacing,
+            [roomSpacing]: config.space.S100,
+            [glyphSize]: toRem(16),
+          },
+        },
+      },
+    },
+  },
+});
+
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
 export const RoomRow = style({

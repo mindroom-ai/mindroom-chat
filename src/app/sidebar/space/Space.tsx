@@ -56,6 +56,7 @@ import {
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
 import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
+import { RoomListLayout } from '../room-nav/RoomNavItem.css';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
@@ -359,7 +360,7 @@ export function Space() {
           </div>
         }
       >
-        <Box direction="Column" gap="300">
+        <Box direction="Column" gap="300" className={RoomListLayout}>
           <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (

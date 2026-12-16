@@ -430,6 +430,77 @@ test.describe('narrow touch drawer', () => {
       .poll(() => decodeURIComponent(new URL(page.url()).pathname))
       .toBe(`/home/${parent}`);
   });
+
+  for (const location of ['Outside spaces', 'focused Space']) {
+    test(`an unread nested branch with a lock keeps its name in ${location} at 125% zoom`, async ({
+      page,
+    }) => {
+      test.slow();
+      const focusedSpace = location === 'focused Space';
+      const suffix = `${focusedSpace ? 'space' : 'home'}_${RUN}`;
+      const account = await registerDisposableUser(`hss_branch_${suffix}`, PASSWORD);
+      const peer = await registerDisposableUser(`hss_branch_peer_${suffix}`, PASSWORD);
+      const token = account.accessToken;
+      const root = await createRoom(HOMESERVER, token, { name: 'Workshop' });
+      const branch = await createRoom(HOMESERVER, token, {
+        name: 'Sketchbook',
+        invite: [peer.userId],
+      });
+      const leaf = await createRoom(HOMESERVER, token, { name: 'Drafts' });
+      for (const [parent, child] of [
+        [root, branch],
+        [branch, leaf],
+      ] as const) {
+        await addRoomToSpace(HOMESERVER, token, parent, child);
+        await sendStateEvent(HOMESERVER, token, child, 'm.space.parent', parent, {
+          via: [new URL(HOMESERVER).host],
+          canonical: true,
+        });
+      }
+      if (focusedSpace) {
+        const space = await createRoom(HOMESERVER, token, { name: 'Studio', space: true });
+        await addRoomToSpace(HOMESERVER, token, space, root);
+      }
+      await joinRoom(HOMESERVER, peer.accessToken, branch);
+
+      await seedSettings(page, { pageZoom: 125 });
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+      await page.goto('/home/');
+      await expect(page.locator('html')).toHaveCSS('font-size', '20px');
+      if (focusedSpace) {
+        await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Studio' }).tap();
+      }
+      const nav = page.getByRole('navigation', {
+        name: focusedSpace ? 'Studio' : 'Home',
+        exact: true,
+      });
+      const group = nav.locator(`[data-sub-rooms-of="${root}"]`);
+      const link = group.getByRole('link').filter({ hasText: 'Sketchbook' });
+      const name = link.getByText('Sketchbook', { exact: true });
+      const toggle = group.getByRole('button', { name: 'Toggle rooms in Sketchbook' });
+      const childLink = group.getByRole('link', { name: 'Drafts', exact: true });
+      await expect(childLink).toBeVisible();
+      await expect(link.locator('svg')).toBeVisible();
+      await sendRoomMessage(HOMESERVER, peer.accessToken, branch, {
+        msgtype: 'm.text',
+        body: 'New sketch',
+      });
+      await expect(link.getByText('1', { exact: true })).toBeVisible();
+
+      const title = await name.boundingBox();
+      const roomLink = await link.boundingBox();
+      const disclosure = await toggle.boundingBox();
+      if (!title || !roomLink || !disclosure) throw new Error('Expected nested branch boxes');
+      expect(title.width, 'nested name fits more than an ellipsis').toBeGreaterThanOrEqual(35);
+      expect(roomLink.x + roomLink.width).toBeLessThanOrEqual(disclosure.x);
+      expect(disclosure.width).toBeGreaterThanOrEqual(44);
+
+      const url = page.url();
+      await toggle.tap();
+      await expect(childLink).toBeHidden();
+      await expect(page).toHaveURL(url);
+    });
+  }
 });
 
 test('creates a space without leaving Home and drags rooms across editable sections only', async ({

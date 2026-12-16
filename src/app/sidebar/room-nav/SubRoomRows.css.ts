@@ -19,7 +19,7 @@ export const SubRoomBranch = style({
   position: 'relative',
   vars: {
     [joint]: `calc(${fallbackVar(roomLeadingInset, config.space.S200)} + ${roomGlyphSize} / 2)`,
-    [elbow]: roomGlyphSize,
+    [elbow]: `calc(${roomGlyphSize} / 2 + ${toRem(10)})`,
   },
   paddingInlineStart: `calc(${joint} + ${elbow})`,
   selectors: {

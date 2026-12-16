@@ -1,4 +1,4 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SCROLLED_BENEATH_ATTRIBUTE } from '../ui/glass/useScrolledBeneath';
 import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
@@ -9,6 +9,7 @@ export const roomFill = createVar();
 export const roomNotch = createVar();
 export const menuFill = createVar();
 export const listInset = toRem(11);
+export const roomListContainer = createContainer();
 const notched = '&:has(> [data-live-dock] > [data-live-selection])';
 
 export const ListNavigation = style({
@@ -54,7 +55,11 @@ export const ListHeaderActionIdle = style({
 
 export const ListHeaderAction = style([LoneTouchTarget, ListHeaderActionIdle]);
 
-export const ListInset = style({ selectors: { '&&': { paddingInlineStart: listInset } } });
+export const ListInset = style({
+  containerName: roomListContainer,
+  containerType: 'inline-size',
+  selectors: { '&&': { paddingInlineStart: listInset } },
+});
 
 /** Quiet unread dot for folded sidebar sections (>= 3:1 contrast across all 23 palettes). */
 export const QuietUnreadDot = style({
