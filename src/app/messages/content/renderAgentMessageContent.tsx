@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type JSX,
+  type KeyboardEvent,
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
@@ -610,7 +611,7 @@ function AgentTextMessage({
       ? {
           ref: bodyRef,
           onClickCapture: markInteraction,
-          onKeyDownCapture: (event) => {
+          onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
             if (
               (event.key === 'Enter' || event.key === ' ') &&
               event.target instanceof Element &&
