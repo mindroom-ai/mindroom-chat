@@ -118,8 +118,8 @@ const hasActiveReading = (body: HTMLDivElement | null): boolean => {
   if (!body) return false;
   const doc = body.ownerDocument;
   if (body.contains(doc.activeElement)) return true;
-  // A seam can be held open by hover alone, without captured input or focus.
-  if (body.querySelector('[data-compaction-seam] [aria-expanded="true"]')) return true;
+  // A disclosure can be held open by hover alone, without captured input or focus.
+  if (body.querySelector('[aria-expanded="true"]')) return true;
   const selection = doc.getSelection();
   if (!selection) return false;
   for (let i = 0; i < selection.rangeCount; i += 1) {

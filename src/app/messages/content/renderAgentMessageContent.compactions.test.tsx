@@ -567,7 +567,7 @@ describe('compaction seams in finished and live replies', () => {
   const compactions = [entry('c1', 0), entry('c2', 0)];
   const hasWorkedRow = () => screen.queryByRole('button', { name: /^Worked for / }) !== null;
 
-  it.each(['focus', 'selection', 'scroll'] as const)(
+  it.each(['focus', 'selection', 'scroll', 'expanded link'] as const)(
     'preserves answer %s across a status-only completion',
     (interaction) => {
       const content = reply(
@@ -587,6 +587,10 @@ describe('compaction seams in finished and live replies', () => {
       if (interaction === 'scroll') {
         code.scrollLeft = 45;
         fireEvent.scroll(code);
+      }
+      if (interaction === 'expanded link') {
+        // The room sets this on the rendered link while its hover preview is open.
+        answer.setAttribute('aria-expanded', 'true');
       }
 
       rerender(replyTree({ ...content, ...completed }));
@@ -718,32 +722,27 @@ describe('compaction seams in finished and live replies', () => {
     }
   );
 
-  it.each([true, false])('folds repeated seams without narration (tools shown: %s)', (shown) => {
+  it.each([true, false])('folds untouched seams on completion (tools shown: %s)', (shown) => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
-    render(
-      reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
-        ...completed,
-        'io.mindroom.reasoning': { text: 'Checking the sample.' },
-      })
-    );
+    const reasoning = 'Checking the sample.';
+    const content = reply(paragraphs(markerLines(1, 2), ANSWER), [entry('c1', 1), entry('c2', 2)], {
+      'io.mindroom.reasoning': { text: reasoning },
+    });
+    const { container, rerender } = renderDom(replyTree(content));
+    const seamsInBody = () => container.querySelectorAll('[data-compaction-seam]');
+    expect(seamsInBody()).toHaveLength(2);
 
-    expect(sequence()).toEqual([ANSWER]);
-    expect(workedRow().props['aria-expanded']).toBe(false);
-    act(() => {
-      workedRow().props.onClick();
-    });
-    act(() => {
-      bulb().props.onClick();
-    });
-    expect(sequence()).toEqual([
-      'bulb',
-      'thinking',
-      ...(shown ? ['tools:t1'] : []),
-      'seam',
-      ...(shown ? ['tools:t2'] : []),
-      'seam',
-      ANSWER,
-    ]);
+    rerender(replyTree({ ...content, ...completed }));
+    const worked = screen.getByRole('button', { name: /^Worked for / });
+    expect(worked.getAttribute('aria-expanded')).toBe('false');
+    expect(seamsInBody()).toHaveLength(0);
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+
+    fireEvent.click(worked);
+    fireEvent.click(screen.getByRole('button', { name: /^Th(ought|inking)/ }));
+    expect(seamsInBody()).toHaveLength(2);
+    expect(container.querySelectorAll('.activity-detail')).toHaveLength(shown ? 2 : 0);
+    expect(screen.getByText(reasoning)).toBeDefined();
   });
 
   it('folds repeated seams above an answer without tools', () => {
