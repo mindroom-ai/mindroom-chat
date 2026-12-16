@@ -603,8 +603,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(scrollElement.scrollTop).toBe(3400);
     expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
 
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(scrollElement.scrollHeight).toBe(4000);
+    await vi.waitFor(() => expect(scrollElement.scrollHeight).toBe(4000));
     expect(scrollElement.scrollTop).toBe(3400);
     expect(getTileTop('$ev-38')! - scrollElement.scrollTop).toBe(400);
   });
@@ -643,9 +642,10 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     // prop for $ev-12 (prop equality -> React skips DOM write; reconciliation must still reset it).
     v.itemSizeCache.set('$ev-9', ROW_HEIGHT - 60);
     markItemSizeCacheInvalidated(v);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(getCommittedPending()).toBe(1);
-    expect(getTileTop('$ev-12')).toBe(topBefore);
+    await vi.waitFor(() => {
+      expect(getCommittedPending()).toBe(1);
+      expect(getTileTop('$ev-12')).toBe(topBefore);
+    });
   });
 
   it('grows heldEndSpacer imperatively on clamped RO growth, retries scrollTop before paint, and resets spacer on release', async () => {
