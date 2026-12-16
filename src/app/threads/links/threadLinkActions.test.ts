@@ -1,8 +1,9 @@
-import { createClient, KnownMembership, Room } from 'matrix-js-sdk';
+import { createClient, EventType, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
+import { discoverThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { isRecord } from '../../lib/isRecord';
-import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
@@ -25,11 +26,12 @@ function setup() {
     type: 'm.room.message',
     content: { msgtype: 'm.text', body: 'A message' },
   }));
+  const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   let sent = 0;
   const send = vi
     .spyOn(mx, 'sendEvent')
     .mockImplementation(async () => ({ event_id: `$sent${sent++}` }));
-  return { mx, rooms, fetch, send };
+  return { mx, rooms, fetch, relations, send };
 }
 
 it('sends only local root references, and removes a pair when either room accepts the unlink', async () => {
@@ -61,6 +63,70 @@ it('sends only local root references, and removes a pair when either room accept
   await unlinkThreads(mx, first, second);
   expect(send).toHaveBeenCalledTimes(4);
   expect(threadLinkIndex(mx).connections(first)).toEqual([]);
+  expect(threadLinkIndex(mx).connections(second)).toEqual([]);
+});
+
+const olderId = 'a'.repeat(64);
+function seedOlderPair({ mx, rooms, relations }: ReturnType<typeof setup>) {
+  const marker = ({ roomId, threadId }: typeof first, eventId: string) => ({
+    room_id: roomId,
+    event_id: eventId,
+    sender,
+    origin_server_ts: 1,
+    unsigned: {},
+    type: MINDROOM_THREAD_LINK,
+    content: linkRecordContent({ threadId, id: olderId, op: 'link' }),
+  });
+  threadLinkIndex(mx).record(new MatrixEvent(marker(first, '$olderHere')));
+  rooms[1]!.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: second.roomId,
+      type: EventType.RoomEncryption,
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const other = marker(second, '$olderThere');
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (e) => {
+    if (e.getId() === other.event_id) e['setClearData']({ clearEvent: other });
+  });
+  // The counterpart is outside the recent room window but on its root page.
+  const wire = {
+    ...other,
+    type: EventType.RoomMessageEncrypted,
+    content: {
+      ciphertext: 'opaque',
+      'm.relates_to': { rel_type: 'm.reference', event_id: second.threadId },
+    },
+  };
+  relations.mockImplementation(async (roomId, root, kind, type) => {
+    if (roomId === first.roomId) throw new Error('This relations lookup was denied');
+    return {
+      chunk: root === second.threadId && kind === 'm.reference' && type === null ? [wire] : [],
+    };
+  });
+}
+
+it('reuses an older encrypted pair when linking its known roots again', async () => {
+  const state = setup();
+  const { mx, send } = state;
+  seedOlderPair(state);
+  const index = threadLinkIndex(mx);
+  expect(index.connections(first)).toEqual([]);
+  const signal = new AbortController().signal;
+  await addThreadLink(mx, first, second, signal);
+  expect(index.connections(first)).toEqual([{ other: second, ids: [olderId] }]);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps an older encrypted pair removed when its other thread is visited', async () => {
+  const state = setup();
+  const { mx, rooms } = state;
+  const signal = new AbortController().signal;
+  await addThreadLink(mx, first, second, signal);
+  seedOlderPair(state);
+  await unlinkThreads(mx, first, second);
+  await discoverThreadLinks(mx, rooms[1]!, second.threadId, signal);
   expect(threadLinkIndex(mx).connections(second)).toEqual([]);
 });
 

@@ -3520,7 +3520,7 @@ index 4dd18d1..d6453df 100644
    /**
     * Add some events to this room. This can include state events, message
     * events and typing notifications. These events are treated as "live" so
-@@ -2580,57 +2852,73 @@ export class Room extends ReadReceipt {
+@@ -2580,57 +2852,74 @@ export class Room extends ReadReceipt {
  
      // List of extra events to check for being parents of any relations encountered
      const neighbouringEvents = [...events];
@@ -3577,7 +3577,8 @@ index 4dd18d1..d6453df 100644
 +
 +        // Cached relations are aggregated below and attach when their parent is later hydrated.
 +        // Avoid blocking offline startup on a parent fetch.
-+        if (!fromCache && !shouldLiveInThread && !shouldLiveInRoom && event.isRelation()) {
++        // ClientEvent.Event ingests link markers without a timeline parent.
++        if (!fromCache && !shouldLiveInThread && !shouldLiveInRoom && event.isRelation() && !isThreadLinkMarker(event)) {
 +          try {
 +            const parentEvent = new MatrixEvent(await this.client.fetchRoomEvent(this.roomId, event.relationEventId));
 +            neighbouringEvents.push(parentEvent);
@@ -3639,7 +3640,7 @@ index 4dd18d1..d6453df 100644
    }
    partitionThreadedEvents(events) {
      // Indices to the events array, for readability
-@@ -2746,4 +3040,4 @@
+@@ -2746,4 +3041,4 @@
      // send events after we've regenerated the structure & cache, otherwise things that
      // listened for the event would read stale data.
 -    this.emit(RoomEvent.Receipt, event, this);
@@ -9765,7 +9766,7 @@ index f01b44c..e57870f 100644
      /**
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
-@@ -3125,65 +3442,81 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3125,65 +3442,82 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // List of extra events to check for being parents of any relations encountered
          const neighbouringEvents = [...events];
  
@@ -9813,7 +9814,8 @@ index f01b44c..e57870f 100644
 +
 +                // Cached relations are aggregated below and attach when their parent is later hydrated.
 +                // Avoid blocking offline startup on a parent fetch.
-+                if (!fromCache && !shouldLiveInThread && !shouldLiveInRoom && event.isRelation()) {
++                // ClientEvent.Event ingests link markers without a timeline parent.
++                if (!fromCache && !shouldLiveInThread && !shouldLiveInRoom && event.isRelation() && !isThreadLinkMarker(event)) {
 +                    try {
 +                        const parentEvent = new MatrixEvent(
 +                            await this.client.fetchRoomEvent(this.roomId, event.relationEventId!),
@@ -9895,7 +9897,7 @@ index f01b44c..e57870f 100644
      }
  
      public partitionThreadedEvents(
-@@ -3317,4 +3656,4 @@
+@@ -3317,4 +3657,4 @@
          // send events after we've regenerated the structure & cache, otherwise things that
          // listened for the event would read stale data.
 -        this.emit(RoomEvent.Receipt, event, this);

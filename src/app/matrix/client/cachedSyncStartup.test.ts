@@ -14,6 +14,7 @@ import { IndexedDBStore } from 'matrix-js-sdk/lib/store/indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { writeCachedSpecVersions } from '../cachedSpecVersions';
+import { MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
 import { startClient } from './clientSyncPolicy';
 import { markClientClosed } from './closeClient';
 import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
@@ -277,6 +278,43 @@ describe('cached Matrix startup', () => {
     expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, '$root', '$target')).toBe(1);
     expect(save).not.toHaveBeenCalled();
   });
+
+  it.each([MINDROOM_THREAD_LINK, EventType.RoomMessageEncrypted])(
+    'reaches live PREPARED past an orphan %s marker without fetching its root',
+    async (type) => {
+      const marker = {
+        ...event('$marker', {
+          ...(type === MINDROOM_THREAD_LINK
+            ? { v: 1, op: 'link', id: 'a'.repeat(64) }
+            : { ciphertext: 'opaque' }),
+          'io.mindroom.suppress_push': true,
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: '$older' },
+        }),
+        type,
+      };
+      const stall = new Promise<Response>(() => {});
+      const request = vi.fn<typeof fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.includes('/pushrules')) return Response.json({ global: {} });
+        if (url.pathname.endsWith('/filter')) return Response.json({ filter_id: 'filter' });
+        if (!url.pathname.endsWith('/sync') || url.searchParams.has('since')) return stall;
+        return Response.json({
+          next_batch: 'live',
+          rooms: { join: { [ROOM_ID]: { timeline: { events: [marker, recentMessage] } } } },
+        });
+      });
+      const client = await createStoredClient(request);
+      const received: (string | undefined)[] = [];
+      const states: SyncState[] = [];
+      client.on(ClientEvent.Event, (e) => received.push(e.getId()));
+      client.on(ClientEvent.Sync, (state) => states.push(state));
+      await startClient(client);
+
+      await vi.waitFor(() => expect(states).toContain(SyncState.Prepared));
+      expect(received).toEqual(['$marker', '$recent']);
+      expect(request.mock.calls.some(([input]) => String(input).includes('/event/'))).toBe(false);
+    }
+  );
 
   it('still resolves missing relation parents for new live events', async () => {
     const { client } = await restoreCachedRoom([recentMessage]);

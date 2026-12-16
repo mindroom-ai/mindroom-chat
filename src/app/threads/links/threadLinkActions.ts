@@ -6,6 +6,7 @@ import {
   type MatrixClient,
   type Room,
 } from 'matrix-js-sdk';
+import { readThreadLinkRoot } from '../../event-store/thread-links/threadLinkHistory';
 import {
   endpointKey,
   threadLinkIndex,
@@ -161,6 +162,18 @@ async function write(
   }
 }
 
+const readKnownRoots = (
+  mx: MatrixClient,
+  endpoints: ThreadEndpoint[],
+  signal?: AbortSignal,
+  requestSignal?: AbortSignal
+) =>
+  Promise.allSettled(
+    endpoints.map(({ roomId, threadId }) =>
+      readThreadLinkRoot(mx, mx.getRoom(roomId), threadId, signal, requestSignal)
+    )
+  );
+
 export async function addThreadLink(
   mx: MatrixClient,
   first: ThreadEndpoint,
@@ -184,6 +197,8 @@ export async function addThreadLink(
       })
     );
     deadline.signal.throwIfAborted();
+    await readKnownRoots(mx, [first, second], signal, deadline.signal);
+    signal.throwIfAborted();
   } finally {
     validation.abort();
     deadline.stop();
@@ -205,12 +220,15 @@ export async function unlinkThreads(
   first: ThreadEndpoint,
   second: ThreadEndpoint
 ) {
-  const ids = threadLinkIndex(mx).connectionTo(first, second)?.ids ?? [];
+  const index = threadLinkIndex(mx);
+  const ids = new Set(index.connectionTo(first, second)?.ids);
+  await readKnownRoots(mx, [first, second]);
+  index.connectionTo(first, second)?.ids.forEach((id) => ids.add(id));
   const writable = [first, second].filter(({ roomId }) =>
     canWriteThreadLink(mx, mx.getRoom(roomId))
   );
   await Promise.all(
-    ids.map(async (id) => {
+    [...ids].map(async (id) => {
       const results = await Promise.allSettled(
         writable.map((endpoint) => write(mx, endpoint, 'unlink', id))
       );
