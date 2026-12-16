@@ -12,7 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTag } from 'domhandler';
 import type { HTMLReactParserOptions } from 'html-react-parser';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { getDefaultStore } from 'jotai';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -603,6 +603,47 @@ describe('compaction seams in finished and live replies', () => {
     }
   );
 
+  it.each(['details', 'spoiler click', 'spoiler key'] as const)(
+    'keeps an activated %s on completion',
+    async (kind) => {
+      const { getReactCustomHtmlParser } = await vi.importActual<
+        typeof import('../html/react-custom-html-parser')
+      >('../html/react-custom-html-parser');
+      const parser = getReactCustomHtmlParser({} as MatrixClient, undefined, { linkifyOpts });
+      const label = 'Reveal answer';
+      const content = reply(ANSWER, compactions, {
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          kind === 'details'
+            ? `<details><summary>${label}</summary><p>${ANSWER}</p></details>`
+            : `<p><span data-mx-spoiler="${label}">${ANSWER}</span></p>`,
+      });
+      const tree = (current: Record<string, unknown>) => (
+        <>
+          {replyTree(current, { htmlReactParserOptions: parser })}
+          <textarea aria-label="Composer" />
+        </>
+      );
+      const { rerender } = renderDom(tree(content));
+      const trigger =
+        kind === 'details' ? screen.getByText(label) : screen.getByRole('button', { name: label });
+      domAct(() => trigger.focus());
+      if (kind === 'spoiler key') fireEvent.keyDown(trigger, { key: 'Enter' });
+      else fireEvent.click(trigger);
+      const composer = screen.getByRole('textbox', { name: 'Composer' });
+      domAct(() => composer.focus());
+      expect(document.activeElement).toBe(composer);
+      const answer = screen.getByText(ANSWER);
+
+      rerender(tree({ ...content, ...completed }));
+
+      expect(screen.getByText(ANSWER)).toBe(answer);
+      expect(hasWorkedRow()).toBe(false);
+      if (kind === 'details') expect(answer.closest('details')?.open).toBe(true);
+      else expect(trigger.getAttribute('aria-pressed')).toBe('false');
+    }
+  );
+
   it('keeps an open link confirmation but folds after incidental movement on regeneration', () => {
     const label = 'https://shown.example/';
     const href = 'https://actual.example/';
@@ -745,7 +786,7 @@ describe('compaction seams in finished and live replies', () => {
       expect(thinking.getAttribute('aria-expanded')).toBe('true');
       const close =
         scenario === 'inline'
-          ? screen.getAllByRole('button', { name: 'Hide thinking' })[0]
+          ? screen.getAllByRole('button', { name: 'Hide thinking' })[0]!
           : thinking;
       fireEvent.click(close);
       expect(thinking.getAttribute('aria-expanded')).toBe('false');

@@ -119,8 +119,8 @@ const hasActiveReading = (body: HTMLDivElement | null): boolean => {
   if (!body) return false;
   const doc = body.ownerDocument;
   if (body.contains(doc.activeElement)) return true;
-  // A disclosure can be held open by hover alone, without captured input or focus.
-  if (body.querySelector('[aria-expanded="true"]')) return true;
+  // An open disclosure does not necessarily have focus or a captured opener.
+  if (body.querySelector('[aria-expanded="true"], details[open]')) return true;
   const selection = doc.getSelection();
   if (!selection) return false;
   for (let i = 0; i < selection.rangeCount; i += 1) {
@@ -515,7 +515,7 @@ function AgentTextMessage({
       interaction.current = 'scroll';
       return;
     }
-    const opener = target instanceof Element ? target.closest('button, a') : null;
+    const opener = target instanceof Element ? target.closest('button, a, [role="button"]') : null;
     // Portal events must not replace the opener; disclosures are checked live.
     if (opener && currentTarget.contains(opener) && !opener.hasAttribute('aria-expanded')) {
       interaction.current = opener;
@@ -610,6 +610,15 @@ function AgentTextMessage({
       ? {
           ref: bodyRef,
           onClickCapture: markInteraction,
+          onKeyDownCapture: (event) => {
+            if (
+              (event.key === 'Enter' || event.key === ' ') &&
+              event.target instanceof Element &&
+              event.target.getAttribute('role') === 'button'
+            ) {
+              markInteraction(event);
+            }
+          },
           onAuxClickCapture: markInteraction,
           onContextMenuCapture: markInteraction,
           onScrollCapture: markInteraction,
