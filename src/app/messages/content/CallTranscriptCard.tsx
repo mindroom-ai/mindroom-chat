@@ -146,6 +146,7 @@ function TurnText({ text, highlightRegex, linkifyOpts }: TurnTextProps) {
         <button
           type="button"
           className={`${css.More} ${LoneTouchTarget}`}
+          data-message-disclosure=""
           aria-expanded={whole}
           aria-controls={textId}
           data-call-transcript-more=""
@@ -333,6 +334,7 @@ export function CallTranscriptCard({
           ref={toggleRef}
           type="button"
           className={`${css.Toggle} ${LoneTouchTarget}`}
+          data-message-disclosure=""
           aria-expanded={open}
           aria-controls={turnsId}
           aria-labelledby={`${toggleLabelId} ${toggleCountId}`}

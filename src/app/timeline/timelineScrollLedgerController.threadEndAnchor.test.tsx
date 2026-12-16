@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
@@ -109,7 +110,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     initialScrollTop?: number,
     opensAtLatest = false,
     coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
-    reader?: 'root-link' | 'link' | 'editor' | 'media-editor' | 'summary' | 'show-full' | 'fade'
+    reader?:
+      'root-link' | 'link' | 'editor' | 'media-editor' | 'summary' | 'show-full' | 'fade' | 'todo'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -288,6 +290,14 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                     <details>
                       <summary>Show details</summary>
                     </details>
+                  ) : reader === 'todo' ? (
+                    <TodoPokeMarker
+                      poke={{
+                        items: [{ id: 'example-task', title: 'Read follow-up', priority: 'low' }],
+                        totalCount: 1,
+                        rawBody: '',
+                      }}
+                    />
                   ) : reader === 'show-full' || reader === 'fade' ? (
                     <CollapsibleMessage forceOverflowing>Example folded reply</CollapsibleMessage>
                   ) : !reader.endsWith('editor') ? (
@@ -484,10 +494,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it.each(['summary', 'show-full', 'fade'] as const)(
+  it.each(['summary', 'show-full', 'fade', 'todo'] as const)(
     'keeps the chosen %s reply visible when older history lands after the root',
     async (choice) => {
-      const { scrollElement, render, getVirtualizer } = await mountThread(
+      const { scrollElement, render, getVirtualizer, bottomFollow } = await mountThread(
         undefined,
         true,
         'visible',
@@ -500,6 +510,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         target.style.fontSize = '16px';
         setRect(target, HEADER_PX + ROW_HEIGHT, ROW_HEIGHT);
       }
+      // The real todo marker starts expanded. Close it before exercising the open action.
+      if (choice === 'todo') flushSync(() => target.click());
       target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
       target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
       await Promise.resolve();
@@ -514,7 +526,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           );
         } else target.click();
       });
-      expect(scrollElement.querySelector('details[open], [data-expanded="true"]')).not.toBeNull();
+      expect(
+        scrollElement.querySelector('details[open], [data-expanded="true"], [data-todo-poke-list]')
+      ).not.toBeNull();
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
 
       render(['$root', ...PAGE_ONE, '$latest']);
       const reply = getVirtualizer().measurementsCache.at(-1)!;
@@ -523,20 +538,22 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     }
   );
 
-  it.each(['audio menu', 'mention profile'] as const)(
+  it.each(['audio menu', 'mention profile', 'unmarked popup inside a disclosure'] as const)(
     'continues opening after a neutral %s opens from a reply',
     async (choice) => {
       const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
       const inner = scrollElement.firstElementChild as HTMLElement;
       const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
       message.dataset.messageId = '$latest';
+      if (choice === 'unmarked popup inside a disclosure') message.dataset.messageDisclosure = '';
       const control = message.appendChild(
-        document.createElement(choice === 'audio menu' ? 'button' : 'a')
+        document.createElement(choice === 'mention profile' ? 'a' : 'button')
       );
-      if (choice === 'audio menu') {
-        control.setAttribute('aria-haspopup', 'dialog');
+      if (choice === 'mention profile') control.setAttribute('href', '#profile');
+      else {
+        if (choice === 'audio menu') control.setAttribute('aria-haspopup', 'dialog');
         control.setAttribute('aria-expanded', 'false');
-      } else control.setAttribute('href', '#profile');
+      }
       const open = vi.fn((event: Event) => {
         if (choice === 'mention profile') event.preventDefault();
         else control.setAttribute('aria-expanded', 'true');

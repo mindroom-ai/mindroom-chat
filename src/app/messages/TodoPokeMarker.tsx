@@ -122,6 +122,7 @@ export function TodoPokeMarker({ poke, ts, senderDisplayName, senderId }: TodoPo
           ref={toggleRef}
           type="button"
           className={css.Toggle}
+          data-message-disclosure=""
           aria-expanded={expanded}
           aria-controls={listId}
           onClick={() => {

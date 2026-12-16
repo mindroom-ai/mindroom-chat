@@ -186,6 +186,7 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
           type="button"
           className={`${reasoningCss.Toggle} ${css.Row}`}
           data-work-fold=""
+          data-message-disclosure=""
           aria-expanded={open}
           onClick={toggle}
         >

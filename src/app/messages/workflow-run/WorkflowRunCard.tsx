@@ -180,6 +180,7 @@ export function WorkflowRunCard({
               ref={toggleRef}
               className={css.Toggle}
               type="button"
+              data-message-disclosure=""
               aria-expanded={open}
               aria-controls={panelId}
               onClick={() => {

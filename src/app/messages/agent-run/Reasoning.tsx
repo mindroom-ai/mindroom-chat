@@ -141,6 +141,7 @@ function ReasoningTop({ label, open, thinking, onToggle, bulbRef }: ReasoningTop
           ref={bulbRef}
           type="button"
           className={css.Toggle}
+          data-message-disclosure=""
           aria-expanded={open}
           onClick={() => {
             setRipples((count) => count + 1);

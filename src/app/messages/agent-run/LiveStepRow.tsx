@@ -342,6 +342,7 @@ export function LiveStepRow({
             ref={toggleRef}
             type="button"
             className={css.StepRowButton}
+            data-message-disclosure=""
             aria-expanded={open}
             aria-controls={open ? drawerId : undefined}
             onClick={() => {

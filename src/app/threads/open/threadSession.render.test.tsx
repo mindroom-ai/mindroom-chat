@@ -152,7 +152,7 @@ const mountThreadSession = async ({
       threadEvents: timeline.ownThreadEvents,
       loadError: history.loadError,
       retryableLoadError: history.retryableLoadError,
-      viewport: { begin: () => true, waitForQuiescence: async () => undefined, finish: () => {} },
+      viewport: { onAccepted: () => {}, waitForQuiescence: async () => undefined },
     });
     paginateBack = pagination.paginateBack;
     const showOlder = showThreadLoadOlderMessages({

@@ -888,10 +888,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           if (!(target instanceof Element) || !scrollElement.contains(target)) return;
           const control = target.closest('summary, button, a[href], input, select, textarea');
           if (
-            control &&
-            (control.matches('details > summary:first-of-type') ||
-              (control.matches('button[aria-expanded]:not([aria-haspopup])') &&
-                control.closest('[data-message-disclosure], [data-turn-break]'))) &&
+            control?.matches('details > summary:first-of-type, button[data-message-disclosure]') &&
             latestRef.current.recordReaderChoice?.(control) &&
             isOpening()
           )

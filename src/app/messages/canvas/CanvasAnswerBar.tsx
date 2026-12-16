@@ -122,6 +122,7 @@ export function CanvasAnswerBar({
                 variant="Secondary"
                 fill={inspecting ? 'Soft' : 'None'}
                 radii="300"
+                data-message-disclosure=""
                 aria-expanded={inspecting}
                 onClick={handleToggleInspect}
                 data-canvas-inspect
