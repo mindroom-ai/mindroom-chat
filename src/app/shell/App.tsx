@@ -95,11 +95,12 @@ export function AppTheme({ children, router }: { children: ReactNode; router?: R
     (changed: () => void) => router?.subscribe(changed) ?? (() => undefined),
     [router]
   );
-  const brandedRoute = useSyncExternalStore(subscribe, () =>
-    router?.state.matches.some(
+  const brandedRoute = useSyncExternalStore(subscribe, () => {
+    if (!router) return isInitialBrandedRoute();
+    return router.state.matches.some(
       ({ route }) => route.id === AUTH_ROUTE_ID || route.path === CONNECT_PATH
-    ) ?? isInitialBrandedRoute()
-  );
+    );
+  });
   const session = useActiveSession();
   const theme = useAppTheme(!!session && !brandedRoute);
   usePageZoom();
