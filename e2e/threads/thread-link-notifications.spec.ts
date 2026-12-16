@@ -14,7 +14,15 @@ import {
   sendStateEvent,
   sendThreadInRoom,
 } from '../helpers/matrix';
-import { openLinkPicker, login, TIMEOUT, row, threadPath } from './threadLinkTestHelpers';
+import {
+  openLinkPicker,
+  login,
+  pasteThreadLink,
+  permalink,
+  TIMEOUT,
+  row,
+  threadPath,
+} from './threadLinkTestHelpers';
 
 const SUPPRESS = 'io.mindroom.suppress_push';
 const ENCRYPTED = 'm.room.encrypted';
@@ -118,11 +126,7 @@ test('thread link markers leave unread counts alone @webkit', async ({
     const writerUnread = () => homeRoomBadgeCount(page, secure.room);
     await expect.poll(writerUnread, { timeout: TIMEOUT }).toBe(1);
     const picker = await openLinkPicker(page);
-    await picker.getByRole('searchbox').fill('Bridge survey');
-    await picker
-      .getByRole('menuitemradio', { name: /^Untitled thread Bridge survey$/ })
-      .click({ timeout: TIMEOUT });
-    await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+    await pasteThreadLink(picker, permalink(secure.room, secure.root));
 
     const checkMarkers = async (operation: 'link' | 'unlink', count: number) => {
       await expect
