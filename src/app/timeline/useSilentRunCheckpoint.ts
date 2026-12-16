@@ -33,7 +33,9 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     const update = () => {
       // While fetching, leave the array append-only so the response can keep concurrent arrivals.
       if (!controller) {
-        const usable = checkpoints.current.filter((edit) => isUsableCheckpoint(room, parent, edit));
+        const usable = [...new Set(checkpoints.current)].filter((edit) =>
+          isUsableCheckpoint(room, parent, edit)
+        );
         const released = new Set(getReleasableEdits(usable));
         checkpoints.current = usable.filter((edit) => !released.has(edit));
       }
