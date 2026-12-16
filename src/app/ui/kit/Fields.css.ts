@@ -1,5 +1,6 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
 
@@ -64,7 +65,7 @@ export const Inset = style([
     color: 'inherit',
     selectors: {
       '&&': {
-        borderRadius: toRem(10),
+        borderRadius: corner.field,
         paddingInline: textFieldInset,
         font: 'inherit',
         fontSize: toRem(13),
@@ -195,7 +196,7 @@ export const ClearButton = style([
     flexShrink: 0,
     inlineSize: toRem(22),
     blockSize: toRem(22),
-    borderRadius: config.radii.Pill,
+    borderRadius: corner.control,
     border: 0,
     padding: 0,
     color: mutedText,

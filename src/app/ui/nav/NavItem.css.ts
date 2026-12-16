@@ -1,6 +1,7 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { motion } from '../styles/Motion.css';
 
 const variant = (name: 'Background' | 'Surface' | 'SurfaceVariant' | 'Primary' | 'Secondary') => ({
@@ -68,11 +69,9 @@ export const NavItem = recipe({
     },
     radii: {
       '0': { borderRadius: 0 },
-      '300': { borderRadius: config.radii.R300 },
-      // Page navigation rows have 12px corners (docs/design/reference/room-dark.png: the open
-      // row fits 12.2px), folds' R500. Callers ask for a row with "400", so that name takes it.
-      '400': { borderRadius: config.radii.R500 },
-      '500': { borderRadius: config.radii.R500 },
+      '300': { borderRadius: corner.control },
+      '400': { borderRadius: corner.row },
+      '500': { borderRadius: corner.card },
       Pill: { borderRadius: config.radii.Pill },
     },
     highlight: {

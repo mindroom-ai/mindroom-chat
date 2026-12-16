@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { toRem } from 'folds';
+import { corner } from './styles/corners';
 
 export const DialogShell = style({
   display: 'flex',
@@ -10,8 +11,8 @@ export const DialogShell = style({
       maxInlineSize: 'none',
       maxBlockSize: 'calc(100dvb - 2rem)',
       padding: toRem(18),
-      borderRadius: toRem(16),
     },
+    '&&&': { borderRadius: corner.panel },
   },
   '@media': { '(prefers-reduced-motion: reduce)': { animation: 'none' } },
 });

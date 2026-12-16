@@ -1,7 +1,6 @@
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, config } from 'folds';
-
-const CORNER = config.radii.R400;
+import { corner } from './styles/corners';
 
 /** Cards in a run share borders; only the first and last round their outer corners. */
 export const SequenceCard = recipe({
@@ -15,13 +14,13 @@ export const SequenceCard = recipe({
       borderColor: 'var(--mr-container-line, transparent)',
       selectors: {
         '&:first-child, :not(&) + &': {
-          borderStartStartRadius: CORNER,
-          borderStartEndRadius: CORNER,
+          borderStartStartRadius: corner.card,
+          borderStartEndRadius: corner.card,
         },
         '&:last-child, &:not(:has(+ &))': {
           borderBottomStyle: 'solid',
-          borderEndStartRadius: CORNER,
-          borderEndEndRadius: CORNER,
+          borderEndStartRadius: corner.card,
+          borderEndEndRadius: corner.card,
         },
       },
     },

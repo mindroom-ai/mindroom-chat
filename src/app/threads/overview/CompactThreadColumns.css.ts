@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { PingDot } from './WorkflowBucketChrome.css';
@@ -43,7 +44,7 @@ export const Column = style({
   flex: `1 1 ${toRem(COMPACT_OPEN_COLUMN_BASIS_PX)}`,
   minInlineSize: toRem(COMPACT_OPEN_COLUMN_MIN_WIDTH_PX),
   minBlockSize: 0,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.panel,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 45%, transparent)`,
   color: color.SurfaceVariant.OnContainer,
