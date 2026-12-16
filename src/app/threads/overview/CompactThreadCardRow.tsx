@@ -236,6 +236,7 @@ export const CompactThreadCardRow = React.memo(
             viewModel,
             anchor: event.currentTarget.getBoundingClientRect(),
             trigger: event.target as HTMLElement,
+            focusIndex: navigationIn(event.currentTarget)?.ids.indexOf(motionRowKey ?? rootId),
           });
         }}
       >

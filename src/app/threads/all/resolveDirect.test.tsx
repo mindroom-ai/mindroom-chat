@@ -68,7 +68,13 @@ function setup(
     rootIds = ['$a', '$b', '$c'],
     buckets,
     phone = false,
-  }: { rootIds?: string[]; buckets?: Record<string, CompactThreadSectionId>; phone?: boolean } = {}
+    foldedDone = false,
+  }: {
+    rootIds?: string[];
+    buckets?: Record<string, CompactThreadSectionId>;
+    phone?: boolean;
+    foldedDone?: boolean;
+  } = {}
 ) {
   const grouped = layout === 'group' || layout === 'columns';
   if (layout === 'columns') onTestFinished(stubColumnLayout());
@@ -225,6 +231,7 @@ function setup(
           ...projection(),
           appWide: layout === 'all',
           columns: layout === 'columns',
+          foldedSections: foldedDone ? ['done'] : [],
           onOpenThread,
         },
       });
@@ -413,6 +420,25 @@ it('folds from the Grouped card menu into expanded Done without waiting for dism
   expect(page.row('$a').previousElementSibling?.getAttribute('data-compact-section')).toBe('done');
   expect(document.querySelector('[role="menu"]')).not.toBeNull();
   expect(page.onOpenThread).not.toHaveBeenCalled();
+});
+
+it('returns from the Resolve menu to the next Working card when Done is folded', async () => {
+  const page = setup('group', { foldedDone: true });
+  vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+  const trigger = page.card('$b');
+  act(() => trigger.focus());
+  fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true });
+  const resolve = await page.findByRole('menuitem', { name: 'Resolve', exact: true });
+  act(() => resolve.focus());
+  await act(async () => fireEvent.click(resolve));
+  page.project();
+
+  // The cue starts while the menu is still open; Escape cannot restore its removed trigger.
+  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $b'));
+  expect(trigger.isConnected).toBe(false);
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  await waitFor(() => expect(document.activeElement).toBe(page.card('$c')));
+  expect(page.queryByRole('menu')).toBeNull();
 });
 
 it.each([
