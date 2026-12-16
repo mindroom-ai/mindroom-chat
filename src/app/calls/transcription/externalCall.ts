@@ -1,6 +1,6 @@
 import type { ActiveMeetingSession, MeetingCaptureEvent } from '../../lib/meetingCaptureTypes';
 import { readRetryAfterMs } from '../../lib/mindroomHttp';
-import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
 import { sleep } from './liveCallPoll';
 
 export type ExternalCallHttp = {
@@ -166,7 +166,7 @@ export function startExternalCall({
     url: string,
     body: object,
     previous?: ExternalCallReceipt,
-    signal = deadline(work.signal)
+    signal = deadline(leaving.signal)
   ) => {
     signal.throwIfAborted();
     const answer = await http.request<CallAnswer>(url, {
@@ -355,20 +355,25 @@ export function startExternalCall({
     clearInterval(timer);
     timeout.abort();
     if (work.signal.aborted) return null;
-    if (!result || control) {
+    if (!result) {
       fail();
       return null;
     }
+    const dropped =
+      !drained && Object.values(lanes).some(({ queue, pending }) => queue.length > 0 || !!pending);
     work.abort();
     discard();
-    if (!drained) notify(onGap);
-    if (leaving.signal.aborted) return null;
+    if (dropped) notify(onGap);
+    // Queued controls now skip. Only the active command can share the remaining leave budget.
+    const signal = deadline(leaving.signal);
     try {
+      if (control) await untilAborted(control, signal);
+      signal.throwIfAborted();
       await http.request(path(result.callId, 'leave'), {
         ...NO_REDIRECT,
-        signal: deadline(leaving.signal),
+        signal,
       });
-      if (leaving.signal.aborted) return null;
+      signal.throwIfAborted();
       return possibleLines ? result : 'empty';
     } catch {
       fail();

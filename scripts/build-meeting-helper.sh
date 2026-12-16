@@ -5,7 +5,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ "${DEVELOPER_DIR:-}" == /nix/store/* ]]; then unset DEVELOPER_DIR; fi
 if [[ "${SDKROOT:-}" == /nix/store/* ]]; then unset SDKROOT; fi
 scratch=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/mindroom-meeting-build.XXXXXX")
-trap 'trash "$scratch"' EXIT
+trap 'rm -rf "$scratch"' EXIT
 native=electron/native
 common=("$native/meeting_audio.swift" "$native/meeting_wire.swift" "$native/meeting_presence.swift" "$native/meeting_stretcher.swift" "$native/meeting_session.swift")
 flags=(-parse-as-library -framework AppKit -framework AVFoundation -framework CoreAudio)

@@ -621,6 +621,54 @@ describe('external call transport', () => {
     }
   );
 
+  it.each(['renewed', 'refused', 'disposed'] as const)(
+    'cuts off speech at the Stop deadline while a heartbeat is in flight (%s)',
+    async (outcome) => {
+      const leave = `${callPath}/leave`;
+      const { call, request, send, onGap, onFailure } = start({
+        control: (path, init) =>
+          path === join && init?.body === JSON.stringify({ source: 'external', callId: 'call-1' })
+            ? Promise.race([
+                new Promise((resolve, reject) => {
+                  setTimeout(() => {
+                    if (outcome === 'refused') reject(new MindroomServerError('Forbidden', 403));
+                    else resolve(snapshot({ rowEventId: '$renewed' }));
+                  }, 4_000);
+                }),
+                untilAbort(init?.signal),
+              ])
+            : Promise.resolve(snapshot()),
+        upload: (_path, init) =>
+          Promise.race([
+            new Promise<Response>((resolve) => {
+              setTimeout(() => resolve(Response.json({ line: { kind: 'speech' } })), 20_000);
+            }),
+            untilAbort(init?.signal),
+          ]),
+      });
+      call.push(stretch(0));
+      call.push(stretch(1));
+      await flush(3_000);
+      const finished = call.finish();
+      await flush(30_000);
+      expect(ids(send)).toEqual(['self:0', 'self:1']);
+      expect(send.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+      expect(onGap).toHaveBeenCalledOnce();
+      expect(request.mock.calls.map(([path]) => path)).toEqual([join, join]);
+      expect(request.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+      if (outcome === 'disposed') call.dispose();
+      await flush(1_000);
+      await expect(finished).resolves.toEqual(
+        outcome === 'renewed' ? { callId: 'call-1', rowEventId: '$renewed' } : null
+      );
+      expect(onFailure).toHaveBeenCalledTimes(outcome === 'refused' ? 1 : 0);
+      await flush(60_000);
+      expect(request.mock.calls.map(([path]) => path)).toEqual(
+        outcome === 'renewed' ? [join, join, leave] : [join, join]
+      );
+    }
+  );
+
   it.each(['finish', 'dispose'])(
     'bounds a stalled upload on %s and never restarts it',
     async (end) => {
