@@ -736,21 +736,19 @@ describe('CollapsibleMessage', () => {
     // expanded (a post-paint effect correction would flash collapsed on
     // virtualized mounts).
     const renderedStates: boolean[] = [];
-    const renderer = renderCollapsibleMessage(
-      {
-        collapseMode: 'initially-expanded',
-        onInitialExpandConsumed,
-      },
-      undefined,
-      ({ expanded }: { expanded: boolean }) => {
-        renderedStates.push(expanded);
-        return React.createElement('span', undefined, 'message');
-      }
-    );
+    const props = { collapseMode: 'initially-expanded' as const, onInitialExpandConsumed };
+    const draw = ({ expanded }: { expanded: boolean }) => {
+      renderedStates.push(expanded);
+      return React.createElement('span', undefined, 'message');
+    };
+    const renderer = renderCollapsibleMessage(props, undefined, draw);
 
     expect(renderedStates[0]).toBe(true);
     expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
     expect(getContentContainer(renderer).props['data-expanded']).toBe(true);
+
+    act(() => renderer.update(createCollapsibleElement(CollapsibleMessage, props, draw)));
+    expect(onInitialExpandConsumed).toHaveBeenCalledTimes(1);
 
     act(() => {
       renderer.unmount();

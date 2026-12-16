@@ -313,7 +313,7 @@ const mountFeature = async (
 
 let ReplyBody: typeof RenderMessageContent;
 importBeforeTests(async () => {
-  // This suite checks the real expand-once and bulk effects together.
+  // This suite checks the real expand-once behavior.
   vi.doUnmock('../CollapsibleMessage');
   // The seam tests opt in to the real reply body and its disclosures.
   vi.doUnmock('../../messages/content/MsgTypeRenderers');

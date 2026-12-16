@@ -90,9 +90,6 @@ test.describe('PERF: timeline scroll stability with folded long messages', () =>
       await expect.poll(() => clippedPixels(row, true)).toBeLessThanOrEqual(1);
     };
     await expect(latest).toBeInViewport({ timeout: 30_000 });
-    await expect(
-      page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
-    ).toHaveCount(0);
     const showFull = latest.getByRole('button', { name: 'Show full message', exact: true });
     await expect(showFull).toBeVisible();
     await expect.poll(() => clippedPixels(latest, false)).toBeGreaterThan(1);
@@ -151,6 +148,9 @@ test.describe('PERF: timeline scroll stability with folded long messages', () =>
     expect(setup.visibleId, 'Wheel preflight did not reach the seed root in 15 seconds').toBe(
       rootId
     );
+    await expect(
+      page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
+    ).toHaveCount(0);
     const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await jump.click({ timeout: 5_000 });
     await expect(jump).toBeHidden();

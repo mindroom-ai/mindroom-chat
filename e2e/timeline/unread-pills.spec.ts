@@ -258,11 +258,7 @@ const run = async (browser: Browser, engine: string, baseURL: string | undefined
       rooms.set(`${device} ${code}`, room.roomId);
     }
   }
-  try {
-    await runDevices(browser, engine, baseURL, accounts, rooms);
-  } finally {
-    console.log(report.join('\n'));
-  }
+  await runDevices(browser, engine, baseURL, accounts, rooms);
 };
 
 const runDevices = async (
