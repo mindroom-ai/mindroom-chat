@@ -120,7 +120,8 @@ function fakeIOS(key: string) {
 
 // Foreground content on screen, not the inert live under-layer during a phone slide.
 const LIVE = ':not([data-swipe-under-thread], [data-swipe-under-thread] *)';
-const banner = (page: Page) => page.locator(`[data-thread-context-banner]${LIVE}`);
+const banner = (page: Page) =>
+  page.locator(`[data-thread-context-banner]${LIVE}:not([data-testid="second-thread-panel"] *)`);
 const back = (page: Page) => banner(page).getByRole('button', { name: 'Back', exact: true });
 const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadId');
 const compactRoom = (page: Page) => page.locator(`[data-compact-room-view="true"]${LIVE}`);
@@ -345,12 +346,16 @@ for (const [form, options] of [
 const openFromOverview = async (
   page: Page,
   seeded: Awaited<ReturnType<typeof seedOverviews>>,
-  { global = false, followLink = true } = {}
+  { global = false, followLink = true, keptRootId = '' } = {}
 ) => {
   const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = seeded;
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   const overview = global ? '/threads/' : `/${encodeURIComponent(spaceId)}/threads/`;
   await page.goto(overview);
+  if (keptRootId) {
+    await overviewCard(page, keptRootId).click({ button: 'right', timeout: 30_000 });
+    await page.getByRole('menuitem', { name: 'Open in second column' }).click();
+  }
   const sourceCard = overviewCard(page, sourceRootId);
   await sourceCard.click({ timeout: 30_000 });
   await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
@@ -494,7 +499,7 @@ test.describe('desktop All Threads browser history', () => {
     page,
   }) => {
     const seeded = await seedOverviews('pin');
-    const { reader, sourceRootId, sourceReplyId, sameRoom } = seeded;
+    const { reader, sourceRootId, sourceReplyId, sameRoom, linked } = seeded;
     const pinnedReply = await sendRoomMessage(HOMESERVER, reader.accessToken, sameRoom.roomId, {
       msgtype: 'm.text',
       body: 'The pinned sample strips.',
@@ -510,23 +515,47 @@ test.describe('desktop All Threads browser history', () => {
         pinned: [pinnedReply],
       }
     );
-    const { overview, sourceCard } = await openFromOverview(page, seeded);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    const { overview, sourceCard } = await openFromOverview(page, seeded, {
+      keptRootId: linked.rootId,
+    });
+    const kept = page.getByTestId('second-thread-panel');
+    const keptReply = kept.locator(`[data-message-id="${linked.replyId}"]`);
+    await expect(keptReply).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await kept.getByRole('button', { name: 'Attach files' }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'paper-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Paper notes'),
+    });
+    const stagedFile = kept.getByText('paper-notes.txt', { exact: true });
+    await expect(stagedFile).toBeVisible();
 
-    await openRoomPins(page);
-    await page
-      .getByRole('dialog', { name: 'Pinned Messages', exact: true })
-      .locator(`[data-pinned-event-id="${pinnedReply}"]`)
-      .getByText('The pinned sample strips.')
-      .click();
-    await expectThread(
-      page,
-      sameRoom.rootId,
-      pinnedReply,
-      'the pin opens a reply in the same thread',
-      { replyInPath: true }
-    );
-    await back(page).click();
+    for (const jump of ['first', 'repeat']) {
+      await openRoomPins(page);
+      await page
+        .getByRole('dialog', { name: 'Pinned Messages', exact: true })
+        .locator(`[data-pinned-event-id="${pinnedReply}"]`)
+        .getByText('The pinned sample strips.')
+        .click();
+      await expectThread(
+        page,
+        sameRoom.rootId,
+        pinnedReply,
+        `${jump} jump opens the pinned reply`,
+        {
+          replyInPath: true,
+        }
+      );
+      await expect(stagedFile).toBeVisible();
+    }
+    await back(page).press('Alt+ArrowLeft');
     await expectOverview(page, overview, sourceCard);
+    await expect(sourceCard).toBeFocused();
+    await expect(stagedFile).toBeVisible();
     await page.goForward();
     await expectThread(page, sourceRootId, sourceReplyId, 'Forward restores the first thread');
   });

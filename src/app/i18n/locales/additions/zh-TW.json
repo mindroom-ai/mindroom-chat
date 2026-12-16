@@ -240,7 +240,8 @@
       "close": "關閉",
       "previous": "上一張圖片",
       "next": "下一張圖片",
-      "wheelZoomHint": "{{key}} + 捲動以縮放"
+      "controls": "圖片控制項",
+      "fit": "符合畫面大小"
     },
     "inviteUserPrompt": {
       "invited": "已邀請 {{user}}。",
@@ -601,6 +602,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作區主題",
+        "conversations": "對話",
+        "applyThemeToConversations": "將主題套用至對話",
+        "applyThemeDescription": "在整個應用程式中使用工作區配色，包括對話。",
+        "conversationAppearance": "對話外觀"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "個人包",
@@ -628,6 +636,7 @@
       },
       "sidebar": {
         "title": "側邊欄",
+        "tabUnavailable": "目前無法使用。",
         "navigation": "導覽",
         "direct": "在側邊欄顯示私訊",
         "directDescription": "在側邊欄單獨的分頁中顯示私訊。隱藏後，可從首頁或首頁的 ⋮ 選單開啟。",
@@ -1987,6 +1996,7 @@
         "profileChanges_other": "{{count}} 次個人資料變更"
       },
       "questionCard": {
+        "recommended": "推薦",
         "title": "問題",
         "waiting": "等你回答",
         "answered": "已回答",
@@ -2186,8 +2196,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> 移除了主題"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "展開所有長訊息",
-        "collapseAllLong": "收合所有長訊息",
         "showFullMessage": "顯示完整訊息"
       },
       "compactRoomEmptyState": {
@@ -2528,6 +2536,33 @@
         "copied": "請求已複製。請貼到您的草稿中。"
       }
     },
+    "personalCodex": {
+      "title": "我的 Codex 帳戶",
+      "organizationUsage": "組織用量",
+      "description": "各連線標記的近七天 MindRoom 活動。依 API 定價估算的金額不是帳單。配額讀數會隨 Codex 使用而更新，可能包含其他應用程式的用量。",
+      "server": "伺服器",
+      "matrixServer": "{{agent}}（Matrix）",
+      "refresh": "重新整理我的 Codex 帳戶",
+      "loading": "正在檢查你的 Codex 帳戶…",
+      "pending": "活動報告仍在準備中，配額可能先顯示。你可以再重新整理。",
+      "unavailable": "這部伺服器無法提供個人報告。",
+      "empty": "未回報個人 Codex 連線。",
+      "defaultConnection": "預設連線",
+      "notReported": "未回報",
+      "apiEstimate": "API 費用估算：{{cost}}",
+      "partial": "部分資料",
+      "asOf": "活動截至 {{time}} UTC",
+      "observed": "配額記錄於 {{time}} UTC",
+      "expired": "一個配額週期已結束，正在等待新的讀數。",
+      "details": "活動與配額詳細資料",
+      "daily": "每日活動（UTC）",
+      "history": "配額讀數（UTC）",
+      "primary": "主要週期",
+      "secondary": "次要週期",
+      "used": "已使用 {{percent}}",
+      "pace": "依最近的速度，重設時可能會使用約 {{percent}}。",
+      "paceExhausted": "依最近的速度，配額可能在重設前用完。"
+    },
     "usage": {
       "title": "用量與限制",
       "navLowQuota": "用量（配額偏低）",
@@ -2842,6 +2877,7 @@
       "nextThread": "選取下一個討論串",
       "openThread": "前往討論串列表，再開啟選取的討論串",
       "openThreadBeside": "在第二欄開啟選取的討論串",
+      "answerRecommendedQuestion": "選擇推薦答案",
       "leaveThread": "離開目前的討論串，再離開討論串列表",
       "resolveThread": "解決或重新開啟目前或選取的討論串",
       "undoResolve": "撤銷討論串的已解決標記",
@@ -2885,6 +2921,10 @@
     "close": "關閉討論串",
     "resizeSecond": "調整第二個討論串大小",
     "second": "第二個討論串",
+    "keepOnSide": "保留在側邊",
+    "swapSides": "交換位置",
+    "expandSide": "展開",
+    "restoreSide": "開啟側邊討論串：{{name}}",
     "dropSecond": "放開以在第二欄開啟",
     "newUnknown": "新訊息",
     "newAndReplies": "{{news}} · {{replies}}",

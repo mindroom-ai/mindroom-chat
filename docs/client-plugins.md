@@ -209,13 +209,16 @@ and direction controls (such as U+202E, which reverses what follows) stay as the
 #### A plugin's own surfaces
 
 For a surface a plugin draws itself, such as a side panel with `frame: 'own'` or a page, `ui` also has `useThemeKind()`, `light` or `dark` as the app applies its theme, the person's choice or the system's, rendered again once another kind is on the page, for code that needs the kind, such as a chart's colors (styles take the app's CSS variables);
-`useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render on theme switches, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
+`useThemeName(): ThemeName` (hook and type since version 78), the active theme's name, such as `silver` or `midnight`. It triggers a re-render when that name changes, including between themes of the same light or dark kind, and falls back to the value of `useThemeKind()` when no recognized theme name is marked on the root element;
 `useThemePalette(): ThemePalette` (hook and type since version 80), the same active theme's frozen palette for surfaces that cannot read the app's CSS variables directly, such as sandboxed iframes, canvases or charts. Its 12 resolved `#RRGGBB` fields are `background`, `surface`, `surfaceVariant`, `surfaceHover`, `surfaceActive`, `surfaceLine`, `onSurface`, `primary`, `primaryHover`, `onPrimary`, `primaryContainer` and `onPrimaryContainer`;
 `useScreenSize()`, `Mobile`, `Tablet` or `Desktop`, the size the app lays out by, rendered again when it changes, so a plugin and the app agree on what a phone is;
 and `pdfFrameUrl(objectUrl)`, the URL for a plugin's own `<iframe>` that shows a PDF it holds as a `blob:` object URL in the browser's viewer: the app's frame page under the app's base path, with the object URL after `#`, since the app's frame policy refuses `blob:` frames;
 the page shows the object URL's bytes as a PDF whatever type its blob carries.
 For any other URL it is undefined, as the app's own PDF viewer shows none.
 A browser without a PDF viewer of its own (`navigator.pdfViewerEnabled` false, as in Android's WebView and Chrome on Android) shows an empty frame there, so the app offers only a PDF's download in such a browser, and a plugin can check that flag the same way.
+
+When the workspace theme is not applied to conversations, all three hooks describe the document's reading theme (`light` or `dark`), not the workspace frame.
+The reading palette includes a contrast-adjusted primary color from the workspace theme. `useThemePalette()` can update when the workspace theme changes even if `useThemeName()` and `useThemeKind()` stay the same.
 
 When a deployment's `custom` theme is active, `useThemeName()` returns its base kind (`light` or `dark`); use `useThemePalette()` for its actual colors.
 
@@ -544,10 +547,12 @@ An address `/p/<id>/...` that no page of an enabled plugin takes shows "Page not
 
 `railTabs` adds optional buttons to the app's rail after Usage and before the spaces. Each entry is `{ id, path?, label, description?, icon, useState? }`.
 `id` must be non-empty, without surrounding whitespace, and unique within the plugin. `label` is a key in the plugin's strings, or literal fallback text, used for the tooltip and accessible name. `description` works the same way and describes the switch in Settings → Sidebar. The `icon` component gets `{ active }`.
-Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar or by right-clicking or long-pressing the rail to open its visibility menu. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
+Tabs are hidden from the rail by default. Each account can show or hide them in Settings → Sidebar. Right-click or long-press the rail to open **Show in sidebar**, which only lists available tabs. Tabs hidden from the rail remain accessible from Home's `⋮` menu when the plugin lets them show.
 Clicking opens `path` under `/p/<id>/` via `pluginRoutePath` (use a concrete path, not a route pattern). The default `''` opens the plugin's root and stays active anywhere under that plugin's route. A non-empty path is active at that path or on its sub-routes.
 
-An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. If a user opts in to a tab, it stays on the rail while active even when the hook returns `visible: false`. If a user leaves the tab hidden, the hook runs only when Home's menu is open, where `visible: false` suppresses the entry. `dot: true` shows an activity indicator on the rail. A hook or icon that throws hides only its own tab and is reported under its plugin's tag. Disabled plugins contribute no rail tabs.
+An optional hook `useState` returns `{ visible?, dot? }`. `visible` defaults to `true`. When it is `false`, the tab won't appear in Home's menu or accept a new pin. A tab whose hook is loading or has failed is also unavailable. Settings → Sidebar still lists unavailable tabs and lets users remove their saved pins. Temporary unavailability never removes a saved pin. With `visible: false`, a pinned tab stays on the rail while its page is active. `dot: true` shows an activity indicator on the rail.
+
+Keep the hook cheap: it can run in separate instances for the pinned rail tab, Home's open menu for unpinned tabs, the open rail visibility menu, and Settings → Sidebar. Ordinary Settings search does not run it. A hook or icon that throws is isolated to its tab and reported under its plugin's tag. Disabled plugins contribute no rail tabs.
 
 ## Public files
 

@@ -11,6 +11,7 @@ import { BlockType } from '../../editor/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { activeCallAtom, type ActiveCall } from '../../calls/callStore';
 import type { CallState } from '../../calls/RoomCall';
+import { PopOut } from '../../ui/directional';
 import { RoomNavItem } from './RoomNavItem';
 import { RoomDisclosure } from './RoomNavItem.css';
 import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
@@ -191,17 +192,21 @@ vi.mock('../../avatars/RoomAvatar', async () => {
   };
 });
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({
-    getHomeserverUrl: () => 'https://media.example.org',
-    getUserId: () => '@me:example.org',
-    getAccountData: (type: string) =>
-      type === 'm.direct' && testState.mDirectContent
-        ? { getContent: () => testState.mDirectContent }
-        : undefined,
-    mxcUrlToHttp: testState.matrixMxcUrlToHttp,
-  }),
-}));
+vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../matrix/hooks/useMatrixClient')>();
+  return {
+    ...actual,
+    useMatrixClient: () => ({
+      getHomeserverUrl: () => 'https://media.example.org',
+      getUserId: () => '@me:example.org',
+      getAccountData: (type: string) =>
+        type === 'm.direct' && testState.mDirectContent
+          ? { getContent: () => testState.mDirectContent }
+          : undefined,
+      mxcUrlToHttp: testState.matrixMxcUrlToHttp,
+    }),
+  };
+});
 
 vi.mock('../../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => true,
@@ -259,6 +264,13 @@ const room = {
   getType: () => undefined,
 } as unknown as Room;
 
+const openBranch = {
+  categoryId: 'subrooms|!room:example.org',
+  closed: false,
+  onToggle: () => undefined,
+  hiddenDescendantRoomIds: [],
+};
+
 const renderRoomNavItem = (
   props: {
     room?: Room;
@@ -269,6 +281,7 @@ const renderRoomNavItem = (
     avatarBadge?: React.ComponentProps<typeof RoomNavItem>['avatarBadge'];
     subRoom?: boolean;
     inBranch?: boolean;
+    branch?: React.ComponentProps<typeof RoomNavItem>['branch'];
     activityTimestamp?: number;
     notificationMode?: RoomNotificationMode;
   } = {},
@@ -540,6 +553,48 @@ describe('RoomNavItem disclosure', () => {
     vi.useRealTimers();
   });
 
+  it('shows the name tooltip when revealing options makes the name overflow', () => {
+    vi.useFakeTimers();
+    let clientWidth = 120;
+    const anchor = new DOMRect(0, 0, 200, 32);
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <RoomNavItem room={room} selected={false} linkPath="/room" branch={openBranch} />,
+        {
+          createNodeMock: ({ type }) =>
+            type === 'span'
+              ? {
+                  get clientWidth() {
+                    return clientWidth;
+                  },
+                  scrollWidth: 120,
+                }
+              : { getBoundingClientRect: () => anchor },
+        }
+      );
+    });
+    renders.push(renderer);
+    const tooltip = renderer.root
+      .findAllByType(PopOut)
+      .find((node) => node.props.align === 'Center');
+    expect(tooltip?.props.anchor).toBeUndefined();
+    act(() => {
+      renderer.root.findByType('a').props.onPointerEnter({ pointerType: 'mouse' });
+      testState.setHover?.(true);
+    });
+    // Model the link losing width only after React commits the revealed options.
+    clientWidth = 100;
+    act(() => {
+      vi.advanceTimersByTime(399);
+    });
+    expect(tooltip?.props.anchor).toBeUndefined();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(tooltip?.props.anchor).toBe(anchor);
+  });
+
   it.each(['right-click', 'long press'])(
     'opens room options by %s on the options button',
     (gesture) => {
@@ -593,7 +648,7 @@ describe('RoomNavItem disclosure', () => {
     );
     const disclosure = view.container.querySelector<HTMLButtonElement>(`button.${RoomDisclosure}`)!;
     const link = view.getByRole('link');
-    expect(disclosure.nextElementSibling).toBe(link);
+    expect(disclosure.parentElement).toBe(link.parentElement);
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(fireEvent.mouseDown(disclosure)).toBe(false); // No default pointer focus.
     fireEvent.click(disclosure);
@@ -754,6 +809,7 @@ describe('RoomNavItem trailing status slot', () => {
     act(() => testState.setHover?.(true));
     expect(statusSlots(renderer)).toHaveLength(0);
     expect(renderer.root.findAll((n) => n.type === 'i' && n.props.src === 'Clock')).toHaveLength(1);
+    expect(statusSlots(renderRoomNavItem({ branch: openBranch }))).toHaveLength(0);
   });
 
   it('reserves the status slot on a read row in a call and drops it on hover', () => {
@@ -764,6 +820,7 @@ describe('RoomNavItem trailing status slot', () => {
     act(() => testState.setHover?.(true));
     expect(statusSlots(renderer)).toHaveLength(0);
     expect(renderer.root.findAll((n) => n.type === 'i' && n.props.src === 'Phone')).toHaveLength(1);
+    expect(statusSlots(renderRoomNavItem({ branch: openBranch }))).toHaveLength(0);
   });
 
   it('keeps one status slot with the unread badge on an unread row with jobs and drops it on hover', () => {

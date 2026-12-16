@@ -250,7 +250,8 @@
       "close": "Fermer",
       "previous": "Image précédente",
       "next": "Image suivante",
-      "wheelZoomHint": "{{key}} + molette pour zoomer"
+      "controls": "Commandes de l’image",
+      "fit": "Ajuster l’image"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} a été invité.",
@@ -629,6 +630,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Thème de l’espace de travail",
+        "conversations": "Conversations",
+        "applyThemeToConversations": "Appliquer le thème aux conversations",
+        "applyThemeDescription": "Utiliser les couleurs de l’espace de travail dans toute l’application, y compris dans les conversations.",
+        "conversationAppearance": "Apparence des conversations"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Pack personnel",
@@ -658,6 +666,7 @@
       },
       "sidebar": {
         "title": "Barre latérale",
+        "tabUnavailable": "Actuellement indisponible.",
         "navigation": "Navigation",
         "direct": "Afficher Messages directs dans la barre latérale",
         "directDescription": "Les messages directs dans leur propre onglet latéral. Masqués, ouvrez-les depuis l’accueil ou depuis le menu ⋮ de l’accueil.",
@@ -2083,6 +2092,7 @@
         "profileChanges_other": "{{count}} changements de profil"
       },
       "questionCard": {
+        "recommended": "Recommandé",
         "title": "Question",
         "waiting": "Vous attend",
         "answered": "Réponse donnée",
@@ -2294,8 +2304,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> a supprimé le sujet"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Déplier tous les messages longs",
-        "collapseAllLong": "Replier tous les messages longs",
         "showFullMessage": "Afficher le message complet"
       },
       "compactRoomEmptyState": {
@@ -2710,6 +2718,33 @@
         "copied": "Demande copiée. Collez-la dans votre brouillon."
       }
     },
+    "personalCodex": {
+      "title": "Mes comptes Codex",
+      "organizationUsage": "Utilisation de l’organisation",
+      "description": "Activité MindRoom associée à chaque connexion sur les sept derniers jours glissants. Les estimations au tarif de l’API ne sont pas des factures. Les relevés de quota s’actualisent avec l’utilisation de Codex et peuvent inclure d’autres applications.",
+      "server": "Serveur",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Actualiser mes comptes Codex",
+      "loading": "Vérification de vos comptes Codex…",
+      "pending": "Le rapport d’activité est en cours de préparation. Le quota peut apparaître en premier. Vous pouvez actualiser à nouveau.",
+      "unavailable": "Le rapport personnel n’est pas disponible sur ce serveur.",
+      "empty": "Aucune connexion Codex personnelle n’a été signalée.",
+      "defaultConnection": "Connexion par défaut",
+      "notReported": "Non renseigné",
+      "apiEstimate": "Estimation API : {{cost}}",
+      "partial": "Données partielles",
+      "asOf": "Activité relevée le {{time}} UTC",
+      "observed": "Quota relevé le {{time}} UTC",
+      "expired": "Une période de quota a expiré. En attente d’un nouveau relevé.",
+      "details": "Détails de l’activité et du quota",
+      "daily": "Activité quotidienne (UTC)",
+      "history": "Relevés de quota (UTC)",
+      "primary": "Période principale",
+      "secondary": "Période secondaire",
+      "used": "{{percent}} utilisé",
+      "pace": "Au rythme récent, environ {{percent}} pourraient être utilisés avant la réinitialisation.",
+      "paceExhausted": "Au rythme récent, le quota pourrait être épuisé avant la réinitialisation."
+    },
     "usage": {
       "title": "Utilisation et limites",
       "navLowQuota": "Utilisation (quota bas)",
@@ -3032,6 +3067,7 @@
       "nextThread": "Sélectionner le fil suivant",
       "openThread": "Aller aux fils, puis ouvrir le fil sélectionné",
       "openThreadBeside": "Ouvrir le fil sélectionné dans une deuxième colonne",
+      "answerRecommendedQuestion": "Choisir la réponse recommandée",
       "leaveThread": "Quitter le fil ouvert, puis les fils",
       "resolveThread": "Résoudre ou rouvrir le fil ouvert ou sélectionné",
       "undoResolve": "Annuler la résolution du fil",
@@ -3079,6 +3115,10 @@
     "close": "Fermer le fil",
     "resizeSecond": "Redimensionner le second fil",
     "second": "Second fil",
+    "keepOnSide": "Garder sur le côté",
+    "swapSides": "Échanger les côtés",
+    "expandSide": "Agrandir",
+    "restoreSide": "Ouvrir le fil latéral : {{name}}",
     "dropSecond": "Déposer pour ouvrir dans la seconde colonne",
     "newUnknown": "Nouveau",
     "newAndReplies": "{{news}} · {{replies}}",

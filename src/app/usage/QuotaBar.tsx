@@ -136,7 +136,7 @@ export const formatResetCountdown = (
   return t('mindroomUi.usage.resetsAt', { time });
 };
 
-const shortWindowTag = (window: ProviderUsageWindow, language: string): string => {
+export const shortWindowTag = (window: ProviderUsageWindow, language: string): string => {
   const mins = window.window_duration_mins;
   if (typeof mins === 'number' && mins > 0) {
     if (mins >= 1440 && mins % 1440 === 0) return formatCompactUnit(mins / 1440, 'day', language);
@@ -216,18 +216,22 @@ export function QuotaBar({
   window,
   provider,
   now = Date.now(),
+  showPace = true,
 }: {
   window: ProviderUsageWindow;
   provider?: string;
   now?: number;
+  showPace?: boolean;
 }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const remaining = clampPercent(window.remaining_percent);
-  const rounded = Math.round(remaining);
+  const rounded = new Intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(remaining);
   const tone = quotaTone(remaining);
   const fillColor = quotaFillColor(tone, provider);
-  const pacePercent = computePacePercent(window.resets_at, window.window_duration_mins, now);
+  const pacePercent = showPace
+    ? computePacePercent(window.resets_at, window.window_duration_mins, now)
+    : undefined;
   const resetMs = window.resets_at ? Date.parse(window.resets_at) : Number.NaN;
   const pace =
     Number.isFinite(resetMs) && resetMs <= now ? undefined : paceInfo(remaining, pacePercent, t);

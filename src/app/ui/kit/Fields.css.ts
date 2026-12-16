@@ -1,7 +1,7 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
 
 const mutedText = `color-mix(in srgb, ${color.Surface.OnContainer} 62%, transparent)`;
@@ -219,7 +219,7 @@ export const Area = style({
 });
 export const NativeScheme = style({
   colorScheme: 'light',
-  selectors: { [`${DARK_THEMES} &`]: { colorScheme: 'dark' } },
+  selectors: { [inDarkTheme('&')]: { colorScheme: 'dark' } },
 });
 export const SelectFrame = style({ display: 'grid', position: 'relative', minInlineSize: 0 });
 export const Native = style({

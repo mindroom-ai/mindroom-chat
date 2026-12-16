@@ -1,6 +1,7 @@
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   ReceiptType,
@@ -11,12 +12,18 @@ import {
 } from 'matrix-js-sdk';
 import { Feature, ServerSupport } from 'matrix-js-sdk/lib/feature';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { createInitializedThreadForRoot } from '../event-store/sdk/threadBootstrapSdk';
 import { markClientClosed } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
+import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
 import { allRoomsAtom } from '../matrix/state/roomList';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
+import {
+  buildCrossRoomThreadIndexEntry,
+  crossRoomThreadIndexAtom,
+} from '../threads/cross-room/crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../threads/cross-room/useCrossRoomThreadIndex';
 import { ActivityRowsFeature } from './ActivityRowsFeature';
 import { activityNeedsYouAtom, activityRowsAtom } from './activityState';
@@ -132,6 +139,113 @@ it('clears the Activity approval on an already-read thread when history restores
   } finally {
     await act(async () => renderer?.unmount());
     markClientClosed(mx);
+    Thread.hasServerSideSupport = previousThreadSupport;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it('refreshes unread replies and actors as soon as a receipt target is proven', async () => {
+  vi.useFakeTimers();
+  const previousThreadSupport = Thread.hasServerSideSupport;
+  Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const me = '@receipt-reader:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: me });
+  onTestFinished(keepUnthreadedReceiptEvents(mx));
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    const now = Date.now();
+    const roomId = '!receipts:example.org';
+    const earlierSender = '@bob:example.org';
+    const laterSender = '@charlie:example.org';
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const room = new Room(roomId, mx, me, { timelineSupport: true });
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    const message = (
+      event_id: string,
+      sender: string,
+      offset: number,
+      content: Record<string, unknown> = {}
+    ) =>
+      new MatrixEvent({
+        event_id,
+        room_id: roomId,
+        sender,
+        type: 'm.room.message',
+        origin_server_ts: now + offset,
+        content: { msgtype: 'm.text', body: event_id, ...content },
+      });
+    const root = message('$root', me, -5_000);
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    const thread = createInitializedThreadForRoot(room, root);
+    const relation = { 'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' } };
+    thread.addEvents(
+      [
+        message('$earlier', earlierSender, -3_000, relation),
+        message('$later', laterSender, -1_000, relation),
+      ],
+      false
+    );
+    const onReceipt = vi.fn();
+    mx.on(RoomEvent.Receipt, onReceipt);
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: roomId,
+        content: {
+          $target: { [ReceiptType.Read]: { [me]: { thread_id: '$root', ts: now - 500 } } },
+        },
+      })
+    );
+
+    // Hold the index fixed so its batched refresh cannot hide a stale Activity row.
+    const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: '$root', currentUserId: me });
+    if (!entry) throw new Error('Expected the thread to be indexed');
+    const store = createStore();
+    store.set(crossRoomThreadIndexAtom, (index) => ({
+      ...index,
+      entries: new Map([[entry.key, entry]]),
+      bootstrapped: true,
+    }));
+    const row = () => store.get(activityRowsAtom).rows[0];
+    await act(async () => {
+      renderer = create(
+        <Provider store={store}>
+          <MatrixClientProvider value={mx}>
+            <ActivityRowsFeature />
+          </MatrixClientProvider>
+        </Provider>
+      );
+    });
+    expect(row()).toMatchObject({
+      kind: 'reply',
+      actorIds: [laterSender, earlierSender],
+      signals: { newCount: 2, newSenderIds: [laterSender, earlierSender] },
+    });
+
+    await act(async () => {
+      mx.emit(
+        ClientEvent.Event,
+        message('$target', earlierSender, -2_000, {
+          'm.new_content': { msgtype: 'm.text', body: 'Corrected earlier reply' },
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$earlier' },
+        })
+      );
+    });
+    expect(onReceipt).toHaveBeenCalledTimes(1);
+    expect(Date.now()).toBe(now);
+    expect(row()).toMatchObject({
+      kind: 'reply',
+      actorIds: [laterSender],
+      signals: { newCount: 1, newSenderIds: [laterSender] },
+    });
+  } finally {
+    await act(async () => renderer?.unmount());
+    markClientClosed(mx);
+    clearThreadReceiptTargets(me);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
     vi.useRealTimers();

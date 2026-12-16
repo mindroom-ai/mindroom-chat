@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   INLINE_CANVAS_ATTRIBUTE,
-  TIMELINE_OVERLAY_ATTRIBUTE,
   isKeyboardFocus,
   toolbarOffset,
   useToolbarClearance,
@@ -65,16 +64,15 @@ afterEach(() => {
 });
 
 /**
- * A scroller whose visible rows start at y=100 (its scroll padding), with an `[+all]`-like
- * control from y=110 to 130 at the right, and a row at `rowTop` whose toolbar normally sits 30 px
- * above it at the right edge. With `senderRight`, the row has a sender line from 4 to 26 px into it,
+ * A scroller whose visible rows start at y=100 (its scroll padding) and a row at `rowTop` whose
+ * toolbar normally sits 30 px above it at the right edge. With `senderRight`, the row has a sender
+ * line from 4 to 26 px into it,
  * from x=60 to `senderRight`. With `codeActionsAt`, the row holds a code block whose buttons
  * span 24 px from that far into it, from x=900 to 980; `actionsAttribute` marks them as another
  * kind of content's buttons instead, such as a file card's.
  */
 const renderRow = (
   rowTop: number,
-  overlayLeft = 900,
   senderRight?: number,
   codeActionsAt?: number,
   actionsAttribute = 'data-code-block-actions',
@@ -138,7 +136,6 @@ const renderRow = (
     );
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
-        <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
         {!cardBelow && canvas}
         {readingAside ? (
           <div data-timeline-rows="">
@@ -170,7 +167,6 @@ const renderRow = (
   const codeTop = rowTop + (codeActionsAt ?? 0);
   const rects: Record<string, Rect> = {
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
-    overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
     body: { ...rowRect, top: rowTop + (readingBodyTop ?? 0) },
     tile: { ...rowRect, bottom: rowRect.bottom + 40 },
@@ -213,7 +209,7 @@ const renderRow = (
 describe('useToolbarClearance', () => {
   it('renders one row at a time', () => {
     renderRow(400);
-    renderRow(140);
+    renderRow(108);
     expect(document.querySelectorAll('[data-testid="row"]')).toHaveLength(1);
     expect(document.body.childElementCount).toBe(1);
   });
@@ -224,7 +220,7 @@ describe('useToolbarClearance', () => {
 
   it('clears the approval history button outside the hovered message but in its tile', () => {
     expect(
-      renderRow(140, 900, undefined, undefined, undefined, {
+      renderRow(108, undefined, undefined, undefined, {
         rowHeight: 30,
         toolbar: [-30, 32],
         readingAside: true,
@@ -233,13 +229,13 @@ describe('useToolbarClearance', () => {
   });
 
   it.each([
-    ['fully', 139, -2],
-    ['partially', 136, -1],
+    ['fully', 107, -2],
+    ['partially', 104, -1],
   ] as const)(
     'uses only the visible area of a %s clipped link',
     (_kind, collapsedLinkTop, offset) => {
       expect(
-        renderRow(140, 900, undefined, undefined, undefined, {
+        renderRow(108, undefined, undefined, undefined, {
           rowHeight: 30,
           toolbar: [-30, 32],
           readingAside: true,
@@ -249,51 +245,46 @@ describe('useToolbarClearance', () => {
     }
   );
 
-  it('moves the toolbar of the row right under the [+all] toggle below the toggle', () => {
-    // The toggle ends at 130, plus an 8 px gap; the row starts at 140.
-    expect(renderRow(140)).toBe(-2);
-  });
-
-  it('moves the toolbar of the row under the [+all] toggle below its sender line too', () => {
-    // The sender line ends at 166, plus an 8 px gap; the row starts at 140.
-    expect(renderRow(140, 900, 1000)).toBe(34);
+  it('moves the toolbar below the sender line when the header covers its resting position', () => {
+    // The sender line ends at 134, plus an 8 px gap; the row starts at 108.
+    expect(renderRow(108, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
-    expect(renderRow(140, 900, 800)).toBe(-2);
+    expect(renderRow(108, 800)).toBe(-2);
   });
 
   it('does not request body padding when moving a reading toolbar', () => {
     const onClearance = vi.fn();
-    // Below the toggle and sender, a pill at 34 would overlap the body starting at 30.
-    renderRow(140, 900, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
+    // Below the sender, a pill at 34 would overlap the body starting at 30.
+    renderRow(108, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
     // The pill moves to the row end without requesting any inset for the body.
     expect(onClearance).toHaveBeenLastCalledWith({ offset: 80, placement: undefined });
   });
 
   it('stays over the sender line where the buttons of a code block are further down', () => {
     // Below the sender line (34) it would cover the code block's buttons at 46 to 70, so it stays
-    // below the toggle, over the sender line.
-    expect(renderRow(140, 900, 1000, 46)).toBe(-2);
+    // clear of the header, over the sender line.
+    expect(renderRow(108, 1000, 46)).toBe(-2);
     // Buttons right under the sender line, with no room below them in the 80 px row, do not push
-    // it up under the toggle either.
-    expect(renderRow(140, 900, 1000, 30)).toBe(-2);
+    // it up under the header either.
+    expect(renderRow(108, 1000, 30)).toBe(-2);
     // Buttons further down leave it below the sender line.
-    expect(renderRow(140, 900, 1000, 80)).toBe(34);
+    expect(renderRow(108, 1000, 80)).toBe(34);
   });
 
   it('moves below the buttons of a code block at the top of a row without a sender line', () => {
-    // Below the toggle (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
-    expect(renderRow(140, 900, undefined, 4)).toBe(36);
-    // Buttons it is clear of leave it below the toggle.
-    expect(renderRow(140, 900, undefined, 48)).toBe(-2);
+    // Just below the header (-2) it would cover the buttons at 4 to 28; it goes 8 px below them.
+    expect(renderRow(108, undefined, 4)).toBe(36);
+    // Buttons it is clear of leave it below the header.
+    expect(renderRow(108, undefined, 48)).toBe(-2);
     // When the resting toolbar edge overlaps code block buttons at the top of the row, it moves
     // below them instead of covering them, and stays in place when clear.
-    expect(renderRow(400, 900, undefined, 4)).toBe(36);
-    expect(renderRow(400, 900, undefined, 48)).toBeUndefined();
+    expect(renderRow(400, undefined, 4)).toBe(36);
+    expect(renderRow(400, undefined, 48)).toBeUndefined();
   });
 
   it('stays over the sender line where the buttons of a file card are under it', () => {
     // A file card right under the sender line has its View and Download buttons at its end.
-    expect(renderRow(140, 900, 1000, 46, 'data-file-actions')).toBe(-2);
+    expect(renderRow(108, 1000, 46, 'data-file-actions')).toBe(-2);
   });
 
   it('rechecks clearance on changes to row, toolbar or sender line size', () => {
@@ -308,7 +299,7 @@ describe('useToolbarClearance', () => {
         disconnect() {}
       }
     );
-    renderRow(140, 900, 1000);
+    renderRow(108, 1000);
     expect(observed.map((element) => (element as HTMLElement).dataset.testid)).toEqual([
       'row',
       'toolbar',
@@ -317,13 +308,13 @@ describe('useToolbarClearance', () => {
   });
 
   it('moves the toolbar of a row under the sticky header into the visible part of the row', () => {
-    // No overlay over the toolbar; the visible rows start at 100, plus a 6 px breathing gap.
-    expect(renderRow(90, 100)).toBe(16);
+    // The visible rows start at 100, plus a 6 px breathing gap.
+    expect(renderRow(90)).toBe(16);
   });
 
   const card = { top: 158, bottom: 388, left: 650, right: 980 };
-  const nearCanvas = (top: number, options: Parameters<typeof renderRow>[5], sender?: number) =>
-    renderRow(400, 900, sender, undefined, undefined, { ...options, toolbar: [top, 32] });
+  const nearCanvas = (top: number, options: Parameters<typeof renderRow>[4], sender?: number) =>
+    renderRow(400, sender, undefined, undefined, { ...options, toolbar: [top, 32] });
 
   // Modern follow-ups rest at -14 px; Bubble and Compact rest at -26 px.
   it.each([-14, -26])('clears a preceding canvas from a resting offset of %i px', (top) => {

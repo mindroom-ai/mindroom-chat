@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   ReceiptType,
@@ -7,10 +8,11 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
-import { getThreadReadState, getThreadUnread } from './roomThreadList';
-import { getThreadEventReadUpTo } from './threadEventReadUpTo';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { keepSyncedEdits } from './client/syncedEdits';
+import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from './receiptReadTs';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from './threadReceiptTargets';
+import { getThreadUnread } from '../event-store/threads/roomThreadList';
 
 const ROOM_ID = '!read-up-to:example.org';
 const USER_ID = '@alice:example.org';
@@ -70,7 +72,7 @@ const titleNotice = (id: string, ts: number, threadId: string) =>
 const setupThread = async (replies = [message('$reply', 2000, '$root')]) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  keepUnthreadedReceiptEvents(mx);
+  onTestFinished(keepUnthreadedReceiptEvents(mx));
   const room = new Room(ROOM_ID, mx, USER_ID);
   mx.store.storeRoom(room);
   mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
@@ -81,7 +83,10 @@ const setupThread = async (replies = [message('$reply', 2000, '$root')]) => {
   return { room, thread };
 };
 
-describe('getThreadEventReadUpTo', () => {
+const boundary = (thread: Thread, userId = USER_ID) =>
+  exactThreadReceiptState(thread.room, userId, thread.id);
+
+describe('exactThreadReceiptState', () => {
   let previousThreadSupport: FeatureSupport;
 
   beforeEach(() => {
@@ -91,6 +96,7 @@ describe('getThreadEventReadUpTo', () => {
 
   afterEach(() => {
     Thread.hasServerSideSupport = previousThreadSupport;
+    clearThreadReceiptTargets(USER_ID);
     vi.restoreAllMocks();
   });
 
@@ -100,7 +106,7 @@ describe('getThreadEventReadUpTo', () => {
     room.addReceipt(receipt(USER_ID, '$other', 5000, '$x'));
 
     expect(thread.getEventReadUpTo(USER_ID)).toBe('$reply');
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBeNull();
+    expect(boundary(thread).readUpToTs).toBeUndefined();
   });
 
   it("answers the thread's own receipt when it is the room's oldest thread receipt", async () => {
@@ -108,13 +114,13 @@ describe('getThreadEventReadUpTo', () => {
     // Sent after the reply it names: the case of the first thread opened, after a reload.
     room.addReceipt(receipt(USER_ID, '$reply', 3000, '$root'));
 
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
+    expect(boundary(thread).readPositions.get('$reply')).toBe(2000);
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
 
     // A reply the receipt does not name stays unread, though it is older than the receipt.
     thread.addEvent(message('$later', 2500, '$root'), false);
     expect(thread.getEventReadUpTo(USER_ID)).toBe('$later');
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
+    expect(boundary(thread).readPositions.get('$reply')).toBe(2000);
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
@@ -124,7 +130,7 @@ describe('getThreadEventReadUpTo', () => {
     // Another device read the whole room.
     room.addReceipt(receipt(USER_ID, '$other', 6000, undefined));
 
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
+    expect(boundary(thread).readUpToTs).toBe(6000);
   });
 
   it("keeps the SDK's answer for another member, and once the thread has newer activity", async () => {
@@ -133,29 +139,45 @@ describe('getThreadEventReadUpTo', () => {
     // The rule applies only to the signed-in user.
     room.addReceipt(receipt(OTHER_ID, '$reply', 3000, '$root'));
 
-    expect(getThreadEventReadUpTo(thread, OTHER_ID)).toBe('$reply');
+    expect(boundary(thread, OTHER_ID).readPositions.get('$reply')).toBe(2000);
     thread.addEvent(message('$newer', 4000, '$root'), false);
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
+    expect(boundary(thread).readPositions.get('$reply')).toBe(2000);
   });
 
-  it('reads a reply through a receipt on the edit that finished it, which the thread lacks', async () => {
-    const { room, thread } = await setupThread();
-    const reply = thread.events.at(-1)!;
-    // After a reload, or on another device: the server bundles the reply's newest edit with it.
-    reply.setUnsigned({
-      'm.relations': {
-        [RelationType.Replace]: {
-          event_id: '$finish',
-          sender: reply.getSender(),
-          origin_server_ts: 2500,
+  it.each(['$root', undefined])(
+    'distinguishes a detached finish at the same timestamp (scope: %s)',
+    async (scope) => {
+      const { room, thread } = await setupThread();
+      const reply = thread.events.at(-1)!;
+      // After a reload, or on another device: the server bundles the reply's newest edit with it.
+      reply.setUnsigned({
+        'm.relations': {
+          [RelationType.Replace]: {
+            event_id: '$finish',
+            sender: reply.getSender(),
+            origin_server_ts: reply.getTs(),
+            type: 'm.room.message',
+            content: {
+              msgtype: 'm.text',
+              body: 'Finished',
+              'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+              'm.new_content': {
+                msgtype: 'm.text',
+                body: 'Finished',
+                'io.mindroom.stream_status': 'completed',
+              },
+            },
+          },
         },
-      },
-    });
-    room.addReceipt(receipt(USER_ID, '$finish', 3000, '$root'));
+      });
+      room.addReceipt(receipt(USER_ID, '$reply', 3000, scope));
+      expect(getThreadUnread(thread, USER_ID)).toBe(true);
+      room.addReceipt(receipt(USER_ID, '$finish', 3100, scope));
 
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
-    expect(getThreadUnread(thread, USER_ID)).toBe(false);
-  });
+      expect(boundary(thread).readPositions.get('$finish')).toBe(scope ? 2000 : 3100);
+      expect(getThreadUnread(thread, USER_ID)).toBe(false);
+    }
+  );
 
   // Tuwunel v1.9.4-mindroom.31 on: a receipt reads up to the event it names, not to when the
   // server took it. Another device read up to the thread's first reply after later ones arrived.
@@ -174,14 +196,14 @@ describe('getThreadEventReadUpTo', () => {
     async (threadReceiptElsewhere) => {
       const thread = await readFirstReplyLater(threadReceiptElsewhere);
 
-      expect(getThreadEventReadUpTo(thread, USER_ID)).toBe('$reply');
+      expect(boundary(thread).readPositions.get('$reply')).toBe(2000);
     }
   );
 
   it('leaves the replies after the event an older unthreaded receipt names unread', async () => {
     const thread = await readFirstReplyLater(true);
 
-    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(2000);
+    expect(boundary(thread).readUpToTs).toBe(2000);
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
@@ -189,7 +211,7 @@ describe('getThreadEventReadUpTo', () => {
     const { room, thread } = await setupThread();
     room.addReceipt(receipt(USER_ID, '$unknown-edit', 3000, '$root'));
 
-    expect(getThreadEventReadUpTo(thread, USER_ID)).toBeNull();
+    expect(boundary(thread).readUpToTs).toBeUndefined();
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
   });
 
@@ -200,7 +222,7 @@ describe('getThreadEventReadUpTo', () => {
     // Another device's private receipt on an older event, taken later.
     room.addReceipt(receipt(USER_ID, '$root', 4000, undefined, ReceiptType.ReadPrivate));
 
-    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(2000);
+    expect(boundary(thread).readUpToTs).toBe(2000);
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
   });
 
@@ -222,6 +244,42 @@ describe('getThreadEventReadUpTo', () => {
     // A real reply after the title still makes the thread unread.
     thread.addEvent(message('$later', 4000, '$root'), false);
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
+
+  it('resolves and caches a synced finish of a bundled reply behind a later title notice', async () => {
+    const title = titleNotice('$title', 3000, '$root');
+    const { room, thread } = await setupThread([title]);
+    const reply = message('$preview', 2000, thread.id);
+    thread.rootEvent!.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 2, latest_event: title.event, 'io.mindroom.latest_reply': reply.event },
+      },
+    });
+    onTestFinished(keepSyncedEdits(room.client));
+    room.client.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        ...message('$preview-finish', 2500).event,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$preview' },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.stream_status': 'completed',
+          },
+        },
+      })
+    );
+    expect(room.findEventById('$preview')).toBeUndefined();
+    expect(room.findEventById('$preview-finish')).toBeUndefined();
+    expect(thread.replyToEvent?.getId()).toBe('$title');
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+
+    room.addReceipt(receipt(USER_ID, '$preview-finish', 4000, thread.id));
+
+    expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, thread.id, '$preview-finish')).toBe(2500);
+    expect(boundary(thread).readPositions.get('$preview-finish')).toBe(2500);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
   });
 
   it('skips computing full thread read state when the user sent the latest reply', async () => {

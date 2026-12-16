@@ -2752,6 +2752,15 @@ index 34ffb71..e740c33 100644
      /**
       * Fires when the logged in user's membership in the room is updated.
       *
+@@ -118,7 +121,7 @@
+      * });
+      * ```
+      */
+-    [RoomEvent.Receipt]: (event: MatrixEvent, room: Room) => void;
++    [RoomEvent.Receipt]: (event: MatrixEvent, room: Room, synthetic?: boolean) => void;
+     /**
+      * Fires whenever the name of a room is updated.
+      * @param room - The room whose Room.name was updated.
 @@ -222,6 +225,9 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
       */
      private unthreadedReceipts;
@@ -3630,6 +3639,12 @@ index 4dd18d1..d6453df 100644
    }
    partitionThreadedEvents(events) {
      // Indices to the events array, for readability
+@@ -2746,4 +3040,4 @@
+     // send events after we've regenerated the structure & cache, otherwise things that
+     // listened for the event would read stale data.
+-    this.emit(RoomEvent.Receipt, event, this);
++    this.emit(RoomEvent.Receipt, event, this, synthetic);
+   }
 diff --git a/node_modules/matrix-js-sdk/lib/models/thread.d.ts b/node_modules/matrix-js-sdk/lib/models/thread.d.ts
 index 0701a60..030be2b 100644
 --- a/node_modules/matrix-js-sdk/lib/models/thread.d.ts
@@ -9093,6 +9108,15 @@ index f01b44c..e57870f 100644
      /**
       * Fires when the logged in user's membership in the room is updated.
       *
+@@ -230,7 +234,7 @@
+      * });
+      * ```
+      */
+-    [RoomEvent.Receipt]: (event: MatrixEvent, room: Room) => void;
++    [RoomEvent.Receipt]: (event: MatrixEvent, room: Room, synthetic?: boolean) => void;
+     /**
+      * Fires whenever the name of a room is updated.
+      * @param room - The room whose Room.name was updated.
 @@ -350,6 +354,9 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
       */
      private unthreadedReceipts = new Map<string, Receipt>();
@@ -9871,6 +9895,12 @@ index f01b44c..e57870f 100644
      }
  
      public partitionThreadedEvents(
+@@ -3317,4 +3656,4 @@
+         // send events after we've regenerated the structure & cache, otherwise things that
+         // listened for the event would read stale data.
+-        this.emit(RoomEvent.Receipt, event, this);
++        this.emit(RoomEvent.Receipt, event, this, synthetic);
+     }
 diff --git a/node_modules/matrix-js-sdk/src/models/thread.ts b/node_modules/matrix-js-sdk/src/models/thread.ts
 index 664081e..8c7ce46 100644
 --- a/node_modules/matrix-js-sdk/src/models/thread.ts

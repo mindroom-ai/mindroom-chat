@@ -9,6 +9,7 @@ import { ContainerColor } from '../styles/ContainerColor.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { PageScroll } from './PageScroll';
 import * as css from './style.css';
+import { useFloatingCards } from './floatingCards';
 import { PageDivider, PageSurface } from './floatingCards.css';
 
 const NAV_HEADER_OUTLINE = `${config.borderWidth.B300} solid ${color.Background.ContainerLine}`;
@@ -31,12 +32,20 @@ export const PAGE_MAIN_ID = 'main-content';
  * The `main` landmark around a page of the client, which the skip link and landmark navigation
  * of assistive technology go to. The active page anchors notices within its content area.
  */
-export function PageMain({ children, active = true }: { children: ReactNode; active?: boolean }) {
+export function PageMain({
+  children,
+  active = true,
+  className,
+}: {
+  children: ReactNode;
+  active?: boolean;
+  className?: string;
+}) {
   return (
     <main
       id={active ? PAGE_MAIN_ID : undefined}
       data-page-main={active || undefined}
-      className={active ? css.PageMain : undefined}
+      className={active ? classNames(css.PageMain, className) : undefined}
       style={active ? undefined : PARKED_MAIN_STYLE}
     >
       {children}
@@ -51,6 +60,7 @@ export function PageMain({ children, active = true }: { children: ReactNode; act
 export function PageRoot({ nav, children, main }: PageRootProps) {
   const mobile = useScreenSizeContext() === ScreenSize.Mobile;
   const inSurface = useSurfaceContext();
+  const floating = useFloatingCards();
   // On mobile the navigation is in a drawer over the page, and inside a glass surface the column
   // and page share one continuous surface, so nothing divides them.
   const divider =
@@ -61,6 +71,7 @@ export function PageRoot({ nav, children, main }: PageRootProps) {
   return (
     <Box
       className={classNames(ContainerColor({ variant: 'Background' }), inSurface && inheritSurface)}
+      style={main && floating ? { backgroundColor: 'transparent' } : undefined}
       grow="Yes"
     >
       {nav}

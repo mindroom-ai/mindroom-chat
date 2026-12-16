@@ -1,7 +1,17 @@
-import { Direction, EventStatus, MatrixEvent, RelationType, ReceiptType } from 'matrix-js-sdk';
+import {
+  createClient,
+  Direction,
+  EventStatus,
+  MatrixEvent,
+  RelationType,
+  ReceiptType,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
+import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import {
   clearSeenThreadRoots,
   isSeenThreadRoot,
@@ -17,7 +27,10 @@ import {
 
 const ROOM_ID = '!room:example.org';
 const USER_ID = '@alice:example.org';
+
 const THREAD_ID = '$thread-root';
+
+afterEach(() => clearThreadReceiptTargets(USER_ID));
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
   new MatrixEvent({
@@ -154,11 +167,13 @@ describe('markThreadFinishAsRead', () => {
     const reply = makeThreadReplyEvent('$reply', 2);
     const later = makeThreadReplyEvent('$later', 4);
     const thread = {
+      room: makeRoom([]),
       roomId: ROOM_ID,
       id: THREAD_ID,
       events: [reply, later],
-      getEventReadUpTo: vi.fn(() => reply.getId()),
-      getReadReceiptForUserId: vi.fn(() => null),
+      getReadReceiptForUserId: vi.fn<() => { eventId: string; data: { thread_id: string } }>(
+        () => ({ eventId: '$reply', data: { thread_id: THREAD_ID } })
+      ),
     };
     const mx = makeClient(makeRoom([]));
     await markThreadFinishAsRead(mx as never, thread as never, finish, true);
@@ -171,13 +186,42 @@ describe('markThreadFinishAsRead', () => {
     expect(sent.getId()).toBe('$finish');
     expect(sent.threadRootId).toBe(THREAD_ID);
 
-    thread.getEventReadUpTo.mockReturnValue(later.getId());
+    thread.getReadReceiptForUserId.mockReturnValue({
+      eventId: '$later',
+      data: { thread_id: THREAD_ID },
+    });
     await markThreadFinishAsRead(mx as never, thread as never, finish, true);
     expect(mx.sendReceipt).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('markThreadAsRead', () => {
+  it('sends a receipt on a loaded reply despite a later unresolved room receipt time', async () => {
+    const reply = makeThreadReplyEvent('$reply', 2000);
+    const room = makeRoom([]);
+    const thread = { room, id: THREAD_ID, events: [reply], replyToEvent: reply };
+    room.getThread.mockReturnValue(thread as never);
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room as never);
+    const sendReceipt = vi.spyOn(mx, 'sendReceipt').mockResolvedValue({});
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $unloaded: { [ReceiptType.Read]: { [USER_ID]: { ts: 3000 } } } },
+      }),
+      room as never
+    );
+    expect(exactThreadReceiptState(room as never, USER_ID, THREAD_ID).readUpToTs).toBe(3000);
+
+    await markThreadAsRead(mx, ROOM_ID, THREAD_ID, false);
+
+    expect(sendReceipt).toHaveBeenCalledExactlyOnceWith(reply, ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+  });
+
   it.each([false, true])(
     'acknowledges a distinct latest reply with an equal timestamp (older reply read: %s)',
     async (olderReplyRead) => {
@@ -201,6 +245,35 @@ describe('markThreadAsRead', () => {
       expect(mx.sendReceipt).toHaveBeenCalledWith(latest, ReceiptType.Read, {
         thread_id: THREAD_ID,
       });
+    }
+  );
+
+  it.each([false, true])(
+    'uses timeline order for skewed reply timestamps (tail read: %s)',
+    async (tailRead) => {
+      const previous = makeThreadReplyEvent('$previous', 10);
+      const latest = makeThreadReplyEvent('$latest', 5);
+      const room = makeRoom([]);
+      const thread = {
+        room,
+        id: THREAD_ID,
+        events: [previous, latest],
+        getReadReceiptForUserId: () => ({
+          eventId: (tailRead ? latest : previous).getId(),
+          data: { thread_id: THREAD_ID },
+        }),
+      };
+      const mx = makeClient({ ...room, getThread: () => thread });
+
+      await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false, undefined, [
+        tailRead ? previous : latest,
+      ]);
+
+      if (tailRead) expect(mx.sendReceipt).not.toHaveBeenCalled();
+      else
+        expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(latest, ReceiptType.Read, {
+          thread_id: THREAD_ID,
+        });
     }
   );
 
@@ -261,6 +334,73 @@ describe('markThreadAsRead', () => {
     expect(mx.sendReceipt).toHaveBeenCalledWith(latestReply, ReceiptType.Read, {
       thread_id: THREAD_ID,
     });
+  });
+
+  it('keeps the SDK tail over a detached reply with the same timestamp', async () => {
+    const bundled = makeThreadReplyEvent('$preview', 3);
+    const sdkTail = makeThreadReplyEvent('$loaded', 3);
+    const root = makeMessageEvent(THREAD_ID);
+    root.event.sender = USER_ID;
+    root.setUnsigned({
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
+    });
+    const room = makeRoom([]);
+    room.findEventById.mockImplementation((id) => (id === THREAD_ID ? root : undefined));
+    room.getThread.mockReturnValue({
+      room,
+      id: THREAD_ID,
+      events: [sdkTail],
+      findEventById: vi.fn(),
+    } as never);
+    const mx = makeClient(room);
+
+    await markThreadAsRead(mx as never, ROOM_ID, THREAD_ID, false);
+
+    expect(mx.sendReceipt).toHaveBeenCalledExactlyOnceWith(sdkTail, ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+  });
+
+  it('proves the selected bundled finish on sync acknowledgement when its reply is not loaded', async () => {
+    const bundled = makeThreadReplyEvent('$preview', 2);
+    const finish = new MatrixEvent({
+      ...makeMessageEvent('$finish-preview', 4).event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$preview' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Done',
+          'io.mindroom.stream_status': 'completed',
+        },
+      },
+    });
+    bundled.setUnsigned({ 'm.relations': { 'm.replace': finish.event } });
+    const root = makeMessageEvent(THREAD_ID);
+    root.event.sender = USER_ID;
+    root.setUnsigned({
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
+    });
+    const room = { ...makeRoom([]), myUserId: USER_ID };
+    const sdkTail = makeThreadReplyEvent('$loaded', 3);
+    const thread = { room, id: THREAD_ID, events: [sdkTail], findEventById: vi.fn() };
+    room.findEventById.mockImplementation((id) => (id === THREAD_ID ? root : undefined));
+    room.getThread.mockReturnValue(thread as never);
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room as never);
+    const sendReceipt = vi.spyOn(mx, 'sendReceipt').mockResolvedValue({});
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+
+    await markThreadAsRead(mx, ROOM_ID, THREAD_ID, false);
+
+    expect(sendReceipt).toHaveBeenCalledExactlyOnceWith(expect.any(MatrixEvent), ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+    expect(sendReceipt.mock.calls[0]?.[0].getId()).toBe('$finish-preview');
+    const content = {
+      '$finish-preview': { [ReceiptType.Read]: { [USER_ID]: { thread_id: THREAD_ID, ts: 50 } } },
+    };
+    mx.emit(RoomEvent.Receipt, new MatrixEvent({ type: 'm.receipt', content }), room as never);
+    expect(exactThreadReceiptState(room as never, USER_ID, THREAD_ID).readUpToTs).toBe(4);
   });
 
   it('fetches the authoritative thread tail when the SDK thread model is unavailable', async () => {

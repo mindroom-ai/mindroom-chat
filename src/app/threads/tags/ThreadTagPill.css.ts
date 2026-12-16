@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { TAG_TEXT_COLOR } from './threadTagColor';
 
 export const TAG_HUE = '--thread-tag-hue';
@@ -13,7 +13,7 @@ export const PillTag = style({
   backgroundColor: pastelTag,
   color: TAG_TEXT_COLOR,
   selectors: {
-    [`${DARK_THEMES} &`]: {
+    [inDarkTheme('&')]: {
       backgroundColor: `hsl(var(${TAG_HUE}) 48% 32% / 42%)`,
       color: `hsl(var(${TAG_HUE}) 70% 86%)`,
       boxShadow: `inset 0 0 0 1px hsl(var(${TAG_HUE}) 55% 64% / 24%)`,

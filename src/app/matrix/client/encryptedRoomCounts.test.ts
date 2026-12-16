@@ -3,12 +3,12 @@ import {
   createClient,
   Direction,
   EventType,
+  MatrixEvent,
   MatrixEventEvent,
   MemoryStore,
   NotificationCountType,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -17,10 +17,13 @@ import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { closeClient } from './closeClient';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
-import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../protocol/threadLinks';
+import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { keepSyncedEdits } from './syncedEdits';
+import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 import { trimSavedSyncTimelines, type SavedTimelineSync } from './savedSyncTimeline';
 import { installEventContentGuard, trustAgentsOfViewer } from '../protocol/untrustedContent';
 import {
@@ -189,7 +192,7 @@ const stopCounts: (() => void)[] = [];
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
 
-const fixture = async (keep: boolean) => {
+const fixture = async (keep: boolean, saved?: Awaited<ReturnType<MemoryStore['getSavedSync']>>) => {
   const pendingSyncs: unknown[] = [];
   const serverEvents = new Map<string, IEvent>();
   const waitingSyncs: Array<(response: Response) => void> = [];
@@ -224,6 +227,9 @@ const fixture = async (keep: boolean) => {
       return json({});
     },
   });
+  if (saved) {
+    vi.spyOn(mx.store, 'getSavedSync').mockResolvedValue(saved);
+  }
   clients.push(mx);
   // The SDK's model of each event the server sent, as the client announced it.
   const seen = new Map<string, MatrixEvent>();
@@ -235,7 +241,7 @@ const fixture = async (keep: boolean) => {
     Promise.resolve({ versions: ['v1.4'], unstable_features: {} });
   if (keep) {
     keepSyncedEdits(mx);
-    keepUnthreadedReceiptEvents(mx);
+    stopCounts.push(keepUnthreadedReceiptEvents(mx));
     stopCounts.push(keepEncryptedRoomCounts(mx));
   }
 
@@ -331,6 +337,7 @@ const threadWithReadReply = async (keep: boolean) => {
 
 describe('unread counts of an encrypted room', () => {
   afterEach(() => {
+    clearThreadReceiptTargets(ME);
     stopCounts.splice(0).forEach((stop) => stop());
     clients.splice(0).forEach((mx) => mx.stopClient());
     vi.restoreAllMocks();
@@ -575,7 +582,7 @@ describe('unread counts of an encrypted room', () => {
     expect(f.threadCount()).toBe(0);
   });
 
-  it('count nothing a new session cannot decrypt before the receipt on a terminal edit', async () => {
+  it('counts only activity after the edit named by a threaded receipt, without decryption keys', async () => {
     const f = await fixture(true);
     await f.deliver(
       [
@@ -587,8 +594,8 @@ describe('unread counts of an encrypted room', () => {
       [readTerminalEdit(7)]
     );
     for (const id of [ROOT, REPLY, '$edit-done', '$title']) await f.decrypt(f.find(id), undefined);
-    expect(f.threadCount()).toBe(0);
-    expect(f.totalCount()).toBe(0);
+    expect(f.threadCount()).toBe(1);
+    expect(f.totalCount()).toBe(1);
   });
 
   it('count no reply a new session cannot decrypt while it still streams', async () => {
@@ -1189,20 +1196,18 @@ describe('unread counts of an encrypted room', () => {
           true
         );
         if (trim) trimSavedSyncTimelines(reloaded as unknown as SavedTimelineSync);
-        return reloaded.getJSON().roomsData.join[ROOM]!;
+        return reloaded.getJSON();
       };
 
       for (const [trim, expectedEvents] of [
         [false, 60],
         [true, 20],
       ] as const) {
-        const saved = loadSaved(trim);
+        const replay = loadSaved(trim);
+        const saved = replay.roomsData.join[ROOM]!;
         expect(saved.timeline.events).toHaveLength(expectedEvents);
 
-        const f = await fixture(true);
-        await f.deliver(saved.timeline.events as unknown as IEvent[], saved.ephemeral.events, {
-          counts: { room: saved.unread_notifications?.notification_count ?? 0 },
-        });
+        const f = await fixture(true, replay);
         for (const event of saved.timeline.events) {
           const content =
             event.event_id === '$msg-55'
@@ -1235,6 +1240,108 @@ describe('unread counts of an encrypted room', () => {
       }
     }
   );
+
+  it.each(['later sync', 'same sync with a bundled parent'] as const)(
+    'saves a detached encrypted finish named in the %s',
+    async (delivery) => {
+      keepEveryReceiptInSavedSync();
+      const f = await fixture(true);
+      const sync = new SyncAccumulator();
+      Object.assign(f.mx.store, { backend: { syncAccumulator: sync } });
+      vi.spyOn(f.mx.store, 'setSyncData').mockImplementation((data) => {
+        sync.accumulate(data);
+        return Promise.resolve();
+      });
+      const root = encrypted(ROOT, ME, 10);
+      const reply = streamedReply(REPLY, 11);
+      const finish = finishingEdit('$done', REPLY, 15);
+      const receipt = {
+        type: 'm.receipt',
+        content: { $done: { 'm.read': { [ME]: { ts: 20, thread_id: ROOT } } } },
+      };
+      if (delivery === 'later sync') {
+        await f.deliver([
+          root,
+          reply,
+          encrypted('$tail', AGENT, 14, inThread),
+          finish,
+          encrypted('$correction', AGENT, 16, editsReply),
+        ]);
+        expect(f.find(REPLY).replacingEvent()).toBeFalsy();
+        expect(f.threadCount()).toBe(2);
+        await f.deliver([], [receipt]);
+        expect(f.threadCount()).toBe(0);
+      } else {
+        root.unsigned = {
+          'm.relations': {
+            'm.thread': { count: 1, current_user_participated: false, latest_event: reply },
+          },
+        };
+        await f.deliver([root]);
+        expect(f.room().getThread(ROOT)?.replyToEvent?.getId()).toBe(REPLY);
+        expect(f.room().findEventById(REPLY)).toBeUndefined();
+        await f.deliver([finish], [receipt]);
+        expect(f.room().findEventById(REPLY)).toBeUndefined();
+      }
+      expect(f.room().findEventById('$done')).toBeUndefined();
+      expect(getThreadReceiptTargetTs(ME, ROOM, ROOT, '$done')).toBe(15);
+      expect(sync.getJSON().roomsData.join[ROOM]?.ephemeral.events).toEqual([
+        expect.objectContaining({
+          content: {
+            $done: {
+              'm.read': { [ME]: { ts: 20, thread_id: ROOT, [SAVED_RECEIPT_EVENT_TS_KEY]: 15 } },
+            },
+          },
+        }),
+      ]);
+    }
+  );
+
+  it('recounts a rootless encrypted thread when cached root adoption proves its receipt', async () => {
+    const sync = new SyncAccumulator();
+    sync.accumulate({
+      next_batch: 'cached',
+      rooms: {
+        join: {
+          [ROOM]: {
+            state: { events: [encryption, member(ME), member(AGENT)] },
+            timeline: { events: [encrypted('$tail', AGENT, 14, inThread)], prev_batch: 'p' },
+            ephemeral: {
+              events: [
+                {
+                  type: 'm.receipt',
+                  content: { $done: { 'm.read': { [ME]: { ts: 20, thread_id: ROOT } } } },
+                },
+              ],
+            },
+          },
+        },
+      },
+    } as unknown as ISyncResponse);
+    const f = await fixture(true, sync.getJSON());
+    const room = f.room();
+    await f.decrypt(f.find('$tail'), {
+      msgtype: 'm.text',
+      body: 'Reply',
+      'm.relates_to': inThread,
+    });
+    expect(room.getThread(ROOT)?.events.map((event) => event.getId())).toContain('$tail');
+    expect(room.getThread(ROOT)?.rootEvent).toBeUndefined();
+    expect(f.threadCount()).toBe(1);
+    expect(exactThreadReceiptState(room, ME, ROOT).readUpToTs).toBeUndefined();
+
+    const reply = streamedReply(REPLY, 11);
+    reply.unsigned = { 'm.relations': { 'm.replace': finishingEdit('$done', REPLY, 15) } };
+    const root = encrypted(ROOT, ME, 10);
+    root.unsigned = {
+      'm.relations': { 'm.thread': { count: 2, latest_event: reply } },
+    };
+    adoptCachedThreadRoot(room, new MatrixEvent(root));
+    expect(room.findEventById('$done')).toBeUndefined();
+    expect(exactThreadReceiptState(room, ME, ROOT).readUpToTs).toBe(15);
+    await settle();
+    expect(f.threadCount()).toBe(0);
+  });
 
   it('keeps an unheld terminal-edit receipt read even when followed by an encrypted title notice', async () => {
     const f = await fixture(true);

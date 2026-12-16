@@ -115,7 +115,7 @@ export const startClient = async (
     dropRoomsForgottenElsewhere(mx);
     keepSyncedEdits(mx);
     emptySupersededJobsState(mx);
-    keepUnthreadedReceiptEvents(mx);
+    onClientClose(mx, keepUnthreadedReceiptEvents(mx));
     onClientClose(mx, keepEncryptedRoomCounts(mx));
     // Unsent messages listen for beforeunload on globalThis.
     onClientClose(mx, keepUnsentMessages(mx));

@@ -265,7 +265,8 @@
       "close": "إغلاق",
       "previous": "الصورة السابقة",
       "next": "الصورة التالية",
-      "wheelZoomHint": "⁨{{key}}⁩ + التمرير للتكبير"
+      "controls": "عناصر التحكم بالصورة",
+      "fit": "ملاءمة الصورة"
     },
     "inviteUserPrompt": {
       "invited": "تمت دعوة ⁨{{user}}⁩.",
@@ -671,6 +672,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "سمة مساحة العمل",
+        "conversations": "المحادثات",
+        "applyThemeToConversations": "تطبيق السمة على المحادثات",
+        "applyThemeDescription": "استخدام ألوان مساحة العمل في التطبيق كله، بما في ذلك المحادثات.",
+        "conversationAppearance": "مظهر المحادثات"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "الحزمة الشخصية",
@@ -703,6 +711,7 @@
       },
       "sidebar": {
         "title": "الشريط الجانبي",
+        "tabUnavailable": "غير متاح حاليًا.",
         "navigation": "التنقل",
         "direct": "إظهار الرسائل المباشرة في الشريط الجانبي",
         "directDescription": "الرسائل المباشرة في تبويب مستقل على الشريط الجانبي. عند إخفائها، افتحها من الرئيسية أو من القائمة ⋮ في الرئيسية.",
@@ -2227,6 +2236,7 @@
         "profileChanges_other": "⁨{{count}}⁩ تغييرًا في الملف الشخصي"
       },
       "questionCard": {
+        "recommended": "موصى به",
         "title": "سؤال",
         "waiting": "بانتظارك",
         "answered": "تمت الإجابة",
@@ -2456,8 +2466,6 @@
         "removedRoomTopic": "أزال <sender>⁨{{sender}}⁩</sender> موضوع الغرفة"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "توسيع كل الرسائل الطويلة",
-        "collapseAllLong": "طي كل الرسائل الطويلة",
         "showFullMessage": "عرض الرسالة كاملة"
       },
       "compactRoomEmptyState": {
@@ -2983,6 +2991,33 @@
         "copied": "نُسخ الطلب. الصقه في مسودتك."
       }
     },
+    "personalCodex": {
+      "title": "حساباتي في Codex",
+      "organizationUsage": "استخدام المؤسسة",
+      "description": "نشاط MindRoom الموسوم لكل اتصال خلال آخر سبعة أيام. تقديرات أسعار API ليست فواتير. تُحدّث قراءات الحصة مع استخدام Codex وقد تشمل تطبيقات أخرى.",
+      "server": "الخادم",
+      "matrixServer": "⁨{{agent}}⁩ (Matrix)",
+      "refresh": "تحديث حساباتي في Codex",
+      "loading": "جارٍ التحقق من حساباتك في Codex…",
+      "pending": "لا يزال تقرير النشاط قيد الإعداد. قد تظهر الحصة أولاً. يمكنك التحديث مرة أخرى.",
+      "unavailable": "التقرير الشخصي غير متاح على هذا الخادم.",
+      "empty": "لم تُبلّغ أي اتصالات Codex شخصية.",
+      "defaultConnection": "الاتصال الافتراضي",
+      "notReported": "لم يُبلّغ عنه",
+      "apiEstimate": "تقدير API: ⁨{{cost}}⁩",
+      "partial": "بيانات جزئية",
+      "asOf": "النشاط حتى ⁨{{time}}⁩ UTC",
+      "observed": "قياس الحصة في ⁨{{time}}⁩ UTC",
+      "expired": "انتهت إحدى فترات الحصة. في انتظار قراءة جديدة.",
+      "details": "تفاصيل النشاط والحصة",
+      "daily": "النشاط اليومي (UTC)",
+      "history": "قراءات الحصة (UTC)",
+      "primary": "فترة الحصة الأساسية",
+      "secondary": "فترة الحصة الثانوية",
+      "used": "استُخدم ⁨{{percent}}⁩",
+      "pace": "بالوتيرة الأخيرة، قد يُستخدم نحو ⁨{{percent}}⁩ عند إعادة الضبط.",
+      "paceExhausted": "بالوتيرة الأخيرة، قد تنفد الحصة قبل إعادة الضبط."
+    },
     "usage": {
       "title": "الاستخدام والحدود",
       "navLowQuota": "الاستخدام (الحصة منخفضة)",
@@ -3317,6 +3352,7 @@
       "nextThread": "تحديد سلسلة المحادثة التالية",
       "openThread": "الانتقال إلى سلاسل المحادثات، ثم فتح السلسلة المحددة",
       "openThreadBeside": "فتح السلسلة المحددة في عمود ثانٍ",
+      "answerRecommendedQuestion": "اختيار الإجابة الموصى بها",
       "leaveThread": "مغادرة سلسلة المحادثة المفتوحة، ثم قائمة السلاسل",
       "resolveThread": "حل سلسلة المحادثة المفتوحة أو المحددة أو إعادة فتحها",
       "undoResolve": "التراجع عن حل سلسلة المحادثة",
@@ -3370,6 +3406,10 @@
     "close": "إغلاق السلسلة",
     "resizeSecond": "تغيير حجم السلسلة الثانية",
     "second": "السلسلة الثانية",
+    "keepOnSide": "إبقاء على الجانب",
+    "swapSides": "تبديل الجانبين",
+    "expandSide": "توسيع",
+    "restoreSide": "فتح السلسلة الجانبية: ⁨{{name}}⁩",
     "dropSecond": "أفلِت للفتح في العمود الثاني",
     "newUnknown": "جديدة",
     "newAndReplies": "⁨{{news}}⁩ · ⁨{{replies}}⁩",

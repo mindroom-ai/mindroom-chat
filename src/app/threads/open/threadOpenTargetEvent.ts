@@ -35,7 +35,12 @@ export const createThreadOpenTargetSession = ({
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
-  const queue = (id: string) => targets.queue({ threadId, eventId: id, highlight: true });
+  const queue = (id: string) =>
+    targets.queue({
+      threadId,
+      eventId: id,
+      highlight: true,
+    });
   let ownedTarget: MatrixEvent | undefined;
 
   const canShowDetached = (id: string) => {
@@ -87,7 +92,7 @@ export const createThreadOpenTargetSession = ({
     load: async () => {
       if (!targetId) return;
       const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-      if (timelineSet) {
+      if (timelineSet && targetId !== threadId) {
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();

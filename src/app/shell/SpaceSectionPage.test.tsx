@@ -142,6 +142,7 @@ function ThreadOutletProbe() {
 }
 
 const mx = {
+  getSafeUserId: () => '@reader:example.org',
   getRoom: (id: string) => makeSpace(id),
 } as unknown as MatrixClient;
 
@@ -307,13 +308,14 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(probe.underLayer?.isSpaceSlideOwningThread()).toBe(true);
       expect(probe.underLayer?.hasWarmSpaceThreads()).toBe(true);
       const threadsLayer = document.querySelector<HTMLElement>('[data-space-threads-layer]')!;
+      const stageContent = threadsEl.closest<HTMLElement>('[data-panel-row]')!;
       expect(threadsLayer.inert).toBe(true);
       expect(threadsLayer.getAttribute('aria-hidden')).toBe('true');
       expect(
         document.querySelector('[data-space-outlet-layer]')?.hasAttribute(SWIPE_OVER_THREAD)
       ).toBe(true);
       // Pause background work without switching the visible cards to their Back-peek rendering.
-      expect(threadsEl.style.display).not.toBe('none');
+      expect(stageContent.style.display).not.toBe('none');
       expect(threadsEl.dataset.passive).toBe('false');
       expect(threadsEl.dataset.paused).toBe('true');
       expect(screen.getByTestId('room-thread-page').dataset.paused).toBe('false');
@@ -337,7 +339,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(isLiveSlideActive()).toBe(false);
       expect(probe.underLayer?.isSpaceSlideOwningThread()).toBe(false);
       // Activity flipped to hidden (React sets display: none !important on child).
-      expect(threadsEl.style.display).toBe('none');
+      expect(stageContent.style.display).toBe('none');
 
       // Simulate WebKit resetting scrollTop to 0 while display: none is applied.
       threadsEl.scrollTop = 0;
@@ -355,7 +357,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(probe.outletRenders).toBe(beforePeek.renders);
       expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(true);
       expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(true);
-      expect(threadsEl.style.display).not.toBe('none');
+      expect(stageContent.style.display).not.toBe('none');
       expect(threadsEl.dataset.passive).toBe('true');
       expect(threadsEl.dataset.paused).toBe('true');
       expect(threadsEl.scrollTop).toBe(480);
@@ -368,7 +370,7 @@ describe('SpaceSectionPage live 2-layer stack', () => {
       expect(probe.stageHadMarkerOnHide).toEqual([true, true]);
       expect(live!.stage.hasAttribute(SWIPE_THREAD_STAGE)).toBe(false);
       expect(live!.under.hasAttribute(SWIPE_UNDER_THREAD)).toBe(false);
-      expect(threadsEl.style.display).toBe('none');
+      expect(stageContent.style.display).toBe('none');
       expect(probe.activePolls).toBe(pollsBeforePeek);
 
       // 4. Committed back keeps the exact same SpaceThreadsPage instance mounted and activates it.

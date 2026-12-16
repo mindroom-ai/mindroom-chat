@@ -1551,12 +1551,6 @@
         "threadStarted": "থ্রেড শুরু হয়েছে",
         "waitingOnResponse": "প্রতিক্রিয়ার অপেক্ষায়"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-সব]",
-          "all2": "[+সব]"
-        }
-      },
       "mindroomCallChatView": {
         "chat": "চ্যাট",
         "close": "বন্ধ করুন"

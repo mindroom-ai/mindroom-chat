@@ -338,6 +338,17 @@ describe('composerOfferAtom', () => {
     store.set(threadViewVoiceComposersAtom, [mounted('$thread', 'panel')]);
     expect(store.get(state)).toBe('busy');
     store.set(threadViewVoiceComposersAtom, []);
+    // App-owned composers offer the draft shared across mounts, not the visibility ID.
+    const draftView = 'app-thread-draft';
+    store.set(threadViewVoiceComposersAtom, [mounted('$thread', draftView)]);
+    store.set(composerUploadItemsAtom(roomId, draftView), { type: 'PUT', item: staged });
+    expect(store.get(state)).toBe('busy');
+    store.set(composerUploadItemsAtom(roomId, draftView), { type: 'RESET' });
+    expect(store.get(state)).toBe('empty');
+    store.set(composerReplyDraftAtom(roomId, draftView), reply);
+    expect(store.get(state)).toBe('busy');
+    store.set(composerReplyDraftAtom(roomId, draftView), undefined);
+    store.set(threadViewVoiceComposersAtom, []);
     // A voice message waiting to be sent belongs to the composer that recorded it.
     // The thread's root was still a local echo when this one was recorded; it is '$thread' now.
     const room = {

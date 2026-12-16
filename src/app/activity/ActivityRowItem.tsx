@@ -177,7 +177,7 @@ function RowActions({
         key={option.key}
         size="300"
         variant="Primary"
-        fill="Soft"
+        fill={option.key === question.recommendedKey ? 'Solid' : 'Soft'}
         radii="300"
         className={css.ActionButton}
         disabled={busy}
@@ -188,6 +188,9 @@ function RowActions({
       >
         <Text size="B300" {...ownDirectionBlock}>
           {option.label}
+          {option.key === question.recommendedKey && (
+            <> · {t('mindroomUi.messages.questionCard.recommended')}</>
+          )}
         </Text>
       </Button>
     ));

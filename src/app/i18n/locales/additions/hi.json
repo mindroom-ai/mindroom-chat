@@ -245,7 +245,8 @@
       "close": "बंद करें",
       "previous": "पिछली छवि",
       "next": "अगली छवि",
-      "wheelZoomHint": "ज़ूम करने के लिए {{key}} + स्क्रॉल"
+      "controls": "छवि के नियंत्रण",
+      "fit": "छवि को स्क्रीन में फ़िट करें"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} को आमंत्रित किया गया।",
@@ -615,6 +616,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "कार्यस्थल की थीम",
+        "conversations": "बातचीत",
+        "applyThemeToConversations": "बातचीत पर थीम लागू करें",
+        "applyThemeDescription": "बातचीत समेत पूरे ऐप में कार्यस्थल के रंग इस्तेमाल करें।",
+        "conversationAppearance": "बातचीत का रूप"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "व्यक्तिगत पैक",
@@ -643,6 +651,7 @@
       },
       "sidebar": {
         "title": "साइडबार",
+        "tabUnavailable": "अभी उपलब्ध नहीं है।",
         "navigation": "नेविगेशन",
         "direct": "साइडबार में सीधे संदेश दिखाएँ",
         "directDescription": "साइडबार में अपने अलग टैब में सीधे संदेश। छिपे होने पर इन्हें होम या होम के ⋮ मेनू से खोलें।",
@@ -2035,6 +2044,7 @@
         "profileChanges_other": "{{count}} प्रोफ़ाइल बदलाव"
       },
       "questionCard": {
+        "recommended": "सुझाया गया",
         "title": "सवाल",
         "waiting": "आपकी प्रतीक्षा में",
         "answered": "जवाब दिया",
@@ -2240,8 +2250,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> ने विषय हटाया"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "सभी लंबे संदेश खोलें",
-        "collapseAllLong": "सभी लंबे संदेश समेटें",
         "showFullMessage": "पूरा संदेश दिखाएँ"
       },
       "compactRoomEmptyState": {
@@ -2619,6 +2627,33 @@
         "copied": "अनुरोध कॉपी हो गया। इसे अपने ड्राफ़्ट में पेस्ट करें।"
       }
     },
+    "personalCodex": {
+      "title": "मेरे Codex खाते",
+      "organizationUsage": "संगठन का उपयोग",
+      "description": "हर कनेक्शन के लिए टैग की गई पिछले सात दिनों की MindRoom गतिविधि। API की कीमत के अनुमान बिल नहीं हैं। Codex के उपयोग के साथ कोटा रीडिंग अपडेट होती हैं और इनमें अन्य ऐप शामिल हो सकते हैं।",
+      "server": "सर्वर",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "मेरे Codex खाते रीफ़्रेश करें",
+      "loading": "आपके Codex खाते जाँचे जा रहे हैं…",
+      "pending": "गतिविधि रिपोर्ट अभी तैयार हो रही है। कोटा पहले दिख सकता है। आप फिर से रीफ़्रेश कर सकते हैं।",
+      "unavailable": "इस सर्वर पर निजी रिपोर्ट उपलब्ध नहीं है।",
+      "empty": "किसी निजी Codex कनेक्शन की सूचना नहीं मिली।",
+      "defaultConnection": "डिफ़ॉल्ट कनेक्शन",
+      "notReported": "रिपोर्ट नहीं किया गया",
+      "apiEstimate": "API अनुमान: {{cost}}",
+      "partial": "आंशिक डेटा",
+      "asOf": "{{time}} UTC तक की गतिविधि",
+      "observed": "कोटा {{time}} UTC पर मापा गया",
+      "expired": "कोटा अवधि समाप्त हो गई है। नई रीडिंग की प्रतीक्षा है।",
+      "details": "गतिविधि और कोटा का विवरण",
+      "daily": "दैनिक गतिविधि (UTC)",
+      "history": "कोटा रीडिंग (UTC)",
+      "primary": "प्राथमिक अवधि",
+      "secondary": "द्वितीयक अवधि",
+      "used": "{{percent}} इस्तेमाल हुआ",
+      "pace": "हाल की गति से रीसेट तक लगभग {{percent}} इस्तेमाल हो सकता है।",
+      "paceExhausted": "हाल की गति से कोटा रीसेट से पहले खत्म हो सकता है।"
+    },
     "usage": {
       "title": "उपयोग और सीमाएँ",
       "navLowQuota": "उपयोग (कम कोटा)",
@@ -2937,6 +2972,7 @@
       "nextThread": "अगला थ्रेड चुनें",
       "openThread": "थ्रेड सूची पर जाएँ, फिर चुना गया थ्रेड खोलें",
       "openThreadBeside": "चुना गया थ्रेड दूसरे कॉलम में खोलें",
+      "answerRecommendedQuestion": "सुझाया गया उत्तर चुनें",
       "leaveThread": "खुले थ्रेड से, फिर थ्रेड सूची से बाहर जाएँ",
       "resolveThread": "खुले या चुने गए थ्रेड को सुलझा हुआ चिह्नित करें या फिर से खोलें",
       "undoResolve": "थ्रेड को सुलझा हुआ चिह्नित करने की कार्रवाई पूर्ववत करें",
@@ -2982,6 +3018,10 @@
     "close": "थ्रेड बंद करें",
     "resizeSecond": "दूसरे थ्रेड का आकार बदलें",
     "second": "दूसरा थ्रेड",
+    "keepOnSide": "बगल में रखें",
+    "swapSides": "जगह बदलें",
+    "expandSide": "बड़ा करें",
+    "restoreSide": "बगल का थ्रेड खोलें: {{name}}",
     "dropSecond": "दूसरे कॉलम में खोलने के लिए छोड़ें",
     "newUnknown": "नया",
     "newAndReplies": "{{news}} · {{replies}}",

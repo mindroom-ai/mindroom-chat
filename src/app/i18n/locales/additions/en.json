@@ -245,7 +245,8 @@
       "close": "Close",
       "previous": "Previous image",
       "next": "Next image",
-      "wheelZoomHint": "{{key}} + scroll to zoom"
+      "controls": "Image controls",
+      "fit": "Fit image"
     },
     "inviteUserPrompt": {
       "invited": "Invited {{user}}.",
@@ -615,6 +616,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Workspace theme",
+        "conversations": "Conversations",
+        "applyThemeToConversations": "Apply theme to conversations",
+        "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
+        "conversationAppearance": "Conversation appearance"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Personal Pack",
@@ -643,6 +651,7 @@
       },
       "sidebar": {
         "title": "Sidebar",
+        "tabUnavailable": "Currently unavailable.",
         "navigation": "Navigation",
         "direct": "Show Direct Messages in the sidebar",
         "directDescription": "Direct messages in their own rail tab. When hidden, open them from Home or the ⋮ menu in Home.",
@@ -2035,6 +2044,7 @@
         "profileChanges_other": "{{count}} profile changes"
       },
       "questionCard": {
+        "recommended": "Recommended",
         "title": "Question",
         "waiting": "Waiting for you",
         "answered": "Answered",
@@ -2240,8 +2250,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> removed the topic"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expand all long messages",
-        "collapseAllLong": "Collapse all long messages",
         "showFullMessage": "Show full message"
       },
       "compactRoomEmptyState": {
@@ -2619,6 +2627,33 @@
         "copied": "Request copied. Paste it into your draft."
       }
     },
+    "personalCodex": {
+      "title": "My Codex accounts",
+      "organizationUsage": "Organization usage",
+      "description": "MindRoom activity tagged to each connection, over a rolling seven days. API-price estimates are not bills. Quota readings update with Codex use and can include other apps.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Refresh my Codex accounts",
+      "loading": "Checking your Codex accounts…",
+      "pending": "The activity report is still being prepared. Quota can appear first. You can refresh again.",
+      "unavailable": "The personal report is unavailable on this server.",
+      "empty": "No personal Codex connections were reported.",
+      "defaultConnection": "Default connection",
+      "notReported": "Not reported",
+      "apiEstimate": "API estimate: {{cost}}",
+      "partial": "Partial data",
+      "asOf": "Activity as of {{time}} UTC",
+      "observed": "Quota observed {{time}} UTC",
+      "expired": "A quota window has expired. Waiting for a new reading.",
+      "details": "Activity and quota details",
+      "daily": "Daily activity (UTC)",
+      "history": "Quota readings (UTC)",
+      "primary": "Primary window",
+      "secondary": "Secondary window",
+      "used": "{{percent}} used",
+      "pace": "At the recent pace, about {{percent}} could be used by reset.",
+      "paceExhausted": "At the recent pace, quota could run out before reset."
+    },
     "usage": {
       "title": "Usage & Limits",
       "navLowQuota": "Usage (low quota)",
@@ -2937,6 +2972,7 @@
       "nextThread": "Focus the next thread",
       "openThread": "Go to the threads, then open the focused one",
       "openThreadBeside": "Open the focused thread in a second column",
+      "answerRecommendedQuestion": "Choose the recommended answer",
       "leaveThread": "Leave the open thread, then the threads",
       "resolveThread": "Resolve or reopen the open or focused thread",
       "undoResolve": "Undo thread resolve",
@@ -2982,6 +3018,10 @@
     "close": "Close thread",
     "resizeSecond": "Resize second thread",
     "second": "Second thread",
+    "keepOnSide": "Keep on the side",
+    "swapSides": "Swap sides",
+    "expandSide": "Expand",
+    "restoreSide": "Open side thread: {{name}}",
     "dropSecond": "Drop to open in second column",
     "newUnknown": "New",
     "newAndReplies": "{{news}} · {{replies}}",

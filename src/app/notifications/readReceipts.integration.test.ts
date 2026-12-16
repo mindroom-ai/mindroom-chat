@@ -17,6 +17,7 @@ import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdi
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
@@ -97,6 +98,7 @@ describe('thread receipt unread state with SDK models', () => {
   });
 
   afterEach(() => {
+    clearThreadReceiptTargets(USER_ID);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });

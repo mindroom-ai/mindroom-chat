@@ -245,7 +245,8 @@
       "close": "Sluiten",
       "previous": "Vorige afbeelding",
       "next": "Volgende afbeelding",
-      "wheelZoomHint": "{{key}} + scrollen om te zoomen"
+      "controls": "Afbeeldingsbediening",
+      "fit": "Afbeelding passend maken"
     },
     "inviteUserPrompt": {
       "invited": "{{user}} is uitgenodigd.",
@@ -615,6 +616,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Werkruimtethema",
+        "conversations": "Gesprekken",
+        "applyThemeToConversations": "Thema toepassen op gesprekken",
+        "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
+        "conversationAppearance": "Weergave van gesprekken"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persoonlijk pakket",
@@ -643,6 +651,7 @@
       },
       "sidebar": {
         "title": "Zijbalk",
+        "tabUnavailable": "Momenteel niet beschikbaar.",
         "navigation": "Navigatie",
         "direct": "Directe berichten in de zijbalk tonen",
         "directDescription": "Directe berichten in een eigen tab in de zijbalk. Verborgen open je ze vanuit Home of via het ⋮-menu in Home.",
@@ -2035,6 +2044,7 @@
         "profileChanges_other": "{{count}} profielwijzigingen"
       },
       "questionCard": {
+        "recommended": "Aanbevolen",
         "title": "Vraag",
         "waiting": "Wacht op jou",
         "answered": "Beantwoord",
@@ -2240,8 +2250,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> heeft het onderwerp verwijderd"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Alle lange berichten uitklappen",
-        "collapseAllLong": "Alle lange berichten inklappen",
         "showFullMessage": "Volledig bericht tonen"
       },
       "compactRoomEmptyState": {
@@ -2619,6 +2627,33 @@
         "copied": "Verzoek gekopieerd. Plak het in je concept."
       }
     },
+    "personalCodex": {
+      "title": "Mijn Codex-accounts",
+      "organizationUsage": "Organisatiegebruik",
+      "description": "MindRoom-activiteit die aan elke verbinding is gekoppeld, over de afgelopen zeven dagen. Schattingen op basis van API-tarieven zijn geen facturen. Quotummetingen worden bijgewerkt bij gebruik van Codex en kunnen andere apps omvatten.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Mijn Codex-accounts vernieuwen",
+      "loading": "Je Codex-accounts worden gecontroleerd…",
+      "pending": "Het activiteitenoverzicht wordt nog samengesteld. Het quotum kan eerder verschijnen. Je kunt opnieuw vernieuwen.",
+      "unavailable": "Het persoonlijke overzicht is niet beschikbaar op deze server.",
+      "empty": "Er zijn geen persoonlijke Codex-verbindingen gemeld.",
+      "defaultConnection": "Standaardverbinding",
+      "notReported": "Niet gemeld",
+      "apiEstimate": "API-schatting: {{cost}}",
+      "partial": "Gedeeltelijke gegevens",
+      "asOf": "Activiteit per {{time}} UTC",
+      "observed": "Quotum gemeten op {{time}} UTC",
+      "expired": "Een quotumperiode is verlopen. Er wordt gewacht op een nieuwe meting.",
+      "details": "Details over activiteit en quotum",
+      "daily": "Dagelijkse activiteit (UTC)",
+      "history": "Quotummetingen (UTC)",
+      "primary": "Primaire periode",
+      "secondary": "Secundaire periode",
+      "used": "{{percent}} gebruikt",
+      "pace": "In het recente tempo kan bij de reset ongeveer {{percent}} gebruikt zijn.",
+      "paceExhausted": "In het recente tempo kan het quotum vóór de reset opraken."
+    },
     "usage": {
       "title": "Verbruik & limieten",
       "navLowQuota": "Verbruik (laag quotum)",
@@ -2937,6 +2972,7 @@
       "nextThread": "Volgende thread selecteren",
       "openThread": "Naar de threads, daarna de geselecteerde openen",
       "openThreadBeside": "De geselecteerde thread in een tweede kolom openen",
+      "answerRecommendedQuestion": "Het aanbevolen antwoord kiezen",
       "leaveThread": "Open thread verlaten, daarna de threads",
       "resolveThread": "Open of geselecteerde thread oplossen of heropenen",
       "undoResolve": "Oplossen van de thread ongedaan maken",
@@ -2982,6 +3018,10 @@
     "close": "Thread sluiten",
     "resizeSecond": "Breedte van de tweede thread wijzigen",
     "second": "Tweede thread",
+    "keepOnSide": "Aan de zijkant houden",
+    "swapSides": "Van kant wisselen",
+    "expandSide": "Uitvouwen",
+    "restoreSide": "Discussie aan de zijkant openen: {{name}}",
     "dropSecond": "Loslaten om in tweede kolom te openen",
     "newUnknown": "Nieuw",
     "newAndReplies": "{{news}} · {{replies}}",

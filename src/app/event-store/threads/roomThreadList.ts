@@ -1,22 +1,20 @@
 /* eslint-disable no-console */
 
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
-import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
-import { unthreadedReceiptReadTs, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
-import { getEditedEvent } from '../../matrix/room';
+import {
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+  type RoomReceiptLookup,
+  type ThreadReceiptState,
+} from '../../matrix/receiptReadTs';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
-import { getThreadEventReadUpTo } from './threadEventReadUpTo';
-import {
-  getFinishingEdit,
-  getThreadReplyActivityTs,
-  threadReceiptNamesEvent,
-} from './streamFinish';
+import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import { createThreadListRetry, type ThreadListRetry } from './threadListRetry';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
@@ -51,60 +49,20 @@ const extraReplies = (thread: Thread) => [
   thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
 ];
 
-const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: string | null) => {
-  const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
-  const direct =
-    thread.events?.find(matches) ?? [thread.rootEvent, ...extraReplies(thread)].find(matches);
-  if (direct && (eventId === readUpToId || direct.threadRootId === thread.id)) return direct;
-  // The replacement may have no thread relation; validate the reply it belongs to.
-  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
-    if (!(reply instanceof MatrixEvent) || reply.threadRootId !== thread.id) continue;
-    if (!isVisibleThreadReplyEvent(reply, thread.room)) continue;
-    const edit = getEditedEvent(reply.getId()!, reply, thread.timelineSet);
-    if (matches(edit)) return edit;
-    const finish = getFinishingEdit(reply, thread);
-    if (matches(finish)) return finish;
-  }
-  return undefined;
-};
-
 export const getThreadReadState = (
   thread: Thread | null | undefined,
   userId: string | undefined,
   lookup?: RoomReceiptLookup,
   knownTargets?: ReadonlyMap<string, MatrixEvent>,
   detached?: MatrixEvent
-): { readEventIds: Set<string>; readUpToTs: number | undefined } | undefined => {
-  if (!thread || !userId || typeof thread.getEventReadUpTo !== 'function') return undefined;
-
-  // The SDK validates receipt targets against its timeline, which omits replies
-  // known only through the bundled summary. Resolve those receipt IDs here too.
-  let readUpToTs = unthreadedReceiptReadTs(thread.room, userId, thread, lookup, detached);
-  const readUpToId = getThreadEventReadUpTo(thread, userId, readUpToTs);
-  const readEventIds = new Set([readUpToId]);
-  for (const receiptType of [ReceiptType.Read, ReceiptType.ReadPrivate]) {
-    // A retained local echo can mask a newer server receipt outside the timeline.
-    for (const ignoreSynthesized of [false, true]) {
-      const receipt = thread.getReadReceiptForUserId(userId, ignoreSynthesized, receiptType);
-      if (receipt && receipt.data.thread_id === thread.id) readEventIds.add(receipt.eventId);
-    }
-  }
-  const validReadEventIds = new Set<string>();
-  for (const eventId of readEventIds) {
-    if (!eventId) continue;
-    // A detached reply or bundled edit need not be in the SDK timeline.
-    const event =
-      detached?.getId() === eventId
-        ? detached
-        : (knownTargets?.get(eventId) ?? findThreadReceiptEvent(thread, eventId, readUpToId));
-    if (!event) continue;
-    validReadEventIds.add(eventId);
-    const eventTs = event.getTs();
-    if (readUpToTs === undefined || eventTs > readUpToTs) {
-      readUpToTs = eventTs;
-    }
-  }
-  return { readEventIds: validReadEventIds, readUpToTs };
+) => {
+  if (!thread || !userId) return undefined;
+  return exactThreadReceiptState(thread.room, userId, thread.id, {
+    thread,
+    lookup,
+    knownEvents: [detached],
+    knownTargets,
+  });
 };
 
 export const getThreadLastActivityTs = (thread: Thread): number =>
@@ -115,11 +73,10 @@ export const isThreadFinishRead = (
   thread: Thread,
   userId: string,
   finish: MatrixEvent,
-  state = getThreadReadState(thread, userId)
+  state: ThreadReceiptState | undefined = getThreadReadState(thread, userId)
 ): boolean => {
   const id = finish.getId();
-  if (id && (state?.readEventIds.has(id) || threadReceiptNamesEvent(thread, userId, id)))
-    return true;
+  if (id && state?.readPositions.has(id)) return true;
   return state?.readUpToTs !== undefined && finish.getTs() < state.readUpToTs;
 };
 
@@ -132,7 +89,7 @@ export const isReplyUnread = (
   thread: Thread,
   userId: string,
   reply: MatrixEvent,
-  readState?: { readEventIds: Set<string>; readUpToTs: number | undefined },
+  readState?: ThreadReceiptState,
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): boolean => {
@@ -140,14 +97,7 @@ export const isReplyUnread = (
   const finish = getFinishingEdit(reply, thread);
   const resolvedReadState =
     readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);
-  if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
-  const readUpToTs = resolvedReadState?.readUpToTs;
-  // The finishing edit comes after its reply, though both may carry the same timestamp.
-  const readUpToReply =
-    !!finish &&
-    readUpToTs === reply.getTs() &&
-    !!resolvedReadState?.readEventIds.has(reply.getId() ?? '');
-  return readUpToTs === undefined || (finish ?? reply).getTs() > readUpToTs || readUpToReply;
+  return isAfterThreadReceipt(resolvedReadState, reply, finish);
 };
 
 /** The reply that makes the thread unread, excluding title notices. */

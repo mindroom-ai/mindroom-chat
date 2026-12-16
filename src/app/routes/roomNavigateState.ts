@@ -192,6 +192,7 @@ export const getRoutedPendingThreadOrigin = (
   location: Location
 ): PendingThreadOrigin | undefined => {
   const origin = getPendingThreadOriginFromHistoryState({ usr: location.state });
+  if (!origin) return undefined;
   const eventId = decodeRouteParam(location.pathname.split('/')[3] ?? '');
-  return eventId && origin?.eventId === eventId ? origin : undefined;
+  return origin.eventId === eventId ? origin : undefined;
 };
