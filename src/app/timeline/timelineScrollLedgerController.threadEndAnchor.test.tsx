@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
@@ -117,7 +118,7 @@ const deferredNewestRepair = () => {
       'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
     },
   });
-  const fetch = Promise.withResolvers<Awaited<ReturnType<typeof mx.relations>>>();
+  const fetch = deferred<Awaited<ReturnType<typeof mx.relations>>>();
   vi.spyOn(mx, 'relations').mockReturnValue(fetch.promise);
   return {
     mx,
