@@ -513,7 +513,7 @@ const fetchLatestRoomEvent = async (
 ): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
   try {
-    const map = mx.getEventMapper?.() ?? ((raw: IEvent) => new MatrixEvent(raw));
+    const map = mx.getEventMapper?.() ?? ((raw: Partial<IEvent>) => new MatrixEvent(raw));
     const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
     const raw = response.chunk?.[0];
     const head = raw ? map(raw) : undefined;
@@ -522,7 +522,12 @@ const fetchLatestRoomEvent = async (
     }
     // The explicit unthreaded read still needs to reach unloaded activity behind quiet metadata.
     if (response.end) {
-      const preceding = await mx.createMessagesRequest(roomId, response.end, 30, Direction.Backward);
+      const preceding = await mx.createMessagesRequest(
+        roomId,
+        response.end,
+        30,
+        Direction.Backward
+      );
       for (const event of preceding.chunk ?? []) {
         const candidate = map(event);
         if (isConfirmed(candidate)) return { ok: true, event: candidate };

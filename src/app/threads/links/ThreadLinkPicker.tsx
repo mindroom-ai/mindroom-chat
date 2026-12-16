@@ -87,9 +87,9 @@ export function ThreadLinkPicker({
         if (root && isEventId(id) && isLinkableMessage(root)) roots.set(id, root);
       };
       getRoomStandaloneRoots(candidate).forEach(add);
-      candidate.getLiveTimeline().getEvents().forEach((event) => {
+      for (const event of candidate.getLiveTimeline().getEvents()) {
         if (isZeroReplyStandaloneThreadRootEvent(event, undefined, candidate)) add(event);
-      });
+      }
       candidate.getThreads().forEach(({ rootEvent }) => add(rootEvent));
       const summaries = getThreadSummaryStateSnapshot(sessionId, id);
       return [...roots].flatMap(([rootId, root]) => {
