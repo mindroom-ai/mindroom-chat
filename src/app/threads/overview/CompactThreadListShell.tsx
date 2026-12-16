@@ -180,7 +180,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
 
   const cardLookup = useLatestRef({ getCardId, resolveRoom, room });
   useLayoutEffect(() => {
-    if (passive) return undefined;
+    const doc = globalThis.document;
+    if (!doc || passive) return undefined;
     let cue: { id: string; cancel: () => void } | undefined;
     const stop = subscribePendingThreadTags((changedRoom, rootId, local, change) => {
       if (!local || change?.tagName !== RESOLVED_TAG) return;
@@ -209,13 +210,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       };
     });
     const hide = () => {
-      if (document.visibilityState === 'hidden') cue?.cancel();
+      if (doc.visibilityState === 'hidden') cue?.cancel();
     };
-    document.addEventListener('visibilitychange', hide);
+    doc.addEventListener('visibilitychange', hide);
     return () => {
       stop();
       cue?.cancel();
-      document.removeEventListener('visibilitychange', hide);
+      doc.removeEventListener('visibilitychange', hide);
     };
   }, [cardLookup, listSelector, passive, resolvedHostRef, scopeKey]);
 

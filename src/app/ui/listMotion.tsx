@@ -390,14 +390,11 @@ export const useListMotion = (
   const offWindowRef = useRef(offWindow);
   offWindowRef.current = offWindow;
   const pressRef = useRef<{ id: number; at: number; up?: boolean }>(undefined);
-  const read = useCallback(
-    () => {
-      const list = listRef.current;
-      if (!list || (foldOnly && !list.querySelector(`[${ROW}][${FOLD_CUE}]`))) return undefined;
-      return readBefore(list);
-    },
-    [foldOnly, listRef]
-  );
+  const read = useCallback(() => {
+    const list = listRef.current;
+    if (!list || (foldOnly && !list.querySelector(`[${ROW}][${FOLD_CUE}]`))) return undefined;
+    return readBefore(list);
+  }, [foldOnly, listRef]);
   const letGo = useCallback(() => {
     const held = [...runningRef.current].filter(
       ({ kind, detach, row }) => kind === 'glide' && !detach && row.isConnected
@@ -476,17 +473,18 @@ export const useListMotion = (
     };
     // On the window, capturing: before the row's handlers act, and for a list that mounts later.
     const ends = ['pointerup', 'pointercancel', 'click', 'touchend', 'touchcancel'];
+    const doc = globalThis.document;
     const hide = () => {
-      if (document.visibilityState !== 'hidden') return;
+      if (doc?.visibilityState !== 'hidden') return;
       runningRef.current.forEach(({ row, finish }) => {
         if (row.hasAttribute(FOLD_COPY)) finish();
       });
     };
-    document.addEventListener('visibilitychange', hide);
+    doc?.addEventListener('visibilitychange', hide);
     window.addEventListener('pointerdown', hold, true);
     ends.forEach((type) => window.addEventListener(type, end, true));
     return () => {
-      document.removeEventListener('visibilitychange', hide);
+      doc?.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pointerdown', hold, true);
       ends.forEach((type) => window.removeEventListener(type, end, true));
       pressRef.current = undefined;
