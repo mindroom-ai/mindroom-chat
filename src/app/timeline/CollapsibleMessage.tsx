@@ -425,7 +425,7 @@ export function CollapsibleMessage({
             type="button"
             className={css.CollapsiblePill}
             aria-label={toggleLabel}
-            data-message-disclosure=""
+            data-message-disclosure-toggle=""
             aria-expanded={expanded}
             aria-controls={contentId}
             onClick={expanded ? handleCollapseClick : handleExpandClick}

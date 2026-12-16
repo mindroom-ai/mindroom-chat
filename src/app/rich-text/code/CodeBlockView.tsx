@@ -214,7 +214,7 @@ export function CodeBlockView({
       className={classNames(css.CodeBlockAction, disclosureClassName)}
       aria-label={disclosureText === undefined ? expandLabel : undefined}
       aria-controls={sourceId}
-      data-message-disclosure=""
+      data-message-disclosure-toggle=""
       aria-expanded={expanded}
       onClick={() => {
         if (!expanded) armReveal();

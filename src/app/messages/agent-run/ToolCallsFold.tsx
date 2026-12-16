@@ -84,7 +84,7 @@ function Cog({ calls, open, onToggle, cogRef }: CogProps) {
         ref={cogRef}
         type="button"
         className={css.Cog}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         aria-label={name}
         title={name}

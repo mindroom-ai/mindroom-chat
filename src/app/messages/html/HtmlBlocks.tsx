@@ -149,7 +149,7 @@ function CollapsibleBlock({
         ref={toggleRef}
         type="button"
         className={css.BlockHeader}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={expanded}
         onClick={() => {
           if (!expanded) armReveal();

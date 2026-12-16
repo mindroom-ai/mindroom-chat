@@ -1010,7 +1010,7 @@ describe('useToolTraceMarkerParserOptions', () => {
         runLines: () =>
           renderer!.root.findAll(
             (node) =>
-              node.type === 'div' &&
+              typeof node.type === 'string' &&
               node.props['data-message-disclosure'] !== undefined &&
               node.props['data-tool-calls-fold'] === undefined
           ),

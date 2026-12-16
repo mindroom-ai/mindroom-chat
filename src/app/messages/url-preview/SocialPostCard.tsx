@@ -154,7 +154,7 @@ export function SocialPostCard({
             fill="None"
             size="300"
             style={{ alignSelf: 'start' }}
-            data-message-disclosure=""
+            data-message-disclosure-toggle=""
             aria-expanded={expanded}
             aria-controls={textId}
             onClick={() => setExpanded(!expanded)}

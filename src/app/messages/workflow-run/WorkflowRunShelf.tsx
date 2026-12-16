@@ -117,7 +117,7 @@ export function WorkflowRunShelf({
         className={css.ShelfToggle}
         type="button"
         data-message-id={open ? undefined : members[0].eventId}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => {

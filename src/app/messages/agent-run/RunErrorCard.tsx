@@ -311,7 +311,7 @@ export function RunErrorCard({
           ref={receiptButtonRef}
           type="button"
           className={css.ReceiptButton}
-          data-message-disclosure=""
+          data-message-disclosure-toggle=""
           aria-expanded={receiptOpen}
           onClick={() => setReceiptOpen((open) => !open)}
         >
@@ -386,7 +386,7 @@ export function RunErrorCard({
             <button
               type="button"
               className={css.DetailsToggle}
-              data-message-disclosure=""
+              data-message-disclosure-toggle=""
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((open) => !open)}
             >

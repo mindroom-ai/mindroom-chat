@@ -21,7 +21,7 @@ export function TurnBreak({ count, open, onToggle }: TurnBreakProps) {
       <button
         type="button"
         className={css.Pill}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         onClick={onToggle}
       >

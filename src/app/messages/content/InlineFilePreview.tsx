@@ -85,7 +85,7 @@ function TextFilePreview({
               size="300"
               radii="300"
               aria-label={previewLabel}
-              data-message-disclosure=""
+              data-message-disclosure-toggle=""
               aria-expanded={drawerOpen}
               aria-controls={drawerOpen ? drawerId : undefined}
               title={previewLabel}

@@ -155,7 +155,7 @@ export function SecretRequestLine({
         // Where the focus goes when the card's row goes with it (SecretRequestCard.tsx).
         data-secret-request-for={eventId}
         className={activityCss.Line}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined}
         onClick={() => {

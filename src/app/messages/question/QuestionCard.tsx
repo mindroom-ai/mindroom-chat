@@ -322,7 +322,7 @@ export function QuestionCard({
                 answer && !chosen && !folding && css.OptionPeek
               )}
               aria-pressed={chosen}
-              data-message-disclosure={chosen ? '' : undefined}
+              data-message-disclosure-toggle={chosen ? '' : undefined}
               aria-expanded={chosen ? peek : undefined}
               disabled={answer ? !chosen : !canAnswer || pending}
               onClick={() => (answer ? setPeek((shown) => !shown) : choose(option.key))}

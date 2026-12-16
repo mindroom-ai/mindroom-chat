@@ -77,7 +77,7 @@ export function ApprovalArguments({
         fill="Soft"
         radii="300"
         className={css.Toggle}
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={open}
         onClick={() => {
           if (!open) armReveal();

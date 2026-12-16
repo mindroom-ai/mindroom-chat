@@ -132,7 +132,7 @@ export function SkillReviewMarker({ review }: { review: SkillReviewNotice }) {
         ref={triggerRef}
         type="button"
         className={css.MarkerTrigger}
-        data-message-disclosure={expandable ? '' : undefined}
+        data-message-disclosure-toggle={expandable ? '' : undefined}
         aria-expanded={expandable ? expanded : !!open}
         aria-controls={expandable ? panelId : undefined}
         aria-describedby={descriptionId}

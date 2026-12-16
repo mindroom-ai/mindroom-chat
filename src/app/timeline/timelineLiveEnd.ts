@@ -892,7 +892,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             : target.closest('summary, button, a[href], input, select, textarea');
           if (
             control?.matches(
-              'details:not(:has(> summary)), details > summary:first-of-type, button[data-message-disclosure]'
+              'details:not(:has(> summary)), details > summary:first-of-type, button[data-message-disclosure-toggle]'
             ) &&
             latestRef.current.recordReaderChoice?.(control) &&
             isOpening()

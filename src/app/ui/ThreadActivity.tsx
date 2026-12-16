@@ -153,7 +153,7 @@ export function ThreadActivity({
               } as CSSProperties)
             : undefined
         }
-        data-message-disclosure=""
+        data-message-disclosure-toggle=""
         aria-expanded={expanded}
         aria-controls={panelId}
         {...{ [STICKY_ACTIVITY_HEADER_ATTRIBUTE]: expanded ? '' : undefined }}
@@ -207,7 +207,7 @@ export function ActivityResult({ text, disclosureKey }: { text: string; disclosu
       ref={buttonRef}
       type="button"
       className={css.Result}
-      data-message-disclosure=""
+      data-message-disclosure-toggle=""
       aria-expanded={full}
       onClick={() => {
         if (!full) armReveal();
