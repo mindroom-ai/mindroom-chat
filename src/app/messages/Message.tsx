@@ -45,7 +45,8 @@ import { ForkIcon } from './ForkIcon';
 import { RunStatsIcon } from './RunStatsIcon';
 import { IconTooltip } from '../ui/IconTooltip';
 import { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
-import { useMemberEventParser } from './useMemberEventParser';
+import { MEMBER_JOIN_ICON, useMemberEventParser } from './useMemberEventParser';
+import type { HistoricalActivity } from '../plugins/historicalActivity';
 import { describeRoomStateChange, RoomStateSentence } from './roomStateChange';
 import { Time } from './Time';
 import type { ReplyTiming } from './replyTiming';
@@ -531,8 +532,8 @@ type MessageAbilities = Partial<Record<'canDelete' | 'canPinEvent' | 'canSendRea
 type MessageAppearance = {
   /** Continues the previous sender's group: no avatar or name header. */
   collapse: boolean;
-  /** Original literal text shown without author or bubble chrome in the room timeline. */
-  historicalActivityBody?: string;
+  /** Historical notice or join line without author or bubble chrome in the room timeline. */
+  historicalActivity?: HistoricalActivity;
   /** The surrounding shelf supplies the timeline layout. */
   embedded?: boolean;
   /** IDs of all group members, including the anchor. A group has no single-event controls. */
@@ -965,7 +966,7 @@ export function Message({
   room,
   mEvent,
   collapse,
-  historicalActivityBody,
+  historicalActivity,
   embedded,
   groupedEventIds,
   midTurnStatusEventIds,
@@ -1009,7 +1010,9 @@ export function Message({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const grouped = Boolean(groupedEventIds?.length);
-  const chromeless = Boolean(embedded || historicalActivityBody);
+  const historicalJoin =
+    typeof historicalActivity === 'object' ? historicalActivity.sentence : undefined;
+  const chromeless = Boolean(embedded || historicalActivity);
   const reading = usePhoneReadingLayout(messageLayout) && !chromeless;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
@@ -1492,15 +1495,28 @@ export function Message({
     const body = (
       <>
         {reply}
-        {forwardSource && !historicalActivityBody && <ForwardSourceLabel source={forwardSource} />}
+        {forwardSource && !historicalActivity && <ForwardSourceLabel source={forwardSource} />}
         {draft && !inlineCaption ? (
           <MessageEditor room={room} mEvent={mEvent} draft={draft} />
-        ) : historicalActivityBody ? (
+        ) : historicalJoin ? (
+          <StateLine icon={MEMBER_JOIN_ICON}>
+            <span
+              data-find-searchable="body"
+              style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+            >
+              {historicalJoin[0]}
+              <b>
+                <bdi>{historicalJoin[1]}</bdi>
+              </b>
+              {historicalJoin[2]}
+            </span>
+          </StateLine>
+        ) : typeof historicalActivity === 'string' && historicalActivity ? (
           <Text as="div" size="T300" className={css.HistoricalActivity} data-historical-activity="">
             <span title={revealDirectionControls(senderId)}>
               {t('mindroomUi.messages.historicalActivity')} ·{' '}
             </span>
-            <bdi data-find-searchable="body">{historicalActivityBody}</bdi>
+            <bdi data-find-searchable="body">{historicalActivity}</bdi>
           </Text>
         ) : (
           children
@@ -1512,7 +1528,7 @@ export function Message({
       </>
     );
     // Follow-ups have no header unless the timing identifies a separate agent run.
-    const showHeader = !historicalActivityBody && (!collapse || !!aiRunInfo || !!replyTiming);
+    const showHeader = !historicalActivity && (!collapse || !!aiRunInfo || !!replyTiming);
     const menuPopOut = !draft && menuAnchor && (
       <MessageMenu
         anchor={menuAnchor}
@@ -1772,7 +1788,7 @@ export function Message({
         tabIndex={0}
         highlight={highlight}
         className={css.MessageBase}
-        collapse={!showHeader}
+        collapse={!historicalJoin && !showHeader}
         embedded={embedded}
         space={messageSpacing}
         selected={!!menuAnchor || !!draft}

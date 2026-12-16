@@ -9,6 +9,9 @@ import { LONG_PRESS_MS, SELECTION_HOLD_MS } from '../lib/hooks/useLongPress';
 import * as dom from '../lib/dom';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
+import { timelineFindEntries } from '../timeline/find/timelineFindEntries';
+import { buildTimelineFindIndex } from '../timeline/find/timelineFindIndex';
+import { collectPaneFindRanges } from '../timeline/find/timelineFindHighlights';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { makeEditDraft } from './edit/test-utils/editDraft';
@@ -28,9 +31,12 @@ vi.mock('./reminders/useRemindersTransport', () => ({
   useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
 }));
 
-vi.mock('react-i18next', async () => {
+vi.mock('react-i18next', async (importOriginal) => {
   const { translateFromEn } = await import('../../test/utils/i18n');
-  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
+  return {
+    ...(await importOriginal<typeof import('react-i18next')>()),
+    useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
+  };
 });
 vi.mock('../matrix/hooks/useMediaAuthentication', () => ({
   useMediaAuthentication: () => false,
@@ -82,7 +88,7 @@ const mountMessage = async (
       MessageProps,
       | 'collapse'
       | 'embedded'
-      | 'historicalActivityBody'
+      | 'historicalActivity'
       | 'groupedEventIds'
       | 'messageLayout'
       | 'canSendReaction'
@@ -97,7 +103,8 @@ const mountMessage = async (
   const { mx, room } = makeUiRoom();
   const onReactionToggle = vi.fn();
   const onReplyClick = vi.fn();
-  const body = appearance?.historicalActivityBody ?? 'plain reply';
+  const activity = appearance?.historicalActivity;
+  const body = typeof activity === 'string' ? activity : 'plain reply';
   const content = { msgtype: 'm.text', body };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   if (eventStatus) mEvent.setStatus(eventStatus);
@@ -137,7 +144,9 @@ const mountMessage = async (
     mx,
     onReactionToggle,
     onReplyClick,
-    text: screen.getByText(body),
+    room,
+    mEvent,
+    text: typeof activity === 'object' ? row() : screen.getByText(body),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => rerender(message(withCanvas, makeEditDraft())),
   };
@@ -243,7 +252,7 @@ describe('Message toolbar on a phone', () => {
     allowMenuFocus();
     const body = 'Archive opened <b>for review</b>';
     const { text, onReplyClick } = await mountMessage(false, undefined, undefined, {
-      historicalActivityBody: body,
+      historicalActivity: body,
       messageLayout: MessageLayout.Bubble,
     });
     const message = row();
@@ -260,6 +269,40 @@ describe('Message toolbar on a phone', () => {
     await press(more, 'touch', more);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reply' }));
     expect(onReplyClick).toHaveBeenCalledWith('$event');
+  });
+
+  it('renders a join line and only finds its visible text', async () => {
+    const handle = 'river  <b> &amp;';
+    const historicalActivity = {
+      kind: 'join' as const,
+      sentence: ['انضم ', handle, ' إلى الغرفة'] as const,
+    };
+    const { mEvent, room } = await mountMessage(false, undefined, undefined, {
+      historicalActivity,
+      messageLayout: MessageLayout.Bubble,
+    });
+    const searchable = row().querySelector('[data-find-searchable="body"]');
+    expect(searchable?.textContent).toBe(`انضم ${handle} إلى الغرفة`);
+    expect(searchable?.querySelector('b')?.textContent).toBe(handle);
+    expect(row().querySelector('svg')).not.toBeNull();
+    expect(
+      row().querySelector(`.${AvatarColumn}, .${BubbleContent}, [data-message-sender-line]`)
+    ).toBeNull();
+    expect(row().textContent).toBe(searchable?.textContent);
+
+    const entries = timelineFindEntries({
+      events: [mEvent],
+      roomFor: () => room,
+      timelineSetFor: () => undefined,
+      voiceEchoes: new Map(),
+      isSkipped: () => false,
+      readHistoricalActivity: () => historicalActivity,
+    });
+    const query = `انضم ${handle} إلى`;
+    const [match] = buildTimelineFindIndex(entries, query);
+    expect(match?.eventId).toBe('$event');
+    expect(collectPaneFindRanges(document.body, query, match).activeRange?.toString()).toBe(query);
+    expect(buildTimelineFindIndex(entries, 'plain reply')).toHaveLength(0);
   });
 
   it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {

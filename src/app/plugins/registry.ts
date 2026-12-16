@@ -4,7 +4,7 @@ import { isRecord } from '../lib/isRecord';
 import { registerCallTranscriptActions, type CallTranscriptAction } from './callTranscriptActions';
 import { isHeaderAction, type HeaderAction } from './headerActions';
 import { isConversationCover, type ConversationCover } from './conversationCovers';
-import type { HistoricalActivityEvent } from './historicalActivity';
+import type { HistoricalActivityEvent, HistoricalActivityMatch } from './historicalActivity';
 import type { MessageBodyFormatter } from './messageBodyFormatters';
 import { isMessageLink, type MessageLink } from './messageLinks';
 import type { MessageRenderer } from './messageRenderers';
@@ -41,8 +41,8 @@ export type ClientPlugin = {
   relatedAttachmentKeys?: readonly string[];
   messageRenderers?: readonly MessageRenderer[];
   messageBodyFormatters?: readonly MessageBodyFormatter[];
-  /** Pure, synchronous opt-in to the host's historical activity notice (SDK 87). */
-  matchHistoricalActivity?: (event: HistoricalActivityEvent) => boolean;
+  /** Pure, synchronous opt-in to historical notices (SDK 87) or a join line (SDK 88). */
+  matchHistoricalActivity?: (event: HistoricalActivityEvent) => HistoricalActivityMatch;
   pages?: readonly PluginPage[];
   railTabs?: readonly PluginRailTab[];
   /** Deletes what the plugin keeps for `userId` outside its storage (`pluginStorage.ts`). */

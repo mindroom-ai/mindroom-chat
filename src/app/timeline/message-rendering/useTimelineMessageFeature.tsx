@@ -682,7 +682,7 @@ export const useTimelineMessageFeature = ({
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
       const rowEditDraft =
         editingEventId === (attachmentSend?.caption?.getId() ?? eventId) ? editDraft : undefined;
-      const historicalActivityBody =
+      const historicalActivity =
         !threadId && !rowEditDraft ? data.readHistoricalActivity?.(event) : undefined;
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
@@ -1016,7 +1016,7 @@ export const useTimelineMessageFeature = ({
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
-            historicalActivityBody={historicalActivityBody}
+            historicalActivity={historicalActivity}
             embedded={Boolean(shelved)}
             highlight={highlighted}
             editDraft={editable ? rowEditDraft : undefined}
