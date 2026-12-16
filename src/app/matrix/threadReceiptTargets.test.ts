@@ -29,8 +29,10 @@ const evidence = (eventId: string, ts: number, roomId = ROOM, threadId = ROOT) =
     event_id: eventId,
     room_id: roomId,
     origin_server_ts: ts,
+    sender: OTHER,
     type: 'm.room.message',
     content: { body: 'Not stored', 'm.relates_to': { rel_type: 'm.thread', event_id: threadId } },
+    unsigned: {},
   },
   find: () => undefined,
 });
