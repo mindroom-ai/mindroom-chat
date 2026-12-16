@@ -92,6 +92,13 @@ struct MeetingDevices: Equatable {
     let output: AudioObjectID?
     let available: [AudioObjectID]?
 
+    var isKnown: Bool {
+        guard let input, let output, let available else { return false }
+        return available.contains(input) && available.contains(output)
+    }
+}
+
+extension MeetingDevices {
     init(excluding aggregate: AudioObjectID?) {
         input = property(hal, kAudioHardwarePropertyDefaultInputDevice, AudioObjectID(0))
         output = property(hal, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))

@@ -38,9 +38,16 @@ final class MeetingSession {
         return discardedSpeech
     }
 
-    func rebuildRoute(now: TimeInterval, final: ((String, MeetingStretch) -> Void)?) {
+    func rebuildRoute(now: TimeInterval, scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil,
+                      final: ((String, MeetingStretch) -> Void)?) {
         // Seal and flush the previous scoped route before a new engine/tap may deliver buffers.
         closeAudio(now: now, final: final)
-        if !paused && recoverBy == nil { recoverBy = now + 3 }
+        guard !paused, recoverBy == nil else { return }
+        if !manual, scope == [], let devices, devices == self.devices, devices.isKnown {
+            // shouldAutoEnd already observed mic-off. An empty scope waits on that clock, not on a tap retry.
+            self.scope = []
+        } else {
+            recoverBy = now + 3
+        }
     }
 }

@@ -249,15 +249,16 @@ private final class MeetingHelper {
             active.recoverBy = nil
         } else {
             discardedSpeech = false
-            recover(active, preserveAudio: false)
+            if !active.scope.isEmpty { recover(active, preserveAudio: false) }
         }
         emit("session-paused", ["sessionId": active.id, "paused": paused, "discardedSpeech": discardedSpeech])
         updateSession(active)
     }
 
-    private func recover(_ active: MeetingSession, preserveAudio: Bool) {
+    private func recover(_ active: MeetingSession, preserveAudio: Bool,
+                         scope: [AudioObjectID]? = nil, devices: MeetingDevices? = nil) {
         // Recheck permission for asynchronous engine notifications too, not just timer ticks.
-        active.rebuildRoute(now: ProcessInfo.processInfo.systemUptime,
+        active.rebuildRoute(now: ProcessInfo.processInfo.systemUptime, scope: scope, devices: devices,
                             final: finalAudio(active, allowed: preserveAudio))
     }
 
@@ -299,10 +300,11 @@ private final class MeetingHelper {
     }
 
     private func pump(_ active: MeetingSession, scope: [AudioObjectID]?, now: TimeInterval) {
-        if let audio = active.audio {
-            if scope != active.scope || active.devices != MeetingDevices(excluding: audio.aggregate) {
-                recover(active, preserveAudio: true)
-            } else {
+        if active.recoverBy == nil {
+            let devices = MeetingDevices(excluding: active.audio?.aggregate)
+            if scope != active.scope || active.devices != devices {
+                recover(active, preserveAudio: true, scope: scope, devices: devices)
+            } else if let audio = active.audio {
                 do { try audio.drain { sendStretch(active, source: $0, stretch: $1) } }
                 catch { recover(active, preserveAudio: false) }
                 if audio.remoteHasSignal && systemAudio != "granted" { systemAudio = "granted"; status() }

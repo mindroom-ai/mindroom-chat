@@ -8,6 +8,7 @@ struct MeetingHelperTests {
         wireAndConsent()
         episodesAndScope()
         onlyWatcherAutoEndsWhenMuted()
+        emptyScopeUsesAutoEndClock()
         separateSpeechAndHardCap()
         try routeRebuildFlushesAuthorizedAudio()
         try pauseDiscardsWithoutEmitting()
@@ -115,6 +116,48 @@ struct MeetingHelperTests {
         episodes.finish(id, automatically: false)
         episodes.update(users: [id], now: start + 13)
         precondition(!episodes[id].ready(now: start + 15)) // Stop still suppresses the current call.
+    }
+
+    static func emptyScopeUsesAutoEndClock() {
+        let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example")
+        let speaking = MeetingSnapshot(apps: [app], streams: [.init(object: 10, lineage: [app.identity], input: true)])
+        let empty = MeetingSnapshot(apps: [app], streams: [])
+        let unknown = MeetingSnapshot(apps: [app], streams: nil)
+        let stable = MeetingDevices(input: 1, output: 2, available: [1, 2])
+        let unreadable = MeetingDevices(input: 1, output: 2, available: nil)
+        let changed = MeetingDevices(input: 1, output: 3, available: [1, 3])
+
+        func session(manual: Bool = false, devices: MeetingDevices = stable) -> MeetingSession {
+            let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
+                                        manual: manual, usingMic: true)
+            active.scope = speaking.scope(app)!
+            active.devices = devices
+            active.audio = MeetingAudio()
+            active.clock.setRecording(true, now: 99)
+            return active
+        }
+        func update(_ active: MeetingSession, _ snapshot: MeetingSnapshot, _ devices: MeetingDevices, now: TimeInterval = 100) {
+            precondition(!active.shouldAutoEnd(snapshot: snapshot, now: now))
+            active.rebuildRoute(now: now, scope: snapshot.scope(app), devices: devices, final: nil)
+        }
+
+        let auto = session()
+        update(auto, empty, stable)
+        precondition(auto.recoverBy == nil, "Confirmed empty auto scope must not start device recovery")
+        precondition(auto.audio == nil && auto.scope.isEmpty && auto.clock.elapsed(now: 107) == 1)
+        precondition(!auto.shouldAutoEnd(snapshot: empty, now: 107.99) && auto.shouldAutoEnd(snapshot: empty, now: 108))
+
+        let resumed = session()
+        update(resumed, empty, stable)
+        update(resumed, speaking, stable, now: 104)
+        precondition(resumed.recoverBy == 107 && !resumed.shouldAutoEnd(snapshot: speaking, now: 108))
+
+        for (active, snapshot, devices) in [(session(manual: true), empty, stable), (session(), unknown, stable),
+                                            (session(), empty, changed), (session(devices: unreadable), empty, unreadable)] {
+            update(active, snapshot, devices)
+            update(active, empty, stable, now: 102)
+            precondition(active.audio == nil && active.recoverBy == 103, "A fault must keep its original deadline")
+        }
     }
 
     static func separateSpeechAndHardCap() {
