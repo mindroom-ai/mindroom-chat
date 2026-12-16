@@ -15,6 +15,7 @@ type SettingSwitch = { key: BooleanSettingKey; inverted?: boolean };
  * its opposite.
  */
 export const COMMAND_PALETTE_SETTING_SWITCHES: Readonly<Record<string, SettingSwitch>> = {
+  applyThemeToConversations: { key: 'applyThemeToConversations' },
   enterForNewline: { key: 'enterForNewline' },
   voiceHoldShortcut: { key: 'voiceHoldShortcut' },
   markdown: { key: 'isMarkdown' },

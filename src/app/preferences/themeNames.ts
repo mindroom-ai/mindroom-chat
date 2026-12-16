@@ -52,3 +52,7 @@ export const BUILTIN_DARK_THEMES = carriesOneOf(DARK_THEME_NAMES);
 export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES, 'light');
 /** Selects built-in dark themes and a dark Custom theme. */
 export const DARK_THEMES = carriesOneOf(DARK_THEME_NAMES, 'dark');
+
+/** A dark document must not style controls inside a light (or Custom) workspace frame. */
+export const inDarkTheme = (selector: string, dark = DARK_THEMES): string =>
+  `${dark} ${selector}:not(:where([data-workspace-theme]:not(${dark}) *))`;

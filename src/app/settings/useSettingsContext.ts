@@ -21,7 +21,7 @@ import type { SettingsContext } from '../preferences/settingsRegistry';
 export const useSettingsContext = (): SettingsContext => {
   const localMindroom = useShowLocalMindroom();
   const railButtons = useOfferedRailButtons();
-  const { developerTools } = useAtomValue(settingsAtom);
+  const { developerTools, applyThemeToConversations } = useAtomValue(settingsAtom);
   // As the Appearance page shows it, with the deployment's default theme.
   const { useSystemTheme } = useAtomValue(themeSettingsAtom);
   const clientConfig = useClientConfig();
@@ -41,6 +41,7 @@ export const useSettingsContext = (): SettingsContext => {
     localMindroom,
     serverAdmin,
     useSystemTheme,
+    applyThemeToConversations,
     developerTools,
     errorReporting,
     railButtons,

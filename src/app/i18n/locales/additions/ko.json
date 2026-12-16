@@ -590,6 +590,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "작업 공간 테마",
+        "conversations": "대화",
+        "applyThemeToConversations": "대화에 테마 적용",
+        "applyThemeDescription": "대화를 포함한 앱 전체에 작업 공간의 색상 조합을 사용합니다.",
+        "conversationAppearance": "대화 모양"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "개인 팩",

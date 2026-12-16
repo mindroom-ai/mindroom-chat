@@ -604,6 +604,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Werkruimtethema",
+        "conversations": "Gesprekken",
+        "applyThemeToConversations": "Thema toepassen op gesprekken",
+        "applyThemeDescription": "Gebruik de kleuren van de werkruimte in de hele app, ook in gesprekken.",
+        "conversationAppearance": "Weergave van gesprekken"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persoonlijk pakket",

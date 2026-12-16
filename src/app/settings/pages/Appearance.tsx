@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useSetting } from '../../preferences/useSetting';
 import {
+  type ConversationAppearance,
   MessageLayout,
   type MessageSpacing,
   PAGE_ZOOM_DEFAULT,
@@ -146,7 +147,7 @@ function ThemeSection() {
   const systemTitle = t('settings.general.appearance.systemTheme');
 
   return (
-    <SettingsSection title={t('settings.general.appearance.theme')}>
+    <SettingsSection title={t('featureUi.settings.appearance.workspaceTheme')}>
       <SettingTile
         focusId="systemTheme"
         showScope={false}
@@ -164,6 +165,39 @@ function ThemeSection() {
       {(followSystem ? SYSTEM_PICKS : FIXED_PICKS).map((pick) => (
         <ThemePickTile key={pick.key} pick={pick} />
       ))}
+    </SettingsSection>
+  );
+}
+
+const CONVERSATION_CHOICES = [
+  ['system', 'featureUi.settings.menu.groups.system'],
+  ['light', 'options.themeName.light'],
+  ['dark', 'options.themeName.dark'],
+] as const satisfies ReadonlyArray<readonly [ConversationAppearance, string]>;
+
+function ConversationSection() {
+  const { t } = useTranslation();
+  const [themed, setThemed] = useSetting(settingsAtom, 'applyThemeToConversations');
+  const [appearance, setAppearance] = useSetting(settingsAtom, 'conversationAppearance');
+  const label = t('featureUi.settings.appearance.applyThemeToConversations');
+  return (
+    <SettingsSection title={t('featureUi.settings.appearance.conversations')}>
+      <SettingTile
+        focusId="applyThemeToConversations"
+        showScope={false}
+        title={label}
+        description={t('featureUi.settings.appearance.applyThemeDescription')}
+        after={<Switch variant="Primary" aria-label={label} value={themed} onChange={setThemed} />}
+      />
+      {!themed && (
+        <AppearanceChoiceTile
+          focusId="conversationAppearance"
+          label={t('featureUi.settings.appearance.conversationAppearance')}
+          value={appearance}
+          choices={CONVERSATION_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
+          onChoose={setAppearance}
+        />
+      )}
     </SettingsSection>
   );
 }
@@ -228,6 +262,7 @@ export function Appearance({ requestClose }: SettingsPageProps) {
       summary={<SettingScopeLabel id="systemTheme" />}
     >
       <ThemeSection />
+      <ConversationSection />
       <SettingsSection title={t('featureUi.settings.sections.display')}>
         <PageZoomTile />
         <MessageLayoutTile />

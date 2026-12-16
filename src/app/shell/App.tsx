@@ -1,5 +1,5 @@
 import { lazy, Suspense, ReactNode, useEffect, useLayoutEffect, useState } from 'react';
-import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
+import { Provider as JotaiProvider, useSetAtom } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,13 +12,9 @@ import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
 import {
   ThemeContextProvider,
-  customThemeAtom,
   deploymentThemesAtom,
-  getThemeById,
   resolveDeploymentThemes,
-  themePreviewAtom,
-  useSignedOutTheme,
-  useTheme,
+  useAppTheme,
 } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
@@ -84,12 +80,7 @@ setImperativeJotaiStore(appJotaiStore);
  * in, it uses the theme settings. A theme shown for a look (`themePreviewAtom`) goes before both.
  */
 export function AppTheme({ children }: { children: ReactNode }) {
-  const signedIn = !!useActiveSession();
-  const settingsTheme = useTheme();
-  const signedOutTheme = useSignedOutTheme();
-  const customTheme = useAtomValue(customThemeAtom);
-  const preview = getThemeById(useAtomValue(themePreviewAtom), customTheme);
-  const theme = preview ?? (signedIn ? settingsTheme : signedOutTheme);
+  const theme = useAppTheme(!!useActiveSession());
   usePageZoom();
 
   useLayoutEffect(() => {

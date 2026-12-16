@@ -17,6 +17,8 @@ import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 // portal outside the shell, so their pages stay as they are; phones, also held sideways, keep the
 // full-bleed layout. The markers these rules start from are in ui/page/floatingCards.css.ts.
 
+globalStyle(FloatingShell, { backgroundColor: 'var(--app-frame-bg-color)' });
+
 const CARD_GAP = config.space.S200;
 const cardTopGap = createVar();
 const CARD_BLOCK_GAPS = `${fallbackVar(cardTopGap, CARD_GAP)} ${CARD_GAP}`;

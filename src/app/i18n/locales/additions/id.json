@@ -590,6 +590,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema ruang kerja",
+        "conversations": "Percakapan",
+        "applyThemeToConversations": "Terapkan tema pada percakapan",
+        "applyThemeDescription": "Gunakan palet ruang kerja di seluruh aplikasi, termasuk percakapan.",
+        "conversationAppearance": "Tampilan percakapan"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Paket pribadi",

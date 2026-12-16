@@ -604,6 +604,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Workspace theme",
+        "conversations": "Conversations",
+        "applyThemeToConversations": "Apply theme to conversations",
+        "applyThemeDescription": "Use the workspace palette throughout the app, including conversations.",
+        "conversationAppearance": "Conversation appearance"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Personal Pack",

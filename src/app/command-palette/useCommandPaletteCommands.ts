@@ -158,7 +158,7 @@ export const useCommandPaletteCommands = ({
           themeId: theme.id,
           useSystemTheme: false,
         }),
-      // The whole app shows the highlighted theme; nothing is stored until it is chosen.
+      // Preview the workspace (and reading if themed); nothing is stored until chosen.
       preview: () => {
         store.set(themePreviewAtom, theme.id);
         return () => store.set(themePreviewAtom, undefined);

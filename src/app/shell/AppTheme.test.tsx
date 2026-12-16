@@ -126,7 +126,7 @@ describe('AppTheme', () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id, applyThemeToConversations: true });
     const renderer = renderTheme(store);
     expect(lastApplied()).toBe(DarkTheme);
     expect(providedTheme(renderer)).toBe(DarkTheme.id);
@@ -142,7 +142,7 @@ describe('AppTheme', () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id, applyThemeToConversations: true });
     const renderer = renderTheme(store);
 
     act(() => store.set(themePreviewAtom, SilverTheme.id));
@@ -162,7 +162,7 @@ describe('AppTheme', () => {
     const first = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Menlo' } } });
     const next = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Consolas' } } });
     store.set(deploymentThemesAtom, first);
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id, applyThemeToConversations: true });
     store.set(themePreviewAtom, 'custom-theme');
     renderTheme(store);
     expect(lastApplied()).toBe(first.customTheme);
@@ -188,6 +188,7 @@ describe('AppTheme', () => {
       ...getSettings(),
       useSystemTheme: true,
       darkThemeId: 'custom-theme',
+      applyThemeToConversations: true,
     });
     const saved = localStorage.getItem('settings');
     renderTheme(store);
@@ -216,6 +217,7 @@ describe('AppTheme', () => {
       ...getSettings(),
       useSystemTheme: true,
       darkThemeId: MidnightTheme.id,
+      applyThemeToConversations: true,
     });
     renderTheme(store);
     expect(lastApplied()).toBe(LightTheme);
@@ -227,7 +229,7 @@ describe('AppTheme', () => {
   it('uses the system theme signed out and the settings theme once signed in', () => {
     installColorScheme(true);
     const store = createStore();
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: SilverTheme.id });
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: SilverTheme.id, applyThemeToConversations: true });
     const renderer = renderTheme(store);
     expect(lastApplied()).toBe(DarkTheme);
 
@@ -244,24 +246,27 @@ describe('AppTheme', () => {
     expect(lastApplied()).toBe(DarkTheme);
   });
 
-  it("shows the deployment's default theme signed out and until a theme is picked", () => {
-    installColorScheme(false);
+  it('keeps a neutral reading scheme while previewing a workspace and switching the system', () => {
+    const changeScheme = installColorScheme(false);
     const store = createStore();
     store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: true });
-    renderTheme(store);
+    const renderer = renderTheme(store);
     expect(lastApplied()).toBe(GreenTheme);
 
-    act(() => {
-      signIn();
-    });
-    expect(lastApplied()).toBe(GreenTheme);
+    act(() => { signIn(); });
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    expect(providedTheme(renderer)).toBe(LightTheme.id);
 
-    act(() => {
-      store.set(settingsAtom, { ...store.get(settingsAtom), lightThemeId: SilverTheme.id });
-    });
-    expect(lastApplied()).toBe(SilverTheme);
+    act(() => store.set(themePreviewAtom, SilverTheme.id));
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: SilverTheme });
+    act(() => store.set(themePreviewAtom, undefined));
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    expect(localStorage.getItem('settings')).toBeNull();
+
+    act(() => changeScheme(true));
+    expect(lastApplied()).toMatchObject({ name: 'dark', workspace: GreenTheme });
   });
+
 });
 
 describe('App launch splash', () => {

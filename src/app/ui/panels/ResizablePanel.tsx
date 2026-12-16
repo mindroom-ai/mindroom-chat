@@ -1,3 +1,4 @@
+import classNames from 'classnames';
 import React, { CSSProperties, ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAtom } from 'jotai';
@@ -82,6 +83,7 @@ export function ResizablePanel({
   resizeLabel,
   collapseLabel,
   testId,
+  rootProps,
   overlay,
   onKeyDown,
   onFocus,
@@ -111,6 +113,7 @@ export function ResizablePanel({
   resizeLabel: string;
   collapseLabel?: string;
   testId: string;
+  rootProps?: { className?: string; style?: CSSProperties };
   /**
    * Rendered over the panel after its content, for a child placed against the panel's box; the
    * content's width is `--mr-panel-content-width` there too. Above the splitter in z-index, it
@@ -411,8 +414,9 @@ export function ResizablePanel({
   return (
     <div
       ref={panelRef}
-      className={css.Panel}
-      style={panelStyle}
+      {...rootProps}
+      className={classNames(css.Panel, rootProps?.className)}
+      style={{ ...rootProps?.style, ...panelStyle }}
       data-testid={testId}
       data-side={side}
       data-folded={folded || undefined}

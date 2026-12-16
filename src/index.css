@@ -89,8 +89,9 @@ body {
      (useMobileKeyboardViewportFix); #root stays in normal flow. */
   height: var(--app-height, 100%);
   margin-top: var(--app-viewport-offset-top, 0px);
-  /* The page reaches under the status bar (viewport-fit=cover) with the theme's background,
-     which applyThemeToDom gives html and body; the app itself starts below it. */
+  /* Only the safe area above the app belongs to the frame; the rest of the document is reading. */
+  background: linear-gradient(var(--app-frame-bg-color), var(--app-frame-bg-color)) top / 100%
+    var(--app-inset-top) no-repeat;
   padding-top: var(--app-inset-top, env(safe-area-inset-top, 0px));
   display: flex;
   flex-direction: column;

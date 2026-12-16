@@ -590,6 +590,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作区主题",
+        "conversations": "对话",
+        "applyThemeToConversations": "将主题应用到对话",
+        "applyThemeDescription": "在整个应用中使用工作区配色，包括对话。",
+        "conversationAppearance": "对话外观"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "个人包",

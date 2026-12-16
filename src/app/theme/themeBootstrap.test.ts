@@ -95,7 +95,7 @@ describe('themeBootstrap', () => {
       expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
         GreenTheme.pageColor
       );
-      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('dark');
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('dark', GreenTheme.pageColor);
       expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty('content', 'light');
 
       setMatchMedia(true);
@@ -506,7 +506,7 @@ describe('themeBootstrap', () => {
       const initial = resolveInitialTheme();
       expect(initial).toBe(theme);
       applyAppTheme(initial);
-      expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind);
+      expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.pageColor);
       expect(heard).toHaveBeenCalledAfter(nativeSync);
       expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);
     } finally {
@@ -523,6 +523,6 @@ describe('themeBootstrap', () => {
 
     expect([...document.documentElement.classList]).toEqual([expected.id]);
     expect([...document.body.classList]).toEqual([configClass, varsClass, ...expected.classNames]);
-    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(expected.kind);
+    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(expected.kind, expected.pageColor);
   });
 });

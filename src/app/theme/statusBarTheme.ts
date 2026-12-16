@@ -8,7 +8,10 @@ const ANDROID_STATUS_BAR_COLORS = {
   light: '#FFFFFF',
 } as const;
 
-export const syncNativeStatusBarTheme = (scheme: 'light' | 'dark'): void => {
+export const syncNativeStatusBarTheme = (
+  scheme: 'light' | 'dark',
+  background: string = ANDROID_STATUS_BAR_COLORS[scheme]
+): void => {
   const style = scheme === 'dark' ? Style.Dark : Style.Light;
 
   if (isNativeIOS()) {
@@ -27,7 +30,7 @@ export const syncNativeStatusBarTheme = (scheme: 'light' | 'dark'): void => {
     );
     StatusBar.setStyle({ style }).catch(() => undefined);
     // On API 35+ with edge-to-edge this is a deprecated no-op; catch errors silently.
-    StatusBar.setBackgroundColor({ color: ANDROID_STATUS_BAR_COLORS[scheme] }).catch(
+    StatusBar.setBackgroundColor({ color: background }).catch(
       () => undefined
     );
   }

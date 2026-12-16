@@ -1,5 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { atom, useAtomValue } from 'jotai';
+import { color } from 'folds';
+import { selectAtom } from 'jotai/utils';
 import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -14,6 +16,7 @@ import { pageColors, themeClasses } from './colors.css';
 import { roundedRadii } from './config.css';
 import { resolveCustomTheme } from './customTheme';
 import type { ThemePalette } from './themePalette';
+import { withReadingAccent } from './readingAccent';
 
 /** Whether a theme is a light or a dark one; picks the system default and the code colors. */
 export const ThemeKind = {
@@ -37,6 +40,8 @@ export interface Theme {
   paletteOverrides?: ReadonlyArray<readonly [string, string]>;
   themePalette?: ThemePalette;
   fonts?: { readonly body?: string; readonly mono?: string };
+  /** When split, this palette belongs only to the frame. */
+  workspace?: Theme;
 }
 
 /** Builds the theme `<name>-theme` on top of its palette class and page colour from `colors.css`. */
@@ -175,6 +180,16 @@ export const themeSettingsAtom = atom((get) => {
  */
 export const themePreviewAtom = atom<string | undefined>(undefined);
 
+type AppearanceSettings = ThemeSettings & Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
+
+const appearanceSettingsAtom = selectAtom(
+  settingsAtom,
+  ({ applyThemeToConversations, conversationAppearance, useSystemTheme, themeId, lightThemeId, darkThemeId }): AppearanceSettings => ({
+    applyThemeToConversations, conversationAppearance, useSystemTheme, themeId, lightThemeId, darkThemeId,
+  }),
+  (a, b) => Object.keys(a).every((key) => a[key as keyof AppearanceSettings] === b[key as keyof AppearanceSettings])
+);
+
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
 
 const readSystemThemeKind = (): ThemeKind =>
@@ -225,38 +240,68 @@ export const useSignedOutTheme = (): Theme => {
   return resolveSignedOutTheme(deploymentTheme, systemKind);
 };
 
-/**
- * The theme the settings select (with the deployment's default, `effectiveThemeSettings`): the
- * fixed theme, or with "use system theme" the light or dark theme picked for the system's current
- * preference. Signed in, it is the app's theme, but for a theme shown for a look
- * (`themePreviewAtom`).
- */
-export const useChosenTheme = (): Theme => {
-  const systemKind = useSystemThemeKind();
-  const customTheme = useAtomValue(customThemeAtom);
-  const { themeId, useSystemTheme, lightThemeId, darkThemeId } = useAtomValue(themeSettingsAtom);
+/** Resolve reading and shell together for startup, live settings and non-persistent previews. */
+export const resolveAppTheme = (
+  settings: AppearanceSettings | undefined,
+  { customTheme, deploymentTheme }: DeploymentThemes,
+  systemKind?: ThemeKind,
+  previewId?: string
+): Theme => {
+  const preview = getThemeById(previewId, customTheme);
+  if (!settings) return preview ?? resolveSignedOutTheme(deploymentTheme, systemKind);
 
+  const workspace = preview ?? resolveChosenTheme(
+    effectiveThemeSettings(settings, deploymentTheme, customTheme),
+    systemKind,
+    customTheme
+  );
+  if (settings.applyThemeToConversations) return workspace;
+  const reading = settings.conversationAppearance === 'system'
+    ? (systemKind ?? readSystemThemeKind())
+    : settings.conversationAppearance;
+  return withReadingAccent(reading === ThemeKind.Dark ? DarkTheme : LightTheme, workspace);
+};
+
+/** Which workspace palette is selected, not what is shown during a preview. */
+export const useChosenTheme = (): Theme =>
+  resolveChosenTheme(useAtomValue(themeSettingsAtom), useSystemThemeKind(), useAtomValue(customThemeAtom));
+
+export const useAppTheme = (signedIn: boolean): Theme => {
+  const systemKind = useSystemThemeKind();
+  const settings = useAtomValue(appearanceSettingsAtom);
+  const deployment = useAtomValue(deploymentThemesAtom);
+  const preview = useAtomValue(themePreviewAtom);
   return useMemo(
-    () =>
-      resolveChosenTheme(
-        { themeId, useSystemTheme, lightThemeId, darkThemeId },
-        systemKind,
-        customTheme
-      ),
-    [useSystemTheme, themeId, systemKind, lightThemeId, darkThemeId, customTheme]
+    () => resolveAppTheme(signedIn ? settings : undefined, deployment, systemKind, preview),
+    [signedIn, settings, deployment, systemKind, preview]
   );
 };
 
-// Set by `AppTheme`; outside it, `useTheme` falls back to the settings' choice.
-const ThemeContext = createContext<Theme | undefined>(undefined);
+// Set by AppTheme. The fallback is for consumers rendered outside the app shell.
+export const ThemeContextProvider = createContext<Theme | undefined>(undefined);
 
-export const ThemeContextProvider = ThemeContext;
-
-/** The theme the app shows: the provided one, or the one the settings select. */
+/** The effective reading theme, not the frame's palette. */
 export const useTheme = (): Theme => {
-  const provided = useContext(ThemeContext);
-  const active = useChosenTheme();
-  return provided ?? active;
+  const provided = useContext(ThemeContextProvider);
+  const fallback = useAppTheme(true);
+  return provided ?? fallback;
+};
+
+/** Scope the workspace's tokens to an actual shell element, never to the page around it. */
+export const useWorkspaceThemeProps = (className?: string) => {
+  const workspace = useContext(ThemeContextProvider)?.workspace;
+  if (!workspace) return { className };
+  return {
+    className: [className, ...workspace.classNames.filter((name) => !name.startsWith('prism-'))]
+      .filter(Boolean).join(' '),
+    'data-workspace-theme': '',
+    'data-theme-kind': workspace.kind,
+    style: {
+      backgroundColor: color.Background.Container,
+      color: color.Background.OnContainer,
+      ...Object.fromEntries(workspace.paletteOverrides ?? []),
+    } as CSSProperties,
+  };
 };
 
 /**

@@ -604,6 +604,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Arbeitsbereich-Design",
+        "conversations": "Unterhaltungen",
+        "applyThemeToConversations": "Design auf Unterhaltungen anwenden",
+        "applyThemeDescription": "Die Farben des Arbeitsbereichs in der ganzen App verwenden, auch in Unterhaltungen.",
+        "conversationAppearance": "Darstellung der Unterhaltungen"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Persönliches Paket",
