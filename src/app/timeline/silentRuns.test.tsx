@@ -564,6 +564,34 @@ describe('live silent replies', () => {
     expect(screen.queryByText('Newer sample')).toBeNull();
   });
 
+  it('keeps the same checkpoint object received from both sync and history', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const checkpoint = event('$overlap', 10, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+      'm.new_content': { ...parent.getContent(), body: 'Overlapping sample' },
+    });
+    working(room, parent);
+    const history = deferPage();
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) =>
+      id === ROOT ? { chunk: [wire(parent)] } : history.promise
+    );
+    const getMapper = mx.getEventMapper.bind(mx);
+    vi.spyOn(mx, 'getEventMapper').mockImplementation((options) => {
+      const map = getMapper(options);
+      // Like the SDK when the event has already been placed in its room timeline.
+      return (raw) => (raw.event_id === checkpoint.getId() ? checkpoint : map(raw));
+    });
+    render(<ThreadLiveHistory room={room} />);
+    fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+    act(() => {
+      mx.emit(ClientEvent.Event, checkpoint);
+    });
+    expect(screen.getByText('Overlapping sample')).toBeTruthy();
+    await act(async () => history.resolve({ chunk: [wire(checkpoint)] }));
+    expect(screen.getByText('Overlapping sample')).toBeTruthy();
+  });
+
   it('shows an agent once trusted while an older reference page is still pending', async () => {
     const { mx, room } = fixture();
     const parent = new MatrixEvent({ ...wire(liveRun()), sender: ROSTER_AGENT });
