@@ -285,10 +285,8 @@ export interface TimelineLiveEndOptions {
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
   focusItem?: RoomTimelineFocusItem;
-  /** Runs at each gesture or scroll that hands the position to the reader. */
+  /** Records reader scroll intent, including upward wheels that can request older history. */
   onReaderGesture?: () => void;
-  /** While opening, a wheel only takes over if the viewport can scroll vertically. */
-  openingWheelNeedsRange?: boolean;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow: BottomFollowOwner;
@@ -904,9 +902,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
           if (editable || !scrolls) return; // The ledger qualifies the actual destination of Tab.
         }
-        const wheelNeedsRange =
-          event.type === 'wheel' && threadIsOpening && latestRef.current.openingWheelNeedsRange;
-        if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
+        if (threadIsOpening && event.type === 'wheel') {
+          const { deltaY } = event as WheelEvent;
+          if (!deltaY) return;
+          // With no vertical range, paging may take over opening, but only on acceptance.
+          if (scrollElement.scrollHeight <= scrollElement.clientHeight) {
+            if (deltaY < 0) latestRef.current.onReaderGesture?.();
+            return;
+          }
+        }
       }
       release();
     };
