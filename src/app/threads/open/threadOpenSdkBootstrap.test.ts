@@ -21,7 +21,6 @@ const makeOptions = (
   isMounted: () => true,
   threadId: '$root',
   persistThreadEventCache: vi.fn(),
-  pinThreadToBottomOnOpen: vi.fn(),
   setSupplementalThreadEvents: vi.fn(),
   onBootstrap: vi.fn(),
   shouldScrollToLatestOnOpen: true,
@@ -355,7 +354,6 @@ describe('runThreadOpenSdkBootstrap', () => {
     const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
     const room = makeRoom({ liveEvents: [root] });
     const onBootstrap = vi.fn();
-    const pinThreadToBottomOnOpen = vi.fn();
     const mx = {
       fetchRelations: vi.fn().mockResolvedValue(undefined),
       getEventMapper: vi.fn(),
@@ -365,7 +363,6 @@ describe('runThreadOpenSdkBootstrap', () => {
 
     const options = makeOptions(mx, room, {
       debugTraceId: 'test',
-      pinThreadToBottomOnOpen,
       onBootstrap,
     });
     const shouldContinue = await runThreadOpenSdkBootstrap(options);
@@ -374,7 +371,6 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(room.createThread).toHaveBeenCalledOnce();
     expect(room.createThread).toHaveBeenCalledWith('$root', root, [], false);
     expect(onBootstrap).toHaveBeenCalledWith({ kind: 'root-ready' });
-    expect(pinThreadToBottomOnOpen).toHaveBeenCalledTimes(1);
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(mx.paginateEventTimeline).toHaveBeenCalledOnce();
     expect(mx.fetchRelations).toHaveBeenCalledOnce();

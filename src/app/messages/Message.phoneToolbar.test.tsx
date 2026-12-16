@@ -11,6 +11,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MessageLayout } from '../preferences/settings';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
+import { makeEditDraft } from './edit/test-utils/editDraft';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import * as readingLayout from './layout/usePhoneReadingLayout';
@@ -20,6 +21,9 @@ import type { MessageProps } from './Message';
 import { MessageToolbarQuickReactionStrip, MessageToolbarSeparator } from './styles.css';
 
 vi.unmock('../ui/glass/GlassPrimitives');
+vi.mock('./edit/MessageEditor', () => ({
+  MessageEditor: () => <input aria-label="Edit Message" />,
+}));
 vi.mock('./reminders/useRemindersTransport', () => ({
   useRemindersTransports: vi.fn().mockReturnValue({ candidates: [], discoveryPending: false }),
 }));
@@ -97,9 +101,9 @@ const mountMessage = async (
   const content = { msgtype: 'm.text', body };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   if (eventStatus) mEvent.setStatus(eventStatus);
-  const message = (canvas: boolean, edit = false) => (
+  const message = (canvas: boolean, editDraft?: MessageProps['editDraft']) => (
     <Message
-      edit={edit}
+      editDraft={editDraft}
       onKeyDown={onKeyDown}
       room={room}
       mEvent={mEvent}
@@ -135,7 +139,7 @@ const mountMessage = async (
     onReplyClick,
     text: screen.getByText(body),
     removeCanvas: () => rerender(message(false)),
-    startEdit: () => rerender(message(withCanvas, true)),
+    startEdit: () => rerender(message(withCanvas, makeEditDraft())),
   };
 };
 
@@ -999,6 +1003,7 @@ describe('Message toolbar with an inline canvas', () => {
     expect(addReaction()).toBeTruthy();
 
     startEdit();
+    expect(screen.getByRole('textbox', { name: 'Edit Message' })).toBeDefined();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(fireEvent.keyDown(row(), shiftF10)).toBe(true);
     expect(toolbarShown()).toBe(false);

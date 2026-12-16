@@ -1,4 +1,14 @@
-import { useContext, useMemo, type JSX, type ReactNode } from 'react';
+import {
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
@@ -18,7 +28,7 @@ import {
 } from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
-import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
+import { COMPACTIONS_CONTENT_KEY, readReplyCompactions } from '../../matrix/protocol/compactions';
 import { MEmote, MNotice, MText } from './MsgTypeRenderers';
 import { getFormattedMessageBody } from './bodyUrls';
 import { RenderBody } from './RenderBody';
@@ -29,7 +39,12 @@ import { projectChronologicalMessageDom } from '../html/chronologicalMessageDom'
 import { hasRoomMention } from '../html/roomMentions';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
-import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
+import {
+  getAiRunInfo,
+  isAiRunStreaming,
+  isFinishedAgentReply,
+  readReplyPhase,
+} from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
 import type { LongTextSource } from '../../matrix/protocol/longText';
 import { getRenderableLongTextSource } from './renderableLongText';
@@ -99,6 +114,21 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
   if (!(COMPACTIONS_CONTENT_KEY in content) && !(LIVE_COMPACTIONS_KEY in content)) return content;
   const { [COMPACTIONS_CONTENT_KEY]: _list, [LIVE_COMPACTIONS_KEY]: _live, ...rest } = content;
   return rest;
+};
+
+const hasActiveReading = (body: HTMLDivElement | null): boolean => {
+  if (!body) return false;
+  const doc = body.ownerDocument;
+  if (body.contains(doc.activeElement)) return true;
+  // An open disclosure does not necessarily have focus or a captured opener.
+  if (body.querySelector('[aria-expanded="true"], details[open]')) return true;
+  const selection = doc.getSelection();
+  if (!selection) return false;
+  for (let i = 0; i < selection.rangeCount; i += 1) {
+    const range = selection.getRangeAt(i);
+    if (!range.collapsed && range.intersectsNode(body)) return true;
+  }
+  return false;
 };
 
 export type RenderAgentMessageContentOptions = {
@@ -231,6 +261,7 @@ type AgentReplyBodyProps = {
   thinkingPlaceholder?: ReactNode;
   metadataStatus?: ToolMetadataStatus;
   canFold?: boolean;
+  foldCompactions?: boolean;
   allowFallback?: boolean;
   allowRunError?: boolean;
 };
@@ -247,6 +278,7 @@ function AgentReplyBody({
   thinkingPlaceholder,
   metadataStatus,
   canFold = true,
+  foldCompactions = false,
   allowFallback = true,
   allowRunError = true,
 }: AgentReplyBodyProps) {
@@ -355,13 +387,19 @@ function AgentReplyBody({
       (chronological ? projectChronologicalMessageDom(plan.nodes, mentionBody) : plan.nodes),
     [plan, chronological, mentionBody]
   );
-  const fold = useMemo(
-    () =>
-      shouldFold && displayDom && !plan?.bodyEmpty
-        ? splitFinishedWorkDom(displayDom, htmlReactParserOptions)
-        : undefined,
-    [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions]
-  );
+  const compactionsForFold =
+    !foldCompactions || question
+      ? undefined
+      : (renderableContent[LIVE_COMPACTIONS_KEY] ?? renderableContent[COMPACTIONS_CONTENT_KEY]);
+  const fold = useMemo(() => {
+    if (!shouldFold || !displayDom || plan?.bodyEmpty) return undefined;
+    const compactions = readReplyCompactions(compactionsForFold);
+    return splitFinishedWorkDom(
+      displayDom,
+      htmlReactParserOptions,
+      compactions.length > 1 && compactions.every(({ status }) => status === 'success')
+    );
+  }, [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]);
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -462,6 +500,38 @@ function AgentTextMessage({
     hydrate: options.hydrateLongText ?? true,
     readCachedOnly: options.passive,
   });
+  const trackInteraction = fromMindroomAgent && !options.passive && !options.highlightRegex;
+  const readyToFoldCompactions =
+    trackInteraction && resolved.canFold && isFinishedAgentReply(outerContent);
+  const ended = trackInteraction && readReplyPhase(outerContent) === 'ended';
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const interaction = useRef<Element | 'scroll' | null>(null);
+  const [foldCompactions, setFoldCompactions] = useState(readyToFoldCompactions);
+  useLayoutEffect(() => {
+    if (!ended) interaction.current = null; // A regenerated run starts fresh.
+    if (!readyToFoldCompactions) setFoldCompactions(false);
+    // Check the still-mounted body when folding first becomes possible, including hydration.
+    else if (
+      interaction.current !== 'scroll' &&
+      !interaction.current?.isConnected &&
+      !hasActiveReading(bodyRef.current)
+    ) {
+      setFoldCompactions(true);
+    }
+  }, [ended, readyToFoldCompactions]);
+  const markInteraction = ({ currentTarget, target, type }: SyntheticEvent<HTMLDivElement>) => {
+    if (readyToFoldCompactions || interaction.current === 'scroll') return;
+    if (type === 'scroll') {
+      interaction.current = 'scroll';
+      return;
+    }
+    const opener = target instanceof Element ? target.closest('button, a, [role="button"]') : null;
+    // Portal events must not replace the opener; disclosures are checked live.
+    if (opener && currentTarget.contains(opener) && !opener.hasAttribute('aria-expanded')) {
+      interaction.current = opener;
+    }
+  };
+
   const isThinkingPlaceholder =
     kind !== 'emote' && isStreaming && isThinkingPlaceholderBody(resolved.content);
   const callTranscript = useMemo(
@@ -538,12 +608,32 @@ function AgentTextMessage({
             plainBody={props.body}
             customBody={props.customBody}
             canFold={resolved.canFold}
+            foldCompactions={foldCompactions}
             metadataStatus={resolved.toolMetadataStatus}
             allowFallback={!longTextSource}
           />
         ),
     renderAfterBody: renderRunErrorCard(options, resolved.content),
     wrapBody: options.wrapTextBody,
+    // React capture follows the reply tree, including portals and non-bubbling scrolls.
+    bodyProps: trackInteraction
+      ? {
+          ref: bodyRef,
+          onClickCapture: markInteraction,
+          onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
+            if (
+              (event.key === 'Enter' || event.key === ' ') &&
+              event.target instanceof Element &&
+              event.target.getAttribute('role') === 'button'
+            ) {
+              markInteraction(event);
+            }
+          },
+          onAuxClickCapture: markInteraction,
+          onContextMenuCapture: markInteraction,
+          onScrollCapture: markInteraction,
+        }
+      : undefined,
     renderUrlsPreview:
       isThinkingPlaceholder || resolved.toolMetadataStatus === 'loading'
         ? undefined

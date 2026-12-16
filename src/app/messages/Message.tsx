@@ -35,6 +35,7 @@ import {
 } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
+import { useRowInteraction } from '../ui/rowInteraction';
 import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
@@ -553,11 +554,10 @@ export type MessageProps = MessageSubject &
   MessageAbilities &
   MessageAppearance & {
     /** Shows the inline editor in place of the body. */
-    edit?: boolean;
     editDraft?: MessageEditDraft;
     /** The caption's event and shown content for text actions; the caller draws its editor. */
     inlineCaption?: { event: MatrixEvent; content: Record<string, unknown> };
-    onEditId?: (eventId: string | undefined) => void;
+    onEditId?: (eventId: string) => void;
     onUserClick?: MouseEventHandler<HTMLButtonElement>;
     onUsernameClick?: MouseEventHandler<HTMLButtonElement>;
     /** Reply to this message, or start (or continue) its thread. */
@@ -972,8 +972,7 @@ export function Message({
   firstAttachmentName,
   highlight,
   // Editing and what the viewer may do with the message.
-  edit,
-  editDraft,
+  editDraft: draft,
   inlineCaption,
   onEditId,
   canDelete = false,
@@ -1014,7 +1013,7 @@ export function Message({
   const reading = usePhoneReadingLayout(messageLayout) && !chromeless;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
-  const readingToolbar = reading && !edit && !grouped && !!phoneTap;
+  const readingToolbar = reading && !draft && !grouped && !!phoneTap;
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const menuOpener = useRef<{
@@ -1030,6 +1029,7 @@ export function Message({
   const [forwardOpen, setForwardOpen] = useState(false);
   const [remindOpen, setRemindOpen] = useState<MindroomTransport>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
+  useRowInteraction(Boolean((!draft && menuAnchor) || emojiAnchor || forwardOpen || remindOpen));
   // The menu's entries keep the dialogs they open: the menu hides while one is open rather than
   // stay open behind it, and the entry closes the menu with its dialog.
   const [menuDialogs, setMenuDialogs] = useState(0);
@@ -1091,7 +1091,7 @@ export function Message({
     // A press that starts on selected text ends that selection: the browser clears it before the
     // click, so the click can no longer tell.
     tapIntent.current = undefined;
-    if (!edit && evt.pointerType !== 'mouse' && !hasSelectedText()) {
+    if (!draft && evt.pointerType !== 'mouse' && !hasSelectedText()) {
       if (reading && isDirectPointer(evt.pointerType)) {
         if (
           evt.isPrimary &&
@@ -1187,7 +1187,7 @@ export function Message({
     if (intent !== true) {
       if (
         !reading ||
-        edit ||
+        draft ||
         evt.defaultPrevented ||
         !evt.detail ||
         !isReadingBody(target) ||
@@ -1208,7 +1208,7 @@ export function Message({
     if (focused instanceof HTMLElement && row.contains(focused)) focused.blur();
   };
   const rowActive =
-    !edit &&
+    !draft &&
     (pointerInside ||
       focusInside ||
       (!(reading && menuOpener.current?.fromTap) &&
@@ -1270,7 +1270,7 @@ export function Message({
   // As the message is drawn (RenderMessageContent): only an agent's markers are rows.
   const toolRows = isTrustedMindroomAgent(senderId, client.getUserId(), room);
   const midTurnEventIds =
-    !toolRows && !edit && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
+    !toolRows && !draft && !onOpenInOriginalThread && !hideMidTurnChips && !mEvent.isRedacted()
       ? (midTurnStatusEventIds ?? groupedEventIds ?? [eventId]).filter(isConfirmedMatrixEventId)
       : [];
   const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
@@ -1307,7 +1307,7 @@ export function Message({
     const selectedBefore = selectedAtMenuPress.current ?? true;
     selectedAtMenuPress.current = undefined;
     if (
-      edit ||
+      draft ||
       !evt.currentTarget.contains(evt.target as Node) ||
       wantsBrowserMenu(evt.target, selectedBefore && hasSelectedText())
     )
@@ -1330,7 +1330,7 @@ export function Message({
   const openMenuFromKey: KeyboardEventHandler<HTMLDivElement> = (evt) => {
     if (
       evt.defaultPrevented ||
-      edit ||
+      draft ||
       evt.target !== evt.currentTarget ||
       !(evt.key === 'ContextMenu' || (evt.shiftKey && evt.key === 'F10')) ||
       wantsBrowserMenu(evt.target, hasSelectedText())
@@ -1359,12 +1359,12 @@ export function Message({
       if (baseRef.current) openMenu(pointRect(x, y), baseRef.current, reading);
     },
     (evt) =>
-      !edit &&
+      !draft &&
       evt.currentTarget.contains(evt.target as Node) &&
       !(evt.target as Element).closest('[data-reaction-chip], [data-photo-preview]') &&
       !wantsBrowserMenu(evt.target, false),
     (target, x, y, element) =>
-      !edit &&
+      !draft &&
       element.contains(target as Node) &&
       !selectableTextNear(target, x, y, LONG_PRESS_SLOP)
   );
@@ -1493,13 +1493,8 @@ export function Message({
       <>
         {reply}
         {forwardSource && !historicalActivityBody && <ForwardSourceLabel source={forwardSource} />}
-        {onEditId && edit && !inlineCaption ? (
-          <MessageEditor
-            room={room}
-            mEvent={mEvent}
-            onDone={editDraft?.onDone ?? (() => onEditId(undefined))}
-            draft={editDraft}
-          />
+        {draft && !inlineCaption ? (
+          <MessageEditor room={room} mEvent={mEvent} draft={draft} />
         ) : historicalActivityBody ? (
           <Text as="div" size="T300" className={css.HistoricalActivity} data-historical-activity="">
             <span title={revealDirectionControls(senderId)}>
@@ -1518,7 +1513,7 @@ export function Message({
     );
     // Follow-ups have no header unless the timing identifies a separate agent run.
     const showHeader = !historicalActivityBody && (!collapse || !!aiRunInfo || !!replyTiming);
-    const menuPopOut = !edit && menuAnchor && (
+    const menuPopOut = !draft && menuAnchor && (
       <MessageMenu
         anchor={menuAnchor}
         shown={menuShown}
@@ -1780,7 +1775,7 @@ export function Message({
         collapse={!showHeader}
         embedded={embedded}
         space={messageSpacing}
-        selected={!!menuAnchor || edit}
+        selected={!!menuAnchor || !!draft}
         onContextMenu={grouped ? undefined : openMenuAtPointer}
         onKeyDown={grouped ? onKeyDown : openMenuFromKey}
         {...(!grouped && longPress)}

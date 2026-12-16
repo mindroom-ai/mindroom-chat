@@ -353,7 +353,12 @@
     "leaveRoomPrompt": {
       "close": "Chiudi",
       "forget": "Dimentica questa stanza",
-      "forgetDescription": "La rimuove anche dal tuo account, cronologia compresa. Potrai rientrare più tardi se la stanza lo consente."
+      "forgetDescription": "Rimuove questa stanza e la sua cronologia dal tuo account. I messaggi degli altri non vengono cancellati.",
+      "personalDescription": "Solo il tuo account lascerà questa stanza. Gli altri membri vi resteranno.",
+      "listingRemains": "Se la stanza è elencata sotto un’altra stanza, rimarrà nell’elenco.",
+      "leaveAndForget": "Lascia e dimentica",
+      "partialFailure": "Hai lasciato la stanza, ma non è stato possibile dimenticarla.",
+      "retryForget": "Riprova a dimenticare"
     },
     "memberFilters": {
       "label": "Mostra membri"
@@ -368,7 +373,11 @@
     },
     "roomCard": {
       "forget": "Dimentica stanza",
-      "banned": "Sei stato bandito da questa stanza."
+      "banned": "Sei stato bandito da questa stanza.",
+      "unavailableTitle": "Stanza non disponibile",
+      "unavailableDescription": "La stanza potrebbe essere privata, non esistere più oppure non è stato possibile caricarne le informazioni. Puoi riprovare o tornare indietro.",
+      "unnamedRoom": "Stanza",
+      "forgetFailed": "Impossibile dimenticare questa stanza. Puoi riprovare."
     },
     "userRoomProfile": {
       "editProfile": "Modifica profilo"
@@ -1050,7 +1059,10 @@
       "newSubRoom": "Nuova sottostanza",
       "description": "I membri di {{name}} possono entrarvi, e gli agenti in {{name}} vi entrano da soli.",
       "noPermission": "Non puoi modificare le stanze elencate sotto {{name}}",
-      "takeOff": "Rimuovi da {{name}}"
+      "takeOff": "Rimuovi da {{name}}",
+      "removeDescription": "La stanza viene rimossa dall’elenco per tutti, ma non viene eliminata e le persone vi rimangono. Gli agenti che si sono uniti automaticamente potrebbero uscire.",
+      "removeFailed": "Impossibile rimuovere la stanza dall’elenco. Puoi riprovare.",
+      "removeListing": "Rimuovi"
     },
     "quickCapture": {
       "title": "Cattura rapida",
@@ -2875,6 +2887,7 @@
       "settingDescription": "Tieni premuto Invia per scegliere per un solo messaggio."
     },
     "replyInThread": "Rispondi nel thread…",
+    "newThread": "Nuovo thread…",
     "newThreadIn": "Nuovo thread in {{room}}…",
     "newThreadWith": "Nuovo thread con {{name}}…",
     "aiEdit": {

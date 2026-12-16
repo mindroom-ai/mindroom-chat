@@ -73,6 +73,7 @@ function MermaidDiagramViewer({
             className={mermaidCss.MermaidButton}
             aria-label={label}
             data-mermaid-diagram-trigger=""
+            data-message-disclosure-toggle=""
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -202,6 +203,9 @@ export function MermaidBlock({
               className={classNames(css.CodeBlockAction, mermaidCss.MermaidToggle)}
               aria-label={toggleLabel}
               title={toggleLabel}
+              data-message-disclosure-toggle={
+                showingDiagram || preferredView === 'source' ? '' : undefined
+              }
               onClick={() =>
                 setViewOverride({ searchMatch, view: showingDiagram ? 'source' : 'diagram' })
               }

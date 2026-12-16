@@ -13,6 +13,7 @@ import { useRoomListShortcuts } from '../useRoomListShortcuts';
 import { JoinBeforeNavigate } from '../../rooms/join/JoinBeforeNavigate';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../../navigation/useResolvedRoomIdOrAlias';
+import { useRoomExitTarget } from '../../navigation/useRoomExit';
 import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
 import { useNavToActivePathMapper } from '../../routes/useNavToActivePathMapper';
@@ -78,10 +79,11 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [searchParams] = useSearchParams();
   const { spaceIdOrAlias = '', roomIdOrAlias: second } = useRoomRouteParams();
-  const { roomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(spaceIdOrAlias);
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
+  useRoomExitTarget(joined && room?.isSpaceRoom() && !eventId ? serverRoomId : undefined, 'space');
   const { viaServers, threadId } = getRoomSearchParams(searchParams);
 
   // The root would restore the last route, which can be this same invalid address.

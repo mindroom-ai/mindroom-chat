@@ -33,7 +33,8 @@ export function ThreadSummaryMarker({
   const { t } = useTranslation();
   const interactive = !!onOpenSettings;
   const { open, triggerRef, cardRef, close, pin, toggle, hover, onFocusLeave } = useAnchoredCard(
-    interactive ? MARKER_DETAILS_CLOSE_DELAY_MS : 0
+    interactive ? MARKER_DETAILS_CLOSE_DELAY_MS : 0,
+    interactive
   );
   const linkRef = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();

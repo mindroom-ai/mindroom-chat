@@ -31,6 +31,7 @@ import { ChronologicalRoom } from '../messages/layout/chronologicalRoom';
 import { settingsAtom } from '../preferences/settings';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { VirtualTile } from '../ui/VirtualTile';
+import { RowInteractionScope, type BeginRowInteraction } from '../ui/rowInteraction';
 import { MessageRowBoundary } from '../messages/content/MessageRowBoundary';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 import type { RowEventCapture } from './message-rendering/useDecryptionRepaint';
@@ -605,6 +606,7 @@ export const isTimelineRowHidden = (
 
 type TimelineRowContentProps = {
   tileKey: VirtualItem['key'];
+  beginRowInteraction?: BeginRowInteraction;
   eventId: string;
   roomRowIndex: number | undefined;
   row: TimelineMessageRow | undefined;
@@ -732,7 +734,9 @@ function TimelineRowContent(p: TimelineRowContentProps) {
           onToggle={() => p.onToggleMembershipFold?.(membershipFold)}
         />
       ) : undefined}
-      <SecretRequestRowScopeContext value={rowScope}>{content}</SecretRequestRowScopeContext>
+      <RowInteractionScope begin={p.beginRowInteraction} rowKey={tileKey}>
+        <SecretRequestRowScopeContext value={rowScope}>{content}</SecretRequestRowScopeContext>
+      </RowInteractionScope>
     </div>
   );
 }
@@ -813,6 +817,7 @@ export const renderTimelineTiles = (p: {
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
   measureElement: (node: Element | null) => void;
+  beginRowInteraction?: BeginRowInteraction;
 }): ReactNode[] => {
   const { threadId, timelineSet, messageData, turnFolds, membershipFolds } = p;
   const now = new Date();
@@ -950,6 +955,7 @@ export const renderTimelineTiles = (p: {
       <VirtualTile key={item.key} ref={p.measureElement} virtualItem={item}>
         <MemoizedTimelineRowContent
           tileKey={item.key}
+          beginRowInteraction={p.beginRowInteraction}
           eventId={id}
           roomRowIndex={threadId ? undefined : eventIndex}
           row={row}

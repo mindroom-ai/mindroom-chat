@@ -52,7 +52,6 @@ type RunThreadOpenSdkBootstrapOptions = {
   mx: MatrixClient;
   onHistoryUnavailable?: (reportMissing: boolean) => Promise<void>;
   persistThreadEventCache: PersistThreadEventCache;
-  pinThreadToBottomOnOpen: () => void;
   room: Room;
   setSupplementalThreadEvents: (threadId: string, events: MatrixEvent[]) => void;
   onBootstrap: (observation: ThreadBootstrapObservation) => void;
@@ -71,7 +70,6 @@ export const runThreadOpenSdkBootstrap = async ({
   mx,
   onHistoryUnavailable,
   persistThreadEventCache,
-  pinThreadToBottomOnOpen,
   room,
   setSupplementalThreadEvents,
   onBootstrap,
@@ -84,7 +82,6 @@ export const runThreadOpenSdkBootstrap = async ({
     logTimelineDebug(debugTraceId, 'thread-open-pending-local-echo-root', {
       threadId,
     });
-    if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
     return false;
   }
 
@@ -123,7 +120,6 @@ export const runThreadOpenSdkBootstrap = async ({
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
     });
-    if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
   }
 
   const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {

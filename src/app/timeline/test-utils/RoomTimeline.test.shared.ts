@@ -887,7 +887,8 @@ vi.mock('../../notifications/readReceipts', () => ({
   markThreadAsRead: vi.fn(),
 }));
 
-vi.mock('../../lib/dom', () => ({
+vi.mock('../../lib/dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/dom')>()),
   editableActiveElement: () => null,
   scrollToBottom: vi.fn(),
 }));

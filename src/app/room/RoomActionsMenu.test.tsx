@@ -18,7 +18,8 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import type { PluginRoomAction } from '../plugins/roomActions';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { ROOM_ACTIONS } from './roomActions';
-import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
+import { RoomActionsMenu } from './RoomActionsMenu';
+import { useRoomActionDialog } from './useRoomActionDialog';
 
 const SESSION = 'me-session';
 
@@ -165,7 +166,6 @@ function Harness(props: {
   threadId?: string;
   roomEntries?: React.ReactNode;
   close?: () => void;
-  onLeft?: () => void;
 }) {
   const { dialog, showDialog } = useRoomActionDialog();
   return (
@@ -178,7 +178,6 @@ function Harness(props: {
         spaceId={props.spaceId}
         removeFromSpaceId={props.removeFromSpaceId}
         threadId={props.threadId}
-        onLeft={props.onLeft}
         roomEntries={props.roomEntries}
       />
       {dialog}
@@ -369,12 +368,10 @@ describe('the shared room actions', () => {
   });
 
   it('closes the leave dialog once the room is left and tells the entry point', async () => {
-    const onLeft = vi.fn();
-    render(<Harness onLeft={onLeft} />);
+    render(<Harness />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Leave Room' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm leave' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(onLeft).toHaveBeenCalledOnce();
   });
 
   it('opens New Sub-room in the space the room is listed in', async () => {
@@ -565,7 +562,7 @@ describe('the shared room actions', () => {
     });
   };
 
-  it("takes a sub-room off its parent room's list, and leaves its own link to the parent", () => {
+  it("takes a sub-room off its parent room's list after confirmation, leaving its own link", async () => {
     state.rooms['!space:example.org'] = { roomId: '!space:example.org', isSpaceRoom: () => true };
     listUnderGarden('!space:example.org');
     const close = vi.fn();
@@ -575,6 +572,9 @@ describe('the shared room actions', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Garden' }));
 
     expect(close).toHaveBeenCalledOnce();
+    expect(state.sendStateEvent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(state.sendStateEvent.mock.calls).toEqual([
       ['!parent:example.org', 'm.space.child', {}, '!room:example.org'],
     ]);
@@ -586,6 +586,7 @@ describe('the shared room actions', () => {
     render(<Harness />);
     expect(rows()).toContain("Remove from Garden (You can't change the rooms listed under Garden)");
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Garden' }));
+    expect(screen.queryByRole('dialog', { name: 'Remove from Garden' })).toBeNull();
     expect(state.sendStateEvent).not.toHaveBeenCalled();
   });
 

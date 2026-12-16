@@ -77,6 +77,7 @@ export const useResolvedRoomIdOrAlias = (roomIdOrAlias: string | undefined) => {
 
   return {
     roomId: resolvedRoomId,
+    serverRoomId: knownRoomId ? undefined : currentAsyncResolution?.roomId,
     isResolvingAlias,
   };
 };

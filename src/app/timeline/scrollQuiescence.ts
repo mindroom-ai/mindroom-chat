@@ -62,6 +62,9 @@ export type WaitForScrollQuiescenceOptions = {
   maxWaitMs?: number;
   // A qualifying wheel started this wait before its listeners were installed.
   initialWheel?: boolean;
+  signal?: AbortSignal;
+  /** The viewport can still be holding native motion after the last scroll event. */
+  isAtRest?: () => boolean;
 };
 
 // Window-level active-touch tracker (greptile P1 on PR #75): a wait
@@ -140,11 +143,13 @@ export const waitForScrollQuiescence = (
     idleMs = SCROLL_QUIESCENCE_IDLE_MS,
     maxWaitMs = 2500,
     initialWheel,
+    signal,
+    isAtRest,
   }: WaitForScrollQuiescenceOptions = {}
 ): Promise<void> => {
   // Detached elements can't scroll and their touchend may never fire —
   // resolve immediately (gemini on PR #75).
-  if (!scrollElement || !scrollElement.isConnected) return Promise.resolve();
+  if (!scrollElement || !scrollElement.isConnected || signal?.aborted) return Promise.resolve();
 
   return new Promise<void>((resolve) => {
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -161,6 +166,7 @@ export const waitForScrollQuiescence = (
     const cleanup = () => {
       if (idleTimer !== undefined) clearTimeout(idleTimer);
       if (capTimer !== undefined) clearTimeout(capTimer);
+      signal?.removeEventListener('abort', settle);
       scrollElement.removeEventListener('scroll', onActivity);
       scrollElement.removeEventListener('scrollend', onScrollSessionEnd);
       scrollElement.removeEventListener('wheel', onWheel, true);
@@ -198,7 +204,7 @@ export const waitForScrollQuiescence = (
         }
         const sessionStillLive =
           scrollSessionLive && Date.now() - lastScrollEventAt < SCROLL_SESSION_STALE_MS;
-        if (windowActiveTouches === 0 && !sessionStillLive) {
+        if (windowActiveTouches === 0 && !sessionStillLive && (isAtRest?.() ?? true)) {
           settle();
           return;
         }
@@ -232,6 +238,7 @@ export const waitForScrollQuiescence = (
       if (wheelCanScroll(scrollElement, event)) onActivity();
     };
 
+    signal?.addEventListener('abort', settle, { once: true });
     scrollElement.addEventListener('scroll', onActivity, { passive: true });
     scrollElement.addEventListener('wheel', onWheel, { passive: true, capture: true });
     // Harmless where unsupported: the event simply never fires, and the

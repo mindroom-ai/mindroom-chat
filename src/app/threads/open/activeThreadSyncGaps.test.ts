@@ -158,7 +158,6 @@ describe('active thread sync gaps', () => {
       debugTraceId: undefined,
       onBootstrap: notify,
       persistThreadEventCache: vi.fn(),
-      pinThreadToBottomOnOpen: vi.fn(),
       setSupplementalThreadEvents: vi.fn(),
       shouldScrollToLatestOnOpen: false,
     });

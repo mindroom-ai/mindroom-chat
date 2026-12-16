@@ -120,6 +120,7 @@ function InlineImageButton(props: {
       <button
         type="button"
         className={css.InlineImageButton}
+        data-message-disclosure-toggle=""
         aria-label={revealDirectionControls(label)}
         onClick={(e) => {
           e.preventDefault();

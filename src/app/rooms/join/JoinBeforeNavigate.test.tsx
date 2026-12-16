@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { JoinRule, type MatrixClient } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -141,7 +142,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="#private:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="#private:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -191,7 +194,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="#public:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="#public:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -215,7 +220,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -235,7 +242,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -263,7 +272,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!private:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -292,7 +303,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="!invited:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!invited:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -321,7 +334,9 @@ describe('JoinBeforeNavigate room access', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={mx}>
-          <JoinBeforeNavigate roomIdOrAlias="!invite-only:example.org" />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias="!invite-only:example.org" />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });

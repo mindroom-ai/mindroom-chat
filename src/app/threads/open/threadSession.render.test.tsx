@@ -48,7 +48,6 @@ afterEach(() => {
 });
 
 const beginUntrackedCacheWrite = () => vi.fn();
-const ignoreLatestPin = () => undefined;
 type OpenWorkOptions = {
   deferWork?: boolean;
 };
@@ -59,7 +58,6 @@ const useRenderedThreadSession = ({
   threadId,
   eventId,
   beginCacheWrite = beginUntrackedCacheWrite,
-  requestLatestPin = ignoreLatestPin,
   publishSyncGapRecovery = false,
   deferWork,
 }: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
@@ -67,7 +65,6 @@ const useRenderedThreadSession = ({
     threadId: string;
     eventId?: string;
     beginCacheWrite?: ThreadOpenRuntime['beginCacheWrite'];
-    requestLatestPin?: () => void;
     publishSyncGapRecovery?: boolean;
   }) => {
   const route = { roomId: room.roomId, threadId, eventId };
@@ -101,16 +98,11 @@ const useRenderedThreadSession = ({
         append: timeline.setSupplementalThreadEvents,
         getEvents: timeline.getThreadRenderEvents,
       },
-      viewport: {
-        resetForOpen: () => undefined,
-        requestLatestPin,
-      },
     }),
     [
       mx,
       room,
       beginCacheWrite,
-      requestLatestPin,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
@@ -141,14 +133,12 @@ const mountThreadSession = async ({
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
   let firstTargetIndex: number | undefined | null = null;
-  const requestLatestPin = vi.fn();
   function Harness({ threadId }: { threadId: string }) {
     const { route, session, timeline, runtime } = useRenderedThreadSession({
       mx,
       room,
       threadId,
       eventId,
-      requestLatestPin,
       publishSyncGapRecovery: true,
       ...workOptions,
     });
@@ -162,7 +152,7 @@ const mountThreadSession = async ({
       threadEvents: timeline.ownThreadEvents,
       loadError: history.loadError,
       retryableLoadError: history.retryableLoadError,
-      viewport: { begin: () => true, waitForQuiescence: async () => undefined, finish: () => {} },
+      viewport: { onAccepted: () => {}, waitForQuiescence: async () => undefined },
     });
     paginateBack = pagination.paginateBack;
     const showOlder = showThreadLoadOlderMessages({
@@ -238,7 +228,6 @@ const mountThreadSession = async ({
     canRetryLoad: () => renderer.root.findByType('div').props['data-retryable-load-error'] === true,
     showsOlder: () => renderer.root.findByType('div').props['data-show-older'] === true,
     paginateBack: () => paginateBack(),
-    requestLatestPin,
     switchTo: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
     unmount: rendererCleanup.track(renderer),
   };
@@ -374,7 +363,6 @@ it.each([
       if (mode === 'normal reconnect') {
         expect(view.sdkReady()).toBe(false);
         expect(view.tailLoaded()).toBe(false);
-        view.requestLatestPin.mockClear();
         initialize?.mockRestore();
         vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
         vi.mocked(mx.paginateEventTimeline).mockImplementation(async (timeline) => {
@@ -388,7 +376,6 @@ it.each([
         expect(thread.initialEventsFetched).toBe(true);
         expect(view.sdkReady()).toBe(true);
         expect(view.tailLoaded()).toBe(!hasForwardGap);
-        expect(view.requestLatestPin).not.toHaveBeenCalled();
         expect(view.backwardToken()).toBe('executable-server-cursor');
         expect(view.hasLoadError()).toBe(false);
         expect(view.showsOlder()).toBe(true);
@@ -496,7 +483,6 @@ it.each([
         expect(view.showsOlder()).toBe(false);
       }
       expect(view.sdkReady()).toBe(true);
-      expect(view.requestLatestPin).not.toHaveBeenCalled();
     } finally {
       finishConversion();
       view.unmount();
