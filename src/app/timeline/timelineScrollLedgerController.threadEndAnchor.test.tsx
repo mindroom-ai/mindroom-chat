@@ -562,45 +562,42 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     'mention profile',
     'unmarked popup inside a disclosure',
     'open details body',
-  ] as const)(
-    'continues opening after activating a neutral %s inside a reply',
-    async (choice) => {
-      const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
-      const inner = scrollElement.firstElementChild as HTMLElement;
-      const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
-      message.dataset.messageId = '$latest';
-      if (choice === 'unmarked popup inside a disclosure') message.dataset.messageDisclosure = '';
-      const details =
-        choice === 'open details body' && message.appendChild(document.createElement('details'));
-      if (details) details.open = true;
-      const control = (details || message).appendChild(
-        document.createElement(details ? 'span' : choice === 'mention profile' ? 'a' : 'button')
-      );
-      if (choice === 'mention profile') control.setAttribute('href', '#profile');
-      else if (!details) {
-        if (choice === 'audio menu') control.setAttribute('aria-haspopup', 'dialog');
-        control.setAttribute('aria-expanded', 'false');
-      }
-      const open = vi.fn((event: Event) => {
-        if (choice === 'mention profile') event.preventDefault();
-        else control.setAttribute('aria-expanded', 'true');
-      });
-      control.addEventListener('click', open);
-      control.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
-      render(['$root', ...PAGE_ONE, '$latest']);
-      expect(scrollElement.scrollTop).toBe(0);
-      control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
-      await Promise.resolve();
-      control.click();
-      expect(open).toHaveBeenCalledOnce();
-      await new Promise<void>((resolve) => {
-        requestAnimationFrame(() => resolve());
-      });
-
-      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
-      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+  ] as const)('continues opening after activating a neutral %s inside a reply', async (choice) => {
+    const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
+    message.dataset.messageId = '$latest';
+    if (choice === 'unmarked popup inside a disclosure') message.dataset.messageDisclosure = '';
+    const details =
+      choice === 'open details body' && message.appendChild(document.createElement('details'));
+    if (details) details.open = true;
+    const control = (details || message).appendChild(
+      document.createElement(details ? 'span' : choice === 'mention profile' ? 'a' : 'button')
+    );
+    if (choice === 'mention profile') control.setAttribute('href', '#profile');
+    else if (!details) {
+      if (choice === 'audio menu') control.setAttribute('aria-haspopup', 'dialog');
+      control.setAttribute('aria-expanded', 'false');
     }
-  );
+    const open = vi.fn((event: Event) => {
+      if (choice === 'mention profile') event.preventDefault();
+      else control.setAttribute('aria-expanded', 'true');
+    });
+    control.addEventListener('click', open);
+    control.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(scrollElement.scrollTop).toBe(0);
+    control.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await Promise.resolve();
+    control.click();
+    expect(open).toHaveBeenCalledOnce();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+  });
 
   it('waits through a stationary press on blank space and opens at latest on release', async () => {
     const { scrollElement, render, scrollTo, writes } = await mountThread(
