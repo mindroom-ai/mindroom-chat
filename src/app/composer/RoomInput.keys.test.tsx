@@ -7,6 +7,7 @@ import {
   ClientEvent,
   Device,
   EventStatus,
+  EventType,
   MatrixEvent,
   RelationType,
   Room,
@@ -16,6 +17,7 @@ import {
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { markClientDeactivated } from '../matrix/client/closeClient';
+import type { EmojiBoard } from '../emoji/board/LazyEmojiBoard';
 import { disposeModelController, getModelController } from '../models/modelController';
 import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
@@ -620,6 +622,42 @@ describe('sending after a thread model pick', () => {
         'm.relates_to': expect.objectContaining({ event_id: modelThread }),
       }),
       expect.any(String)
+    );
+    expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+  });
+
+  it('clears the model warning after retrying a sticker', async () => {
+    const { room, controller, ack } = await setupModelChange();
+    const sendSticker = vi
+      .spyOn(state.client!, 'sendEvent')
+      .mockResolvedValue({ event_id: '$sticker' });
+    const mxc = 'mxc://example.org/wave';
+    await mountComposer(followUpDraft, { room, threadId: modelThread });
+    const pickSticker = () => {
+      const picker = renderer!.root.findByType(PopOut).props.content as React.ReactElement<
+        React.ComponentProps<typeof EmojiBoard>
+      >;
+      act(() => picker.props.onStickerSelect!(mxc, 'wave', 'Wave'));
+    };
+
+    controller.selectModel(room, modelThread, 'new', 'high');
+    pickSticker();
+    expect(sendSticker).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'Wait for the model change'
+    );
+    await act(async () => {
+      ack();
+    });
+    expect(sendSticker).not.toHaveBeenCalled();
+
+    pickSticker();
+    expect(sendSticker).toHaveBeenCalledExactlyOnceWith(
+      room.roomId,
+      modelThread,
+      EventType.Sticker,
+      expect.objectContaining({ body: 'Wave', url: mxc })
     );
     expect(state.resetEditor).not.toHaveBeenCalled();
     expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);

@@ -1261,6 +1261,7 @@ export function RoomInput({
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
       if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return showModelSendBlocked();
       if (holdForRoot({ kind: 'sticker', mxc, label })) return;
+      clearModelSendBlocked();
       const target = { roomId, threadId, replyDraft, threadingEnabled };
       sendComposerSticker(mx, target, { mxc, label }, imagePackRooms).catch((error: unknown) => {
         // eslint-disable-next-line no-console
@@ -1269,6 +1270,7 @@ export function RoomInput({
       if (replyDraft) clearReplyDraft({ roomId, replyDraft });
     },
     [
+      clearModelSendBlocked,
       clearReplyDraft,
       imagePackRooms,
       mx,
