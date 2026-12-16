@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
-  buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
   type TagMetadata,
@@ -12,7 +11,7 @@ import { getStateEvent } from '../../matrix/room';
 // A sync with no proof of the acknowledged removal leaves the overlay until expiry.
 const PENDING_TIMEOUT_MS = 15000;
 
-type TagWriteReceipt = { eventId?: string };
+type TagWriteReceipt = { readonly stateKey: string; eventId?: string };
 type PendingTagWrite = { metadata: TagMetadata | null; receipt?: TagWriteReceipt };
 
 /** This client's tag writes that room state does not show yet, one per tag and thread. */
@@ -126,11 +125,10 @@ export const acknowledgePendingThreadTagRemoval = (
   const write = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName);
   if (!eventId || write?.receipt !== receipt) return;
   receipt.eventId = eventId;
-  const stateKey = buildPerTagStateKey(threadRootId, tagName);
   const timelines = room.getUnfilteredTimelineSet();
   const holder = timelines.getTimelineForEvent(eventId);
   if (
-    stateConfirmsRemoval(room, stateKey, eventId) ||
+    stateConfirmsRemoval(room, receipt.stateKey, eventId) ||
     (holder && timelines.isTimelineInLiveChain(holder))
   ) {
     clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
@@ -148,7 +146,7 @@ export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live
   const receipt = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName)?.receipt;
   if (
     receipt?.eventId &&
-    stateKey === buildPerTagStateKey(threadRootId, tagName) &&
+    stateKey === receipt.stateKey &&
     (live ? eventId === receipt.eventId : stateConfirmsRemoval(room, stateKey, receipt.eventId))
   ) {
     clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
@@ -178,7 +176,7 @@ export const withPendingThreadTags = (
   };
 };
 
-/** Matching aggregate metadata still settles additions, limited to one tag for per-tag events. */
+/** Aggregate metadata matches additions only. Removals need proof of the acknowledged event ID. */
 export const settlePendingThreadTags = (
   roomId: string,
   threadRootId: string,

@@ -99,21 +99,22 @@ export async function writeThreadTag(
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
-  const receipt = {};
+  const receipt = { stateKey };
   setPendingThreadTag(room.roomId, ...pending, content ?? null, receipt);
+  let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;
   try {
-    const response = await mx.sendStateEvent(
+    response = await mx.sendStateEvent(
       room.roomId,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       MINDROOM_THREAD_TAGS_EVENT as any,
       content ?? {},
       stateKey
     );
-    if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
   } catch (err) {
     clearPendingThreadTag(room.roomId, ...pending, receipt);
     throw err;
   }
+  if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
 }
 
 const getEffectiveThreadTags = (room: Room, threadRootId: string) => {

@@ -63,6 +63,7 @@ import {
   PowerLevelsContextProvider,
   getPowersLevelFromMatrixEvent,
 } from '../../../matrix/hooks/usePowerLevels';
+import { deferred } from '../../open/test-utils/deferred';
 import { writeThreadTag } from '../../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../../tags/useRoomThreadTags';
 import { useThreadTags } from '../../tags/useThreadTags';
@@ -157,7 +158,6 @@ const makeTimelineSet = (events: MatrixEvent[]) => ({
   relations: {
     getChildEventsForEvent: () => undefined,
   },
-  getTimelineForEvent: () => null,
   getLiveTimeline: () => ({
     getEvents: () => events,
     getNeighbouringTimeline: () => undefined,
@@ -694,19 +694,14 @@ describe('useCrossRoomThreadIndex', () => {
       sdkRoom.getUnfilteredTimelineSet()
     );
     const roomState = sdkRoom.currentState;
-    let acknowledge!: (response: { event_id: string }) => void;
+    const reopenAck = deferred<{ event_id: string }>();
     const mx = {
       ...makeClient(room),
       getSafeUserId: () => userId,
       sendStateEvent: vi
         .fn()
         .mockResolvedValueOnce({ event_id: '$echo-300' })
-        .mockImplementationOnce(
-          () =>
-            new Promise<{ event_id: string }>((resolve) => {
-              acknowledge = resolve;
-            })
-        ),
+        .mockReturnValueOnce(reopenAck.promise),
     };
     Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
@@ -721,9 +716,15 @@ describe('useCrossRoomThreadIndex', () => {
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
     let threadResolved: boolean;
     let roomResolved: boolean;
+    const readerCommits: boolean[] = [];
     function Readers() {
-      threadResolved = useThreadTags(room, threadRootId).isResolved;
-      roomResolved = useRoomThreadResolutionMap(room).get(threadRootId)?.isResolved ?? false;
+      const thread = useThreadTags(room, threadRootId).isResolved;
+      const overview = useRoomThreadResolutionMap(room).get(threadRootId)?.isResolved ?? false;
+      React.useLayoutEffect(() => {
+        threadResolved = thread;
+        roomResolved = overview;
+        readerCommits.push(thread || overview);
+      }, [thread, overview]);
       return null;
     }
     let renderer!: ReturnType<typeof create>;
@@ -797,7 +798,7 @@ describe('useCrossRoomThreadIndex', () => {
     });
     const finishWrite = async () => {
       await act(async () => {
-        acknowledge({ event_id: '$echo-350' });
+        reopenAck.resolve({ event_id: '$echo-350' });
         await reopening;
       });
       await flushIndex();
@@ -817,12 +818,14 @@ describe('useCrossRoomThreadIndex', () => {
     const removal = makeEcho(RESOLVED_TAG, {}, 350);
     const participant = makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org');
     if (delivery === 'separate') {
+      readerCommits.length = 0;
+      await publish(makeEcho(RESOLVED_TAG, {}, 295)); // An older removal, not the acknowledged ID.
+      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
       await publish(makeEcho(RESOLVED_TAG, metadata, 300));
       expectResolved(false);
-      await publish(makeEcho(RESOLVED_TAG, {}, 325)); // An older removal, not the acknowledged ID.
-      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
       await publish(removal);
       expectResolved(false);
+      expect(readerCommits).not.toContain(true);
       expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
       await publish(participant);
     } else if (delivery.startsWith('successor')) {

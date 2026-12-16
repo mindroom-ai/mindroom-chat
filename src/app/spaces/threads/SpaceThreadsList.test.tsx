@@ -24,7 +24,10 @@ import {
 } from '../../preferences/roamingIgnoredThreads';
 import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
-import { resetPendingThreadTagsForTests } from '../../threads/tags/threadTagPending';
+import {
+  hasPendingThreadTags,
+  resetPendingThreadTagsForTests,
+} from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
   ALL_THREADS_TEST_USER_ID as ME,
@@ -141,11 +144,11 @@ let restoreColumns: () => void;
 beforeEach(() => {
   restoreColumns = stubColumnLayout(700);
   menuProps.mockClear();
-  resetPendingThreadTagsForTests();
 });
 
 afterEach(() => {
   cleanup();
+  resetPendingThreadTagsForTests();
   restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -248,6 +251,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a1', 'snoozed')
     );
+    expect(hasPendingThreadTags(ROOM_A, '$a1', 'snoozed')).toBe(true);
     expect(a1Resolve.disabled).toBe(false);
   });
 
@@ -427,6 +431,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a-done', 'resolved')
     );
+    expect(hasPendingThreadTags(ROOM_A, '$a-done', 'resolved')).toBe(true);
 
     sendStateEvent.mockClear();
     act(() => {
@@ -498,6 +503,7 @@ describe('AllThreadsList in a Space', () => {
       {},
       buildPerTagStateKey('$a-snoozed', 'snoozed')
     );
+    expect(hasPendingThreadTags(ROOM_A, '$a-snoozed', 'snoozed')).toBe(true);
   });
 
   it('bounds mounted cards for 3,000 sectioned threads', () => {

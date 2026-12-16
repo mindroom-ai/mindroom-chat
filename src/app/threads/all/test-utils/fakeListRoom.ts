@@ -69,7 +69,11 @@ export const makeFakeListRoom = (
       if (type === (StateEvent.RoomPowerLevels as string)) return powerEvent;
       if (type === (StateEvent.RoomCreate as string)) return createEvent;
       if (type === (StateEvent.RoomPinnedEvents as string)) return pinnedEvent;
-      if (type === MINDROOM_THREAD_TAGS_EVENT) return tagEvents;
+      if (type === MINDROOM_THREAD_TAGS_EVENT) {
+        return stateKey === undefined
+          ? tagEvents
+          : (tagEvents.find((event) => event.getStateKey() === stateKey) ?? null);
+      }
       return stateKey === undefined ? [] : null;
     },
   };
@@ -91,7 +95,10 @@ export const makeFakeListRoom = (
         : undefined;
     },
     findEventById: (id: string) => knownRoots.get(id),
-    getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
+    getUnfilteredTimelineSet: () => ({
+      findEventById: () => undefined,
+      getTimelineForEvent: () => null,
+    }),
     getLiveTimeline: () => ({ getState: () => state, getEvents: () => [] }),
     currentState: state,
     on: vi.fn(),
