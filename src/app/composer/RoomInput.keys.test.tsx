@@ -600,6 +600,12 @@ describe('sending after a thread model pick', () => {
         ack();
       });
       expect(send).toHaveBeenCalledTimes(1);
+      if (failure === 'rejection') {
+        controller.selectModel(room, modelThread, 'new', 'high');
+        await pressSend();
+        expect(modelWaitStatuses()).toHaveLength(1);
+        expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+      }
     }
   );
 

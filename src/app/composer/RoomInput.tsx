@@ -487,18 +487,9 @@ export function RoomInput({
     [editor]
   );
 
-  const showModelSendBlocked = useCallback(
-    () =>
-      showCommandProblem({ kind: 'model-send-blocked', message: t('composer.modelChangePending') }),
-    [showCommandProblem, t]
-  );
-  const showModelDraftChanged = useCallback(
-    () =>
-      showCommandProblem({
-        kind: 'model-send-blocked',
-        message: t('composer.modelChangeDraftEdited'),
-      }),
-    [showCommandProblem, t]
+  const showModelSendProblem = useCallback(
+    (message: string) => showCommandProblem({ kind: 'model-send-blocked', message }),
+    [showCommandProblem]
   );
   // A media-only retry can send without editing or resetting the draft.
   const clearModelSendBlocked = useCallback(
@@ -851,7 +842,7 @@ export function RoomInput({
       const refuseModelSend = () => {
         // This press is not replayable. Do not send an earlier snapshot of its caption alone.
         clearModelSendWait();
-        showModelSendBlocked();
+        showModelSendProblem(t('composer.modelChangePending'));
       };
       if (
         modelChange &&
@@ -1061,7 +1052,8 @@ export function RoomInput({
               if (!beforeSend(sentTo)) return false;
               if (!getPendingThreadModelChange(mx, sentTo.roomId, actualThread)) return true;
               refusedForModel = true;
-              if (!pendingFallback && stillHere()) showModelSendBlocked();
+              if (!pendingFallback && stillHere())
+                showModelSendProblem(t('composer.modelChangePending'));
               return false;
             },
             rootModel: pendingRootModel ?? null,
@@ -1075,7 +1067,8 @@ export function RoomInput({
             onTextConsumed: (restored) => {
               pendingFallback = undefined;
               // Bind the retry notice to the restored caption, not the cleared editor.
-              if (restored && refusedForModel && stillHere()) showModelSendBlocked();
+              if (restored && refusedForModel && stillHere())
+                showModelSendProblem(t('composer.modelChangePending'));
             },
           });
         } catch (error) {
@@ -1104,7 +1097,7 @@ export function RoomInput({
         if (!clearModelSendWait(wait)) return;
         if (!stillHere() || store.get(pendingUploadSendsAtom).has(textKey)) return;
         if (!modelChange.isApplied())
-          return showCommandProblem({ message: t('composer.modelChangeNotConfirmed') });
+          return showModelSendProblem(t('composer.modelChangeNotConfirmed'));
         if (
           document !== JSON.stringify(editor.children) ||
           attachments.isPreparingNow() ||
@@ -1112,7 +1105,7 @@ export function RoomInput({
           dictation.getLiveStatus() !== 'idle' ||
           (voiceActive && (voice.blocksSubmit() || store.get(liveCaptureAtom)?.kind === 'voice'))
         )
-          return showModelDraftChanged();
+          return showModelSendProblem(t('composer.modelChangeDraftEdited'));
         dismissLostFiles();
         dismissLostPastes();
       }
@@ -1141,7 +1134,7 @@ export function RoomInput({
           onTextConsumed: modelChange
             ? (restored) => {
                 if (restored && refusedForModel && stillHere())
-                  showCommandProblem({ message: t('composer.modelChangeNotConfirmed') });
+                  showModelSendProblem(t('composer.modelChangeNotConfirmed'));
               }
             : undefined,
           onLocalEchoCreated:
@@ -1194,8 +1187,7 @@ export function RoomInput({
       sessions,
       settlePastes,
       showCommandProblem,
-      showModelDraftChanged,
-      showModelSendBlocked,
+      showModelSendProblem,
       store,
       t,
       takeRootModelDraft,
@@ -1286,7 +1278,7 @@ export function RoomInput({
       wait.document !== JSON.stringify(editor.children) &&
       clearModelSendWait(wait)
     )
-      showModelDraftChanged();
+      showModelSendProblem(t('composer.modelChangeDraftEdited'));
     attachments.onEditorChange();
     onAiEditChange();
     const empty = isEmptyEditor(editor);
@@ -1305,8 +1297,9 @@ export function RoomInput({
     saveDraft,
     sendTarget,
     sendTypingStatus,
-    showModelDraftChanged,
+    showModelSendProblem,
     store,
+    t,
     textKey,
   ]);
 
@@ -1320,7 +1313,8 @@ export function RoomInput({
   const sendSticker = useCallback(
     (mxc: string, label: string) => {
       if (store.get(pendingUploadSendsAtom).has(textKey)) return;
-      if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return showModelSendBlocked();
+      if (getPendingThreadModelChange(mx, roomId, sendThreadId))
+        return showModelSendProblem(t('composer.modelChangePending'));
       if (holdForRoot({ kind: 'sticker', mxc, label })) return;
       clearModelSendBlocked();
       const target = { roomId, threadId, replyDraft, threadingEnabled };
@@ -1339,8 +1333,9 @@ export function RoomInput({
       roomId,
       holdForRoot,
       sendThreadId,
-      showModelSendBlocked,
+      showModelSendProblem,
       store,
+      t,
       textKey,
       threadId,
       threadingEnabled,
