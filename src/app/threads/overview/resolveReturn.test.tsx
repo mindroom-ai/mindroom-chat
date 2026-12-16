@@ -467,34 +467,42 @@ it.each(['list', 'columns'] as const)(
   }
 );
 
-it('starts the clipped fold after restoring board scroll and cancels on subsequent movement', async () => {
-  vi.useFakeTimers();
-  const boardIn = (host: HTMLElement) =>
-    host.querySelector<HTMLElement>('[data-compact-columns-board]')!;
-  const page = startReturn({ layout: 'columns' }, (host) => {
-    const board = boardIn(host);
-    const body = host.querySelector('[data-compact-column-body="working"]')!;
-    Object.defineProperty(board, 'getBoundingClientRect', {
-      value: () => new DOMRect(0, 0, 280, 600),
+it.each(['ltr', 'rtl'])(
+  'restores board scroll and keeps the check in the %s clipped fold',
+  async (direction) => {
+    vi.useFakeTimers();
+    const boardIn = (host: HTMLElement) =>
+      host.querySelector<HTMLElement>('[data-compact-columns-board]')!;
+    const page = startReturn({ layout: 'columns' }, (host) => {
+      const board = boardIn(host);
+      const row = host.querySelector<HTMLElement>('[data-motion-row="$a"]')!;
+      const body = host.querySelector('[data-compact-column-body="working"]')!;
+      row.style.direction = direction;
+      Object.defineProperty(board, 'getBoundingClientRect', {
+        value: () => new DOMRect(direction === 'rtl' ? 20 : 0, 0, 280, 600),
+      });
+      Object.defineProperty(body, 'getBoundingClientRect', {
+        value: () => new DOMRect(0, 40, 320, 560),
+      });
+      board.scrollLeft = 180;
+      fireEvent.scroll(board);
     });
-    Object.defineProperty(body, 'getBoundingClientRect', {
-      value: () => new DOMRect(0, 40, 320, 560),
-    });
-    board.scrollLeft = 180;
+    expect(boardIn(page.container)).toBeNull();
+    resolveAndBack(page);
+    const board = boardIn(page.container);
+    expect(board.scrollLeft).toBe(180);
+    const cue = page.container.querySelector<HTMLElement>(DEPARTURE);
+    expect(cue?.style.clipPath).toBe(
+      direction === 'rtl' ? 'inset(40px 0px 0px 20px)' : 'inset(40px 20px 0px 0px)'
+    );
+    expect(cue?.style.getPropertyValue('--resolve-return-check-gutter')).toBe('48px');
+    // jsdom does not queue the native scroll notification for the board's layout-effect write.
     fireEvent.scroll(board);
-  });
-  expect(boardIn(page.container)).toBeNull();
-  resolveAndBack(page);
-  const board = boardIn(page.container);
-  expect(board.scrollLeft).toBe(180);
-  const cue = page.container.querySelector<HTMLElement>(DEPARTURE);
-  expect(cue?.style.clipPath).toBe('inset(40px 20px 0px 0px)');
-  // jsdom does not queue the native scroll notification for the board's layout-effect write.
-  fireEvent.scroll(board);
-  await act(() => vi.advanceTimersByTimeAsync(32));
-  expect(page.container.querySelector(PLAYING)).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    expect(page.container.querySelector(PLAYING)).not.toBeNull();
 
-  board.scrollLeft = 120;
-  fireEvent.scroll(board);
-  expect(page.container.querySelector(DEPARTURE)).toBeNull();
-});
+    board.scrollLeft = 120;
+    fireEvent.scroll(board);
+    expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  }
+);

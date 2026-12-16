@@ -1,5 +1,5 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
-import { color } from 'folds';
+import { color, config } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { ColumnExtent } from './CompactThreadColumns.css';
 import { AlertCard, Card, TitleText } from './CompactRoomView.css';
@@ -20,6 +20,9 @@ const gleam = keyframes({
 const FOLD_START_MS = 456;
 const FOLD_DURATION_MS = 254;
 export const LEAVE_DELAY_MS = FOLD_START_MS + FOLD_DURATION_MS;
+const CHECK_SIZE = 18;
+export const CHECK_GUTTER = '--resolve-return-check-gutter';
+export const CHECK_GUTTER_PX = CHECK_SIZE + 10;
 export const Departure = style({
   zIndex: 2,
   overflow: 'hidden',
@@ -58,6 +61,8 @@ globalStyle(`${playing} > *`, {
 });
 const surface = `${playing} .${Card}`;
 globalStyle(surface, {
+  // Only a clipped copy moves its check inward and reserves that space from its content.
+  paddingInlineEnd: `var(${CHECK_GUTTER}, ${config.space.S300})`,
   backgroundColor: `color-mix(in srgb, ${color.Success.Container} 78%, ${color.SurfaceVariant.Container})`,
   borderColor: color.Success.ContainerLine,
   animation: `${wash} 180ms ease-out`,
@@ -69,11 +74,11 @@ globalStyle(`${playing} .${AlertCard} .${TitleText}`, {
 globalStyle(`${surface}::before`, {
   content: "''",
   position: 'absolute',
-  insetInlineEnd: 10,
+  insetInlineEnd: `calc(var(${CHECK_GUTTER}, ${CHECK_GUTTER_PX}px) - ${CHECK_SIZE}px)`,
   insetBlockStart: '50%',
   translate: '0 -50%',
-  inlineSize: 18,
-  blockSize: 18,
+  inlineSize: CHECK_SIZE,
+  blockSize: CHECK_SIZE,
   background: color.Success.OnContainer,
   maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M3.5 9l3.6 3.6 7.4-7.4' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
   animation: `${draw} 190ms ${motion.easing.Decelerate} 68ms both`,

@@ -11,7 +11,7 @@ import { AllThreadsList, type AllThreadsListProps } from '../AllThreadsList';
 import { SPACE_THREADS_TEST_NOW as NOW } from '../allThreads.test.shared';
 import { useAllThreadsCardReturn } from '../useAllThreadsCardReturn';
 
-function AllThreadsListWithReturn(props: AllThreadsListProps) {
+export function AllThreadsListWithReturn(props: AllThreadsListProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const onViewport = useAllThreadsCardReturn({
     hostRef,

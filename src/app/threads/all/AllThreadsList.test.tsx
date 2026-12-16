@@ -2,8 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
-import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useRef, useState } from 'react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   bindHomeserverReachability,
   createHomeserverReachability,
@@ -22,12 +23,18 @@ import {
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
+import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
+import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
+import { prepareResolveReturn, useResolveReturnVisit } from '../overview/resolveReturnVisit';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import {
   resetPendingThreadTagsForTests,
@@ -36,7 +43,7 @@ import {
 } from '../tags/threadTagPending';
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import type { AllThreadsListProps } from './AllThreadsList';
-import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
+import { AllThreadsListWithReturn, renderAllThreadsList } from './test-utils/renderAllThreadsList';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -146,6 +153,113 @@ describe('AllThreadsList', () => {
     stubVisibleCompactCard(card);
     tickFrames(12);
     expect(document.activeElement).toBe(restore ? card : document.body);
+  });
+
+  it('restores keyboard focus to the visible card that moves to expanded Done', () => {
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list', clientHeight: 600 });
+    const { rects } = standInForListMotion();
+    const rect = rects.getMockImplementation()!;
+    rects.mockImplementation(function (this: HTMLElement) {
+      return this.closest('[data-motion-row]') || this.hasAttribute('data-scroll-anchor')
+        ? rect.call(this)
+        : new DOMRect(0, 0, 300, 600);
+    });
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'checkVisibility');
+    Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
+      configurable: true,
+      value(this: HTMLElement, options?: CheckVisibilityOptions) {
+        const style = this.closest<HTMLElement>('[data-motion-row]')?.style;
+        // jsdom does not apply the browser's opacity transition delay.
+        return (
+          !options?.opacityProperty ||
+          (style?.opacity !== '0' && !style?.transition.startsWith('opacity'))
+        );
+      },
+    });
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'checkVisibility', descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
+    });
+
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(ROOM_A, mx, ME);
+    const roomsById = new Map([[ROOM_A, { room, name: 'Engineering', kind: 'room' as const }]]);
+    const next = makeEntry(ROOM_A, '$next', 'Next card', NOW - 1);
+    const done = makeEntry(ROOM_A, '$done', 'Done card', NOW - 2, { isResolved: true });
+    const path = '/threads/';
+    function Overview() {
+      useHistoryStackRecorder(ME);
+      useResolveReturnVisit(ME);
+      const location = useLocation();
+      const navigate = useNavigate();
+      const scrollMemory = useRef<ScrollAnchorMemory>(new Map());
+      const [resolved, setResolved] = useState(false);
+      const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW, { isResolved: resolved });
+      if (location.search)
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              prepareResolveReturn(location, room, '$origin', true, () => true)?.(true);
+              setResolved(true);
+              requestOverviewCardReturn(mx, path, origin.key);
+              void navigate(-1);
+            }}
+          >
+            Resolve and return by keyboard
+          </button>
+        );
+      return (
+        <AllThreadsListWithReturn
+          entryKeys={[origin.key, next.key, done.key]}
+          entryByKey={new Map([origin, next, done].map((entry) => [entry.key, entry]))}
+          sections={[
+            { id: 'working', rootIds: resolved ? [next.key] : [origin.key, next.key] },
+            { id: 'done', rootIds: resolved ? [origin.key, done.key] : [done.key] },
+          ]}
+          expandDone
+          foldedSections={[]}
+          onToggleSectionFold={vi.fn()}
+          onReorderSections={vi.fn()}
+          roomsById={roomsById}
+          showRoomBadge={false}
+          snoozeNow={NOW}
+          metaVersion={1}
+          showLoading={false}
+          isSettled
+          scrollMemory={scrollMemory.current}
+          scrollMemoryKey="all-threads"
+          onOpenThread={() => {
+            void navigate(`${path}?threadId=$origin`, {
+              state: withRoomThreadExitTargetState(undefined, {
+                roomId: ROOM_A,
+                threadId: '$origin',
+                exitPath: path,
+                overviewCard: origin.key,
+              }),
+            });
+          }}
+        />
+      );
+    }
+    const { container } = render(
+      <ScreenSizeProvider value={ScreenSize.Desktop}>
+        <MatrixClientProvider value={mx}>
+          <MemoryRouter initialEntries={[path]}>
+            <Overview />
+          </MemoryRouter>
+        </MatrixClientProvider>
+      </ScreenSizeProvider>
+    );
+    const card = () => screen.getByRole('button', { name: /^Open thread: Origin card/ });
+    fireEvent.click(card());
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve and return by keyboard' }));
+    tickFrames(12);
+    expect(container.querySelector('[data-resolve-return-playing]')?.textContent).toContain(
+      'Origin card'
+    );
+    expect(document.activeElement).toBe(card());
   });
 
   it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {

@@ -2,7 +2,7 @@ import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, motionAllowed } from '../../ui/li
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { compactCardClipBounds } from './compactCardKeys';
-import { Departure, LEAVE_DELAY_MS } from './resolveReturn.css';
+import { CHECK_GUTTER, CHECK_GUTTER_PX, Departure, LEAVE_DELAY_MS } from './resolveReturn.css';
 
 const ROW = 'data-motion-row';
 const COLUMN = 'data-compact-column';
@@ -97,13 +97,15 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     source.right - clip.right,
     source.bottom - clip.bottom,
     clip.left - source.left,
-  ];
+  ] as const;
   // The outer clip restores the source viewport; the fold animates the copy's inner content.
   if (insets.some((inset) => inset > 0)) {
     snapshot.style.clipPath = `inset(${insets.map((inset) => `${Math.max(0, inset)}px`).join(' ')})`;
+    const endCut = insets[getComputedStyle(row).direction === 'rtl' ? 3 : 1];
+    if (endCut > 0) snapshot.style.setProperty(CHECK_GUTTER, `${endCut + CHECK_GUTTER_PX}px`);
   }
 
-  return (next: HTMLElement, stop: () => void) => {
+  return (next: HTMLElement, stop: () => void, keepLiveCardVisible: boolean) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
@@ -111,10 +113,15 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
     const rtl = board && getComputedStyle(board).direction === 'rtl';
     const holdLayout = (rows: HTMLElement[], bounds: DOMRect) => {
       const parts: ReturnType<typeof hold>[] = [];
+      const focusRow = keepLiveCardVisible && rows.find((row) => row.getAttribute(ROW) === id);
+      const fadeIn = (element: HTMLElement) => {
+        if (!focusRow || !element.contains(focusRow))
+          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+      };
       for (const { element, rect } of measure(read(next, COLUMN), bounds)) {
         const was = columnsBefore.get(element.getAttribute(COLUMN));
         if (!was) {
-          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+          fadeIn(element);
           continue;
         }
         // Let CSS keep the destination's flex footprint while the visible width interpolates.
@@ -141,8 +148,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       for (const { element, rect } of measure(rows, bounds)) {
         const key = element.getAttribute(ROW);
         const was = rowsBefore.get(key);
-        if (key === id)
-          parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+        if (key === id) fadeIn(element);
         else if (was) {
           const dx = board ? 0 : was.left - rect.left;
           const dy = was.top - rect.top;
