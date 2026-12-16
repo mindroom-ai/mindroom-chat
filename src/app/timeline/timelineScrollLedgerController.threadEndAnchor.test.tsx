@@ -16,6 +16,7 @@ import { PasteInlinePreview } from '../messages/content/PasteInlinePreview';
 import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { WorkflowQuestionCard } from '../messages/workflow-run/WorkflowQuestionCard';
+import { FootnoteItem, FootnoteLink, FootnoteScopeProvider } from '../rich-text/Footnote';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
@@ -780,6 +781,68 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       scrollElement.dispatchEvent(new Event('scroll'));
       expect(reply.isConnected).toBe(true);
       expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+    }
+  );
+
+  it.each(['reference', 'backref', 'missing', 'prevented'] as const)(
+    'keeps the visible footnote destination only after a successful %s activation',
+    async (action) => {
+      const chosen = action === 'reference' || action === 'backref';
+      const { scrollElement, render, bottomFollow, getVirtualizer } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <FootnoteScopeProvider>
+          <FootnoteLink
+            footnoteId="fnref1"
+            href={action === 'missing' ? '#fn2' : '#fn1'}
+            onClick={action === 'prevented' ? (event) => event.preventDefault() : undefined}
+          >
+            Citation
+          </FootnoteLink>
+          <ol>
+            <FootnoteItem footnoteId="fn1">
+              Definition{' '}
+              <FootnoteLink href="#fnref1" backref>
+                Return
+              </FootnoteLink>
+            </FootnoteItem>
+          </ol>
+        </FootnoteScopeProvider>
+      );
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const reply = scrollElement.querySelector<HTMLElement>('[data-message-id="$latest"]')!;
+      const [reference, backref] = reply.querySelectorAll('a');
+      const target = action === 'backref' ? reference! : reply.querySelector('li')!;
+      const source = action === 'backref' ? backref! : reference!;
+      // The link and target are already visible, so block:nearest does not move the scroller.
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(target, 'scrollIntoView', { value: scrollIntoView });
+      source.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      source.focus();
+      source.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve();
+      source.click();
+      expect(scrollIntoView).toHaveBeenCalledTimes(chosen ? 1 : 0);
+      expect(document.activeElement).toBe(chosen ? target : source);
+      expect(scrollElement.scrollTop).toBe(0);
+
+      render(['$root', ...PAGE_ONE, '$latest', ...PAGE_ONE.map((id) => `${id}-later`)]);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      scrollElement.dispatchEvent(new Event('scroll'));
+      if (chosen) {
+        const tile = getVirtualizer().measurementsCache.find((row) => row.key === '$latest')!;
+        const top = HEADER_PX + tile.start - scrollElement.scrollTop;
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top).toBeLessThan(VIEWPORT_HEIGHT);
+        expect(target.isConnected).toBe(true);
+        expect(document.activeElement).toBe(target);
+      } else {
+        expect(scrollElement.scrollTop).toBe(
+          scrollElement.scrollHeight - scrollElement.clientHeight
+        );
+      }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(!chosen);
     }
   );
 

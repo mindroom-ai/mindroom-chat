@@ -235,7 +235,7 @@ export const useTimelineScrollLedgerController = ({
         }
       }
     }
-    if (!viaFocus || readerChoice.current?.focus) readerChoice.current = undefined;
+    if (viaFocus ? readerChoice.current?.focus : target === null) readerChoice.current = undefined;
     return false;
   };
   const readReaderChoiceKey = (element: HTMLElement | null) => {

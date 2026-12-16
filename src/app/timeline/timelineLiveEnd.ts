@@ -16,7 +16,7 @@ import {
   type BottomFollowOwner,
   type ScrollToBottomState,
 } from './bottomFollowOwner';
-import { scrollToBottom } from '../lib/dom';
+import { IN_MESSAGE_NAVIGATION_EVENT, scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isTextEditor } from '../lib/textEditor';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -903,6 +903,13 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           tab = undefined;
           if (latestRef.current.recordReaderChoice?.(readerFocus ? destination : null, true))
             release(true);
+        },
+        capture
+      );
+      scrollElement.addEventListener(
+        IN_MESSAGE_NAVIGATION_EVENT,
+        ({ target }) => {
+          if (latestRef.current.recordReaderChoice?.(target)) release(true);
         },
         capture
       );
