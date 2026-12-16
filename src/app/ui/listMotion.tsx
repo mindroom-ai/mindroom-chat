@@ -14,6 +14,10 @@ import './listMotion.css';
 // A row is a stacking context at rest (listMotion.css.ts): one that became one only while it
 // played would have the browser lay out the whole list at the start and the end of every play.
 const ROW = 'data-motion-row';
+const FOLD_CUE = 'data-motion-fold';
+const FOLD_COPY = 'data-motion-fold-copy';
+const FOLD_HOLD_MS = 420;
+const FOLD_DURATION_MS = 280;
 
 const GLIDE_PROPERTIES = ['translate'];
 const GLIDE_TRANSITION = transition(GLIDE_PROPERTIES, motion.duration.Slower);
@@ -30,9 +34,13 @@ const LEAVE_TRANSITION = transition(
   motion.easing.Accelerate
 );
 
+const FOLD_PROPERTIES = ['clip-path', 'opacity'];
+const FOLD_TRANSITION = transition(FOLD_PROPERTIES, `${FOLD_DURATION_MS}ms`);
+
 type RowPlay = {
   row: HTMLElement;
   kind: 'glide' | 'enter' | 'leave';
+  glideAt?: number;
   detach?: () => void;
   finish: () => void;
 };
@@ -71,6 +79,18 @@ export const motionAllowed = (): boolean =>
   globalThis.document?.visibilityState !== 'hidden' &&
   !(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
+/** Marks a live row now. Only a removal during this cue can turn it into a fold. */
+export const cueListFold = (row: HTMLElement, onClear: () => void): (() => void) => {
+  row.setAttribute(FOLD_CUE, `${performance.now() + FOLD_HOLD_MS}`);
+  const clear = () => {
+    row.removeAttribute(FOLD_CUE);
+    window.clearTimeout(timer);
+    onClear();
+  };
+  const timer = window.setTimeout(clear, FOLD_HOLD_MS + FOLD_DURATION_MS);
+  return clear;
+};
+
 const rowsOf = (list: HTMLElement): HTMLElement[] => [
   ...list.querySelectorAll<HTMLElement>(`[${ROW}]`),
 ];
@@ -104,9 +124,11 @@ const readBefore = (list: HTMLElement): Before | undefined => {
 };
 
 /** A copy out of the flow and out of reach of the pointer, keyboard and screen reader. */
-const leavingRow = ({ row, rect }: Place, top: number, left: number): Start => {
+const leavingRow = ({ row, rect }: Place, top: number, left: number, fold: boolean): Start => {
   const copy = row.cloneNode(true) as HTMLElement;
   copy.removeAttribute(ROW);
+  if (fold) copy.setAttribute(FOLD_COPY, '');
+  else copy.removeAttribute(FOLD_CUE);
   copy.setAttribute('aria-hidden', 'true');
   copy.setAttribute('inert', '');
   return {
@@ -123,6 +145,7 @@ const leavingRow = ({ row, rect }: Place, top: number, left: number): Start => {
       pointerEvents: 'none',
       opacity: '1',
       scale: '1',
+      ...(fold ? { clipPath: 'inset(0%)', overflowAnchor: 'none' } : {}),
     },
   };
 };
@@ -131,10 +154,13 @@ const leavingRow = ({ row, rect }: Place, top: number, left: number): Start => {
 const samePlace = (now: DOMRect, was: DOMRect): boolean =>
   Math.abs(now.left - was.left) < 0.5 && Math.abs(now.top - was.top) < 0.5;
 
+const delayUntil = (at: number) => `${Math.max(0, at - performance.now())}ms`;
+
 const startGlide = (play: RowPlay) => {
-  const { row } = play;
+  const { row, glideAt } = play;
   play.detach = onCssTransitionDone(row, GLIDE_PROPERTIES, play.finish);
   row.style.transition = GLIDE_TRANSITION;
+  if (glideAt !== undefined) row.style.transitionDelay = delayUntil(glideAt);
   row.style.translate = 'none';
 };
 
@@ -144,7 +170,8 @@ const play = (
   before: Before,
   active: Set<RowPlay>,
   holdOnStart: boolean,
-  offWindow?: ReadonlySet<string>
+  offWindow: Pick<ReadonlySet<string>, 'has'> | undefined,
+  foldOnly: boolean
 ): boolean => {
   const all = rowsOf(list);
   if (all.length > MOST_ROWS_IN_MOTION) return false;
@@ -171,6 +198,19 @@ const play = (
   });
   if (!stayed) return false; // A different room/search: there is nothing to follow.
 
+  const top = before.scrollTop - before.list.top - list.clientTop;
+  const x = before.scrollLeft - before.list.left - list.clientLeft;
+  const now = performance.now();
+  const fold = left.find(({ row, rect }) => {
+    const cue = row.getAttribute(FOLD_CUE);
+    if (cue === null || Number(cue) <= now) return false;
+    // The copy may not extend the scroll range now that the actual row is gone.
+    return rect.bottom + top <= list.getBoundingClientRect().height + 0.5;
+  });
+  if (foldOnly && !fold) return false;
+  const foldAt = fold && Number(fold.row.getAttribute(FOLD_CUE));
+  const glideAt = foldAt === undefined ? undefined : foldAt + FOLD_DURATION_MS;
+
   // The row that travels furthest passes over the others; of rows that swap, the one going up.
   const far = Math.max(0, ...moves.map(({ dy }) => Math.abs(dy)));
   let over = moves.filter(({ dy }) => Math.abs(dy) > far - 1);
@@ -190,11 +230,7 @@ const play = (
       });
     }
   });
-  if (left.length > 0) {
-    const top = before.scrollTop - before.list.top - list.clientTop;
-    const x = before.scrollLeft - before.list.left - list.clientLeft;
-    left.forEach((place) => starts.push(leavingRow(place, top, x)));
-  }
+  left.forEach((place) => starts.push(leavingRow(place, top, x, place === fold)));
   if (starts.length === 0) return false;
 
   starts.forEach(({ row, kind, style }) => {
@@ -211,6 +247,7 @@ const play = (
     const run: RowPlay = {
       row,
       kind,
+      glideAt,
       finish: () => {
         if (!active.delete(run)) return;
         run.detach?.();
@@ -218,6 +255,7 @@ const play = (
         else
           Object.assign(row.style, {
             transition: '',
+            transitionDelay: '',
             translate: '',
             scale: '',
             opacity: '',
@@ -238,6 +276,14 @@ const play = (
         translate: 'none',
         opacity: '1',
         scale: '1',
+      });
+    } else if (foldAt !== undefined && row.hasAttribute(FOLD_COPY)) {
+      run.detach = onCssTransitionDone(row, FOLD_PROPERTIES, run.finish);
+      Object.assign(row.style, {
+        transition: FOLD_TRANSITION,
+        transitionDelay: delayUntil(foldAt),
+        clipPath: 'inset(50% 0%)',
+        opacity: '0',
       });
     } else {
       run.detach = onCssTransitionDone(row, LEAVE_PROPERTIES, run.finish);
@@ -313,6 +359,9 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
  * Call it after a hook that scrolls the list in a layout effect: the rows are read
  * where that leaves them.
  *
+ * A row cued by `cueListFold` can fold instead of fading if it actually leaves during the cue.
+ * `foldOnly` opts a list into just this case, leaving its ordinary updates alone.
+ *
  * A press in the list holds the plays of its rows where they show until its click or cancel, so
  * the pressed row stays under the pointer and gets the click. A row that glided on took the
  * release to the row beside it, and a click whose press and release hit different elements goes
@@ -329,7 +378,8 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
 export const useListMotion = (
   listRef: RefObject<HTMLElement | null>,
   order?: string,
-  offWindow?: ReadonlySet<string>
+  offWindow?: Pick<ReadonlySet<string>, 'has'>,
+  foldOnly = false
 ) => {
   const beforeRef = useRef<Before>(undefined);
   const runningRef = useRef(new Set<RowPlay>());
@@ -337,8 +387,12 @@ export const useListMotion = (
   offWindowRef.current = offWindow;
   const pressRef = useRef<{ id: number; at: number; up?: boolean }>(undefined);
   const read = useCallback(
-    () => (listRef.current ? readBefore(listRef.current) : undefined),
-    [listRef]
+    () => {
+      const list = listRef.current;
+      if (!list || (foldOnly && !list.querySelector(`[${ROW}][${FOLD_CUE}]`))) return undefined;
+      return readBefore(list);
+    },
+    [foldOnly, listRef]
   );
   const letGo = useCallback(() => {
     const held = [...runningRef.current].filter(
@@ -379,10 +433,10 @@ export const useListMotion = (
     }
     const press = pressRef.current;
     const holdOnStart = !!press && !press.up && performance.now() - press.at < LONGEST_PLAY_MS;
-    const started = play(list, before, active, holdOnStart, offWindowRef.current);
+    const started = play(list, before, active, holdOnStart, offWindowRef.current, foldOnly);
     // A change brought by a release (e.g. a swipe) plays without waiting for a click.
     if (press?.up && started) letGo();
-  }, [letGo, listRef, order]);
+  }, [foldOnly, letGo, listRef, order]);
 
   useEffect(() => {
     // Rendered outside a page (a unit test in node), there is no press to listen for.
@@ -418,9 +472,17 @@ export const useListMotion = (
     };
     // On the window, capturing: before the row's handlers act, and for a list that mounts later.
     const ends = ['pointerup', 'pointercancel', 'click', 'touchend', 'touchcancel'];
+    const hide = () => {
+      if (document.visibilityState !== 'hidden') return;
+      runningRef.current.forEach(({ row, finish }) => {
+        if (row.hasAttribute(FOLD_COPY)) finish();
+      });
+    };
+    document.addEventListener('visibilitychange', hide);
     window.addEventListener('pointerdown', hold, true);
     ends.forEach((type) => window.addEventListener(type, end, true));
     return () => {
+      document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pointerdown', hold, true);
       ends.forEach((type) => window.removeEventListener(type, end, true));
       pressRef.current = undefined;

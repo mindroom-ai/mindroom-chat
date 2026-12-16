@@ -482,6 +482,21 @@ export const LaterBadge = style([
   { backgroundColor: color.Primary.Main, color: color.Primary.OnMain },
 ]);
 
+// The live card can show the same check and mint surface before its optimistic update renders.
+// Do not hide or move its controls; only the inert departing copy loses its action chrome.
+globalStyle(`[data-motion-fold-copy] ${CardAction}`, { visibility: 'hidden' });
+export const ResolveCueBadge = style([ResolvedBadge, { display: 'none' }]);
+globalStyle(`[data-motion-fold] ${ResolveCueBadge}`, { display: 'inline-grid' });
+globalStyle(`[data-motion-fold] :is(${LaterBadge}, ${SnoozedBadge})`, { display: 'none' });
+globalStyle(`[data-motion-fold] ${Card}`, {
+  backgroundColor: color.Success.Container,
+  borderColor: color.Success.ContainerLine,
+  color: color.Success.OnContainer,
+});
+globalStyle(`${CardShell}:has(> [data-motion-fold])`, {
+  vars: { [hoverTint]: color.Success.ContainerHover },
+});
+
 export const IgnoredBadge = style({
   display: 'inline-flex',
   alignItems: 'center',
