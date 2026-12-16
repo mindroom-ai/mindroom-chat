@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
-import { CompactRoomView } from './CompactRoomView';
+import { CompactRoomView, type CompactRoomViewProps } from './CompactRoomView';
 import type { CompactThreadLayout } from './compactRoomSections';
 
 export const ROOM_ID = '!room:example.org';
@@ -88,13 +88,15 @@ export const list = (
   filterBarShown = false,
   onThreadClick: (id: string) => void = vi.fn(),
   layout: CompactThreadLayout = 'list',
-  compactRoomScrollStateRef: { current: ScrollAnchorMemory } = { current: new Map() }
+  compactRoomScrollStateRef: { current: ScrollAnchorMemory } = { current: new Map() },
+  options?: Pick<CompactRoomViewProps, 'columnsMode' | 'filterScopeKey'>
 ) => (
   <CompactRoomView
     room={room}
     filterBarShown={filterBarShown}
     sectionsNow={layout === 'list' ? undefined : 1}
     columnsMode={layout === 'columns'}
+    {...options}
     threadRootIds={threadRootIds}
     threadRecordMap={
       new Map([

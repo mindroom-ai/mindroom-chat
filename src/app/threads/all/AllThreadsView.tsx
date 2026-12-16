@@ -149,17 +149,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     flushSearch,
   });
   const columnsAvailable = useCompactColumnsAvailable(pageRef);
-  const columnsOffered = hasMindroomAgents && columnsAvailable;
-  const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
+  const columnsOffered = hasMindroomAgents && columnsAvailable === true;
+  const columns = sectionsEnabled && compactSections.columns ? (columnsAvailable ?? null) : false;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;
   const { scope: scopeRules, resolved, sortBy, sortDirection, statusMode } = effectiveFilterState;
-  const layout: CompactThreadLayout = columnsEnabled
-    ? 'columns'
-    : sectionsEnabled
-      ? 'group'
-      : 'list';
+  const layout: CompactThreadLayout = columns ? 'columns' : sectionsEnabled ? 'group' : 'list';
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
@@ -297,7 +293,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
           foldedSections={compactSections.folded}
           sectionOrder={compactSections.order}
-          columns={columnsEnabled}
+          columns={columns}
           expandDone={resolved === 'include' && statusMode !== 'or'}
           timeBands={
             sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState

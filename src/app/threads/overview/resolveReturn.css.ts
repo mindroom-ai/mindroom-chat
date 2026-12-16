@@ -36,12 +36,20 @@ export const Departure = style({
       animation: `${gleam} 150ms ${motion.easing.Decelerate} 640ms`,
     },
   },
-  '@media': { '(prefers-reduced-motion: reduce)': { display: 'none' } },
 });
 // The virtualizer still supplies the content height. Let short columns paint up to their
 // viewport edge during the hold, where a live neighbor can still occupy its old slot.
 globalStyle(`:has(> ${Departure}) .${ColumnExtent}`, { minBlockSize: '100%' });
 
+// The same mint surface and check are fully visible for the static hold.
+globalStyle(`${Departure}::after, ${Departure} *, ${Departure} *::before, ${Departure} *::after`, {
+  '@media': {
+    '(prefers-reduced-motion: reduce)': {
+      animation: 'none !important',
+      transitionProperty: 'none !important',
+    },
+  },
+});
 const playing = `${Departure}[data-resolve-return-playing]`;
 globalStyle(`${playing} > *`, {
   animation: `${fold} 254ms ${motion.easing.Standard} 456ms forwards`,

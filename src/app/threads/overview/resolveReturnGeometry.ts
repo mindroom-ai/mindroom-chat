@@ -6,6 +6,7 @@ import { Departure, LEAVE_DELAY_MS } from './resolveReturn.css';
 const ROW = 'data-motion-row';
 const COLUMN = 'data-compact-column';
 const BOARD = '[data-compact-columns-board]';
+const STATIC_HOLD_MS = 790;
 const delayedEasing = `${motion.easing.Standard} ${LEAVE_DELAY_MS}ms`;
 const columnTransition = transition(
   ['translate', 'inline-size', 'margin-inline-end'],
@@ -50,7 +51,6 @@ const read = (host: HTMLElement, attribute: string) => {
 
 /** Capture geometry, not membership: the live layout remains the source of scroll and focus. */
 export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => {
-  if (!motionAllowed()) return undefined;
   const id = row.getAttribute(ROW);
   const origin = host.getBoundingClientRect();
   const source = relativeRect(row, origin);
@@ -150,25 +150,33 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
     const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
     let timer: number | undefined;
-    let raf: number | undefined;
+    let raf = 0;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
-      if (raf !== undefined) window.cancelAnimationFrame(raf);
+      window.cancelAnimationFrame(raf);
       copy.remove();
       parts.forEach((part) => part.finish());
     };
     return {
       finish,
       play: () => {
+        const animated = motionAllowed();
+        const mark = () => copy.setAttribute('data-resolve-return-playing', '');
+        // No intermediate paint or movement for reduced motion. The hold ends in one jump.
+        if (!animated) {
+          mark();
+          timer = window.setTimeout(finish, STATIC_HOLD_MS);
+        }
         raf = window.requestAnimationFrame(() => {
-          if (!motionAllowed()) return finish();
           // Freshly mounted column virtualizers fill their first window after the parent commit.
           holdRows();
+          if (!animated) return;
+          if (!motionAllowed()) return finish();
           void getComputedStyle(copy).opacity;
-          copy.setAttribute('data-resolve-return-playing', '');
+          mark();
           parts.forEach((part) => part.play());
           timer = window.setTimeout(finish, LONGEST_PLAY_MS);
         });

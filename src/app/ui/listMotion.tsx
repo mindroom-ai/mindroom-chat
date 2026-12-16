@@ -345,7 +345,7 @@ export const useListMotion = (
       ({ kind, detach, row }) => kind === 'glide' && !detach && row.isConnected
     );
     held.forEach(({ row }) => void getComputedStyle(row).translate);
-    held.forEach((run) => startGlide(run));
+    held.forEach(startGlide);
     pressRef.current = undefined;
   }, []);
   const keep = useCallback((before: Before | undefined) => {

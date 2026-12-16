@@ -298,7 +298,7 @@ export function RoomView(props: RoomViewProps) {
     };
   }, []);
 
-  const columnsAvailable = useCompactColumnsAvailable(areaRef);
+  const columnsAvailable = useCompactColumnsAvailable(areaRef) === true;
   const threadLayout = useThreadLayout(pageRef);
   const threadFillsPage = !threadLayout.roomy || threadLayout.layout === 'full';
   const threadState = useRoomViewThreadState({

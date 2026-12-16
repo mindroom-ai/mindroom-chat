@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { MatrixClient } from 'matrix-js-sdk';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -26,6 +26,7 @@ import { useAllThreadsUnderLayer } from '../all/allThreadsUnderLayerContext';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubColumnLayout } from './compactBlocks.test.shared';
 import type { CompactThreadLayout } from './compactRoomSections';
+import { useCompactColumnsAvailable } from './useCompactColumnsAvailable';
 
 let motion: ReturnType<typeof setupCompactMotion>;
 
@@ -51,6 +52,8 @@ type ReturnOptions = {
   phone?: boolean;
   beside?: boolean;
   includeDone?: boolean;
+  measureColumns?: boolean;
+  changedFilter?: boolean;
 };
 
 function ResolveControls({
@@ -105,6 +108,16 @@ let acknowledge: (written: boolean) => void;
 const mx = { getSafeUserId: () => '@reader:example.org' } as MatrixClient;
 const OVERVIEW = '/threads/';
 
+function MeasuredColumns({ children }: { children: (mode: boolean | null) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const available = useCompactColumnsAvailable(ref);
+  return (
+    <div ref={ref} data-measured-overview="">
+      {children(available ?? null)}
+    </div>
+  );
+}
+
 function ReturningList({
   layout = 'list',
   undo,
@@ -112,6 +125,8 @@ function ReturningList({
   phone,
   beside,
   includeDone,
+  measureColumns,
+  changedFilter,
 }: ReturnOptions) {
   useResolveReturnVisit(undefined);
   const location = useLocation();
@@ -121,21 +136,28 @@ function ReturningList({
   const [besideShown, setBesideShown] = useState(false);
   const [agedOut, setAgedOut] = useState(false);
   const inThread = !!location.search;
-  const overview = list(
-    agedOut || (resolved && layout === 'list' && !includeDone) ? ['$b'] : ['$a', '$b'],
-    false,
-    (rootId) => {
-      void navigate(`${phone ? '/home/!room:example.org/' : OVERVIEW}?threadId=${rootId}`, {
-        state: withRoomThreadExitTargetState(undefined, {
-          roomId: ROOM_ID,
-          threadId: rootId,
-          exitPath: OVERVIEW,
-          ...(phone && { returnToOrigin: true }),
-        }),
-      });
-    },
-    layout,
-    scrollMemory
+  const overviewList = (columnsMode: boolean | null = layout === 'columns') =>
+    list(
+      agedOut || (resolved && layout === 'list' && !includeDone) ? ['$b'] : ['$a', '$b'],
+      false,
+      (rootId) => {
+        void navigate(`${phone ? '/home/!room:example.org/' : OVERVIEW}?threadId=${rootId}`, {
+          state: withRoomThreadExitTargetState(undefined, {
+            roomId: ROOM_ID,
+            threadId: rootId,
+            exitPath: OVERVIEW,
+            ...(phone && { returnToOrigin: true }),
+          }),
+        });
+      },
+      layout,
+      scrollMemory,
+      { columnsMode, filterScopeKey: changedFilter && resolved ? 'last-week' : '' }
+    );
+  const overview = measureColumns ? (
+    <MeasuredColumns>{overviewList}</MeasuredColumns>
+  ) : (
+    overviewList()
   );
   const controls = (
     <ResolveControls
@@ -174,7 +196,17 @@ function ReturningList({
 
 const startReturn = (options?: ReturnOptions, beforeOpen?: (host: HTMLElement) => void) => {
   if (options?.layout === 'columns') onTestFinished(stubColumnLayout());
-  if (options?.layout !== 'columns') {
+  if (options?.measureColumns) {
+    const width = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return this.hasAttribute('data-measured-overview') ? 1000 : 0;
+      });
+    onTestFinished(() => {
+      width.mockRestore();
+    });
+  }
+  if (options?.layout !== 'columns' || options.measureColumns) {
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -238,6 +270,45 @@ it.each(['list', 'group', 'columns'] as const)(
     }
   }
 );
+
+it.each([false, true])(
+  'waits for Columns to measure on remount (filter changed: %s)',
+  async (changedFilter) => {
+    vi.useFakeTimers();
+    const board = '[data-compact-columns-board]';
+    const page = startReturn({ layout: 'columns', measureColumns: true, changedFilter }, (host) => {
+      expect(host.querySelector(board)).not.toBeNull();
+    });
+    click(page, 'Resolve');
+    click(page, 'Back');
+    expect(page.container.querySelector(board)).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    if (changedFilter) expect(page.container.querySelector(DEPARTURE)).toBeNull();
+    else expect(page.container.querySelector(PLAYING)?.textContent).toContain('$a');
+  }
+);
+
+it('holds a static acknowledgement, then puts the live neighbor in its final slot without a transition', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)',
+  }));
+  const page = startReturn();
+  click(page, 'Resolve');
+  click(page, 'Back');
+  const neighbor = page.container.querySelector<HTMLElement>('[data-motion-row="$b"]')!;
+  const cue = page.container.querySelector(PLAYING);
+  expect(cue?.textContent).toContain('$a');
+  expect(neighbor.style.translate).toMatch(/^0px 100px$/);
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(page.container.querySelector(PLAYING)).toBe(cue);
+  expect(neighbor.style.translate).toMatch(/^0px 100px$/);
+  expect(neighbor.style.transition).toBe('none');
+  await act(() => vi.advanceTimersByTimeAsync(350));
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  expect(neighbor.style.translate).toBe('');
+  expect(neighbor.style.transition).toBe('');
+});
 
 it('does not replay a receipt after Undo or an ordinary Back', async () => {
   const page = startReturn({ undo: true });

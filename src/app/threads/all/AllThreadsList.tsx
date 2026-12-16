@@ -78,7 +78,7 @@ export type AllThreadsListProps = {
   foldedSections: readonly CompactThreadSectionId[];
   expandDone?: boolean;
   sectionOrder?: readonly CompactThreadSectionId[];
-  columns?: boolean;
+  columns?: boolean | null;
   onToggleSectionFold: (id: CompactThreadSectionId) => void;
   onReorderSections: (order: CompactThreadSectionId[]) => void;
   roomsById: ReadonlyMap<string, SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>>;

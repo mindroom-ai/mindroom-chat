@@ -62,8 +62,8 @@ export type CompactRoomViewProps = {
    * sections classify at too, so they show what the selected tab does.
    */
   sectionsNow?: number;
-  /** Transpose workflow sections into side-by-side collapsible columns (wide panes only). */
-  columnsMode?: boolean;
+  /** Transpose workflow sections into columns on wide panes; null until width is measured. */
+  columnsMode?: boolean | null;
   /** Reveal the Done section when the filter includes only resolved threads. */
   expandDone?: boolean;
   /** Filter context and actions for the rich empty state when filters hide every thread. */

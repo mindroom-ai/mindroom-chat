@@ -12,7 +12,7 @@ type ReturnFrame = {
   root: string;
   id: string;
   scope: string;
-  show: NonNullable<ReturnType<typeof captureResolveDeparture>>;
+  show: ReturnType<typeof captureResolveDeparture>;
   arrivalKey?: string;
   write?: { written: boolean; stillResolved: () => boolean };
   refresh?: () => void;

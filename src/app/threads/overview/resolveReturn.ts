@@ -2,7 +2,6 @@ import { useContext, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { joinPathComponent } from '../../routes/pathUtils';
-import { motionAllowed } from '../../ui/listMotion';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
@@ -25,9 +24,10 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
     [host, ...viewports].map((view) => [view, { left: view.scrollLeft, top: view.scrollTop }])
   );
   const onScroll = ({ target }: Event) => {
-    if (!(target instanceof HTMLElement)) return;
-    const offset = offsets.get(target);
-    if (offset && (target.scrollLeft !== offset.left || target.scrollTop !== offset.top)) stop();
+    if (target instanceof HTMLElement) {
+      const offset = offsets.get(target);
+      if (offset && (target.scrollLeft !== offset.left || target.scrollTop !== offset.top)) stop();
+    }
   };
   host.addEventListener('scroll', onScroll, { capture: true, passive: true });
   return () => host.removeEventListener('scroll', onScroll, true);
@@ -35,7 +35,7 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
 
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
-  scope: string,
+  scope: string | undefined,
   passive: boolean,
   // Undefined until the list has projected the resolve; false if the card stays.
   projectedDeparture: (id: string) => boolean | undefined
@@ -48,27 +48,24 @@ export function useResolveReturn(
   const returning =
     !!route &&
     !!candidate?.write &&
-    candidate.scope === scope &&
+    (scope === undefined || candidate.scope === scope) &&
     (isResolveReturnOrigin(candidate, route.location, route.navigationType) ||
       (paused && !!threadForResolveReturn(candidate, route.location)));
 
   useLayoutEffect(() => {
     const frame = resolveReturnFrame();
-    if (!frame || !route) return undefined;
+    if (!frame?.write || !route || scope === undefined) return undefined;
+    const { write } = frame;
     const { location, navigationType } = route;
     const arrived = isResolveReturnOrigin(frame, location, navigationType);
     const thread = !frame.arrivalKey && threadForResolveReturn(frame, location);
     // Show beside exposed the real list without returning to its route. A changed layout or
     // filter on arrival likewise cannot use the old geometry, even if changed back later.
-    if (
-      frame.write &&
-      ((thread && !thread.returnToOrigin && !paused) || (arrived && frame.scope !== scope))
-    ) {
+    if ((thread && !thread.returnToOrigin && !paused) || (arrived && frame.scope !== scope)) {
       rememberResolveReturn(undefined);
       return undefined;
     }
-    if (!frame.write || frame.scope !== scope || (!arrived && !(paused && thread)))
-      return undefined;
+    if (frame.scope !== scope || (!arrived && !(paused && thread))) return undefined;
     let presentation: ReturnType<typeof frame.show>;
     let played = false;
     const stop = () => {
@@ -76,23 +73,17 @@ export function useResolveReturn(
       if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
     };
     const refresh = () => {
-      const write = frame.write;
-      if (!motionAllowed() || (!played && resolveReturnFrame() !== frame)) {
-        stop();
-        return;
-      }
-      if (!write?.stillResolved()) {
-        if (presentation || write?.written) stop();
+      if (document.visibilityState === 'hidden' || (!played && resolveReturnFrame() !== frame))
+        return stop();
+      if (!write.stillResolved()) {
+        if (presentation || write.written) stop();
         return;
       }
       const list = host.current;
       if (played || !list) return;
       const left = departure.current(frame.id);
+      if (left === false) return stop();
       if (left === undefined) return;
-      if (!left) {
-        stop();
-        return;
-      }
       presentation ??= frame.show(list);
       if (presentation && arrived && !paused && write.written) {
         played = true;
@@ -102,8 +93,7 @@ export function useResolveReturn(
     };
     const view = arrived && !paused ? host.current : null;
     const unwatchScroll = view && watchScrollMovement(view, stop);
-    frame.refresh = refresh;
-    refreshRef.current = refresh;
+    frame.refresh = refreshRef.current = refresh;
     const unsubscribe = subscribePendingThreadTags((roomId, rootId) => {
       if (roomId === frame.room.roomId && rootId === frame.root) refresh();
     });
@@ -112,8 +102,7 @@ export function useResolveReturn(
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      frame.refresh = undefined;
-      refreshRef.current = undefined;
+      frame.refresh = refreshRef.current = undefined;
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unwatchScroll?.();
@@ -131,7 +120,9 @@ export function useResolveReturn(
     const id = row?.dataset.motionRow;
     if (
       !route ||
+      scope === undefined ||
       paused ||
+      document.visibilityState === 'hidden' ||
       !row ||
       !id ||
       !room ||
@@ -141,17 +132,15 @@ export function useResolveReturn(
       !isVisibleCompactCard(card, view)
     )
       return;
-    const show = captureResolveDeparture(list, row);
-    if (show)
-      rememberResolveReturn({
-        path: joinPathComponent(route.location),
-        openingKey: route.location.key,
-        scope,
-        room,
-        root,
-        id,
-        show,
-      });
+    rememberResolveReturn({
+      path: joinPathComponent(route.location),
+      openingKey: route.location.key,
+      scope,
+      room,
+      root,
+      id,
+      show: captureResolveDeparture(list, row),
+    });
   };
   return { returning, remember };
 }

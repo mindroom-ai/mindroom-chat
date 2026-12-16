@@ -66,7 +66,7 @@ type CompactThreadListShellProps = {
   sectionOrder?: readonly CompactThreadSectionId[];
   foldedSections: readonly CompactThreadSectionId[];
   expandDone?: boolean;
-  columnsMode?: boolean;
+  columnsMode?: boolean | null;
   suppressColumns?: boolean;
   countsSettled?: boolean;
   countPending?: boolean | undefined;
@@ -340,7 +340,10 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
 
   const { returning, remember } = useResolveReturn(
     resolvedHostRef,
-    JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
+    // A remount can render temporary vertical sections before measuring for Columns.
+    props.columnsMode === null
+      ? undefined
+      : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
     passive,
     (id) => {
       // Both overview owners keep records before applying Time and status filters.
