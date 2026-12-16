@@ -156,8 +156,6 @@ export type RoomInputProps = {
   threadId?: string;
   /** False in rooms that show a classic timeline: replies get no thread relation. */
   threadingEnabled?: boolean;
-  /** Keep text and controls on one row in a desktop chronological room. */
-  slim?: boolean;
   /** Called with the ID of a sent room-level message; return true when the timeline shows it. */
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /**
@@ -286,7 +284,6 @@ const buildUploadMessageContent = async (
  */
 export function RoomInput({
   editor,
-  slim,
   fileDropContainerRef,
   roomId,
   room,
@@ -1196,8 +1193,6 @@ export function RoomInput({
   const recorder = voiceActive
     ? voice.renderRecorder(() => void handleSend(undefined, false, { voiceOnly: true }))
     : null;
-  // On desktop the slim grid grows with its content, never with focus or selection.
-  const slimDesktop = slim && !phone;
   const focus = useComposerFocus(phone);
   const { setRoot } = focus;
   const setComposerRef = useCallback(
@@ -1235,24 +1230,22 @@ export function RoomInput({
           }
         : undefined
   );
-  const expanded =
-    !slimDesktop &&
-    isComposerExpanded({
-      phone,
-      focused: focus.focused,
-      pressing: focus.pressing,
-      empty,
-      // Home's ask field keeps both rows, so its pickers have the row to themselves.
-      busy:
-        !!ask ||
-        !!replyDraft ||
-        !!attachments.board ||
-        !!recorder ||
-        !!dictation.capsule ||
-        emojiAnchor !== undefined ||
-        autocompleteMenuOpen ||
-        formattingOpen,
-    });
+  const expanded = isComposerExpanded({
+    phone,
+    focused: focus.focused,
+    pressing: focus.pressing,
+    empty,
+    // Home's ask field keeps both rows, so its pickers have the row to themselves.
+    busy:
+      !!ask ||
+      !!replyDraft ||
+      !!attachments.board ||
+      !!recorder ||
+      !!dictation.capsule ||
+      emojiAnchor !== undefined ||
+      autocompleteMenuOpen ||
+      formattingOpen,
+  });
 
   const dictationCanSend = Boolean(dictation.canSend);
   const sendLabel = dictationCanSend
@@ -1430,7 +1423,7 @@ export function RoomInput({
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
-        layout={slimDesktop ? 'slim' : expanded ? 'stacked' : 'row'}
+        layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
         markdownCommands
