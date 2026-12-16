@@ -56,13 +56,15 @@ vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) =
 // alone, as a reply that arrives without its HTML does, so the agent's Markdown body renders as
 // MindRoom writes it.
 vi.mock('./MsgTypeRenderers', async () => {
-  const MText = ({ content, renderBody, renderAfterBody }: any) =>
-    React.createElement(
-      'div',
-      null,
-      renderBody({ body: content.body, customBody: content.formatted_body }),
-      renderAfterBody
-    );
+  const { MessageTextBody } = await import('../layout/layout');
+  const MText = ({ content, renderBody, renderAfterBody }: any) => (
+    <>
+      <MessageTextBody>
+        {renderBody({ body: content.body, customBody: content.formatted_body })}
+      </MessageTextBody>
+      {renderAfterBody}
+    </>
+  );
   return { MEmote: () => null, MNotice: MText, MText };
 });
 vi.mock('./RenderBody', async () => {
@@ -574,6 +576,22 @@ describe('compaction seams in finished and live replies', () => {
     'io.mindroom.stream_status': 'completed',
     'io.mindroom.ai_run': { version: 1, status: 'completed' },
   };
+
+  it('keeps focus on a streamed answer link when only the reply status changes', () => {
+    const content = reply(paragraphs(markerLines(1, 2), '[The answer.](https://example.org)'), [
+      entry('c1', 1),
+      entry('c2', 2),
+    ]);
+    const { rerender } = renderDom(replyTree(content));
+    const answer = screen.getByRole('link', { name: ANSWER });
+    domAct(() => answer.focus());
+    expect(document.activeElement).toBe(answer);
+
+    rerender(replyTree({ ...content, ...completed }));
+
+    expect(document.activeElement).toBe(answer);
+    expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
+  });
 
   it.each(['hover', 'tap', 'keyboard', 'Tab to answer'] as const)(
     'keeps the live reply mounted if a seam card is active when it finishes (%s)',

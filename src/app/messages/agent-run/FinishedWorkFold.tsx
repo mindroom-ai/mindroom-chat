@@ -17,9 +17,9 @@ import {
   replyDisclosureScope,
 } from '../manualExpansionState';
 import { useFindReveal } from '../findReveal';
+import { MessageTextBodyRefContext } from '../layout/layout';
 import { useToolCallsShown } from '../toolCallVisibility';
 import { ToolCallMessageContext } from './toolCallStatus';
-import { RetainWholeReplyContext } from './finishedWorkLayout';
 import { formatWorkDuration } from '../../lib/time';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useRevealOnOpen } from '../../ui/disclosureReveal';
@@ -74,11 +74,11 @@ export function FinishedWorkFold({
   const scope = replyDisclosureScope(message?.roomId, message?.eventId);
   const manualExpansionState = useContext(ManualExpansionStateContext);
   const expandAllInit = useContext(ExpandAllInitContext);
+  const bodyRef = useContext(MessageTextBodyRefContext);
   const [layout, setLayout] = useState<'whole' | 'folded' | 'retained'>(
     candidate ? 'folded' : 'whole'
   );
   const deciding = !!candidate && layout === 'whole';
-  const retainWhole = useRef(false);
   const folded = layout === 'folded' ? candidate : undefined;
   const isFolded = Boolean(folded);
   const [open, setOpen] = useState(() => {
@@ -106,11 +106,16 @@ export function FinishedWorkFold({
 
   if (!candidate && layout === 'folded') setLayout('whole');
 
-  // Check with the still-mounted seams before replacing their subtree. If one is active, keep the
-  // whole reply for this mount: dismissing the card must not replace the answer as focus enters it.
+  // Check the still-mounted body before replacing its subtree. A seam's card can be open even
+  // with focus outside the body. Keep the whole reply for this mount so leaving it is safe too.
   useLayoutEffect(() => {
     if (!deciding) return;
-    if (retainWhole.current) {
+    const body = bodyRef?.current;
+    if (
+      body &&
+      (body.contains(body.ownerDocument.activeElement) ||
+        body.querySelector('[data-compaction-seam] > button[aria-expanded="true"]'))
+    ) {
       setLayout('retained');
       return;
     }
@@ -125,7 +130,7 @@ export function FinishedWorkFold({
       setOpen(true);
       setMoving(undefined);
     }
-  }, [deciding, foldKey, manualExpansionState, open, scope, toolsShown]);
+  }, [bodyRef, deciding, foldKey, manualExpansionState, open, scope, toolsShown]);
 
   // While streaming, snapshot an open inner disclosure when the row unmounts (scroll-out) or
   // transitions to folded; if the reader scrolls back while still streaming, clear that snapshot
@@ -175,11 +180,7 @@ export function FinishedWorkFold({
   if (!folded) {
     // A split that comes back later starts at rest, not in the middle of a slide it lost.
     if (moving !== undefined) setMoving(undefined);
-    return (
-      <RetainWholeReplyContext value={deciding ? retainWhole : undefined}>
-        {whole}
-      </RetainWholeReplyContext>
-    );
+    return whole;
   }
 
   const toggle = () => {

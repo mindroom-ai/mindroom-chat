@@ -1,9 +1,7 @@
 import {
   Fragment,
-  useContext,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -31,7 +29,6 @@ import {
   type SeamPlace,
   type SeamState,
 } from './compactionCopy';
-import { RetainWholeReplyContext } from './finishedWorkLayout';
 import * as css from './CompactionSeam.css';
 
 const KEY = 'mindroomUi.messages.compactionSeam';
@@ -260,17 +257,11 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
   const [hour24Clock] = useHour24Clock();
   const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } =
     useAnchoredCard(HOVER_CLOSE_DELAY_MS);
-  const isOpen = !!open;
-  const retainWhole = useContext(RetainWholeReplyContext);
-  useLayoutEffect(() => {
-    if (retainWhole && (isOpen || triggerRef.current === document.activeElement)) {
-      retainWhole.current = true;
-    }
-  }, [retainWhole, isOpen, triggerRef]);
   const cardId = useId();
   const seamRef = useRef<HTMLDivElement>(null);
   const state = seamState(compaction, interrupted);
   const place = seamPlace(compaction);
+  const isOpen = !!open;
   const running = state === 'running';
   usePauseAnimationWhenHidden(seamRef, running);
   const seamVisible = useActiveWhenVisible(seamRef, running);
