@@ -8,12 +8,15 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { subscribeThreadListGapRepair } from '../../matrix/client/threadListGaps';
+import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
+import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import type { RoomSortMode } from './roomOrder';
 
 export type SubRoomChildrenTree = { children: ReadonlyMap<string, string[]> };
@@ -30,6 +33,7 @@ const isActivityMessageEvent = (event: MatrixEvent | null | undefined, room: Roo
   if (event.isRedacted?.()) return false;
   if (reactionOrEditEvent(event)) return false;
   if (isHiddenReferenceEvent(event)) return false;
+  if (type === 'm.room.message' && isThreadSummaryEvent(event)) return false;
   return true;
 };
 
@@ -66,6 +70,15 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
+      } else if (reply && isThreadSummaryEvent(reply)) {
+        // A title can displace a conversational reply the SDK never put on a timeline.
+        for (const previous of [
+          peekRetainedThreadSummaryReply(thread),
+          getBundledThreadPreviews(room, thread.rootEvent).reply,
+        ]) {
+          if (previous && isActivityMessageEvent(previous, room))
+            maxTs = Math.max(maxTs, validTs(previous.getTs()));
+        }
       }
     }
   }
@@ -140,7 +153,7 @@ export type ActivityTrackedSection = {
  * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
  * changes while at least one tracked section uses Recent sorting or shows activity times. Also
  * refreshes after gap repair, which can recover replies without delivering a live event.
- * Ignores backfill and non-message events (state events, reactions, edits, hidden references).
+ * Batches backward pages applied to the live room timeline. Ignores other history and non-messages.
  */
 export const useRoomActivityListener = (
   sections: readonly ActivityTrackedSection[],
@@ -181,6 +194,7 @@ export const useRoomActivityListener = (
       }
     };
 
+    const pendingHistory = new Set<string>();
     const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
       event,
       room,
@@ -188,9 +202,18 @@ export const useRoomActivityListener = (
       _removed,
       data
     ) => {
-      if (!room || toStartOfTimeline || !data.liveEvent) return;
+      if (!room || (!toStartOfTimeline && !data.liveEvent)) return;
       if (!isActivityMessageEvent(event, room)) return;
-      refreshTrackedSections(room.roomId);
+      const { roomId } = room;
+      if (!toStartOfTimeline) {
+        refreshTrackedSections(roomId);
+      } else if (data.timeline && data.timeline === room.getLiveTimeline()) {
+        if (pendingHistory.has(roomId) || !isTrackedRoom(roomId)) return;
+        pendingHistory.add(roomId);
+        queueMicrotask(() => {
+          if (pendingHistory.delete(roomId)) refreshTrackedSections(roomId);
+        });
+      }
     };
 
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {
@@ -213,6 +236,7 @@ export const useRoomActivityListener = (
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
     const stopGapRepair = subscribeThreadListGapRepair(client, refreshTrackedSections);
     return () => {
+      pendingHistory.clear();
       stopTrust();
       stopGapRepair();
       client.off(RoomEvent.Timeline, onTimeline);
