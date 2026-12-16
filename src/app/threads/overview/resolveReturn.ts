@@ -178,7 +178,6 @@ export function useResolveReturn(
       : undefined;
 
   const settle = (frame: ReturnFrame, show?: Captured) => {
-    if (!paused && !show) return forgetBack(frame);
     preparedRef.current = { frame, peek: paused, show };
     render();
   };
@@ -220,7 +219,12 @@ export function useResolveReturn(
       forgetBack(armed);
       return undefined;
     }
-    if (!back || layout === undefined || backDeparture === undefined || prepared) return undefined;
+    if (!back || layout === undefined || backDeparture === undefined) return undefined;
+    if (prepared) {
+      // Keep pixel placement through the layout commit that removes the staged card.
+      if (!paused && !prepared.show) forgetBack(back);
+      return undefined;
+    }
     const list = host.current;
     if (!list?.getBoundingClientRect().width) return undefined;
     if (!showInViewport) {

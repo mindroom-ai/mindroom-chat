@@ -486,6 +486,7 @@ test.describe('the Compact cards in motion', () => {
       await source.click();
       const banner = page.locator('[data-thread-context-banner]');
       await expect(banner).toBeVisible();
+      await expect(list).toHaveCount(width === 390 ? 1 : 0);
       // Enough new rows to put the old top card out of view in the phone POP case.
       for (let i = 0; i < (offscreen ? 12 : 0); i += 1)
         await sendRoomMessage(HOMESERVER, agent.accessToken, otherId, {
