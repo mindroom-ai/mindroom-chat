@@ -105,7 +105,7 @@ export function CompactRoomColumnsBody({
       tabIndex={-1}
     >
       {board.focusSnapshot}
-      {leadingContent}
+      {leadingContent && <div className={css.ColumnsLeadingContent}>{leadingContent}</div>}
       {pinError && <PinFailedAlert />}
       {notice}
       <CompactThreadColumns

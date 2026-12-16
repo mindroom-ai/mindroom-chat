@@ -78,6 +78,12 @@ export const ViewColumns = style([
   ViewBase,
   { ...roomInsets, minBlockSize: 0, blockSize: '100%', overflow: 'hidden' },
 ]);
+// A long disclosure must scroll independently rather than taking over the fixed Columns viewport.
+export const ColumnsLeadingContent = style({
+  flexShrink: 0,
+  maxBlockSize: '50%',
+  overflowY: 'auto',
+});
 export const ViewColumnsPage = style([
   ViewBase,
   {
