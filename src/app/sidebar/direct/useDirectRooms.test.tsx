@@ -26,22 +26,24 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 const { client } = vi.hoisted(() => ({ client: { current: undefined as unknown } }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client.current }));
 
-const event = (
+const wireEvent = (
   roomId: string,
   ts: number,
   type = 'm.room.message',
   content: Record<string, unknown> = {},
   stateKey?: string
-) =>
-  new MatrixEvent({
-    room_id: roomId,
-    sender: '@ada:example.org',
-    event_id: `$${ts}`,
-    origin_server_ts: ts,
-    type,
-    content,
-    state_key: stateKey,
-  });
+): IEvent => ({
+  room_id: roomId,
+  sender: '@ada:example.org',
+  event_id: `$${ts}`,
+  origin_server_ts: ts,
+  type,
+  content,
+  state_key: stateKey,
+  unsigned: {},
+});
+
+const event = (...args: Parameters<typeof wireEvent>) => new MatrixEvent(wireEvent(...args));
 
 const fakeRoom = (roomId: string, ts: number) => {
   const main = [event(roomId, ts)];
@@ -149,112 +151,110 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual(['!cy', '!ada', '!bo']);
   });
 
-  it.each(['unopened', 'retried'])(
-    'reorders after gap repair for a %s thread',
-    async (kind) => {
-      const mx = createClient({
-        baseUrl: 'https://example.org',
-        userId: '@ada:example.org',
-        timelineSupport: true,
-        fetchFn: async () => {
-          throw new Error('Unexpected Matrix request');
+  it.each(['unopened', 'retried'])('reorders after gap repair for a %s thread', async (kind) => {
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: '@ada:example.org',
+      timelineSupport: true,
+      fetchFn: () => Promise.reject(new Error('Unexpected Matrix request')),
+    });
+    const ada = new Room('!ada:example.org', mx, '@ada:example.org', { timelineSupport: true });
+    const bo = new Room('!bo:example.org', mx, '@ada:example.org', { timelineSupport: true });
+    mx.store.storeRoom(ada);
+    mx.store.storeRoom(bo);
+    mx.reEmitter.reEmit(ada, [RoomEvent.Timeline]);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+      chunk: [],
+      start: 'fwd',
+      end: 'back',
+    });
+    const add = (room: Room, next: MatrixEvent) =>
+      room.addLiveEvents([next], { addToState: false });
+    const root = wireEvent(ada.roomId, 50);
+    const rootId = root.event_id;
+    const reply = (ts: number) =>
+      wireEvent(ada.roomId, ts, 'm.room.message', related(RelationType.Thread, rootId));
+    const prior = reply(150);
+    const missed = reply(300);
+    const listed = (latest: IEvent, count: number): IEvent => ({
+      ...root,
+      unsigned: {
+        'm.relations': {
+          'm.thread': { latest_event: latest, count, current_user_participated: false },
         },
+      },
+    });
+    const before = listed(prior, 1);
+    const after = listed(missed, 2);
+    const list = vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
+      start: 'before',
+      chunk: [before],
+    });
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(before);
+    const failure = new ConnectionError('latest reply page failed');
+    const relations = vi.spyOn(mx, 'fetchRelations');
+    if (kind === 'retried') {
+      relations.mockRejectedValueOnce(failure).mockResolvedValueOnce({
+        chunk: [missed, prior],
+        next_batch: 'older',
       });
-      const ada = new Room('!ada:example.org', mx, '@ada:example.org', { timelineSupport: true });
-      const bo = new Room('!bo:example.org', mx, '@ada:example.org', { timelineSupport: true });
-      mx.store.storeRoom(ada);
-      mx.store.storeRoom(bo);
-      mx.reEmitter.reEmit(ada, [RoomEvent.Timeline]);
-      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-      vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
-        chunk: [],
-        start: 'fwd',
-        end: 'back',
-      });
-      const add = (room: Room, next: MatrixEvent) =>
-        room.addLiveEvents([next], { addToState: false });
-      const root = event(ada.roomId, 50).event;
-      const rootId = root.event_id!;
-      const reply = (ts: number) =>
-        event(ada.roomId, ts, 'm.room.message', related(RelationType.Thread, rootId));
-      const prior = reply(150);
-      const missed = reply(300);
-      const listed = (latest: IEvent, count: number) => ({
-        ...root,
-        unsigned: {
-          'm.relations': {
-            'm.thread': { latest_event: latest, count, current_user_participated: false },
-          },
-        },
-      });
-      const before = listed(prior.event, 1);
-      const after = listed(missed.event, 2);
-      const list = vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
-        start: 'before',
-        chunk: [before],
-      });
-      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(before);
-      const failure = new ConnectionError('latest reply page failed');
-      const relations = vi.spyOn(mx, 'fetchRelations');
-      if (kind === 'retried') {
-        relations.mockRejectedValueOnce(failure).mockResolvedValueOnce({
-          chunk: [missed.event, prior.event],
-          next_batch: 'older',
-        });
-      }
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const { hasServerSideListSupport, hasServerSideSupport } = Thread;
-      Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
-      const stop = relistThreadsAfterGaps(mx);
-      try {
-        await add(bo, event(bo.roomId, 200));
-        await ada.createThreadsTimelineSets();
-        await ada.fetchRoomThreads();
-        const existing = ada.getThread(rootId);
-        expect(existing?.replyToEvent?.getId()).toBe(prior.getId());
-        if (kind === 'retried') {
-          existing!.initialEventsFetched = true;
-          await add(ada, prior);
-        }
-        const { snapshots, order } = mount(mx, [ada.roomId, bo.roomId]);
-        expect(order()).toEqual([bo.roomId, ada.roomId]);
-        const renders = snapshots.length;
-        const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
-        mx.on(RoomEvent.Timeline, onTimeline);
-        list.mockImplementation(async () => ({ start: 'after', chunk: [structuredClone(after)] }));
-        const ready = threadListGapReadyAtom(ada);
-        const waitForRepair = () => vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
-        await act(async () => {
-          ada.resetLiveTimeline('sync-back', 'sync-forward');
-          expect(appJotaiStore.get(ready)).toBe(false);
-          if (kind === 'retried')
-            await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure));
-          else await waitForRepair();
-        });
-        if (kind === 'retried') {
-          expect(appJotaiStore.get(ready)).toBe(false);
-          expect(snapshots).toHaveLength(renders);
-          await act(async () => {
-            mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
-            await waitForRepair();
-          });
-          expect(relations).toHaveBeenCalledTimes(2);
-          expect(existing?.findEventById(missed.getId()!)).toBeDefined();
-        } else {
-          expect(ada.getThread(rootId)).toBe(existing);
-          expect(existing?.replyToEvent?.getId()).toBe(missed.getId());
-          expect(existing?.findEventById(missed.getId()!)).toBeUndefined();
-        }
-        expect(onTimeline.mock.calls.some(([, , , , data]) => data.liveEvent)).toBe(false);
-        expect(snapshots).toHaveLength(renders + 1);
-        expect(order()).toEqual([ada.roomId, bo.roomId]);
-      } finally {
-        stop();
-        warn.mockRestore();
-        Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
-      }
     }
-  );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const stop = relistThreadsAfterGaps(mx);
+    try {
+      await add(bo, event(bo.roomId, 200));
+      await ada.createThreadsTimelineSets();
+      await ada.fetchRoomThreads();
+      const existing = ada.getThread(rootId);
+      if (!existing) throw new Error('Expected the initial thread to be listed');
+      expect(existing.replyToEvent?.getId()).toBe(prior.event_id);
+      if (kind === 'retried') {
+        existing.initialEventsFetched = true;
+        await add(ada, new MatrixEvent(prior));
+      }
+      const { snapshots, order } = mount(mx, [ada.roomId, bo.roomId]);
+      expect(order()).toEqual([bo.roomId, ada.roomId]);
+      const renders = snapshots.length;
+      const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
+      mx.on(RoomEvent.Timeline, onTimeline);
+      list.mockImplementation(() =>
+        Promise.resolve({ start: 'after', chunk: [structuredClone(after)] })
+      );
+      const ready = threadListGapReadyAtom(ada);
+      const waitForRepair = () => vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
+      await act(async () => {
+        ada.resetLiveTimeline('sync-back', 'sync-forward');
+        expect(appJotaiStore.get(ready)).toBe(false);
+        if (kind === 'retried')
+          await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure));
+        else await waitForRepair();
+      });
+      if (kind === 'retried') {
+        expect(appJotaiStore.get(ready)).toBe(false);
+        expect(snapshots).toHaveLength(renders);
+        await act(async () => {
+          mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+          await waitForRepair();
+        });
+        expect(relations).toHaveBeenCalledTimes(2);
+        expect(existing.findEventById(missed.event_id)).toBeDefined();
+      } else {
+        expect(ada.getThread(rootId)).toBe(existing);
+        expect(existing.replyToEvent?.getId()).toBe(missed.event_id);
+        expect(existing.findEventById(missed.event_id)).toBeUndefined();
+      }
+      expect(onTimeline.mock.calls.some(([, , , , data]) => data.liveEvent)).toBe(false);
+      expect(snapshots).toHaveLength(renders + 1);
+      expect(order()).toEqual([ada.roomId, bo.roomId]);
+    } finally {
+      stop();
+      warn.mockRestore();
+      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
+    }
+  });
 
   it('moves a conversation to the top when a new message arrives in it', () => {
     const { order, message } = setup();
