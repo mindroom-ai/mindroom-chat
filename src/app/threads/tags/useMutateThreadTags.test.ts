@@ -13,7 +13,6 @@ import {
   getPendingThreadTagRootIds,
   resetPendingThreadTagsForTests,
   setPendingThreadTag,
-  settlePendingThreadTags,
   withPendingThreadTags,
 } from './threadTagPending';
 import {
@@ -121,11 +120,12 @@ const makePerTagEvent = (
   threadRootId: string,
   tagName: string,
   content: Record<string, unknown>,
-  sender = '@alice:example.org'
+  sender = '@alice:example.org',
+  eventId = `$per-tag-${threadRootId}-${tagName}`
 ) =>
   new MatrixEvent({
     content,
-    event_id: `$per-tag-${threadRootId}-${tagName}`,
+    event_id: eventId,
     origin_server_ts: 1,
     room_id: '!room:example.org',
     sender,
@@ -143,15 +143,18 @@ const makeRoom = (
     getThread: (threadId: string) =>
       threadId === '$root' ? ({ rootEvent: makeThreadRootEvent('$root') } as never) : undefined,
     findEventById: (eventId: string) => eventsById[eventId],
-    getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
+    getUnfilteredTimelineSet: () => ({
+      relations: { getChildEventsForEvent: () => undefined },
+      getTimelineForEvent: () => null,
+    }),
     getLiveTimeline: () => ({
       getState: () => ({
-        getStateEvents: (eventType: string, stateKey?: string) =>
-          eventType === MINDROOM_THREAD_TAGS_EVENT
-            ? [...events]
-            : stateKey === undefined
-              ? []
-              : undefined,
+        getStateEvents: (eventType: string, stateKey?: string) => {
+          const matching = eventType === MINDROOM_THREAD_TAGS_EVENT ? [...events] : [];
+          return stateKey === undefined
+            ? matching
+            : matching.find((e) => e.getStateKey() === stateKey);
+        },
       }),
     }),
   }) as unknown as Room;
@@ -184,7 +187,9 @@ describe('useMutateThreadTags', () => {
 
   beforeEach(() => {
     sendStateEvent.mockReset();
-    sendStateEvent.mockResolvedValue(undefined);
+    sendStateEvent.mockImplementation(async () => ({
+      event_id: `$write-${sendStateEvent.mock.calls.length}`,
+    }));
     mockedGetValidThreadRootEvent.mockReset();
     mockedGetValidThreadRootEvent.mockImplementation(
       threadUtilsMockState.defaultGetValidThreadRootEvent!
@@ -360,7 +365,7 @@ describe('useMutateThreadTags', () => {
       const store = createStore();
       const mx = makeClient(room);
       sendStateEvent
-        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({ event_id: '$resolve' })
         .mockRejectedValueOnce(new Error('Clear failed'));
       await expect(setThreadResolved(mx, room, '$root', true, store)).rejects.toThrow(
         'Clear failed'
@@ -453,7 +458,9 @@ describe('useMutateThreadTags', () => {
       const { mx, room, store } = setupBatch(ids);
       const failedKey = buildPerTagStateKey('$failed', 'resolved');
       sendStateEvent.mockImplementation((_roomId, _type, _content, stateKey: string) =>
-        stateKey === failedKey ? Promise.reject(new Error('Resolve failed')) : Promise.resolve()
+        stateKey === failedKey
+          ? Promise.reject(new Error('Resolve failed'))
+          : Promise.resolve({ event_id: `$write-${sendStateEvent.mock.calls.length}` })
       );
 
       const result = await resolveThreadsBatch(mx, room, ids, store);
@@ -485,7 +492,9 @@ describe('useMutateThreadTags', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       const snoozeKey = buildPerTagStateKey('$root', 'snoozed');
       sendStateEvent.mockImplementation((_roomId, _type, _content, stateKey: string) =>
-        stateKey === snoozeKey ? Promise.reject(error) : Promise.resolve()
+        stateKey === snoozeKey
+          ? Promise.reject(error)
+          : Promise.resolve({ event_id: `$write-${sendStateEvent.mock.calls.length}` })
       );
 
       const result = await resolveThreadsBatch(mx, room, ids, store);
@@ -554,6 +563,7 @@ describe('useMutateThreadTags', () => {
         inFlight -= 1;
         if (reopening && stateKey === firstFailKey) throw firstError;
         if (reopening && stateKey === thirdFailKey) throw new Error('Third reopen failed');
+        return { event_id: `$write-${stateKey}` };
       });
 
       await resolveThreadsBatch(mx, room, ids, store);
@@ -819,16 +829,36 @@ describe('useMutateThreadTags', () => {
     renderer.unmount();
   });
 
-  it('removes an older live snooze even if a snooze update is pending', async () => {
-    const old = { set_by: '@alice:example.org', set_at: ISO_1 };
-    const room = makeRoom([makePerTagEvent('$root', 'snoozed', old)]);
-    const mx = makeClient(room);
-    await writeThreadTag(mx, room, '$root', 'snoozed', true, { set_at: ISO_2 });
-    await writeThreadTag(mx, room, '$root', 'snoozed', false);
-    expect(pendingTags(room, '$root')).toEqual({ tags: {} });
-    settlePendingThreadTags(room.roomId, '$root', { tags: {} });
-    expect(pendingTags(room, '$root')).toBeUndefined();
-  });
+  it.each(['current ack', 'old ack', 'old rejection'])(
+    'handles a Reopen echo before %s',
+    async (completion) => {
+      const events: MatrixEvent[] = [];
+      const room = makeRoom(events);
+      const mx = makeClient(room);
+      let finish!: (response: { event_id: string }) => void;
+      let reject!: (error: Error) => void;
+      sendStateEvent.mockImplementationOnce(
+        () =>
+          new Promise((resolve, fail) => {
+            finish = resolve;
+            reject = fail;
+          })
+      );
+      const first = setThreadResolved(mx, room, '$root', false);
+      if (completion !== 'current ack') await setThreadResolved(mx, room, '$root', false);
+      events.push(makePerTagEvent('$root', 'resolved', {}, '@alice:example.org', '$first-reopen'));
+      if (completion === 'old rejection') {
+        reject(new Error('Failed'));
+        await expect(first).rejects.toThrow('Failed');
+      } else {
+        finish({ event_id: '$first-reopen' });
+        await first;
+      }
+      expect(pendingTags(room, '$root')).toEqual(
+        completion === 'current ack' ? undefined : { tags: {} }
+      );
+    }
+  );
 
   it.each(['rejection', 'expiry'])('rolls back a pending Reopen on %s', async (outcome) => {
     vi.useFakeTimers();

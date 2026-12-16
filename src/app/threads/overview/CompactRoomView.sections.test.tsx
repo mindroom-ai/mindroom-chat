@@ -350,11 +350,12 @@ describe('Compact order while scanning with the mouse', () => {
 
   it('does not bypass on tag settlement or on a local update in another room', () => {
     vi.useFakeTimers();
-    setPendingThreadTag(ROOM_ID, '$a', 'resolved', null);
+    const resolved = { set_by: '@me:example.org', set_at: '2026-09-21T00:00:00Z' };
+    setPendingThreadTag(ROOM_ID, '$a', 'resolved', resolved);
     const { rerender } = render(view(ids, false));
     move();
     act(() => {
-      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} });
+      settlePendingThreadTags(ROOM_ID, '$a', { tags: { resolved } });
       setPendingThreadTag('!other:example.org', '$c', 'resolved', null);
     });
     rerender(view(['$c', '$b', '$a'], false));

@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { RoomEvent, RoomStateEvent, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -34,15 +34,14 @@ import {
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import {
-  buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
 } from '../../event-store/threads/threadTags';
 import { StateEvent } from '../../matrix/types/room';
-import { getStateEvent } from '../../matrix/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
 import {
   hasPendingThreadTags,
+  observePendingThreadTagEcho,
   settlePendingThreadTags,
   subscribePendingThreadTags,
 } from '../tags/threadTagPending';
@@ -553,6 +552,17 @@ export const useCrossRoomThreadIndex = () => {
         }
       };
 
+      const handleTimelineEvent: RoomEventHandlerMap[RoomEvent.Timeline] = (
+        event,
+        _room,
+        older,
+        removed,
+        data
+      ) => {
+        if (!older && !removed && data?.liveEvent) observePendingThreadTagEcho(room, event, true);
+        handleTimeline(event);
+      };
+
       let prevActiveThreads: ReadonlySet<string> = new Set();
       let prevExpiryTs: number | undefined;
       const syncActiveRuns = (reconcileEntries = true) => {
@@ -618,7 +628,7 @@ export const useCrossRoomThreadIndex = () => {
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
       room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
-      room.on(RoomEvent.Timeline, handleTimeline);
+      room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
       room.on(ThreadEvent.New, handleThread);
       room.on(ThreadEvent.Update, handleThread);
@@ -662,7 +672,7 @@ export const useCrossRoomThreadIndex = () => {
         room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
         room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
         room.removeListener(RoomEvent.Receipt, handleReceipt);
-        room.removeListener(RoomEvent.Timeline, handleTimeline);
+        room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
         room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
         room.removeListener(ThreadEvent.New, handleThread);
         room.removeListener(ThreadEvent.Update, handleThread);
@@ -788,11 +798,7 @@ export const useCrossRoomThreadIndex = () => {
       if (room && roomDisposers.has(room.roomId)) refreshRoomRuns(room);
     };
 
-    const handleStateEvent = (
-      event: MatrixEvent,
-      roomState: { roomId?: string },
-      replacedEvent?: MatrixEvent | null
-    ) => {
+    const handleStateEvent = (event: MatrixEvent, roomState: { roomId?: string }) => {
       const type = event.getType();
       const pinsChanged = matchesEnum(type, StateEvent.RoomPinnedEvents);
       const jobsChanged = type === MINDROOM_BACKGROUND_JOBS_EVENT;
@@ -832,19 +838,13 @@ export const useCrossRoomThreadIndex = () => {
         const parsed = parsePerTagStateKey(stateKey);
         const threadRootId = parsed?.threadRootId ?? stateKey;
         if (hasPendingThreadTags(room.roomId, threadRootId, parsed?.tagName)) {
+          observePendingThreadTagEcho(room, event);
           const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
-          const tombstone =
-            parsed !== null &&
-            stateKey === buildPerTagStateKey(threadRootId, parsed.tagName) &&
-            !event.isRedacted() &&
-            Object.keys(event.getContent()).length === 0 &&
-            event.getId() !== replacedEvent?.getId() &&
-            getStateEvent(room, type, stateKey) === event;
           settlePendingThreadTags(
             room.roomId,
             threadRootId,
             liveContent ?? { tags: {} },
-            parsed ? { tagName: parsed.tagName, tombstone } : undefined
+            parsed?.tagName
           );
         }
         enqueueThread(room.roomId, threadRootId);

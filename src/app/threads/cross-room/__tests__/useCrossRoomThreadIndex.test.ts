@@ -21,6 +21,7 @@ import {
   RoomState,
   RoomStateEvent,
   MatrixEvent as StateMatrixEvent,
+  type MatrixClient,
 } from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
@@ -62,6 +63,7 @@ import {
   PowerLevelsContextProvider,
   getPowersLevelFromMatrixEvent,
 } from '../../../matrix/hooks/usePowerLevels';
+import { writeThreadTag } from '../../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../../tags/useRoomThreadTags';
 import { useThreadTags } from '../../tags/useThreadTags';
 
@@ -155,6 +157,7 @@ const makeTimelineSet = (events: MatrixEvent[]) => ({
   relations: {
     getChildEventsForEvent: () => undefined,
   },
+  getTimelineForEvent: () => null,
   getLiveTimeline: () => ({
     getEvents: () => events,
     getNeighbouringTimeline: () => undefined,
@@ -674,12 +677,17 @@ describe('useCrossRoomThreadIndex', () => {
 
   it.each(['separate', 'coalesced'])('reconciles Reopen with %s state echoes', async (delivery) => {
     const threadRootId = '$root';
-    const { room } = makeRoom();
+    const { room, root } = makeRoom();
+    Object.defineProperty(root, 'isThreadRoot', { value: true });
     const roomState = new RoomState(room.roomId);
     vi.mocked(room.getLiveTimeline).mockReturnValue({ getState: () => roomState } as never);
     const mx = {
       ...makeClient(room),
       getSafeUserId: () => '@me:example.org',
+      sendStateEvent: vi
+        .fn()
+        .mockResolvedValueOnce({ event_id: '$echo-300' })
+        .mockResolvedValueOnce({ event_id: '$echo-350' }),
     };
     Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
@@ -747,25 +755,20 @@ describe('useCrossRoomThreadIndex', () => {
       await act(() => roomState.setStateEvents([event]));
       await flushIndex();
     };
-    const previousTombstone = makeEcho(RESOLVED_TAG, {}, 200);
-    await publish(previousTombstone);
+    const write = (present: boolean) =>
+      writeThreadTag(mx as unknown as MatrixClient, room, threadRootId, RESOLVED_TAG, present, {
+        set_at: metadata.set_at,
+      });
+    await publish(makeEcho(RESOLVED_TAG, {}, 200));
     expectResolved(false);
-    act(() => setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, metadata));
+    await act(() => write(true));
     await flushIndex();
     expectResolved(true);
     expect(entry()?.resolvedTs).toBeUndefined();
 
-    // Reopen before live state has seen either write.
-    act(() => setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null));
+    await act(() => write(false));
     await flushIndex();
     expectResolved(false);
-    await publish(previousTombstone); // Replaying the same state is not a new removal.
-    await publish(
-      new StateMatrixEvent({ ...makeEcho(RESOLVED_TAG, {}, 250).event, state_key: threadRootId })
-    );
-    // Simulate a same-key event notification that did not update the forward state.
-    act(() => mx.emit(RoomStateEvent.Events, makeEcho(RESOLVED_TAG, {}, 275), roomState));
-
     const snooze = { ...metadata, data: { until: '2099-09-22T00:00:00Z' } };
     act(() => {
       setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, snooze);
@@ -774,16 +777,24 @@ describe('useCrossRoomThreadIndex', () => {
     });
     expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
 
+    const removal = makeEcho(RESOLVED_TAG, {}, 350);
+    const participant = makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org');
     if (delivery === 'separate') {
       await publish(makeEcho(RESOLVED_TAG, metadata, 300));
       expectResolved(false);
+      await publish(makeEcho(RESOLVED_TAG, {}, 325)); // An older removal, not the acknowledged ID.
       expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
-      await publish(makeEcho(RESOLVED_TAG, {}, 350));
+      await publish(removal);
       expectResolved(false);
       expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+      await publish(participant);
+    } else {
+      // state_after keeps the participant's new Resolve; our removal arrives only in the timeline.
+      await publish(participant);
+      expectResolved(false);
+      act(() => room.emit(RoomEvent.Timeline, removal, room, false, false, { liveEvent: true }));
+      await flushIndex();
     }
-    // With state_after, only this winner is applied; the local echoes are timeline-only.
-    await publish(makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org'));
     expectResolved(true);
     expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
     await act(async () => renderer.unmount());

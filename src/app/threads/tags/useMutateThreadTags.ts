@@ -14,7 +14,6 @@ import {
   normalizeTagName,
   RESOLVED_TAG,
   SNOOZED_TAG,
-  type ThreadTagsContent,
 } from '../../event-store/threads/threadTags';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isThreadPinned } from '../../event-store/threads/threadPinning';
@@ -27,8 +26,8 @@ import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
+  acknowledgePendingThreadTagRemoval,
   clearPendingThreadTag,
-  hasPendingThreadTags,
   setPendingThreadTag,
   withPendingThreadTags,
 } from './threadTagPending';
@@ -100,37 +99,32 @@ export async function writeThreadTag(
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
-  // Only a removal replacing an optimistic addition needs to know what is already live.
-  const liveTagPresent =
-    !present &&
-    hasPendingThreadTags(room.roomId, ...pending) &&
-    !!getLiveThreadTags(room, validThreadRootId).tags[pending[1]];
-  setPendingThreadTag(room.roomId, ...pending, content ?? null, liveTagPresent);
+  const receipt = {};
+  setPendingThreadTag(room.roomId, ...pending, content ?? null, receipt);
   try {
-    await mx.sendStateEvent(
+    const response = await mx.sendStateEvent(
       room.roomId,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       MINDROOM_THREAD_TAGS_EVENT as any,
       content ?? {},
       stateKey
     );
+    if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
   } catch (err) {
-    clearPendingThreadTag(room.roomId, ...pending);
+    clearPendingThreadTag(room.roomId, ...pending, receipt);
     throw err;
   }
 }
 
-const getLiveThreadTags = (room: Room, threadRootId: string): ThreadTagsContent => {
+const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
-  return aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
+  const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
+  return withPendingThreadTags(room.roomId, threadRootId, live);
 };
-
-const getEffectiveThreadTags = (room: Room, threadRootId: string) =>
-  withPendingThreadTags(room.roomId, threadRootId, getLiveThreadTags(room, threadRootId));
 
 const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());

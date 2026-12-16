@@ -1,10 +1,19 @@
 import { useSyncExternalStore } from 'react';
-import type { TagMetadata, ThreadTagsContent } from '../../event-store/threads/threadTags';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+  parsePerTagStateKey,
+  type TagMetadata,
+  type ThreadTagsContent,
+} from '../../event-store/threads/threadTags';
+import { getStateEvent } from '../../matrix/room';
 
+// A sync that omits the acknowledged event leaves the overlay until expiry.
 const PENDING_TIMEOUT_MS = 15000;
 
-type TagWriteIdentity = Pick<TagMetadata, 'set_by' | 'set_at'>;
-type PendingTagWrite = { metadata: TagMetadata | null; superseded: TagWriteIdentity | undefined };
+type TagWriteReceipt = { eventId?: string };
+type PendingTagWrite = { metadata: TagMetadata | null; receipt?: TagWriteReceipt };
 
 /** This client's tag writes that room state does not show yet, one per tag and thread. */
 const pendingTags = new Map<string, Map<string, PendingTagWrite>>();
@@ -63,14 +72,11 @@ export const setPendingThreadTag = (
   threadRootId: string,
   tagName: string,
   metadata: TagMetadata | null,
-  liveTagPresent = false
+  receipt?: TagWriteReceipt
 ) => {
   const key = pendingKey(roomId, threadRootId);
   const writes = pendingTags.get(key) ?? new Map<string, PendingTagWrite>();
-  // Undoing an addition over absence must mask its old echo, not a different tag write.
-  const previous = !metadata && !liveTagPresent ? writes.get(tagName)?.metadata : undefined;
-  const superseded = previous ? { set_by: previous.set_by, set_at: previous.set_at } : undefined;
-  writes.set(tagName, { metadata, superseded });
+  writes.set(tagName, { metadata, receipt });
   pendingTags.set(key, writes);
   clearPendingTimeout(key);
   pendingTimeouts.set(
@@ -82,23 +88,67 @@ export const setPendingThreadTag = (
   emitPendingChange(roomId, threadRootId);
 };
 
-/** Forgets one tag write, for example when sending it failed. */
-export const clearPendingThreadTag = (roomId: string, threadRootId: string, tagName: string) => {
+/** Forgets one tag write without clearing a replacement. */
+export const clearPendingThreadTag = (
+  roomId: string,
+  threadRootId: string,
+  tagName: string,
+  expected?: TagWriteReceipt,
+  local = true
+) => {
   const key = pendingKey(roomId, threadRootId);
   const writes = pendingTags.get(key);
-  if (!writes?.delete(tagName)) return;
+  if (!writes || (expected && writes.get(tagName)?.receipt !== expected) || !writes.delete(tagName))
+    return;
   if (writes.size === 0) {
     pendingTags.delete(key);
     clearPendingTimeout(key);
   }
-  emitPendingChange(roomId, threadRootId);
+  emitPendingChange(roomId, threadRootId, local);
 };
 
-const isWriteInState = (tag: TagMetadata | undefined, write: TagWriteIdentity) =>
-  !!tag && tag.set_by === write.set_by && tag.set_at === write.set_at;
+/** The echo may have arrived before the PUT response, even if state_after superseded it. */
+export const acknowledgePendingThreadTagRemoval = (
+  room: Room,
+  threadRootId: string,
+  tagName: string,
+  receipt: TagWriteReceipt,
+  eventId: string
+) => {
+  const write = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName);
+  if (!eventId || write?.receipt !== receipt) return;
+  receipt.eventId = eventId;
+  const stateKey = buildPerTagStateKey(threadRootId, tagName);
+  const timelines = room.getUnfilteredTimelineSet();
+  const holder = timelines.getTimelineForEvent(eventId);
+  if (
+    getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getId() === eventId ||
+    (holder && timelines.isTimelineInLiveChain(holder))
+  ) {
+    clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
+  }
+};
 
-const isDifferentWrite = (tag: TagMetadata | undefined, superseded: TagWriteIdentity | undefined) =>
-  !!superseded && !!tag && !isWriteInState(tag, superseded);
+/** Only the acknowledged removal can settle the overlay, not absence or another write. */
+export const observePendingThreadTagEcho = (room: Room, event: MatrixEvent, live = false) => {
+  if (event.getType() !== MINDROOM_THREAD_TAGS_EVENT) return;
+  const eventId = event.getId();
+  const stateKey = event.getStateKey();
+  const parsed = stateKey && parsePerTagStateKey(stateKey);
+  if (!eventId || !parsed) return;
+  const { threadRootId, tagName } = parsed;
+  const receipt = pendingTags.get(pendingKey(room.roomId, threadRootId))?.get(tagName)?.receipt;
+  if (
+    receipt?.eventId === eventId &&
+    stateKey === buildPerTagStateKey(threadRootId, tagName) &&
+    (live || getStateEvent(room, MINDROOM_THREAD_TAGS_EVENT, stateKey)?.getId() === eventId)
+  ) {
+    clearPendingThreadTag(room.roomId, threadRootId, tagName, receipt, false);
+  }
+};
+
+const isWriteInState = (tag: TagMetadata | undefined, write: TagMetadata) =>
+  !!tag && tag.set_by === write.set_by && tag.set_at === write.set_at;
 
 /** The thread's live tags with this client's pending writes on top; `live` itself without any. */
 export const withPendingThreadTags = (
@@ -109,9 +159,9 @@ export const withPendingThreadTags = (
   const writes = pendingTags.get(pendingKey(roomId, threadRootId));
   if (!writes) return live;
   const tags = { ...live.tags };
-  writes.forEach(({ metadata, superseded }, tagName) => {
+  writes.forEach(({ metadata }, tagName) => {
     if (metadata) tags[tagName] = metadata;
-    else if (!isDifferentWrite(tags[tagName], superseded)) delete tags[tagName];
+    else delete tags[tagName];
   });
   return {
     tags: Object.fromEntries(
@@ -120,24 +170,20 @@ export const withPendingThreadTags = (
   };
 };
 
-/** An undo over absence stays pending until a new tombstone or a different addition arrives. */
+/** Matching aggregate metadata still settles additions, limited to one tag for per-tag events. */
 export const settlePendingThreadTags = (
   roomId: string,
   threadRootId: string,
   live: ThreadTagsContent,
-  echo?: { tagName: string; tombstone: boolean }
+  echoedTagName?: string
 ) => {
   const key = pendingKey(roomId, threadRootId);
   const writes = pendingTags.get(key);
   if (!writes) return;
   const before = writes.size;
-  writes.forEach(({ metadata, superseded }, tagName) => {
-    if (echo && tagName !== echo.tagName) return;
-    const tag = live.tags[tagName];
-    const settled = metadata
-      ? isWriteInState(tag, metadata)
-      : isDifferentWrite(tag, superseded) || (!tag && (!superseded || echo?.tombstone));
-    if (settled) writes.delete(tagName);
+  writes.forEach(({ metadata }, tagName) => {
+    if (echoedTagName !== undefined && tagName !== echoedTagName) return;
+    if (metadata && isWriteInState(live.tags[tagName], metadata)) writes.delete(tagName);
   });
   if (writes.size === before) return;
   if (writes.size === 0) {
