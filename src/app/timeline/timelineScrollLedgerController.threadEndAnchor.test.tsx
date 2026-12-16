@@ -16,6 +16,7 @@ import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
 import { PasteInlinePreview } from '../messages/content/PasteInlinePreview';
 import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
+import { PreviewPlayer } from '../messages/url-preview/UrlPreviewMedia';
 import { WorkflowQuestionCard } from '../messages/workflow-run/WorkflowQuestionCard';
 import { FootnoteItem, FootnoteLink, FootnoteScopeProvider } from '../rich-text/Footnote';
 import { ScrollableTable } from '../rich-text/ScrollableTable';
@@ -886,6 +887,32 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render();
     expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBeGreaterThan(500);
     expect(scrollElement.scrollTop).toBe(0);
+  });
+
+  it('keeps a playing inline URL preview in view when the rest of the thread arrives', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <MatrixClientProvider value={client}>
+        <PreviewPlayer
+          player={{ url: 'https://example.org/watch', embed: 'https://example.org/embed' }}
+          title="Example video"
+        />
+      </MatrixClientProvider>
+    );
+    const play = within(scrollElement).getByRole('button', { name: 'Play video' });
+    fireEvent.pointerDown(play, { pointerId: 1 });
+    fireEvent.pointerUp(play, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => play.click());
+    expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
   });
 
   it.each(['summary', 'default-details', 'show-full', 'fade', 'todo'] as const)(

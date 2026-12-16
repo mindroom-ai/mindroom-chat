@@ -261,6 +261,7 @@ export function PreviewPlayer({
               aria-label={t(
                 status === 'error' ? 'sharedUi.videoContent.retry' : 'sharedUi.urlPreview.play'
               )}
+              data-message-disclosure-toggle=""
               onClick={() => setStatus('playing')}
             >
               <PlayTriangle />
