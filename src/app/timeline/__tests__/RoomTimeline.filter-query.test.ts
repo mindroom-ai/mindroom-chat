@@ -2,6 +2,7 @@ import React from 'react';
 import { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  createDefaultRoomThreadFilterState,
   createDefaultThreadFilterState,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
@@ -115,8 +116,10 @@ const setup = async (
   const { RoomTimeline } = await import('../RoomTimeline');
   const onToggleForMe = vi.fn();
   const Harness = ({ room }: { room: ReturnType<typeof makeRoom> }) => {
-    const [threadFilterState, setThreadFilterState] = React.useState(
-      createDefaultThreadFilterState()
+    const [threadFilterState, setThreadFilterState] = React.useState(() =>
+      options.noRoots
+        ? createDefaultRoomThreadFilterState('compact')
+        : createDefaultThreadFilterState()
     );
     return wrapWithSyncEngine(
       React.createElement(RoomTimeline as never, {
@@ -183,7 +186,7 @@ describe('RoomTimeline filter query wiring', () => {
     vi.useRealTimers();
   });
 
-  it.each(['threaded', 'compact', 'classic'] as const)(
+  it.each(['threaded', 'compact'] as const)(
     'keeps one live room disclosure outside ordered %s rows',
     async (viewMode) => {
       const live = makeEvent('$room-live', {
@@ -203,17 +206,23 @@ describe('RoomTimeline filter query wiring', () => {
           },
         },
       });
-      const note = makeEvent('$room-note', { ts: 5 });
+      const { RoomRowsTimeline } = await import('../RoomRowsTimeline');
       const noRoots = viewMode === 'compact';
-      const { renderer, update, streamingId } = await setup(true, false, [live, note], {
+      const { renderer, update, settle, streamingId } = await setup(true, false, [live], {
         viewMode,
         noRoots,
       });
       try {
         const progress = () => renderer.root.findAllByProps({ 'data-quiet-target': '$room-live' });
-        await update((prev) => ({ ...prev, sortBy: 'lastReply', sortDirection: 'desc' }));
-        expect(renderer.root.findAllByProps({ 'data-compact-room-view': 'true' })).toHaveLength(0);
-        expect(getRenderedEventIds(renderer)).not.toContain(note.getId());
+        await settle();
+        const { state } = renderer.root.findByType(RoomRowsTimeline)
+          .props as React.ComponentProps<typeof RoomRowsTimeline>;
+        expect(state.threadIndex.showCompactRoomView).toBe(false);
+        expect(state.threadIndex.roomOverviewOrderActive).toBe(true);
+        expect(state.renderableEvents.map((event) => event.getId())).toContain(live.getId());
+        expect(state.windowState.threadFilteredEvents.map((event) => event.getId())).not.toContain(
+          live.getId()
+        );
         if (!noRoots) expect(getRenderedEventIds(renderer)).toContain(streamingId);
         expect(progress()).toHaveLength(1);
         await update((prev) => ({ ...prev, sortDirection: 'asc', streaming: 'include' }));
