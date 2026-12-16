@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "緊湊檢視",
+        "useRoomDefault": "使用房間預設檢視",
         "threadFiltersActive": "討論串篩選器（已啟用）",
         "mindroomSettings": "MindRoom 設定"
       },

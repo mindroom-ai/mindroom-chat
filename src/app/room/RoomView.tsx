@@ -741,7 +741,11 @@ export function RoomView(props: RoomViewProps) {
               viewOverride={
                 roomTimelineViewMode === viewMode
                   ? stableHeaderProps.viewOverride
-                  : { viewMode: roomTimelineViewMode, setViewMode: NOOP }
+                  : {
+                      ...stableHeaderProps.viewOverride,
+                      viewMode: roomTimelineViewMode,
+                      setViewMode: NOOP,
+                    }
               }
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}

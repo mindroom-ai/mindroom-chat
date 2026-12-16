@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Tampilan ringkas",
+        "useRoomDefault": "Gunakan tampilan bawaan ruangan",
         "threadFiltersActive": "Filter utas (aktif)",
         "mindroomSettings": "Pengaturan MindRoom"
       },

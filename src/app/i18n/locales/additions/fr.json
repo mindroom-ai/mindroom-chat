@@ -2258,6 +2258,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vue compacte",
+        "useRoomDefault": "Utiliser la vue par défaut du salon",
         "threadFiltersActive": "Filtres de fils (actifs)",
         "mindroomSettings": "Paramètres MindRoom"
       },
