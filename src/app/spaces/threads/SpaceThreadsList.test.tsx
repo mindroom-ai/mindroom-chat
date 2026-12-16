@@ -13,7 +13,6 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   stubColumnLayout,
   stubCompactLayout,
-  stubVisibleCompactCard,
   tickFrames,
 } from '../../threads/overview/compactBlocks.test.shared';
 import type { DesktopBridge, DesktopShellEvent } from '../../lib/desktopBridge';
@@ -133,7 +132,8 @@ const renderScenario = ({
 
 const swipeCard = (shell: HTMLElement, toX = 70) => {
   const track = shell.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
-  vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
+  if (!track.getBoundingClientRect().width)
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 100));
   track.setPointerCapture = vi.fn();
   const pointer = (type: string, x: number) => {
     const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 60 });
@@ -435,6 +435,7 @@ describe('AllThreadsList in a Space', () => {
       const beta = shellOf(ROOM_B, '$shared');
       const betaButton = beta.querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
       act(() => betaButton.focus());
+      const oldBottom = beta.getBoundingClientRect().bottom;
 
       await act(async () => {
         swipeCard(alpha);
@@ -459,7 +460,10 @@ describe('AllThreadsList in a Space', () => {
         expect(copy?.textContent).toContain('Alpha');
         expect(layout.glided()).toContain(b.key);
       } else {
-        expect(layout.left()).toEqual([]);
+        const extentBottom = beta.closest(`.${ColumnExtent}`)!.getBoundingClientRect().bottom;
+        expect(oldBottom).toBeGreaterThan(extentBottom);
+        expect(beta.getBoundingClientRect().bottom).toBeLessThan(extentBottom);
+        expect(layout.left()).toHaveLength(0);
         expect(layout.glided()).toEqual([]);
       }
     }

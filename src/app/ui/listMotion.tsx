@@ -179,7 +179,7 @@ const play = (
   // First read every destination, including where a visible row moved out of view.
   const destinations = readRows(all);
   const keys = new Set(all.map((row) => row.getAttribute(ROW)));
-  const moves: { row: HTMLElement; dx: number; dy: number }[] = [];
+  const moves: { row: HTMLElement; from: DOMRect; dx: number; dy: number }[] = [];
   const left: Place[] = [];
   let stayed = false;
   before.rows.forEach((was, key) => {
@@ -192,6 +192,7 @@ const play = (
     if (!samePlace(now.rect, was.rect)) {
       moves.push({
         row: now.row,
+        from: was.rect,
         dx: was.rect.left - now.rect.left,
         dy: was.rect.top - now.rect.top,
       });
@@ -205,8 +206,22 @@ const play = (
   const fold = left.find(({ row, rect }) => {
     const cue = row.getAttribute(FOLD_CUE);
     if (cue === null || Number(cue) <= now) return false;
+    const extent = list.getBoundingClientRect();
     // The copy may not extend the scroll range now that the actual row is gone.
-    return rect.bottom + top <= list.getBoundingClientRect().height + 0.5;
+    if (rect.bottom + top > extent.height + 0.5) return false;
+    // A virtual column clips at its new extent. Don't hold a visible survivor outside it.
+    const viewport = foldOnly && list.parentElement?.getBoundingClientRect();
+    return (
+      !viewport ||
+      !moves.some(({ from }) => {
+        const shownTop = Math.max(from.top, viewport.top);
+        const shownBottom = Math.min(from.bottom, viewport.bottom);
+        return (
+          shownBottom > shownTop &&
+          (shownTop < extent.top - 0.5 || shownBottom > extent.bottom + 0.5)
+        );
+      })
+    );
   });
   if (foldOnly && !fold) return false;
   const foldAt = fold && Number(fold.row.getAttribute(FOLD_CUE));
@@ -364,7 +379,8 @@ class BeforeChange extends PureComponent<BeforeChangeProps> {
  * where that leaves them.
  *
  * A row cued by `cueListFold` can fold instead of fading if it actually leaves during the cue.
- * `foldOnly` opts a list into just this case, leaving its ordinary updates alone.
+ * `foldOnly` opts a clipped list into just this case, leaving its ordinary updates alone.
+ * It skips a fold that would clip a moving row in the list's parent viewport.
  *
  * A press in the list holds the plays of its rows where they show until its click or cancel, so
  * the pressed row stays under the pointer and gets the click. A row that glided on took the
