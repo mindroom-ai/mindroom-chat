@@ -38,8 +38,6 @@ export const tokenError = (error: unknown): MindroomServerError => {
 
 type ClientSession = { token: string; expiresAt: number };
 
-export { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
-
 const signInRefusal = (status: number, body?: unknown) =>
   new MindroomServerError(`MindRoom refused the sign-in (${status}).`, status, body);
 

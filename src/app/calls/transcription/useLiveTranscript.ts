@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { assertDispatchAuthorized } from '../../computer/clientSessions';
+import { assertDispatchAuthorized } from '../../lib/mindroomHttp';
 import { mindroomTransport, type MindroomTransport } from '../../computer/mindroomTransport';
 import { useMindroomDeploymentRoute } from '../../computer/useMindroomDeploymentRoute';
 import { useRoomMindroomServer } from '../../computer/useRoomMindroomServer';
@@ -33,7 +33,7 @@ export type LiveTranscriptView = {
 };
 
 type ReadView = Pick<LiveTranscriptView, 'state' | 'live'> & {
-  proof?: { client: LiveReader; signal: AbortSignal };
+  proof?: { read: LastRead; signal: AbortSignal };
 };
 type LiveReader = Pick<TranscriptionClient, 'live'>;
 
@@ -130,6 +130,7 @@ const useLiveCallReads = (
       read === last && shown.live?.roomId === roomId ? shown : { state: 'loading' }
     );
     const stop = new AbortController();
+    const proof = { read, signal: stop.signal };
     void pollLiveCall(
       client,
       roomId,
@@ -139,30 +140,33 @@ const useLiveCallReads = (
         if (externalCallId !== undefined && !matchesExternalCall(live, roomId, externalCallId)) {
           // The room can move on to another call while this row is still selected.
           read.lineId = undefined;
-          setView({ state: 'live' });
-          return;
+          setView({ state: 'live', proof });
+          return false;
         }
-        read.lineId = live.lines[live.lines.length - 1]?.id ?? read.lineId;
+        read.lineId = live.lines.at(-1)?.id ?? read.lineId;
         setView((shown) => ({
           state: 'live',
-          proof: { client, signal: stop.signal },
+          proof,
           live: applyLiveUpdate(shown.live, roomId, { type: 'live', live }),
         }));
+        return undefined;
       },
-      () => setView((shown) => ({ ...shown, state: 'unavailable' })),
+      () => setView((shown) => ({ ...shown, state: 'unavailable', proof })),
       read.lineId
     ).then((outcome) => {
-      if (outcome !== 'not-transcribed') return;
+      if (outcome !== 'not-transcribed' || stop.signal.aborted) return;
       read.lineId = undefined;
-      setView({ state: 'not-transcribed' });
+      setView({ state: 'not-transcribed', proof });
     });
     return () => stop.abort();
   }, [client, everyMs, externalCallId, reading, roomId]);
   if (!client) return { state: 'not-transcribed', serverKnown: false };
   const { state, live, proof } = view;
-  const currentProof = reading && proof?.client === client && !proof.signal.aborted;
-  if (externalCallId !== undefined && live && !currentProof) {
-    // A different or restarted reader has not proved anything live yet.
+  if (
+    proof?.read.client !== client ||
+    proof.read.roomId !== roomId ||
+    (externalCallId !== undefined && state === 'live' && (!reading || proof.signal.aborted))
+  ) {
     return { state: 'loading', serverKnown: true };
   }
   return { state, live, serverKnown: true };

@@ -930,6 +930,74 @@ describe('CallRow', () => {
     }
   );
 
+  it('retains the same room history and shows an outage when returning to the tab', async () => {
+    vi.useFakeTimers();
+    state.realPoll = true;
+    state.apiUrl = PUBLISHED;
+    signIn();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    let failed = false;
+    serveTranscript(() =>
+      failed
+        ? transcriptMiss(503)
+        : Response.json(externalCall(EXTERNAL_ROW.callId, 'Before hiding.'))
+    );
+    renderExternal(createStore());
+    press(button('Transcript'));
+    const advance = () => act(async () => vi.advanceTimersByTimeAsync(0));
+    const show = (visible: boolean) =>
+      act(() => {
+        visibility.mockReturnValue(visible ? 'visible' : 'hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    try {
+      await advance();
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Live transcript');
+      show(false);
+      failed = true;
+      show(true);
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Transcript');
+      await advance();
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Transcript');
+      expect(sideTranscript()?.textContent).toContain('Transcripts are unavailable');
+      expect(sideTranscript()?.textContent).toContain('Before hiding.');
+      failed = false;
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(sideTranscript()?.getAttribute('aria-label')).toBe('Live transcript');
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it.each(['empty', 'other'] as const)(
+    're-reads the selected call history after a %s poll',
+    async (miss) => {
+      vi.useFakeTimers();
+      state.realPoll = true;
+      state.apiUrl = PUBLISHED;
+      signIn();
+      const first = externalCall(EXTERNAL_ROW.callId, 'First line.', 'first');
+      const next = externalCall(EXTERNAL_ROW.callId, 'Next line.', 'next');
+      const reads: (string | null)[] = [];
+      serveTranscript((_origin, after) => {
+        reads.push(after);
+        if (reads.length === 1) return Response.json(first);
+        if (reads.length === 2)
+          return miss === 'empty'
+            ? transcriptMiss('empty')
+            : Response.json({ ...externalCall('other', ''), lines: [] });
+        return Response.json(
+          after === 'first' ? next : { ...next, lines: [...first.lines, ...next.lines] }
+        );
+      });
+      renderExternal(createStore());
+      press(button('Transcript'));
+      await act(async () => vi.advanceTimersByTimeAsync(4_000));
+      expect(sideTranscript()?.textContent).toContain('First line. Next line.');
+      expect(reads).toEqual([null, 'first', null]);
+    }
+  );
+
   it('keeps a restarted external row neutral and labels only an exact current read live', () => {
     renderExternal(createStore());
     inView(true);
