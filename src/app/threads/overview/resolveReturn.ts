@@ -72,7 +72,7 @@ export function useResolveReturn(
     let presentation: ReturnType<typeof frame.show>;
     let played = false;
     const stop = () => {
-      presentation?.finish();
+      dispose();
       if (resolveReturnFrame() === frame) rememberResolveReturn(undefined);
     };
     const refresh = () => {
@@ -106,13 +106,16 @@ export function useResolveReturn(
       if (document.visibilityState === 'hidden') stop();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      frame.refresh = refreshRef.current = undefined;
+    const dispose = () => {
+      if (refreshRef.current !== refresh) return;
+      refreshRef.current = undefined;
+      if (frame.refresh === refresh) frame.refresh = undefined;
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       unwatchScroll?.();
       presentation?.finish();
     };
+    return dispose;
   }, [departure, host, paused, route, scope]);
 
   // React commits the optimistic membership change before we need to paint the held frame.

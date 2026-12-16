@@ -61,6 +61,7 @@ type ReturnOptions = {
   includeDone?: boolean;
   measureColumns?: boolean;
   changedFilter?: boolean;
+  stillResolved?: () => boolean;
 };
 
 function ResolveControls({
@@ -134,6 +135,7 @@ function ReturningList({
   includeDone,
   measureColumns,
   changedFilter,
+  stillResolved = () => state.resolved,
 }: ReturnOptions) {
   useResolveReturnVisit(undefined);
   const location = useLocation();
@@ -186,7 +188,7 @@ function ReturningList({
   const controls = (
     <ResolveControls
       resolve={() => {
-        acknowledge = prepareResolveReturn(location, room, '$a', true, () => state.resolved)!;
+        acknowledge = prepareResolveReturn(location, room, '$a', true, stillResolved)!;
         state.resolved = !undo;
         setResolved(!undo);
         if (!delayed) acknowledge(true);
@@ -391,6 +393,40 @@ it('drops the playing acknowledgement as soon as Undo reopens the thread', async
     clearPendingThreadTag(room, '$a', RESOLVED_TAG);
   }
 });
+
+it.each([false, true])(
+  'stops reading the resolve receipt after playback (reduced: %s)',
+  async (reduced) => {
+    vi.useFakeTimers();
+    if (reduced) {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(prefers-reduced-motion: reduce)',
+      }));
+    }
+    const stillResolved = vi.fn(() => state.resolved);
+    const page = startReturn({ stillResolved });
+    resolveAndBack(page);
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    expect(page.container.querySelector(PLAYING)).not.toBeNull();
+    expect(stillResolved).toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(LONGEST_PLAY_MS));
+    expect(page.container.querySelector(DEPARTURE)).toBeNull();
+    stillResolved.mockClear();
+
+    page.rerender(
+      <MemoryRouter initialEntries={[OVERVIEW]}>
+        <ReturningList stillResolved={stillResolved} />
+      </MemoryRouter>
+    );
+    expect(stillResolved).not.toHaveBeenCalled();
+    try {
+      act(() => setPendingThreadTag(room, '$a', RESOLVED_TAG, null));
+      expect(stillResolved).not.toHaveBeenCalled();
+    } finally {
+      clearPendingThreadTag(room, '$a', RESOLVED_TAG);
+    }
+  }
+);
 
 it('holds the old card through a cancelled phone swipe and the live Back slide', async () => {
   vi.useFakeTimers();

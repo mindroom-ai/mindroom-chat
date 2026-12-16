@@ -219,15 +219,15 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
         // No intermediate paint or movement for reduced motion. The hold ends in one jump.
         if (!motionAllowed()) {
           mark();
-          timer = window.setTimeout(finish, STATIC_HOLD_MS);
+          timer = window.setTimeout(stop, STATIC_HOLD_MS);
           return;
         }
         raf = window.requestAnimationFrame(() => {
-          if (!motionAllowed()) return finish();
+          if (!motionAllowed()) return stop();
           void getComputedStyle(copy).opacity;
           mark();
           parts.forEach((part) => part.play());
-          timer = window.setTimeout(finish, LONGEST_PLAY_MS);
+          timer = window.setTimeout(stop, LONGEST_PLAY_MS);
         });
       },
     };
