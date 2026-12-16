@@ -1,6 +1,7 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { WORKFLOW_QUESTION_CONTENT_KEY } from '../../matrix/protocol/workflowRunContent';
 import {
   AGENT,
@@ -63,6 +64,18 @@ describe('planWorkflowRunShelves', () => {
     ]);
     expect([...result.byAnchor.keys()]).toEqual(['$run1', '$run4']);
     expect([...result.hiddenEventIds]).toEqual(['$run2', '$run5']);
+  });
+
+  it.each([true, false])('only splits shelves at a visible Working disclosure (%s)', (show) => {
+    const parent = new MatrixEvent({
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      event_id: '$working',
+      content: { 'io.mindroom.scheduled_run': { outcome: 'running' } },
+    });
+    const result = plan([workflowEvent(1), parent, workflowEvent(2)], {
+      isFoldBreak: (id: string) => show && id === '$working',
+    });
+    expect([...result.hiddenEventIds]).toEqual(show ? [] : ['$run2']);
   });
 
   it('sums known costs exactly before reporting a partial total', () => {

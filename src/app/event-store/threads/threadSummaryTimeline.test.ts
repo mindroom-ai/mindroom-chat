@@ -1,5 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { planThreadSummaryTimeline } from './threadSummaryTimeline';
 
 const summary = (id: string, text: string, messageCount = 1) =>
@@ -202,6 +203,23 @@ describe('thread summary timeline plan', () => {
 
     expect(plan.hiddenEventIds.size).toBe(0);
     expect(plan.markersByEventId.get('$s2')).toEqual({ first: false });
+  });
+
+  it.each([true, false])('only separates titles at a visible Working disclosure (%s)', (show) => {
+    const parent = new MatrixEvent({
+      type: SILENT_SCHEDULE_RUN_EVENT_TYPE,
+      event_id: '$working',
+      content: { 'io.mindroom.scheduled_run': { outcome: 'running' } },
+    });
+    const plan = planThreadSummaryTimeline(
+      [summary('$s1', 'Sketch a garden'), parent, summary('$s2', 'Plan a greenhouse')],
+      { history: startLoaded, isFoldBreak: (id: string) => show && id === '$working' }
+    );
+
+    expect([...plan.hiddenEventIds]).toEqual(show ? [] : ['$s1']);
+    expect(plan.markersByEventId.get('$s2')).toEqual(
+      show ? { first: false, previousSummaryText: 'Sketch a garden' } : { first: true }
+    );
   });
 
   it('shows back-to-back summaries as one marker that titled the thread', () => {

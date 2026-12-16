@@ -801,10 +801,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     return (event: MatrixEvent) =>
       isHiddenBeforeFolding(event) || inlineCardIds.has(event.getId() ?? '');
   }, [isHiddenBeforeFolding, secretRequestPlan.byReply]);
+  const silentBreaks = silentRuns?.breaks;
+  const isSilentFoldBreak = useCallback((id: string) => !!silentBreaks?.has(id), [silentBreaks]);
   const threadSummaryTimeline = useThreadSummaryTimeline(threadEvents, {
     history: threadHistory,
     getContent: getRowContent,
     isHidden: isTitleRowHidden,
+    isFoldBreak: isSilentFoldBreak,
     routeId: eventId,
     focusId: focusEventId,
   });
@@ -831,6 +834,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       forkStartId,
       forksByPoint,
       shownForkPoint,
+      isFoldBreak: isSilentFoldBreak,
       isHidden: (event: MatrixEvent) =>
         threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
         secretRequestTimeline.hiddenEventIds.has(event.getId() ?? '') ||
@@ -848,6 +852,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forkStartId,
     forksByPoint,
     shownForkPoint,
+    isSilentFoldBreak,
     threadSummaryTimeline.hiddenEventIds,
     secretRequestTimeline.hiddenEventIds,
     isHiddenBeforeFolding,
@@ -905,7 +910,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         isQuietMarker: isTurnQuietMarker,
         isFoldBreak: (id: string) => {
           // Even an inlined secret request can own a closed TurnBreak.
-          return silentRuns?.breaks.has(id) || secretRequestTimeline.hiddenEventIds.has(id);
+          return shelfRows.isFoldBreak(id) || secretRequestTimeline.hiddenEventIds.has(id);
         },
         hasThreadReplies: (id: string) => (room.getThread(id)?.length ?? 0) > 0,
       }),
@@ -922,7 +927,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         workflowRunShelves,
         feature.editingEventId,
         isTurnQuietMarker,
-        silentRuns,
         room,
       ]
     ),

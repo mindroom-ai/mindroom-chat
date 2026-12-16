@@ -466,6 +466,18 @@ export function RoomRowsTimeline({
     () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
     [attachmentSends, isHiddenWithPastes]
   );
+  const membershipFolds = useMembershipFolds({
+    mx,
+    roomId: room.roomId,
+    events: loadedRoomRows,
+    entries: loadedRoomEntries,
+    isSkipped: isHiddenBeforeFolding,
+    pinnedIds: membershipPinnedIds,
+    overviewLive: threadIndex.roomOverviewOrderActive
+      ? { room, events: renderableEvents }
+      : undefined,
+    openState: state.membershipOpenState,
+  });
   const shelfRows = useMemo(() => {
     void rowDataRevision;
     const { start } = stateRange;
@@ -476,6 +488,7 @@ export function RoomRowsTimeline({
       viewerId,
       timelineSetFor: timelineSetForRow,
       isHidden: isHiddenBeforeFolding,
+      isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
       isGroupingBoundary: readHistoricalActivity
         ? (event: MatrixEvent) => readHistoricalActivity(event) !== undefined
         : undefined,
@@ -500,6 +513,7 @@ export function RoomRowsTimeline({
     viewerId,
     timelineSetForRow,
     isHiddenBeforeFolding,
+    membershipFolds.view.breaks,
     readHistoricalActivity,
     membershipPinnedIds,
     findResultId,
@@ -509,18 +523,6 @@ export function RoomRowsTimeline({
     readUptoAbsoluteIndex,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
-  const membershipFolds = useMembershipFolds({
-    mx,
-    roomId: room.roomId,
-    events: loadedRoomRows,
-    entries: loadedRoomEntries,
-    isSkipped: isHiddenBeforeFolding,
-    pinnedIds: membershipPinnedIds,
-    overviewLive: threadIndex.roomOverviewOrderActive
-      ? { room, events: renderableEvents }
-      : undefined,
-    openState: state.membershipOpenState,
-  });
   const { loadedWindowRows } = state;
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
@@ -542,7 +544,6 @@ export function RoomRowsTimeline({
         workflowRunShelves,
         forksByPoint: feature.forksByPoint,
         editingEventId: feature.editingEventId,
-        isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
         hasThreadReplies: (id: string) =>
           (threadReplyCountMap.get(id) ?? 0) > 0 ||
           (room.getThread(id)?.length ?? 0) > 0 ||
@@ -557,7 +558,6 @@ export function RoomRowsTimeline({
         workflowRunShelves,
         feature.forksByPoint,
         feature.editingEventId,
-        membershipFolds.view,
         threadReplyCountMap,
         room,
         threadIndex.threadRecordMap,

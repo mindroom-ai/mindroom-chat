@@ -47,6 +47,7 @@ type ShelfRows = {
   viewerId?: string;
   timelineSetFor: (event: MatrixEvent) => Pick<EventTimelineSet, 'relations'> | undefined;
   isHidden: (event: MatrixEvent) => boolean;
+  isFoldBreak?: (eventId: string) => boolean;
   isGroupingBoundary?: (event: MatrixEvent) => boolean;
   pinnedIds?: ReadonlySet<string>;
   findResultId?: string;
@@ -76,6 +77,10 @@ const collectCandidates = (
   rows.events.forEach((event, index) => {
     const eventId = event.getId();
     if (!eventId) return;
+    if (rows.isFoldBreak?.(eventId)) {
+      flush();
+      return;
+    }
     const forkBoundary =
       eventId === rows.forkStartId ||
       eventId === rows.shownForkPoint ||

@@ -28,6 +28,7 @@ type PlanOptions = {
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   /** Visibility before title folding. Without a view-specific rule, redacted rows are hidden. */
   isHidden?: (event: MatrixEvent) => boolean;
+  isFoldBreak?: (eventId: string) => boolean;
 };
 
 // MindRoom posts a summary after the first reply and then every ten messages,
@@ -43,6 +44,7 @@ export const planThreadSummaryTimeline = (
     revealedEventIds,
     getContent = (event) => event.getContent(),
     isHidden = (event) => event.isRedacted(),
+    isFoldBreak,
   }: PlanOptions
 ): ThreadSummaryTimelinePlan => {
   // Only then is the earliest summary given also the thread's first.
@@ -57,7 +59,12 @@ export const planThreadSummaryTimeline = (
 
   events.forEach((event) => {
     const eventId = event.getId();
-    if (!eventId || isRowlessTimelineEvent(event) || isHidden(event)) return;
+    if (!eventId) return;
+    if (isFoldBreak?.(eventId)) {
+      lastMarker = undefined;
+      return;
+    }
+    if (isRowlessTimelineEvent(event) || isHidden(event)) return;
     // Parse as the timeline row does, so only rows that would show a marker are planned.
     const summaryText = isThreadSummaryEvent(event)
       ? getThreadSummaryInfo(getContent(event))?.summaryText

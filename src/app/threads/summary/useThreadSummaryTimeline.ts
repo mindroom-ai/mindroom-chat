@@ -10,13 +10,14 @@ type ThreadSummaryTimelineOptions = {
   /** The content an event's row shows, after its latest edit; keep it stable. */
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   isHidden?: (event: MatrixEvent) => boolean;
+  isFoldBreak?: (eventId: string) => boolean;
   routeId?: string;
   focusId?: string;
 };
 
 export const useThreadSummaryTimeline = (
   events: readonly MatrixEvent[],
-  { history, getContent, isHidden, routeId, focusId }: ThreadSummaryTimelineOptions
+  { history, getContent, isHidden, isFoldBreak, routeId, focusId }: ThreadSummaryTimelineOptions
 ) => {
   // A jumped-to summary stays visible after its temporary highlight ends.
   const revealed = useRef(new Set<string>());
@@ -43,6 +44,7 @@ export const useThreadSummaryTimeline = (
       revealedEventIds: revealed.current,
       getContent,
       isHidden,
+      isFoldBreak,
     });
   }, [
     events,
@@ -51,6 +53,7 @@ export const useThreadSummaryTimeline = (
     hasMoreCachedBack,
     getContent,
     isHidden,
+    isFoldBreak,
     routeId,
     focusId,
     decryptions,
