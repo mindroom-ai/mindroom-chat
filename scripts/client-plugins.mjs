@@ -19,11 +19,14 @@ import { normalizePath, searchForWorkspaceRoot } from 'vite';
  * `apiVersion`, the one it needs. Version 1 had no SDK; each later addition to the SDK (an export,
  * a contribution kind in `ClientPlugin`, or a field of the declaration) raises it.
  */
-export const CLIENT_PLUGIN_API_VERSION = 88;
+export const CLIENT_PLUGIN_API_VERSION = 89;
 
 /** The SDK's subpaths a build resolves, which plugins import, and the modules they are. */
 export const CLIENT_SDK_ALIAS = {
   '@mindroom/client-sdk/core': fileURLToPath(new URL('../src/client-sdk/core.ts', import.meta.url)),
+  '@mindroom/client-sdk/desktop': fileURLToPath(
+    new URL('../src/client-sdk/desktop.ts', import.meta.url)
+  ),
   '@mindroom/client-sdk/matrix': fileURLToPath(
     new URL('../src/client-sdk/matrix.ts', import.meta.url)
   ),

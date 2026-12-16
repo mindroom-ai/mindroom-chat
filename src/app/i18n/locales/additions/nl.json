@@ -418,7 +418,11 @@
       "forgotPassword": "Wachtwoord vergeten?",
       "mayUseSso": "Dit account gebruikt mogelijk inloggen met {{provider}}. Gebruik de knop {{provider}} hierboven."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Als je uitlogt, stopt de transcriptie van de vergadering. Niet-verzonden audio kan verloren gaan."
+    },
     "partUnavailable": {
+      "finishMeeting": "Rond de transcriptie van de vergadering af voordat je verdergaat.",
       "failed": "Dit kon niet worden geladen. Controleer je verbinding en probeer het opnieuw.",
       "retry": "Opnieuw proberen",
       "reloadNeeded": "Hiervoor moet de pagina opnieuw worden geladen. Niet-verzonden berichten, toegevoegde bestanden en een lopend gesprek gaan dan verloren.",
@@ -866,6 +870,31 @@
       "subspaceOptions": "Opties voor {{name}}"
     },
     "calls": {
+      "meeting": {
+        "start": "Vergadering transcriberen",
+        "busy": "Er is al een vergadering bezig",
+        "checking": "Gesprek wordt gecontroleerd…",
+        "consent": "Bevestig de vergadering in het Mac-venster.",
+        "live": "Opname loopt",
+        "paused": "Opname gepauzeerd",
+        "stopping": "Opname wordt gestopt…",
+        "finishing": "Opname gestopt. Het transcript wordt afgerond…",
+        "saved": "Transcriptie opgeslagen",
+        "private": "Privé",
+        "shared": "Gedeeld",
+        "gap": "Een deel van de audio kon niet worden getranscribeerd.",
+        "pause": "Transcriptie pauzeren",
+        "resume": "Transcriptie hervatten",
+        "stop": "Transcriptie stoppen",
+        "open": "Transcriptie openen",
+        "issue": {
+          "ineligible": "Dit gesprek kon niet worden geverifieerd voor transcriptie.",
+          "roomBusy": "Er is al een oproep in dit gesprek.",
+          "permission": "Toegang tot audio is geweigerd.",
+          "unconfirmed": "Het transcript kon niet worden bevestigd.",
+          "failed": "De transcriptie kon niet worden voortgezet."
+        }
+      },
       "panel": {
         "title": "Oproep",
         "close": "Oproepweergave sluiten",
@@ -933,6 +962,11 @@
       "access": {
         "membersCannotJoin": "Leden van deze ruimte kunnen niet aan de gesprekken deelnemen.",
         "allowMembers": "Leden laten deelnemen"
+      },
+      "external": {
+        "title": "Extern gesprek",
+        "inApp": "Gesprek in {{appName}}",
+        "others": "Anderen"
       },
       "transcript": {
         "title": "Spraakoproep",

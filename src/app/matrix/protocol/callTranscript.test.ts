@@ -38,6 +38,42 @@ describe('readCallTranscript', () => {
     });
   });
 
+  it('reads only the literal remote role and groups by both sender and role', () => {
+    const transcript = defined(
+      readCallTranscript(
+        withTranscript({
+          source: 'external',
+          app_name: 'Example Talk',
+          duration_seconds: 60,
+          turns: [
+            turn(PERSON, 'First'),
+            { ...turn(PERSON, 'Second'), speaker: AGENT },
+            { ...turn(PERSON, 'Remote'), speaker: 'others' },
+            { ...turn(PERSON, 'More remote'), speaker: 'others' },
+            { ...turn(AGENT, 'Another recorder'), speaker: 'others' },
+            turn(PERSON, 'Last'),
+          ],
+        })
+      ),
+      'transcript'
+    );
+    expect(transcript).toMatchObject({ source: 'external', appName: 'Example Talk' });
+    expect(transcript.turns.map((each) => each.speaker)).toEqual([
+      undefined,
+      undefined,
+      'others',
+      'others',
+      'others',
+      undefined,
+    ]);
+    expect(groupCallTranscriptTurns(transcript.turns).map(({ texts }) => texts)).toEqual([
+      ['First', 'Second'],
+      ['Remote', 'More remote'],
+      ['Another recorder'],
+      ['Last'],
+    ]);
+  });
+
   it("names the call of a people call's transcript message, whose body is the notes", () => {
     const content = {
       ...withTranscript({ duration_seconds: 720, turns: [turn(PERSON, 'Shall we ship it?')] }),

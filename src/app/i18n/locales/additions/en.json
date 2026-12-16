@@ -418,7 +418,11 @@
       "forgotPassword": "Forgot Password?",
       "mayUseSso": "This account may use {{provider}} sign-in. Use the {{provider}} button above."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "Logging out ends meeting transcription. Unsent audio may be lost."
+    },
     "partUnavailable": {
+      "finishMeeting": "Finish meeting transcription before continuing.",
       "failed": "This couldn't load. Check your connection and try again.",
       "retry": "Retry",
       "reloadNeeded": "Loading this needs a page reload. Unsent messages, staged files and a call in progress would be lost.",
@@ -866,6 +870,31 @@
       "subspaceOptions": "{{name}} options"
     },
     "calls": {
+      "meeting": {
+        "start": "Transcribe a meeting",
+        "busy": "A meeting is already in progress",
+        "checking": "Checking this conversation…",
+        "consent": "Confirm the meeting in the Mac prompt.",
+        "live": "Recording",
+        "paused": "Recording paused",
+        "stopping": "Stopping recording…",
+        "finishing": "Recording stopped. Finishing transcript…",
+        "saved": "Transcript saved",
+        "private": "Private",
+        "shared": "Shared",
+        "gap": "Some audio could not be transcribed.",
+        "pause": "Pause transcription",
+        "resume": "Resume transcription",
+        "stop": "Stop transcription",
+        "open": "Open transcript",
+        "issue": {
+          "ineligible": "This conversation could not be verified for transcription.",
+          "roomBusy": "This conversation already has a call.",
+          "permission": "Audio permission denied.",
+          "unconfirmed": "Couldn’t confirm the transcript.",
+          "failed": "Transcription could not continue."
+        }
+      },
       "panel": {
         "title": "Call",
         "close": "Close call view",
@@ -933,6 +962,11 @@
       "access": {
         "membersCannotJoin": "Members of this room can't join its calls.",
         "allowMembers": "Let members join"
+      },
+      "external": {
+        "title": "External call",
+        "inApp": "Call in {{appName}}",
+        "others": "Others"
       },
       "transcript": {
         "title": "Voice call",

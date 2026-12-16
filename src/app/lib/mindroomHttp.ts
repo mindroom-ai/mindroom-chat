@@ -12,6 +12,13 @@ export { isMindroomRead };
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const STATUS_READ_TIMEOUTS = { directTimeoutMs: 8_000, timeoutMs: DEFAULT_TIMEOUT_MS };
 
+/** Optional authority for one caller of a shared transport, checked just before dispatch. */
+export type DispatchAuthority = () => boolean;
+
+export const assertDispatchAuthorized = (authorize?: DispatchAuthority) => {
+  if (authorize && !authorize()) throw cancelled();
+};
+
 export type MindroomCarrierKind = 'direct' | 'matrix';
 export type MindroomRequestInit = RequestInit & {
   timeoutMs?: number;
@@ -43,7 +50,7 @@ export type MindroomCarrier = {
   update?(target: MatrixHttpTargetSpec): void;
   /** Authenticate a peer without dispatching an HTTP request. */
   discover?(signal?: AbortSignal, background?: boolean): Promise<void>;
-  send(path: string, init?: MindroomRequestInit): Promise<Response>;
+  send(path: string, init?: MindroomRequestInit, authorize?: DispatchAuthority): Promise<Response>;
   sendNow?(path: string, init: MindroomRequestInit): Promise<void>;
   dispose?(): void;
 };

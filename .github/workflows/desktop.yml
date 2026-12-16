@@ -44,6 +44,7 @@ on:
       - scripts/build-linux-desktop.sh
       - scripts/build-trackpad-swipe-addon.sh
       - scripts/build-control-hud.sh
+      - scripts/build-meeting-helper.sh
       - scripts/build-macos-swift-helper.sh
       - scripts/desktop-helper-pin.json
       - scripts/fetch-desktop-helper.mjs
@@ -106,6 +107,8 @@ jobs:
         run: |
           swiftc -DCONTROL_HUD_TEST electron/native/control_hud.swift electron/native/control_hud_test.swift -o "$RUNNER_TEMP/control_hud_test"
           "$RUNNER_TEMP/control_hud_test"
+      - name: Run native macOS meeting-helper tests
+        run: bash scripts/build-meeting-helper.sh --test
       - uses: actions/setup-node@v7
         with:
           node-version: 24

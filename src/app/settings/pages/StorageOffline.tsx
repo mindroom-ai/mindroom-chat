@@ -1,8 +1,12 @@
+import { useState } from 'react';
 import { Button, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { clearAllCacheAndReload } from '../../account/lifecycle/sessionLifecycle';
+import {
+  clearAllCacheAndReload,
+  MeetingCaptureInProgress,
+} from '../../account/lifecycle/sessionLifecycle';
 import { PrefetchSettings } from './PrefetchSettings';
 import { StorageStatusCard } from './StorageStatusCard';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
@@ -13,6 +17,7 @@ import { SequenceCardStyle } from '../../ui/settings/styles.css';
 export function StorageOffline({ requestClose }: SettingsPageProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
+  const [notice, setNotice] = useState<string>();
 
   return (
     <SettingsPageFrame
@@ -25,7 +30,11 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
         <SettingTile
           focusId="clearCache"
           title={t('featureUi.settings.about.clearCacheAndReload')}
-          description={t('featureUi.settings.about.clearCacheDescription')}
+          description={
+            <span role="status">
+              {notice ?? t('featureUi.settings.about.clearCacheDescription')}
+            </span>
+          }
           after={
             <Button
               size="300"
@@ -33,7 +42,14 @@ export function StorageOffline({ requestClose }: SettingsPageProps) {
               variant="Secondary"
               fill="Soft"
               outlined
-              onClick={() => void clearAllCacheAndReload(client)}
+              onClick={() => {
+                setNotice(undefined);
+                void clearAllCacheAndReload(client).catch((error: unknown) => {
+                  if (error instanceof MeetingCaptureInProgress)
+                    setNotice(t('sharedUi.partUnavailable.finishMeeting'));
+                  else throw error;
+                });
+              }}
             >
               <Text size="B300">{t('featureUi.settings.about.clearCache')}</Text>
             </Button>

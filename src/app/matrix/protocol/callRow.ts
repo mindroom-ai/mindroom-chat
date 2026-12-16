@@ -19,8 +19,25 @@ export const CALL_ROW_KEY = 'io.mindroom.call';
  */
 export const CALL_NOTES_KEY = 'io.mindroom.call_notes';
 
+export type ExternalCallMetadata = { source?: 'external'; appName?: string };
+
+/** An app's display name is plain, single-line text: at most 64 characters on the wire. */
+export const readCallAppName = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value)) {
+    return undefined;
+  }
+  const name = value.trim();
+  return name && !name.startsWith('@') && [...name].length <= 64 ? name : undefined;
+};
+
+export const readExternalCall = (value: Record<string, unknown>): ExternalCallMetadata => {
+  if (value.source !== 'external') return {};
+  const appName = readCallAppName(value.app_name);
+  return appName === undefined ? { source: 'external' } : { source: 'external', appName };
+};
+
 /** A call's row as its latest edit has it: live while unedited, then over. */
-export type CallRowContent = {
+export type CallRowContent = ExternalCallMetadata & {
   callId: string;
   /** Set once the row has been edited for the call's end. */
   ended?: {
@@ -45,13 +62,14 @@ export const readCallRow = (content: Record<string, unknown>): CallRowContent | 
   if (!isRecord(value)) return undefined;
   const callId = readCallId(value);
   if (!callId) return undefined;
+  const row = { callId, ...readExternalCall(value) };
   const {
     ended_at: endedAt,
     duration_seconds: duration,
     transcript_event_id: transcriptEventId,
   } = value;
   if (endedAt === undefined && duration === undefined && transcriptEventId === undefined) {
-    return { callId };
+    return row;
   }
   const ended: NonNullable<CallRowContent['ended']> = {};
   if (
@@ -65,7 +83,7 @@ export const readCallRow = (content: Record<string, unknown>): CallRowContent | 
   if (typeof transcriptEventId === 'string' && transcriptEventId.startsWith('$')) {
     ended.transcriptEventId = transcriptEventId;
   }
-  return { callId, ended };
+  return { ...row, ended };
 };
 
 /** The call a transcript message tells of, or undefined for any other message. */

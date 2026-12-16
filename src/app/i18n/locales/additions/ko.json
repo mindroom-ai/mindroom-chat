@@ -409,7 +409,11 @@
       "forgotPassword": "비밀번호를 잊으셨나요?",
       "mayUseSso": "이 계정은 {{provider}} 로그인을 사용할 수 있습니다. 위의 {{provider}} 버튼을 사용하세요."
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "로그아웃하면 회의 녹취가 종료됩니다. 아직 전송하지 않은 오디오가 손실될 수 있습니다."
+    },
     "partUnavailable": {
+      "finishMeeting": "계속하기 전에 회의 녹취를 완료하세요.",
       "failed": "불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.",
       "retry": "다시 시도",
       "reloadNeeded": "이것을 불러오려면 페이지를 새로고침해야 합니다. 보내지 않은 메시지, 첨부한 파일, 진행 중인 통화는 사라집니다.",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} 옵션"
     },
     "calls": {
+      "meeting": {
+        "start": "회의를 텍스트로 변환",
+        "busy": "이미 회의가 진행 중입니다",
+        "checking": "대화를 확인하는 중…",
+        "consent": "Mac의 확인 창에서 회의를 승인하세요.",
+        "live": "녹음 중",
+        "paused": "녹음 일시 정지됨",
+        "stopping": "녹음을 중지하는 중…",
+        "finishing": "녹음이 중지되었습니다. 기록을 마무리하는 중…",
+        "saved": "변환된 텍스트를 저장했습니다",
+        "private": "비공개",
+        "shared": "공유",
+        "gap": "일부 오디오를 텍스트로 변환하지 못했습니다.",
+        "pause": "텍스트 변환 일시 정지",
+        "resume": "텍스트 변환 재개",
+        "stop": "텍스트 변환 중지",
+        "open": "변환된 텍스트 열기",
+        "issue": {
+          "ineligible": "이 대화에서 텍스트 변환이 가능한지 확인하지 못했습니다.",
+          "roomBusy": "이 대화에서 이미 통화가 진행 중입니다.",
+          "permission": "오디오 권한이 거부되었습니다.",
+          "unconfirmed": "기록을 확인할 수 없습니다.",
+          "failed": "텍스트 변환을 계속할 수 없습니다."
+        }
+      },
       "panel": {
         "title": "통화",
         "close": "통화 보기 닫기",
@@ -915,6 +944,11 @@
       "access": {
         "membersCannotJoin": "이 방의 멤버는 통화에 참여할 수 없습니다.",
         "allowMembers": "멤버 참여 허용"
+      },
+      "external": {
+        "title": "외부 통화",
+        "inApp": "{{appName}}에서의 통화",
+        "others": "다른 참가자"
       },
       "transcript": {
         "title": "음성 통화",

@@ -33,6 +33,7 @@ import {
   showMainWindow,
   updateWindowTitle,
 } from './mainWindow';
+import { createMeetingOwner } from './meetingOwner';
 import { buildMenuTemplate, toggleWindowDevTools } from './menu';
 import {
   autoLaunchProfiles,
@@ -273,6 +274,15 @@ const openUrl = async (url: string): Promise<void> => {
   if (telemetry) telemetry.externalOpens.push(url);
   else await shell.openExternal(url);
 };
+const meeting = createMeetingOwner({
+  isPrimaryProfile,
+  isTest,
+  mainOwners,
+  openSettings: openUrl,
+  focus: focusMainWindow,
+  isQuitting,
+  warn: (options) => dialog.showMessageBox(options),
+});
 const noArgs = (args: unknown[]) => (args.length === 0 ? true : undefined);
 const registerWindowHandlers = (screenShare: boolean): void => {
   const appWindows = isTest
@@ -434,6 +444,8 @@ const initializeApp = (): void => {
       focusMainWindow,
       openDesktopAccessSettings: () => openMainWindowSurface('open-desktop-access-settings'),
       prepareForQuit,
+      capturePending: meeting.capturePending,
+      releaseIdleMeeting: meeting.releaseIdle,
       closeSecondaries: profiles?.closeSecondaries,
       hasRunningSecondaries: () => registry.runningSecondaries().length > 0,
       onUpdateStatusChange: () => {
@@ -443,10 +455,16 @@ const initializeApp = (): void => {
     });
   }
   const activeDesktopAccess = primaryServices?.desktopAccess;
+  const meetingCapture = meeting.initialize(
+    app.isPackaged ? process.resourcesPath : __dirname,
+    systemVersion
+  );
   configureMainWindow({
     screenShare,
     updater: Boolean(primaryServices?.updates),
     desktopAccess: activeDesktopAccess?.isAvailable(),
+    meetingCapture,
+    onMainContents: meeting.watch,
     profile: profiles?.active,
     onQuitCancelled: () => primaryServices?.updates?.cancelInstall(),
     onWindowFocus: () => {
@@ -520,9 +538,21 @@ if (gotLock) {
     else if (appInitialized && app.isReady() && !isQuitting()) focusMainWindow();
   });
 
-  app.on('before-quit', prepareForQuit);
+  app.on('before-quit', (event) => {
+    if (isQuitting() || !meeting.needsQuitCheck()) {
+      prepareForQuit();
+      return;
+    }
+    event.preventDefault();
+    void meeting.confirmQuit().then((confirmed) => {
+      if (!confirmed || isQuitting()) return;
+      prepareForQuit();
+      app.quit();
+    });
+  });
   void app.whenReady().then(initializeApp);
   app.on('will-quit', (event) => {
+    meeting.release();
     if (primaryServices?.holdQuit(event)) return;
     stopClipboardSource();
     primaryServices?.close();

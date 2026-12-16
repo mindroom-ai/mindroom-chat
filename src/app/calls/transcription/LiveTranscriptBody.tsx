@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { Icon, Icons, Text } from 'folds';
+import { Avatar, Icon, Icons, Text } from 'folds';
 import { textDirection } from '../../ui/directional';
 import { useResizeObserver } from '../../lib/hooks/useResizeObserver';
 import { getSenderName } from '../../matrix/room';
@@ -9,6 +9,7 @@ import { NameWithUserId } from '../../matrix/NameWithUserId';
 import { CallMemberAvatar } from '../CallTile';
 import type { TranscriptLine } from './api';
 import type { LiveTranscript } from './transcriptionState';
+import { useExternalCallTitle } from './useExternalCallTitle';
 import type { LiveTranscriptView } from './useLiveTranscript';
 import * as panelCss from '../CallPanel.css';
 import * as css from './LiveTranscriptPanel.css';
@@ -23,7 +24,13 @@ export const GAP_KEYS = {
  * joins it on), or a gap.
  */
 type Item =
-  | { kind: 'speech'; key: string; userId: string; parts: Array<{ id: string; text: string }> }
+  | {
+      kind: 'speech';
+      key: string;
+      userId: string;
+      others: boolean;
+      parts: Array<{ id: string; text: string }>;
+    }
   | { kind: 'gap'; key: string; reason: keyof typeof GAP_KEYS };
 
 /**
@@ -45,11 +52,12 @@ const groupLines = (lines: readonly TranscriptLine[]): Item[] =>
       return items;
     }
     const last = items[items.length - 1];
-    if (last?.kind === 'speech' && last.userId === line.userId) {
+    const others = line.speaker === 'others';
+    if (last?.kind === 'speech' && last.userId === line.userId && last.others === others) {
       last.parts.push({ id: line.id, text: joined(line.text) });
     } else {
       const parts = [{ id: line.id, text: line.text }];
-      items.push({ kind: 'speech', key: line.id, userId: line.userId, parts });
+      items.push({ kind: 'speech', key: line.id, userId: line.userId, others, parts });
     }
     return items;
   }, []);
@@ -99,15 +107,27 @@ function Lines({ room, live }: { room: Room; live: LiveTranscript }) {
             </li>
           ) : (
             <li key={item.key} className={css.Group}>
-              <CallMemberAvatar room={room} userId={item.userId} size="200" />
+              {item.others ? (
+                <Avatar size="200" radii="Pill" aria-hidden>
+                  <Icon size="50" src={Icons.User} />
+                </Avatar>
+              ) : (
+                <CallMemberAvatar room={room} userId={item.userId} size="200" />
+              )}
               <div className={css.GroupBody}>
                 <span className={css.NameRow} data-live-transcript-name="">
-                  <NameWithUserId
-                    name={getSenderName(room, item.userId)}
-                    userId={item.userId}
-                    size="T300"
-                    className={css.Name}
-                  />
+                  {item.others ? (
+                    <Text as="span" size="T300" className={css.Name}>
+                      {t('featureUi.calls.external.others')}
+                    </Text>
+                  ) : (
+                    <NameWithUserId
+                      name={getSenderName(room, item.userId)}
+                      userId={item.userId}
+                      size="T300"
+                      className={css.Name}
+                    />
+                  )}
                 </span>
                 <Text
                   as="p"
@@ -154,6 +174,7 @@ export function LiveTranscriptBody({ room, view, className, members = true, labe
   const { t } = useTranslation();
   const { state, live } = view;
   const call = live?.call;
+  const externalTitle = useExternalCallTitle(call);
 
   // The end stays in view while the reader is there: when new lines come, and when the box
   // changes size (a divider moved, the window resized, another layout), which can hide the end
@@ -200,9 +221,9 @@ export function LiveTranscriptBody({ room, view, className, members = true, labe
       <>
         <div className={css.Transcribed}>
           <Icon size="100" src={Icons.Info} aria-hidden />
-          <Text size="T300">{t('featureUi.calls.transcription.transcribed')}</Text>
+          <Text size="T300">{externalTitle ?? t('featureUi.calls.transcription.transcribed')}</Text>
         </div>
-        {members && <Members room={room} live={live} />}
+        {members && call.source !== 'external' && <Members room={room} live={live} />}
         <Lines room={room} live={live} />
       </>
     );

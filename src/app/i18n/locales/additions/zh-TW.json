@@ -409,7 +409,11 @@
       "forgotPassword": "忘記密碼？",
       "mayUseSso": "此帳號可能使用 {{provider}} 登入。請使用上方的 {{provider}} 按鈕。"
     },
+    "logoutDialog": {
+      "meetingAudioWarning": "登出會結束會議轉錄，尚未傳送的音訊可能會遺失。"
+    },
     "partUnavailable": {
+      "finishMeeting": "請先完成會議轉錄，再繼續。",
       "failed": "無法載入。請檢查網路連線後再試一次。",
       "retry": "重試",
       "reloadNeeded": "需要重新載入頁面才能載入此內容。未傳送的訊息、已加入的檔案和進行中的通話將會遺失。",
@@ -850,6 +854,31 @@
       "subspaceOptions": "{{name}} 選項"
     },
     "calls": {
+      "meeting": {
+        "start": "轉錄會議",
+        "busy": "已有會議正在進行",
+        "checking": "正在驗證此對話…",
+        "consent": "請在 Mac 提示中確認會議。",
+        "live": "正在錄音",
+        "paused": "錄音已暫停",
+        "stopping": "正在停止錄音…",
+        "finishing": "錄音已停止。正在完成逐字稿…",
+        "saved": "逐字稿已儲存",
+        "private": "私人",
+        "shared": "共享",
+        "gap": "部分音訊無法轉錄。",
+        "pause": "暫停轉錄",
+        "resume": "繼續轉錄",
+        "stop": "停止轉錄",
+        "open": "開啟逐字稿",
+        "issue": {
+          "ineligible": "無法驗證此對話是否可以轉錄。",
+          "roomBusy": "此對話已有通話。",
+          "permission": "音訊權限已被拒絕。",
+          "unconfirmed": "無法確認逐字稿。",
+          "failed": "無法繼續轉錄。"
+        }
+      },
       "panel": {
         "title": "通話",
         "close": "關閉通話檢視",
@@ -915,6 +944,11 @@
       "access": {
         "membersCannotJoin": "此聊天室的成員無法加入其中的通話。",
         "allowMembers": "允許成員加入"
+      },
+      "external": {
+        "title": "外部通話",
+        "inApp": "{{appName}} 中的通話",
+        "others": "其他人"
       },
       "transcript": {
         "title": "語音通話",

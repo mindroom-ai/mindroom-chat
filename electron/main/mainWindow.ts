@@ -22,6 +22,8 @@ let mainWindow: BrowserWindow | undefined;
 let screenShareEnabled = false;
 let updaterEnabled = false;
 let desktopAccessEnabled = false;
+let meetingCaptureEnabled = false;
+let onMainContents: ((contents: Electron.WebContents) => void) | undefined;
 let onQuitCancelled: (() => void) | undefined;
 let onWindowFocus: (() => void) | undefined;
 type WindowProfile = { id: string; name: string; count: number; image: Electron.NativeImage };
@@ -36,6 +38,8 @@ export const configureMainWindow = (options: {
   profile: typeof profile;
   updater?: boolean;
   desktopAccess?: boolean;
+  meetingCapture?: boolean;
+  onMainContents?: typeof onMainContents;
   onQuitCancelled?: () => void;
   onWindowFocus?: () => void;
 }): void => {
@@ -43,6 +47,8 @@ export const configureMainWindow = (options: {
   screenShareEnabled = options.screenShare;
   updaterEnabled = Boolean(options.updater);
   desktopAccessEnabled = Boolean(options.desktopAccess);
+  meetingCaptureEnabled = Boolean(options.meetingCapture);
+  onMainContents = options.onMainContents;
   onQuitCancelled = options.onQuitCancelled;
   onWindowFocus = options.onWindowFocus;
 };
@@ -140,6 +146,7 @@ export const showMainWindow = (): BrowserWindow => {
         ...(isDarwin ? ['--mindroom-smart-paste=1'] : []),
         ...(updaterEnabled ? ['--mindroom-updater=1'] : []),
         ...(desktopAccessEnabled ? ['--mindroom-desktop-access=1'] : []),
+        ...(meetingCaptureEnabled ? ['--mindroom-meeting-capture=1'] : []),
       ],
       contextIsolation: true,
       sandbox: true,
@@ -149,6 +156,7 @@ export const showMainWindow = (): BrowserWindow => {
     },
   });
   mainWindow = win;
+  onMainContents?.(win.webContents);
   baseTitle = '';
   updateWindowTitle();
   win.on('page-title-updated', (event, title) => {

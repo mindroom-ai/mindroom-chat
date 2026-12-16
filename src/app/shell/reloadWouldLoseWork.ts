@@ -6,6 +6,7 @@ import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'mat
 import type { createStore } from 'jotai';
 import { activeCallAtom } from '../calls/callStore';
 import { composersHoldUnsavedWork } from '../composer/roomInputDrafts';
+import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 
 type JotaiStore = ReturnType<typeof createStore>;
 
@@ -24,12 +25,13 @@ const holdsUnsentMessages = (room: Room): boolean =>
   room.getThreads().some((thread) => thread.liveTimeline.getEvents().some(isUnsent));
 
 /**
- * Whether a reload of this page would lose something: a call in progress, a file being uploaded,
- * a message not yet sent, or composer state that lives only in memory (staged files, a reply
- * target, a voice message). Without a client (fixtures) only the store is asked.
+ * Whether a reload would lose something: a live call, meeting capture or its drain, a file
+ * being uploaded, an unsent message, or composer state that lives only in memory (staged files,
+ * a reply target, a voice message). Without a client (fixtures) skip the Matrix check.
  */
 export const reloadWouldLoseWork = (store: JotaiStore, mx: MatrixClient | undefined): boolean =>
   store.get(activeCallAtom) !== undefined ||
+  meetingCapturePending() ||
   composersHoldUnsavedWork(store) ||
   (mx !== undefined &&
     (mx.getCurrentUploads().length > 0 || mx.getRooms().some(holdsUnsentMessages)));

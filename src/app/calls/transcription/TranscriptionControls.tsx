@@ -8,7 +8,7 @@ import { CallControl } from '../CallControls';
 import { useActiveCall } from '../callStore';
 import { callTranscriptionAtom } from './transcriptionState';
 import { PauseControl, usePausedBy } from './PauseControl';
-import { useCallTranscript } from './transcriptPanel';
+import { transcriptTitleKey, useCallTranscript } from './transcriptPanel';
 import * as css from '../CallPanel.css';
 
 /** How this device's call in `room` is transcribed; none in a call there that is not. */
@@ -35,7 +35,7 @@ export function TranscriptionControls({ room }: { room: Room }) {
     <>
       {transcribing && pausable && <PauseControl room={room} />}
       <CallControl
-        label={t('featureUi.calls.transcription.liveTranscript')}
+        label={t(transcriptTitleKey(transcribing))}
         icon={Icons.Message}
         pressed={transcript.inWindow ? transcript.shownInWindow : undefined}
         onClick={() => transcript.open(true)}
