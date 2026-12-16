@@ -435,7 +435,10 @@ describe('live silent replies', () => {
     act(() => {
       working(room, parent, false);
       for (const offset of [30, 40]) {
-        mx.emit(ClientEvent.Event, run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference()));
+        mx.emit(
+          ClientEvent.Event,
+          run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
+        );
       }
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
@@ -520,7 +523,12 @@ describe('live silent replies', () => {
     const entries = [{ event: parent, absoluteIndex: 0 }];
     const { result } = renderHook(() =>
       useMembershipFolds({
-        mx, roomId: ROOM, enabled: true, events, entries, isSkipped: () => false,
+        mx,
+        roomId: ROOM,
+        enabled: true,
+        events,
+        entries,
+        isSkipped: () => false,
         pinnedIds: new Set(),
       })
     );
