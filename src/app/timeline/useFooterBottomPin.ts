@@ -68,7 +68,10 @@ export function useFooterBottomPin(
       inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
-      if (bottomFollow?.isContactHeld() || (threadViewport && isDisclosureRevealActive(scroll)))
+      if (
+        bottomFollow?.canAutoWrite() === false ||
+        (threadViewport && isDisclosureRevealActive(scroll))
+      )
         return;
       // Capture before an inset-first report moves the scroller. A late top spacer report
       // also yields to an active reading or click anchor when the width is unchanged.

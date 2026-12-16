@@ -187,7 +187,7 @@ export const useWidthReflowAnchor = ({
       if (
         session.kind === 'live-end' &&
         threadViewport &&
-        (bottomFollow?.isContactHeld() || isDisclosureRevealActive(scrollEl))
+        (bottomFollow?.canAutoWrite() === false || isDisclosureRevealActive(scrollEl))
       )
         return;
       const measurements = readVirtualizerMeasurements(v);

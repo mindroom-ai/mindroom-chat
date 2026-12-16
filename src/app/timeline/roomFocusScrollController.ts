@@ -537,7 +537,8 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
     const { count, smooth } = request;
-    if (count === seenCountRef.current || o.bottomFollow?.isContactHeld()) return undefined;
+    if (count === seenCountRef.current || o.bottomFollow?.canAutoWrite() === false)
+      return undefined;
     if (count <= 0 || !(o.bottomFollow?.shouldApply(count) ?? true)) {
       seenCountRef.current = count;
       return undefined;
@@ -571,7 +572,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           scrollArea,
           () =>
             o.scrollToBottomRef.current.count === count &&
-            !bottomFollowRef.current?.isContactHeld() &&
+            bottomFollowRef.current?.canAutoWrite() !== false &&
             (bottomFollowRef.current?.shouldApply(count) ?? true)
         );
       }
@@ -594,7 +595,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           o.scrollRef.current !== area ||
           current.count !== count ||
           current !== request ||
-          o.bottomFollow?.isContactHeld()
+          o.bottomFollow?.canAutoWrite() === false
         )
           return;
         if (!(o.bottomFollow?.shouldApply(count) ?? true)) {

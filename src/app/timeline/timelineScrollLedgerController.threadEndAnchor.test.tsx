@@ -354,7 +354,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           setAtBottom: () => undefined,
         },
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
-        hasRowInteraction: controller.hasRowInteraction,
         recordReaderChoice: controller.recordReaderChoice,
         hasThreadReaderChoice: controller.hasThreadReaderChoice,
         itemCount,
@@ -1089,21 +1088,16 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       render([...initialKeys, ...PAGE_ONE]);
       expect(scrollElement.scrollTop).toBe(0);
       expect(row?.isConnected).toBe(true);
-      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
 
       click('Open details');
       expect(scrollElement.scrollTop).toBe(0);
       click('Close details');
       if (action === 'edit') {
         expect(document.activeElement).toBe(within(scrollElement).getByRole('textbox'));
-        expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
-        expect(scrollElement.scrollTop).toBe(0);
-      } else {
-        expect(scrollElement.scrollTop).toBe(
-          scrollElement.scrollHeight - scrollElement.clientHeight
-        );
-        expect(scrollElement.scrollTop).toBeGreaterThan(0);
       }
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(false);
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(row?.isConnected).toBe(true);
     }
   );
 
