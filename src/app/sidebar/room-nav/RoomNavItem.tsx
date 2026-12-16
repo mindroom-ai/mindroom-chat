@@ -96,10 +96,11 @@ const useCutOffNameTooltip = (
   };
   const onPointerEnter = (event: React.PointerEvent) => {
     if (event.pointerType !== 'mouse') return;
-    const nameLine = nameRef.current;
-    if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
+      // Revealing the options can change the name's available width after pointer entry.
+      const nameLine = nameRef.current;
+      if (!nameLine || nameLine.scrollWidth <= nameLine.clientWidth) return;
       const row = rowRef.current;
       if (row) setAnchor(row.getBoundingClientRect());
     }, NAME_TOOLTIP_DELAY_MS);
@@ -147,7 +148,7 @@ function RoomNavTrailing({
   const { t } = useTranslation();
   const hasActiveWork = useRoomBackgroundJobs(room).activeTotal > 0;
   const hasMarks = hasActiveWork || Boolean(callStatus);
-  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions);
+  const reserveStatusSlot = Boolean(status) || (hasMarks && !showOptions && !hasDisclosure);
   const jobsLabel = hasActiveWork ? t('mindroomUi.backgroundJobs.inRoom') : undefined;
   return (
     <>
