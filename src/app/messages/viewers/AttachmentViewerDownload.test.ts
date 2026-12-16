@@ -83,25 +83,6 @@ vi.mock('../../ui/page/PageScroll', async () => {
 
 vi.mock('../MessageControls.css', () => ({}));
 
-vi.mock('../../lib/hooks/useZoom', () => ({
-  useZoom: () => ({
-    zoom: 1,
-    zoomIn: vi.fn(),
-    zoomOut: vi.fn(),
-    setZoom: vi.fn(),
-    zoomTargetRef: { current: null },
-    isZooming: false,
-  }),
-}));
-
-vi.mock('../../lib/hooks/usePan', () => ({
-  usePan: () => ({
-    pan: { translateX: 0, translateY: 0 },
-    cursor: 'default',
-    isPanning: false,
-  }),
-}));
-
 vi.mock('../../event-store/cache/attachmentRepository', () => ({
   downloadCachedAttachment: downloadMediaMock,
 }));

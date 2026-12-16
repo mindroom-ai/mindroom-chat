@@ -165,6 +165,27 @@ describe('ImageGallery', () => {
     expect(screen.getByRole('status')).toBe(status);
   });
 
+  it('keeps the quiet picture control focused while the next original loads', async () => {
+    render(<Conversation slides={[A, B]} origin={A} />);
+    await finish(A.url);
+    const picture = screen.getByRole('button', { name: 'Image controls' });
+    picture.focus();
+    fireEvent.click(picture); // Space invokes the focused button with click detail zero.
+    expect(picture.getAttribute('aria-pressed')).toBe('false');
+
+    fireEvent.keyDown(picture, { key: 'ArrowRight' });
+    expect(screen.getByRole('status').textContent).toBe('2 / 2');
+    expect(shown()).toBeUndefined();
+    expect(document.activeElement).toBe(picture);
+    expect(picture.getAttribute('aria-pressed')).toBe('false');
+
+    await finish(B.url);
+    expect(screen.getByRole('img', { name: 'b.png' })).toBeTruthy();
+    expect(document.activeElement).toBe(picture);
+    fireEvent.click(picture);
+    expect(picture.getAttribute('aria-pressed')).toBe('true');
+  });
+
   const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 
   it('copies the selected original event even when two images have the same filename', async () => {

@@ -41,9 +41,6 @@ vi.mock('../../navigation/useEdgeSwipe', () => ({
     edgeSwipe.last = options;
   },
 }));
-vi.mock('./viewerFrame', () => ({
-  viewerTrapOptions: () => ({}),
-}));
 vi.mock('../../matrix/matrix', () => ({ downloadMedia: async () => new Blob(['picture']) }));
 vi.mock('../../native/nativeFileSave', () => ({ saveFile }));
 

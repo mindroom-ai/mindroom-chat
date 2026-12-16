@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fingersOn } from '../helpers/fingers';
 
 async function transform(image: Locator) {
   return image.evaluate((element) => {
@@ -68,16 +69,7 @@ test.describe('image viewer touch gestures', () => {
     await page.goto('/e2e/fixtures/image-viewer.html?phone');
     const image = page.getByRole('img', { name: 'Test image' });
     await expect(image).toBeVisible();
-    const session = await page.context().newCDPSession(page);
-    const touch = async (
-      type: 'touchStart' | 'touchMove' | 'touchEnd',
-      points: [number, number, number][]
-    ) => {
-      await session.send('Input.dispatchTouchEvent', {
-        type,
-        touchPoints: points.map(([id, x, y]) => ({ id, x, y })),
-      });
-    };
+    const touch = await fingersOn(page);
 
     await touch('touchStart', [[1, 150, 400]]);
     await touch('touchStart', [

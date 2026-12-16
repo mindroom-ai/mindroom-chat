@@ -5,7 +5,6 @@ import { Overlay, OverlayBackdrop } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
 import { DialogFrame } from '../../ui/noticeSlots';
 import { ImageViewer } from '../viewers/ImageViewer';
-import { viewerTrapOptions } from './viewerFrame';
 import { stopPropagation } from '../../lib/keyboard';
 import { Backdrop, Screen } from '../viewers/ImageViewer.css';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
@@ -83,7 +82,10 @@ const useImageViewerOpenFlag = (open: boolean) => {
   }, [open, setImageViewerOpen]);
 };
 
-type ImageOverlayProps = Omit<ComponentProps<typeof ImageViewer>, 'dismissMenuRef'> & {
+type ImageOverlayProps = Omit<
+  ComponentProps<typeof ImageViewer>,
+  'dismissMenuRef' | 'edgeSwipeArea' | 'pinchSurfaceRef'
+> & {
   /** Opens before `src` is there, with the viewer's spinner; otherwise nothing opens until it is. */
   openWhileLoading?: boolean;
 };
@@ -122,7 +124,7 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
     >
       <FocusTrap
         focusTrapOptions={{
-          ...viewerTrapOptions(requestClose),
+          onDeactivate: requestClose,
           initialFocus: () =>
             screenRef.current?.querySelector<HTMLButtonElement>('[data-corner="close"]') ?? false,
           clickOutsideDeactivates: shouldDeactivateOnOutsideInteraction,

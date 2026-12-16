@@ -6,11 +6,12 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
-import { EDGE_START_MAX_X } from '../../navigation/useEdgeSwipe';
+import { isInEdgeBand } from '../../navigation/interactiveSwipe';
 import { documentIsRightToLeft } from '../../ui/directional';
 
 const SWIPE_MIN_PX = 72;
 const TAP_DELAY_MS = 285;
+const TAP_SLOP_PX = 6;
 
 type Area = 'image' | 'backdrop';
 type Point = { x: number; y: number };
@@ -22,7 +23,7 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Distinguishes a clean click/tap from a drag, pinch or the phone's edge Back. */
 export function useImageViewerPress({
-  imageRef,
+  pictureRef,
   src,
   atFit,
   phone,
@@ -31,7 +32,7 @@ export function useImageViewerPress({
   toggleZoom,
   onSwipe,
 }: {
-  imageRef: RefObject<HTMLImageElement | null>;
+  pictureRef: RefObject<HTMLButtonElement | null>;
   src?: string;
   atFit: boolean;
   phone: boolean;
@@ -64,8 +65,7 @@ export function useImageViewerPress({
     click.current = undefined;
     cancelTap();
   };
-  const isImage = (target: EventTarget) =>
-    imageRef.current?.parentElement?.contains(target as Node);
+  const isPicture = (target: EventTarget) => pictureRef.current?.contains(target as Node);
 
   return {
     cancel,
@@ -81,13 +81,11 @@ export function useImageViewerPress({
         phone &&
         atFit &&
         event.pointerType !== 'mouse' &&
-        (documentIsRightToLeft()
-          ? event.clientX >= window.innerWidth - EDGE_START_MAX_X
-          : event.clientX <= EDGE_START_MAX_X);
+        isInEdgeBand(event.clientX, !documentIsRightToLeft());
       start.current = {
         id: event.pointerId,
         point: point(event),
-        area: isImage(event.target) ? 'image' : 'backdrop',
+        area: isPicture(event.target) ? 'image' : 'backdrop',
         edge,
         atFit,
         moved: false,
@@ -96,7 +94,7 @@ export function useImageViewerPress({
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const press = start.current;
       if (!press || press.id !== event.pointerId || press.moved) return true;
-      press.moved = distance(point(event), press.point) >= 6;
+      press.moved = distance(point(event), press.point) >= TAP_SLOP_PX;
       if (press.moved) cancelTap();
       return press.moved;
     },
@@ -106,7 +104,7 @@ export function useImageViewerPress({
       start.current = undefined;
       const dx = event.clientX - press.point.x;
       const dy = event.clientY - press.point.y;
-      if (!press.moved && Math.hypot(dx, dy) < 6) {
+      if (!press.moved && Math.hypot(dx, dy) < TAP_SLOP_PX) {
         click.current = press.area;
         return;
       }
@@ -122,19 +120,20 @@ export function useImageViewerPress({
     },
     onClick(event: MouseEvent<HTMLElement>) {
       const area =
-        event.detail === 0 ? (isImage(event.target) ? 'image' : undefined) : click.current;
+        event.detail === 0 ? (isPicture(event.target) ? 'image' : undefined) : click.current;
       click.current = undefined;
       if (area === 'backdrop') close();
       if (area !== 'image') return;
+      // A mouse/touch tap on the spinner does nothing; Space still controls the chrome.
+      if (!src && event.detail !== 0) return;
       const at = point(event);
+      const previous = tap.current;
+      cancelTap();
       if (event.detail === 0) {
-        cancelTap();
         toggleChrome();
-      } else if (tap.current && distance(at, tap.current.point) < 32) {
-        cancelTap();
+      } else if (previous && distance(at, previous.point) < 32) {
         toggleZoom(at);
       } else {
-        cancelTap();
         tap.current = {
           point: at,
           timer: setTimeout(() => {

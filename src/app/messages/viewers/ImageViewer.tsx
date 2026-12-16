@@ -167,9 +167,11 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       uncappedDownload
     );
     const [quiet, setQuiet] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
     // The shown name reveals direction controls; they are not changed for the download.
     const shownAlt = revealDirectionControls(alt);
     const imageRef = useRef<HTMLImageElement>(null);
+    const pictureRef = useRef<HTMLButtonElement>(null);
     const gestureAreaRef = useRef<HTMLDivElement>(null);
     // Zoom around the cursor or fingers. Only events call this, so `panning` is set by then.
     const { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed } =
@@ -201,14 +203,14 @@ export const ImageViewer = as<'div', ImageViewerProps>(
 
     const atFit = zoom === 1 && !isZooming;
     const press = useImageViewerPress({
-      imageRef,
+      pictureRef,
       src,
       atFit,
       phone: !!edgeSwipeArea,
       close: requestClose,
       toggleChrome: () => {
         // Keep focus in the dialog if hiding the chrome removes the focused button.
-        imageRef.current?.parentElement?.focus({ preventScroll: true });
+        pictureRef.current?.focus({ preventScroll: true });
         setQuiet((hidden) => !hidden);
       },
       toggleZoom: ({ x, y }) => zoomAtPoint(zoom === 1 ? CLOSE_LOOK_ZOOM : 1, x, y),
@@ -349,6 +351,16 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         className={classNames(css.ImageViewer, className)}
         {...props}
         ref={ref}
+        onFocus={(event) => {
+          // Act after another control takes focus. WebKit can focus the dialog before a menu tap.
+          if (
+            menuOpen &&
+            event.target instanceof HTMLButtonElement &&
+            !event.target.closest('[role="menu"], [data-corner="more"]')
+          ) {
+            setMenuOpen(false);
+          }
+        }}
         onPointerDownCapture={(event) => {
           if (!gestureAreaRef.current?.contains(event.target as Node)) press.cancel();
         }}
@@ -365,6 +377,8 @@ export const ImageViewer = as<'div', ImageViewerProps>(
           fit={() => setZoom(1)}
           canZoom={!!src && !onRetry}
           requestClose={requestClose}
+          menuOpen={menuOpen}
+          setMenuOpen={setMenuOpen}
           dismissMenuRef={dismissMenuRef}
           download={
             allowDownload
@@ -409,29 +423,33 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             data-zoomed={zoom !== 1 || undefined}
             style={{ cursor }}
           >
-            {src && !onRetry ? (
+            {!onRetry && (
               <div className={css.Picture}>
+                {/* Keep focus here as paging swaps the picture for its loading spinner. */}
                 <button
+                  ref={pictureRef}
                   type="button"
                   className={css.Picture}
                   aria-label={t('sharedUi.imageViewer.controls')}
                   aria-pressed={!quiet}
                 >
-                  <img
-                    ref={imageRef}
-                    className={css.ImageViewerImg}
-                    data-gesture={isZooming || isPanning || aimed}
-                    style={{ transform: imageTransform }}
-                    src={src}
-                    alt={shownAlt}
-                    draggable={false}
-                    onError={onImageError}
-                  />
+                  {src ? (
+                    <img
+                      ref={imageRef}
+                      className={css.ImageViewerImg}
+                      data-gesture={isZooming || isPanning || aimed}
+                      style={{ transform: imageTransform }}
+                      src={src}
+                      alt={shownAlt}
+                      draggable={false}
+                      onError={onImageError}
+                    />
+                  ) : (
+                    <Spinner variant="Secondary" size="400" />
+                  )}
                 </button>
                 {!floatingPosition && indicator}
               </div>
-            ) : (
-              !onRetry && <Spinner variant="Secondary" size="400" />
             )}
           </div>
           {floatingPosition && indicator}

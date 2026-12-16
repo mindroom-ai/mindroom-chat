@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type FocusEvent, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Spinner, Text } from 'folds';
@@ -34,6 +34,8 @@ type Props = {
   fit: () => void;
   canZoom: boolean;
   requestClose: () => void;
+  menuOpen: boolean;
+  setMenuOpen: (open: boolean) => void;
   dismissMenuRef?: Ref<() => boolean>;
   download?: { state: DownloadState; enabled: boolean; save: () => Promise<void> };
   gallery?: { canStep: (delta: StepDelta) => boolean; step: (delta: StepDelta) => void };
@@ -48,13 +50,14 @@ export function ImageViewerControls({
   fit,
   canZoom,
   requestClose,
+  menuOpen,
+  setMenuOpen,
   dismissMenuRef,
   download,
   gallery,
 }: Props) {
   const { t } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const [menuOpen, setMenuOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const cornerClass = classNames(css.ChromeButton, css.Corner);
@@ -70,17 +73,6 @@ export function ImageViewerControls({
     closeMenu();
     return true;
   });
-  const dismissOnBlur = ({ relatedTarget }: FocusEvent<HTMLElement>) => {
-    // Only exit to another control. WebKit can focus the dialog itself before delivering a tap.
-    if (
-      relatedTarget instanceof HTMLButtonElement &&
-      relatedTarget !== moreRef.current &&
-      menuRef.current &&
-      !menuRef.current.contains(relatedTarget)
-    ) {
-      setMenuOpen(false);
-    }
-  };
   useEffect(() => {
     if (!menuOpen) return;
     const firstItem = menuRef.current?.querySelector<HTMLElement>(
@@ -133,7 +125,6 @@ export function ImageViewerControls({
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         ref={moreRef}
-        onBlur={dismissOnBlur}
         onClick={() => setMenuOpen(!menuOpen)}
       >
         <Icon size="100" src={Icons.HorizontalDots} aria-hidden />
@@ -145,7 +136,6 @@ export function ImageViewerControls({
             className={classNames(ScrollableMenu, css.ActionsMenu)}
             ref={menuRef}
             aria-label={more}
-            onBlur={dismissOnBlur}
           >
             <div className={ScrollableMenuRows}>
               <Text as="div" size="T300" className={css.Filename} {...ownDirectionBlock}>
