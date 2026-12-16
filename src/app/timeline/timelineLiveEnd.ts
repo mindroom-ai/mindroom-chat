@@ -285,7 +285,7 @@ export interface TimelineLiveEndOptions {
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
   focusItem?: RoomTimelineFocusItem;
-  /** Records reader scroll intent, including upward wheels that can request older history. */
+  /** Runs at each gesture or scroll that hands the position to the reader. */
   onReaderGesture?: () => void;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
