@@ -14,7 +14,10 @@ import { desktopBridge } from '../../lib/nativeShell';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
-import { answerVisibleRecommendation } from '../../shortcuts/answerVisibleRecommendation';
+import {
+  answerVisibleRecommendation,
+  isIndirectReadingFocus,
+} from '../../shortcuts/answerVisibleRecommendation';
 import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { hasOpenOverlay } from '../../lib/openOverlay';
@@ -105,11 +108,21 @@ export function ShortcutRoot() {
     []
   );
 
-  const lastInteraction = useRef<Element>(null);
+  const lastInteraction = useRef<{ target: Element; pointer: boolean }>(null);
   useEffect(() => {
     // WebKit can leave focus on body after a click. Remember where it actually landed.
-    const remember = ({ target }: Event) => {
-      if (target instanceof Element) lastInteraction.current = target;
+    const remember = ({ target, type }: Event) => {
+      if (!(target instanceof Element)) return;
+      const previous = lastInteraction.current;
+      // WebKit can focus a reading parent instead of the nested control the pointer hit.
+      if (
+        type === 'focusin' &&
+        previous?.pointer &&
+        target.contains(previous.target) &&
+        isIndirectReadingFocus(target, previous.target)
+      )
+        return;
+      lastInteraction.current = { target, pointer: type === 'pointerdown' };
     };
     document.addEventListener('pointerdown', remember, true);
     document.addEventListener('focusin', remember, true);
@@ -148,7 +161,7 @@ export function ShortcutRoot() {
           !hasOpenOverlay() &&
           !store.get(liveCaptureAtom) &&
           !store.get(instructionMicAtom) &&
-          answerVisibleRecommendation(lastInteraction.current, (card) =>
+          answerVisibleRecommendation(lastInteraction.current?.target ?? null, (card) =>
             isCurrentRecommendation(mx, card)
           )
         )
