@@ -21,20 +21,8 @@ struct ShareDisplay: Equatable {
     var frame: CGRect
 }
 
-enum ShareSource {
+enum ShareSource: Equatable {
     case window(ShareWindow), display(ShareDisplay)
-
-    // The picker can be visible to a concurrent display-only capture. Never copy
-    // window titles, document names or thumbnails from other screens into it.
-    var label: String {
-        let frame: CGRect
-        let name: String
-        switch self {
-        case .window(let w): frame = w.frame; name = "Window #\(w.id) · \(w.appId)"
-        case .display(let d): frame = d.frame; name = "Filtered display #\(d.id)"
-        }
-        return "\(name) · \(Int(frame.width))×\(Int(frame.height)) at \(Int(frame.minX)), \(Int(frame.minY))"
-    }
 
     var wire: [String: Any] {
         switch self {
@@ -106,14 +94,22 @@ private func passwordManager(_ id: String) -> Bool {
 
 // A new app (including a new HUD, extension or password manager) must not
 // automatically become capturable. No prefix, title or process-name matches.
-private let supported: Set<String> = [
-    "com.apple.TextEdit", "com.apple.Preview", "com.apple.iWork.Pages", "com.apple.iWork.Keynote",
-    "com.apple.iWork.Numbers", "com.apple.Notes", "com.apple.dt.Xcode", "com.apple.Safari",
-    "com.google.Chrome", "org.mozilla.firefox", "com.microsoft.edgemac", "com.microsoft.VSCode",
-    "com.microsoft.Word", "com.microsoft.Excel", "com.microsoft.Powerpoint", "com.figma.Desktop",
-    "md.obsidian", "org.libreoffice.script", "com.sublimetext.4",
+private let supported = [
+    "com.apple.TextEdit": "TextEdit", "com.apple.Preview": "Preview", "com.apple.iWork.Pages": "Pages",
+    "com.apple.iWork.Keynote": "Keynote", "com.apple.iWork.Numbers": "Numbers", "com.apple.Notes": "Notes",
+    "com.apple.dt.Xcode": "Xcode", "com.apple.Safari": "Safari", "com.google.Chrome": "Google Chrome",
+    "org.mozilla.firefox": "Firefox", "com.microsoft.edgemac": "Microsoft Edge", "com.microsoft.VSCode": "Visual Studio Code",
+    "com.microsoft.Word": "Microsoft Word", "com.microsoft.Excel": "Microsoft Excel", "com.microsoft.Powerpoint": "Microsoft PowerPoint",
+    "com.figma.Desktop": "Figma", "md.obsidian": "Obsidian", "org.libreoffice.script": "LibreOffice", "com.sublimetext.4": "Sublime Text",
 ]
-func shareableApp(_ id: String) -> Bool { supported.contains(id) }
+func shareableApp(_ id: String) -> Bool { supported[id] != nil }
+
+// Another display capture may see this picker. Never use titles, thumbnails or app-supplied names.
+struct ShareChoice: Equatable {
+    let source: ShareSource
+    let title, detail: String
+    var stack: [CGWindowID] = [] // Revalidate coincident windows even if the visible ordinal hasn't changed.
+}
 
 struct ShareScene {
     let windows: [ShareWindow]
@@ -129,17 +125,41 @@ struct ShareScene {
         self.content = content
     }
 
-    func pickerLabel(_ source: ShareSource) -> String {
-        guard case .window(let window) = source else { return source.label }
-        let stacked = windows.filter { $0.appId == window.appId && $0.frame == window.frame }
-        guard stacked.count > 1, let index = stacked.firstIndex(of: window) else { return source.label }
-        return "\(index + 1)/\(stacked.count) front to back · \(source.label)"
+    var choices: [ShareChoice] {
+        func size(_ frame: CGRect) -> String { "\(Int(frame.width)) × \(Int(frame.height))" }
+        // ScreenCaptureKit need not return displays in the same order on confirmation.
+        let screens = displays.sorted { ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id) }
+        let apps = Dictionary(grouping: windows, by: \.appId)
+        let stacks = apps.mapValues { Dictionary(grouping: $0, by: { NSValue(rect: $0.frame) }).mapValues { $0.map(\.id) } }
+        var seen: [String: Int] = [:]
+        var rows = windows.compactMap { window -> ShareChoice? in
+            let app = window.appId
+            guard let name = supported[app], let count = apps[app]?.count,
+                  let stack = stacks[app]?[NSValue(rect: window.frame)] else { return nil }
+            let position = seen[app, default: 0] + 1
+            seen[app] = position
+            var detail = count == 1 ? "Window" : "Window \(position) of \(count), front to back"
+            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            if let index = screens.firstIndex(where: { $0.frame.contains(center) }) {
+                let screen = screens[index].frame
+                if screens.count > 1 { detail += " · Display \(index + 1)" }
+                if window.frame.midX < screen.midX - screen.width / 6 { detail += " · Left" }
+                if window.frame.midX > screen.midX + screen.width / 6 { detail += " · Right" }
+            }
+            return ShareChoice(source: .window(window), title: name, detail: detail + " · " + size(window.frame), stack: stack)
+        }
+        for (index, display) in screens.enumerated() where windows.contains(where: { display.frame.intersects($0.frame) }) {
+            let main = display.frame.origin == .zero && displays.count > 1 ? " · Main" : ""
+            rows.append(ShareChoice(source: .display(display), title: "Display \(index + 1)" + main,
+                                    detail: "Supported app windows only · " + size(display.frame)))
+        }
+        return rows
     }
 
-    func canStart(_ source: ShareSource, description: String) -> Bool {
-        guard !isPrivate, let matches = included(source), !matches.isEmpty else { return false }
-        if case .window(let window) = source, matches.first != window { return false }
-        return pickerLabel(source) == description
+    func canStart(_ choice: ShareChoice) -> Bool {
+        guard !isPrivate, let matches = included(choice.source), !matches.isEmpty else { return false }
+        if case .window(let window) = choice.source, matches.first != window { return false }
+        return choices.contains(choice)
     }
 
     // nil: source lost (terminal); empty: no safe content (pause).
@@ -356,46 +376,78 @@ func validAgent(_ agent: String) -> Bool {
                                           options: .regularExpression) != nil
 }
 
-func physicalClick(pid: Int64, state: Int64, tag: Int64, clicks: Int) -> Bool {
-    pid == 0 && state == CGEventSourceStateID.hidSystemState.rawValue && tag == 0 && clicks == 1
+struct MouseEdge {
+    var number, pid, state, tag: Int64
+    var clicks: Int
+    var held: Bool
+    var timestamp: TimeInterval
+    var physical: Bool {
+        number > 0 && pid == 0 && state == CGEventSourceStateID.hidSystemState.rawValue && tag == 0 && clicks == 1
+    }
 }
 
 struct ClickGate {
-    private var down: (number: Int64, time: TimeInterval)?
-    mutating func press(number: Int64, physical: Bool, at time: TimeInterval) {
-        down = number > 0 && physical ? (number, time) : nil
+    var visibleSince: TimeInterval = .infinity
+    private var down: MouseEdge?
+    mutating func press(_ edge: MouseEdge?) -> Bool {
+        down = nil
+        guard let edge, edge.physical, edge.held, edge.timestamp >= visibleSince + 0.35 else { return false }
+        down = edge
+        return true
     }
-    mutating func release(number: Int64, physical: Bool, at time: TimeInterval) -> Bool {
+    mutating func release(_ edge: MouseEdge?) -> Bool {
         defer { down = nil }
-        guard let down, down.number == number else { return false }
-        return physical && time > down.time && time - down.time <= 5
+        guard let down, let edge, edge.physical, !edge.held, edge.number == down.number else { return false }
+        return edge.timestamp > down.timestamp && edge.timestamp - down.timestamp <= 5
     }
 }
 
-// No target/action, key equivalent or default. A synthetic press, accessibility
-// action, stale mouse-up, or double click cannot advance either consent step.
+// No target/action, key equivalent or default. Only a matched pair of physical edges can advance either step.
 @MainActor private final class PhysicalButton: NSButton {
-    var accept: (() -> Void)?
-    private var gate = ClickGate()
-    private let created = ProcessInfo.processInfo.systemUptime
+    var accept, reject: (() -> Void)?
+    var gate = ClickGate()
+    private var hover = false { didSet { needsDisplay = true } }
 
-    private func physical(_ event: NSEvent, _ type: CGEventType) -> Bool {
-        guard event.timestamp >= created + 0.35, event.window === window, window?.isVisible == true,
-              window?.occlusionState.contains(.visible) == true, event.buttonNumber == 0,
-              visibleRect.contains(convert(event.locationInWindow, from: nil)), let cg = event.cgEvent, cg.type == type,
-              CGEventSource.buttonState(.hidSystemState, button: .left) == (type == .leftMouseDown) else { return false }
-        return physicalClick(pid: cg.getIntegerValueField(.eventSourceUnixProcessID),
-                             state: cg.getIntegerValueField(.eventSourceStateID),
-                             tag: cg.getIntegerValueField(.eventSourceUserData), clicks: event.clickCount)
+    private func edge(_ event: NSEvent, _ type: CGEventType) -> MouseEdge? {
+        // HID state is live, not part of the event. Sample it before AppKit layout and hit testing.
+        let held = CGEventSource.buttonState(.hidSystemState, button: .left)
+        guard let window, event.window === window, window.isVisible, window.isOnActiveSpace,
+              window.occlusionState.contains(.visible), event.buttonNumber == 0,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              bounds.intersection(visibleRect).contains(convert(event.locationInWindow, from: nil)),
+              let cg = event.cgEvent, cg.type == type else { return nil }
+        return MouseEdge(number: cg.getIntegerValueField(.mouseEventNumber),
+                         pid: cg.getIntegerValueField(.eventSourceUnixProcessID),
+                         state: cg.getIntegerValueField(.eventSourceStateID),
+                         tag: cg.getIntegerValueField(.eventSourceUserData), clicks: event.clickCount,
+                         held: held, timestamp: event.timestamp)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func performClick(_ sender: Any?) { reject?() }
+    override func accessibilityPerformPress() -> Bool { reject?(); return false }
     override func mouseDown(with event: NSEvent) {
-        gate.press(number: Int64(event.eventNumber), physical: physical(event, .leftMouseDown), at: event.timestamp)
+        let pressed = gate.press(edge(event, .leftMouseDown))
+        isHighlighted = true
+        if !pressed { reject?() }
     }
     override func mouseUp(with event: NSEvent) {
-        if gate.release(number: Int64(event.eventNumber), physical: physical(event, .leftMouseUp), at: event.timestamp) {
-            accept?()
-        }
+        let accepted = gate.release(edge(event, .leftMouseUp))
+        isHighlighted = false
+        if accepted { accept?() } else { reject?() }
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard !isBordered else { return }
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil))
+    }
+    override func mouseEntered(with event: NSEvent) { hover = true }
+    override func mouseExited(with event: NSEvent) { hover = false }
+    override func draw(_ dirtyRect: NSRect) {
+        if isBordered { return super.draw(dirtyRect) }
+        NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.22 : hover ? 0.10 : 0).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 1), xRadius: 8, yRadius: 8).fill()
     }
 }
 
@@ -407,8 +459,9 @@ struct ClickGate {
 private final class Share: NSObject {
     private let agent: String
     private let parent: pid_t
-    private let picker = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 556, height: 424),
-                                 styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let picker = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let hint = NSTextField(wrappingLabelWithString: "")
+    private let hintIcon = NSImageView()
     private var hud: NSPanel?
     private var selected: ShareSource?
     private var stopped = false
@@ -504,67 +557,153 @@ private final class Share: NSObject {
             && hud?.occlusionState.contains(.visible) == true
     }
 
-    private func label(_ text: String, frame: NSRect, in view: NSView, prose: Bool = false) {
+    private func label(_ text: String, frame: NSRect, in view: NSView, font: NSFont = .systemFont(ofSize: 13),
+                       color: NSColor = .labelColor, wrap: NSLineBreakMode = .byWordWrapping) {
         let field = NSTextField(wrappingLabelWithString: text)
         field.frame = frame
-        field.font = prose ? .systemFont(ofSize: 13) : .monospacedSystemFont(ofSize: 13, weight: .medium)
-        field.lineBreakMode = prose ? .byWordWrapping : .byCharWrapping
+        field.font = font
+        field.textColor = color
+        field.lineBreakMode = wrap
         view.addSubview(field)
     }
 
-    private func button(_ title: String, frame: NSRect, in view: NSView, accept: @escaping () -> Void) {
-        let button = PhysicalButton(frame: frame)
-        button.title = title
-        button.bezelStyle = .regularSquare
-        button.accept = accept
-        view.addSubview(button)
+    private func instruction(rejected: Bool) {
+        hint.stringValue = rejected ? "Click not accepted. Pause, then click once\nwith this Mac’s mouse or trackpad."
+                                    : "Use this Mac’s mouse or trackpad.\nRemote clicks won’t work."
+        hint.textColor = rejected ? .labelColor : .secondaryLabelColor
+        hintIcon.image = NSImage(systemSymbolName: rejected ? "exclamationmark.triangle.fill" : "computermouse",
+                                 accessibilityDescription: nil)
+        hintIcon.contentTintColor = rejected ? .systemOrange : .secondaryLabelColor
+    }
+
+    private func present(_ title: String, body: NSView, buttons: [PhysicalButton], share: PhysicalButton? = nil) {
+        let recipient = NSTextField(wrappingLabelWithString: "With \(agent)")
+        recipient.font = .systemFont(ofSize: 13)
+        recipient.lineBreakMode = .byCharWrapping
+        recipient.preferredMaxLayoutWidth = 496
+        recipient.frame = NSRect(x: 20, y: body.frame.height + 82, width: 496, height: ceil(recipient.intrinsicContentSize.height))
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 536, height: recipient.frame.maxY + 44))
+        view.addSubview(recipient)
+        label(title, frame: NSRect(x: 20, y: recipient.frame.maxY + 4, width: 380, height: 26), in: view,
+              font: .systemFont(ofSize: 19, weight: .semibold))
+        label("Video only", frame: NSRect(x: 450, y: recipient.frame.maxY + 8, width: 70, height: 18), in: view,
+              color: .secondaryLabelColor)
+        body.setFrameOrigin(NSPoint(x: 20, y: 66))
+        view.addSubview(body)
+        hintIcon.frame = NSRect(x: 22, y: 23, width: 20, height: 20)
+        hint.frame = NSRect(x: 48, y: 16, width: 266, height: 34)
+        hint.font = .systemFont(ofSize: 12)
+        instruction(rejected: false)
+        view.addSubview(hintIcon)
+        view.addSubview(hint)
+        let cancel = StopButton(title: "Cancel", target: self, action: #selector(stop))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.controlSize = .large
+        cancel.frame = NSRect(x: share == nil ? 426 : 320, y: 15, width: 92, height: 36)
+        view.addSubview(cancel)
+        if let share { view.addSubview(share) }
+        picker.setContentSize(view.frame.size)
+        picker.contentView = view
+        if !picker.isVisible { picker.center() }
+        picker.displayIfNeeded()
+        picker.orderFrontRegardless()
+        let now = ProcessInfo.processInfo.systemUptime
+        for button in buttons {
+            button.reject = { [weak self] in self?.instruction(rejected: true) }
+            button.gate.visibleSince = now
+        }
+    }
+
+    private func row(_ choice: ShareChoice, frame: NSRect, in view: NSView, selectable: Bool) {
+        let row = NSView(frame: frame)
+        let icon = NSImageView(frame: NSRect(x: 14, y: 14, width: 26, height: 26))
+        let symbol: String
+        switch choice.source {
+        case .window: symbol = "macwindow"
+        case .display: symbol = "display"
+        }
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 19, weight: .medium)
+        icon.contentTintColor = .controlAccentColor
+        row.addSubview(icon)
+        label(choice.title, frame: NSRect(x: 50, y: 27, width: 390, height: 19), in: row,
+              font: .systemFont(ofSize: 14, weight: .semibold))
+        label(choice.detail, frame: NSRect(x: 50, y: 8, width: 390, height: 17), in: row,
+              font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+        if selectable {
+            let arrow = NSImageView(frame: NSRect(x: frame.width - 34, y: 19, width: 16, height: 16))
+            arrow.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+            arrow.contentTintColor = .secondaryLabelColor
+            row.addSubview(arrow)
+        }
+        view.addSubview(row)
     }
 
     private func showChoices(_ scene: ShareScene) {
-        picker.title = "MindRoom Chat: choose a picture to share"
+        picker.title = "MindRoom Chat"
         picker.hidesOnDeactivate = false
         picker.level = .modalPanel
-        picker.center()
-        let view = picker.contentView!
-        label("Video only. Share with:\n\(agent)", frame: NSRect(x: 18, y: 318, width: 520, height: 90), in: view)
-        let cancel = StopButton(title: "Cancel", target: self, action: #selector(stop))
-        cancel.keyEquivalent = "\u{1b}"
-        cancel.frame = NSRect(x: 12, y: 10, width: 100, height: 34)
-        view.addSubview(cancel)
-        let choices = scene.windows.map(ShareSource.window) + scene.displays.map(ShareSource.display)
-        let scroll = NSScrollView(frame: NSRect(x: 14, y: 60, width: 528, height: 250))
-        scroll.hasVerticalScroller = true
-        let list = NSView(frame: NSRect(x: 0, y: 0, width: 508, height: max(250, choices.count * 38)))
-        scroll.documentView = list
-        view.addSubview(scroll)
-        for (index, source) in choices.enumerated() {
-            let description = scene.pickerLabel(source)
-            let row = NSRect(x: 0, y: Int(list.frame.height) - 38 * (index + 1), width: 508, height: 36)
-            button(description, frame: row, in: list) {
-                scroll.removeFromSuperview()
-                self.confirm(source, description: description, in: view)
-            }
+        let choices = scene.choices
+        let rowHeight: CGFloat = 54
+        let height = CGFloat(choices.count) * rowHeight
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 496, height: min(5 * rowHeight, height)))
+        if height > scroll.frame.height {
+            scroll.scrollerStyle = .legacy // Keep the scroll affordance visible without cutting through a row.
+            scroll.hasVerticalScroller = true
         }
-        list.scroll(NSPoint(x: 0, y: list.frame.height - scroll.frame.height))
-        picker.orderFrontRegardless()
+        scroll.backgroundColor = .controlBackgroundColor
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 12
+        scroll.layer?.masksToBounds = true
+        let list = NSView(frame: NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: height))
+        scroll.documentView = list
+        var buttons: [PhysicalButton] = []
+        for (index, choice) in choices.enumerated() {
+            let frame = NSRect(x: 0, y: height - CGFloat(index + 1) * rowHeight, width: list.frame.width, height: rowHeight)
+            row(choice, frame: frame, in: list, selectable: true)
+            // One hit target across the entire row, including both labels and the icon.
+            let button = PhysicalButton(frame: frame)
+            button.isBordered = false
+            button.clipsToBounds = true // Otherwise the tracking area can span the entire scroll viewport.
+            button.setAccessibilityLabel("\(choice.title), \(choice.detail)")
+            button.accept = { [weak self] in self?.confirm(choice) }
+            list.addSubview(button)
+            buttons.append(button)
+        }
+        list.scroll(NSPoint(x: 0, y: height - scroll.frame.height))
+        present("Choose what to share", body: scroll, buttons: buttons)
     }
 
-    private func confirm(_ source: ShareSource, description: String, in view: NSView) {
-        let detail: String
-        switch source {
-        case .window: detail = "This whole window, including future changes and content behind other windows."
-        case .display: detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
+    private func confirm(_ choice: ShareChoice) {
+        let title, detail: String
+        switch choice.source {
+        case .window:
+            title = "Share this window?"
+            detail = "This whole window, including future changes and content behind other windows."
+        case .display:
+            title = "Share this display?"
+            detail = "All supported app windows on this display, including new and covered windows. Other apps and menus are omitted."
         }
-        label("\(description)\n\n\(detail)\n\nThe agent can see sensitive text. No control is granted.",
-              frame: NSRect(x: 18, y: 70, width: 520, height: 210), in: view, prose: true)
-        button("Share picture", frame: NSRect(x: 382, y: 10, width: 154, height: 34), in: view) {
+        let body = NSView(frame: NSRect(x: 0, y: 0, width: 496, height: 136))
+        row(choice, frame: NSRect(x: 0, y: 82, width: 496, height: 54), in: body, selectable: false)
+        label(detail, frame: NSRect(x: 0, y: 32, width: 496, height: 40), in: body)
+        label("The agent can see sensitive text. No control is granted.",
+              frame: NSRect(x: 0, y: 4, width: 496, height: 20), in: body, font: .systemFont(ofSize: 13, weight: .medium))
+        let share = PhysicalButton(frame: NSRect(x: 416, y: 15, width: 102, height: 36))
+        share.title = "Share"
+        share.controlSize = .large
+        share.bezelStyle = .rounded
+        share.bezelColor = .controlAccentColor
+        share.accept = { [weak self] in
+            guard let self else { return }
             self.picker.orderOut(nil)
             Task {
                 guard !self.stopped, let current = try? await inspect(), !self.stopped,
-                      current.canStart(source, description: description) else { return self.unavailable() }
-                await self.begin(source)
+                      current.canStart(choice) else { return self.unavailable() }
+                await self.begin(choice.source)
             }
         }
+        present(title, body: body, buttons: [share], share: share)
     }
 
     private func begin(_ source: ShareSource) async {
@@ -579,7 +718,8 @@ private final class Share: NSObject {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let view = panel.contentView!
-        label("Sharing screen with\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view)
+        label("Sharing screen with\n\(agent)", frame: NSRect(x: 14, y: 0, width: 434, height: height - 8), in: view,
+              font: .monospacedSystemFont(ofSize: 13, weight: .medium), wrap: .byCharWrapping)
         let stop = StopButton(title: "Stop", target: self, action: #selector(stop))
         stop.bezelColor = .systemRed
         stop.frame = NSRect(x: 448, y: (height - 32) / 2, width: 86, height: 32)

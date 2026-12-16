@@ -10,8 +10,7 @@ private enum CopilotCaptureTests {
     static let picked = ShareSource.window(editor)
 
     static func main() async throws {
-        // A concurrent capture of the primary display may see the picker. No titles from other displays.
-        precondition(ShareSource.window(editor).label == "Window #5 · com.apple.TextEdit · 400×300 at -900, 0")
+        testChoices()
         testRequests()
         testConsent()
         testPrivacy()
@@ -19,6 +18,23 @@ private enum CopilotCaptureTests {
         try testWire()
         await testFrames()
         print("Copilot capture tests passed: explicit clicks, identity, CG/SCK visibility, privacy, positive selection, bounded drift, Stop, bounds, wire")
+    }
+
+    static func testChoices() {
+        let empty = ShareDisplay(id: 9, frame: CGRect(x: 0, y: 0, width: 1000, height: 800))
+        var other = editor
+        other.id += 1
+        other.frame.origin.x += 450
+        let scene = ShareScene(windows: [editor, other], displays: [empty, screen])
+        let choices = scene.choices
+        precondition(choices.count == 3 && choices.allSatisfy { scene.canStart($0) })
+        let windows = choices.filter { $0.source == picked || $0.source == .window(other) }
+        precondition(windows.map(\.title) == ["TextEdit", "TextEdit"] && windows[0].detail != windows[1].detail)
+        let display = choices.first { $0.source == .display(screen) }!
+        precondition(ShareScene(windows: scene.windows, displays: [screen, empty]).canStart(display))
+        precondition(!ShareScene(windows: [], displays: scene.displays).canStart(display))
+        other.frame = editor.frame // Same app ordinal, newly stacked behind the chosen window.
+        precondition(!ShareScene(windows: [editor, other], displays: scene.displays).canStart(windows[0]))
     }
 
     static func testRequests() {
@@ -43,29 +59,33 @@ private enum CopilotCaptureTests {
         for unsafe in ["", "Agent", "@agent:", "@a\nshare:host", "@name:host\u{202e}", "@x:host\t", "@x:" + String(repeating: "a", count: 300)] {
             precondition(!validAgent(unsafe))
         }
-        precondition(physicalClick(pid: 0, state: 1, tag: 0, clicks: 1))
-        // Including MindRoom's HID-state synthetic events, not just private state.
-        precondition(!physicalClick(pid: 44, state: 1, tag: 0, clicks: 1))
-        precondition(!physicalClick(pid: 0, state: -1, tag: 0, clicks: 1))
-        precondition(!physicalClick(pid: 0, state: 0, tag: 0, clicks: 1))
-        precondition(!physicalClick(pid: 0, state: 1, tag: 0x4D524454, clicks: 1))
-        precondition(!physicalClick(pid: 0, state: 1, tag: 0, clicks: 2))
+        precondition(validAgent("@" + String(repeating: "W", count: 252) + ":x"))
         var gate = ClickGate()
-        gate.press(number: 0, physical: true, at: 0)
-        precondition(!gate.release(number: 0, physical: true, at: 0.1))
-        gate.press(number: 1, physical: true, at: 0.2)
-        precondition(!gate.release(number: 2, physical: true, at: 0.3))
-        precondition(!gate.release(number: 7, physical: true, at: 1))
-        gate.press(number: 7, physical: false, at: 2)
-        precondition(!gate.release(number: 7, physical: true, at: 3))
-        gate.press(number: 7, physical: true, at: 4)
-        precondition(!gate.release(number: 7, physical: false, at: 5))
-        precondition(!gate.release(number: 7, physical: true, at: 6))
-        gate.press(number: 7, physical: true, at: 7)
-        precondition(!gate.release(number: 7, physical: true, at: 30))
-        gate.press(number: 7, physical: true, at: 31)
-        precondition(gate.release(number: 7, physical: true, at: 31.1))
-        precondition(!gate.release(number: 7, physical: true, at: 31.2))
+        let down = MouseEdge(number: 65535, pid: 0, state: 1, tag: 0, clicks: 1, held: true, timestamp: 10.4)
+        var up = down
+        up.held = false
+        up.timestamp += 0.1
+        precondition(!gate.press(down)) // Not visible yet.
+        gate.visibleSince = 10
+        for invalidate: (inout MouseEdge) -> Void in [
+            { $0.number = 0 }, { $0.pid = 44 }, { $0.state = -1 }, { $0.state = 0 },
+            { $0.tag = 0x4D524454 }, { $0.clicks = 2 }, { $0.held.toggle() }, { $0.timestamp = 10.3 },
+        ] {
+            var badDown = down, badUp = up
+            invalidate(&badDown)
+            invalidate(&badUp)
+            precondition(!gate.press(badDown) && !gate.release(up))
+            precondition(gate.press(down) && !gate.release(badUp) && !gate.release(up))
+        }
+        var wrong = up
+        wrong.number += 1
+        precondition(gate.press(down) && !gate.release(wrong))
+        for time in [down.timestamp, down.timestamp + 5.1] {
+            var stale = up
+            stale.timestamp = time
+            precondition(gate.press(down) && !gate.release(stale))
+        }
+        precondition(gate.press(down) && gate.release(up) && !gate.release(up))
     }
 
     static func testPrivacy() {
@@ -179,12 +199,14 @@ private enum CopilotCaptureTests {
         let replacement = try inspect(source: reused)
         // CG order, not arbitrary SCK enumeration, distinguishes identical overlapping windows.
         precondition(added.windows.map(\.id) == [5, 16])
-        precondition(added.pickerLabel(picked).hasPrefix("1/2 front to back"))
-        precondition(added.pickerLabel(.window(added.windows[1])).hasPrefix("2/2 front to back"))
-        precondition(added.canStart(picked, description: added.pickerLabel(picked)))
-        for changed in [added, resized, replacement, denied] {
-            precondition(!changed.canStart(picked, description: clean.pickerLabel(picked)))
-        }
+        let first = added.choices.first { $0.source == picked }!
+        let second = added.choices.first { $0.source == .window(added.windows[1]) }!
+        precondition(first.detail.contains("1 of 2") && second.detail.contains("2 of 2"))
+        precondition(first.detail.contains("front to back") && added.canStart(first))
+        let reordered = ShareScene(windows: added.windows.reversed(), displays: [screen])
+        precondition(!reordered.canStart(first))
+        let original = clean.choices.first { $0.source == picked }!
+        for changed in [added, resized, replacement, denied] { precondition(!changed.canStart(original)) }
 
         func drift(_ source: ShareSource, _ snapshots: [ShareScene], captures: [[ShareWindow]], expect: Reply) async {
             var queue = snapshots
@@ -223,8 +245,11 @@ private enum CopilotCaptureTests {
         precondition(window["appId"] as? String == editor.appId)
         let display = try JSONSerialization.jsonObject(with: Reply.selected(.display(screen), 87).line) as! [String: Any]
         precondition(display["source"] as? [String: String] == ["kind": "display", "displayId": "8"])
-        let ceiling = Reply.frame(Data(repeating: 255, count: 1_400_000)).line
+        let maximum = Data(repeating: 255, count: 1_400_000)
+        let ceiling = Reply.frame(maximum).line
         precondition(ceiling.count <= 2 * 1024 * 1024 && ceiling.last == 10)
+        let frame = try JSONSerialization.jsonObject(with: ceiling) as! [String: String]
+        precondition(frame["type"] == "frame" && Data(base64Encoded: frame["jpeg"]!) == maximum)
         precondition(ceiling.dropLast().allSatisfy { $0 != 10 })
         precondition(Reply.frame(Data(repeating: 255, count: 1_500_000)).line == Reply.paused.line)
         precondition(Reply.frame(Data()).line == Reply.paused.line)
