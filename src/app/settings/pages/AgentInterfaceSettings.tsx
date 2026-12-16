@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { Box, color, Switch, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../../ui/SequenceCard';
@@ -23,28 +22,37 @@ type AgentInterfaceSettingsProps = {
 };
 
 type SidebarSettingSwitchProps = {
+  focusId: string;
   title: string;
   description: string;
 };
 
 function SidebarSettingSwitch({
+  focusId,
+  title,
   description,
   available = true,
   toggle: { checked, saveFailed, setChecked },
-  ...tile
 }: SidebarSettingSwitchProps & {
-  focusId?: string;
   available?: boolean;
   toggle: ReturnType<typeof useRailButtonToggle>;
 }) {
   const { t } = useTranslation();
-  const disabled = !available && !checked;
+  const blocked = !available && !checked;
 
   return (
     <SettingTile
-      {...tile}
+      focusId={focusId}
+      title={title}
       description={available ? description : t('featureUi.settings.sidebar.tabUnavailable')}
-      after={<Switch variant="Primary" value={checked} onChange={setChecked} disabled={disabled} />}
+      after={
+        <Switch
+          variant="Primary"
+          value={checked}
+          aria-disabled={blocked || undefined}
+          onChange={blocked ? undefined : setChecked}
+        />
+      }
     >
       {saveFailed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
@@ -59,52 +67,24 @@ function AccountSettingSwitch({
   button,
   ...tile
 }: SidebarSettingSwitchProps & { button: RailButton }) {
-  return (
-    <SidebarSettingSwitch
-      {...tile}
-      focusId={SIDEBAR_SWITCH_SETTINGS[button]}
-      toggle={useRailButtonToggle(button)}
-    />
-  );
+  return <SidebarSettingSwitch {...tile} toggle={useRailButtonToggle(button)} />;
 }
 
 function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
   const { t } = useTranslation();
   const toggle = usePluginRailTabToggle(tab.key);
-  const rowRef = useRef<HTMLDivElement>(null);
-  const renderSwitch = (available: boolean) => {
-    const setChecked = (next: boolean) => {
-      const row = rowRef.current;
-      if (!available && !next && row?.querySelector('[role="switch"]:focus')) {
-        row.focus({ preventScroll: true });
-      }
-      toggle.setChecked(next);
-    };
-    return (
-      <SidebarSettingSwitch
-        title={tab.label}
-        description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
-        toggle={{ ...toggle, setChecked }}
-        available={available}
-      />
-    );
-  };
-  // Keep the search target mounted while the tab hook suspends or fails.
   return (
-    <div
-      ref={rowRef}
-      data-setting-id={pluginRailTabSettingId(tab.key)}
-      tabIndex={tab.useState ? -1 : undefined}
-      role="group"
-      aria-label={tab.label}
-    >
-      <PluginRailTabAvailability
-        tab={tab}
-        fallback={<div data-settings-reveal-fallback="">{renderSwitch(false)}</div>}
-      >
-        {renderSwitch}
-      </PluginRailTabAvailability>
-    </div>
+    <PluginRailTabAvailability tab={tab}>
+      {(available) => (
+        <SidebarSettingSwitch
+          focusId={pluginRailTabSettingId(tab.key)}
+          title={tab.label}
+          description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
+          toggle={toggle}
+          available={available}
+        />
+      )}
+    </PluginRailTabAvailability>
   );
 }
 
@@ -205,6 +185,7 @@ export function AgentInterfaceSettings({ className }: AgentInterfaceSettingsProp
               {switches.map(([button, label, description]) => (
                 <AccountSettingSwitch
                   key={button}
+                  focusId={SIDEBAR_SWITCH_SETTINGS[button]}
                   button={button}
                   title={label}
                   description={description}

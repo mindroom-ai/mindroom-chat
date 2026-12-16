@@ -1,42 +1,50 @@
-import { Suspense, type ReactNode } from 'react';
+import { memo, Suspense, type ReactNode, useLayoutEffect, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
 import { pluginFailure } from '../plugins/pluginFailure';
 import type { PluginRailTabState, RegisteredRailTab } from '../plugins/railTabs';
 
-type RenderAvailability = (available: boolean) => ReactNode;
-
-function ReadAvailability({
+const ReadAvailability = memo(function ReadAvailability({
   useTabState,
-  children,
+  setAvailable,
 }: {
   useTabState: () => PluginRailTabState;
-  children: RenderAvailability;
+  setAvailable: (available: boolean) => void;
 }) {
-  return children(useTabState()?.visible !== false);
-}
+  const available = useTabState()?.visible !== false;
+  useLayoutEffect(() => {
+    if (!available) return undefined;
+    setAvailable(true);
+    // Suspense cleans up layout effects when it hides the probe.
+    return () => setAvailable(false);
+  }, [available, setAvailable]);
+  return null;
+});
 
-/** Mount the registered hook for one keyed tab while customizing, not while indexing search. */
+/** Isolate the plugin hook without replacing the host control on suspension or error. */
 export function PluginRailTabAvailability({
   tab,
-  fallback,
   children,
 }: {
   tab: RegisteredRailTab;
-  fallback: ReactNode;
-  children: RenderAvailability;
+  children: (available: boolean) => ReactNode;
 }) {
-  if (!tab.useState) return children(true);
+  const [available, setAvailable] = useState(!tab.useState);
   return (
-    <ErrorBoundary
-      fallback={fallback}
-      onError={(thrown: unknown, { componentStack }) =>
-        reportBoundaryError(pluginFailure(tab.tag, thrown), componentStack)
-      }
-    >
-      <Suspense fallback={fallback}>
-        <ReadAvailability useTabState={tab.useState}>{children}</ReadAvailability>
-      </Suspense>
-    </ErrorBoundary>
+    <>
+      {tab.useState && (
+        <ErrorBoundary
+          fallback={null}
+          onError={(thrown: unknown, { componentStack }) =>
+            reportBoundaryError(pluginFailure(tab.tag, thrown), componentStack)
+          }
+        >
+          <Suspense fallback={null}>
+            <ReadAvailability useTabState={tab.useState} setAvailable={setAvailable} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {children(available)}
+    </>
   );
 }

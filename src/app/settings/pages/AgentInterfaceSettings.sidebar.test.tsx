@@ -107,13 +107,10 @@ const render = (config: ClientConfig = {}, visible = true) => {
 
 const toggle = (name: string) => screen.getByRole('switch', { name });
 
-async function expectReveal(
-  container: HTMLElement,
-  id: string,
-  focus: 'row' | 'switch',
-  afterReveal?: () => Promise<void>
-) {
-  const control = toggle('Reviews');
+const unavailableReviews = () =>
+  screen.getByRole('switch', { name: 'Reviews', description: 'Currently unavailable.' });
+
+function expectReveal(container: HTMLElement, id: string, control: HTMLElement) {
   const target = control.closest<HTMLElement>('[data-setting-id]')!;
   const scroll = vi.fn();
   Object.defineProperty(target, 'scrollIntoView', { value: scroll });
@@ -121,9 +118,8 @@ async function expectReveal(
   const clear = revealSetting(container, id);
   try {
     expect(scroll).toHaveBeenCalled();
-    expect(document.activeElement).toBe(focus === 'switch' ? control : target);
+    expect(document.activeElement).toBe(control);
     expect(target.hasAttribute('data-settings-highlight')).toBe(true);
-    await afterReveal?.();
   } finally {
     clear();
   }
@@ -233,19 +229,10 @@ describe('Settings > Sidebar', () => {
     }
   });
 
-  it('keeps the unavailable switch reachable from search without allowing a new pin', async () => {
+  it('focuses the described unavailable switch from search without allowing a new pin', async () => {
     state.showPluginTabs = true;
     const { container, store } = render({}, false);
-    expect(toggle('Reviews').matches(':disabled')).toBe(true);
-    expect(
-      screen.getByRole('switch', { name: 'Reviews', description: 'Currently unavailable.' })
-    ).toBeTruthy();
-    await act(async () => {
-      toggle('Reviews').click();
-    });
-    expect(state.write).not.toHaveBeenCalled();
-    expect(toggle('Builds').matches(':disabled')).toBe(false);
-
+    const reviews = unavailableReviews();
     const [result] = searchSettings(
       'review requests',
       [],
@@ -255,111 +242,114 @@ describe('Settings > Sidebar', () => {
       [{ key: 'example/reviews', label: 'Reviews', description: 'Review requests' }]
     );
     expect(result?.setting.page).toBe('sidebar');
-    await expectReveal(container, result!.setting.id, 'row');
+    expectReveal(container, result!.setting.id, reviews);
+    expect(reviews.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => reviews.click());
+    expect(state.write).not.toHaveBeenCalled();
 
     act(() => store.set(reviewsState, { visible: true }));
-    expect(toggle('Reviews').matches(':disabled')).toBe(false);
+    expect(reviews.hasAttribute('aria-disabled')).toBe(false);
     expect(screen.getByText('Review requests')).toBeTruthy();
-    expect(state.write).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(reviews);
   });
 
   it.each([{ visible: true }, { dot: true }])(
-    'focuses the enabled switch when search reveals a ready tab (%j)',
-    async (tabState) => {
+    'keeps the focused switch when a ready tab becomes unavailable (%j)',
+    (tabState) => {
       state.showPluginTabs = true;
       const { container, store } = render();
       act(() => store.set(reviewsState, tabState));
-      expect(toggle('Reviews').matches(':disabled')).toBe(false);
-      await expectReveal(container, 'plugin-rail-tab:example/reviews', 'switch');
+      const reviews = toggle('Reviews');
+      expect(reviews.hasAttribute('aria-disabled')).toBe(false);
+      expectReveal(container, 'plugin-rail-tab:example/reviews', reviews);
+
+      act(() => store.set(reviewsState, { visible: false }));
+      expect(unavailableReviews()).toBe(reviews);
+      expect(reviews.matches(':disabled')).toBe(false);
+      expect(document.activeElement).toBe(reviews);
     }
   );
 
-  it('keeps focus in the row on unavailable unpin and restores the pin on save failure', async () => {
+  it('keeps focus on unavailable unpin and restores the pin on save failure', async () => {
     state.showPluginTabs = true;
+    state.shownPluginRailTabs = ['example/reviews'];
     let rejectWrite!: (error: Error) => void;
-    state.write.mockImplementation(async (update) => {
-      const { shownPluginRailTabs } =
-        typeof update === 'function' ? update(accountSettings()) : update;
-      state.shownPluginRailTabs = shownPluginRailTabs ?? [];
-    });
-    const { store } = render();
-    expect(
-      screen.getByRole('switch', { name: 'Builds', description: 'Show in sidebar' })
-    ).toBeTruthy();
-    await act(async () => {
-      toggle('Reviews').click();
-    });
-    act(() => store.set(reviewsState, { visible: false }));
-    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('true');
-    expect(state.write).toHaveBeenCalledTimes(1);
-
     state.write.mockImplementationOnce(
       () =>
         new Promise((_, reject) => {
           rejectWrite = reject;
         })
     );
-    const reviews = toggle('Reviews');
-    const row = screen.getByRole('group', { name: 'Reviews' });
+    state.write.mockImplementation(async (update) => {
+      const { shownPluginRailTabs } =
+        typeof update === 'function' ? update(accountSettings()) : update;
+      state.shownPluginRailTabs = shownPluginRailTabs ?? [];
+    });
+    render({}, false);
+    const reviews = unavailableReviews();
     reviews.focus();
     expect(document.activeElement).toBe(reviews);
     act(() => reviews.click());
-    expect(document.activeElement).toBe(row);
+    expect(document.activeElement).toBe(reviews);
     expect(reviews.getAttribute('aria-checked')).toBe('false');
-    expect(reviews.matches(':disabled')).toBe(true);
+    expect(reviews.getAttribute('aria-disabled')).toBe('true');
 
     await act(async () => rejectWrite(new Error('offline')));
     expect(reviews.getAttribute('aria-checked')).toBe('true');
+    expect(reviews.hasAttribute('aria-disabled')).toBe(false);
     expect(screen.getByRole('alert').textContent).toContain('Could not save the change');
-    expect(document.activeElement).toBe(row);
+    expect(document.activeElement).toBe(reviews);
 
     const builds = toggle('Builds');
     builds.focus();
     await act(async () => reviews.click());
     expect(state.shownPluginRailTabs).toEqual([]);
-    expect(reviews.matches(':disabled')).toBe(true);
     expect(document.activeElement).toBe(builds);
     await act(async () => reviews.click());
     expect(reviews.getAttribute('aria-checked')).toBe('false');
-    expect(state.write).toHaveBeenCalledTimes(3);
+    expect(state.write).toHaveBeenCalledTimes(2);
   });
 
-  it('isolates a tab whose hook throws', async () => {
+  it('isolates a failing hook without replacing or blocking its saved pin switch', async () => {
     state.showPluginTabs = true;
-    const { store, container } = render();
+    state.shownPluginRailTabs = ['example/reviews'];
+    const { store } = render();
+    const reviews = toggle('Reviews');
+    reviews.focus();
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    act(() => store.set(reviewsState, { visible: true, failure: new Error('not ready') }));
-    expect(toggle('Reviews').matches(':disabled')).toBe(true);
-    expect(toggle('Builds').matches(':disabled')).toBe(false);
-    await expectReveal(container, 'plugin-rail-tab:example/reviews', 'row');
+    act(() => store.set(reviewsState, { failure: new Error('not ready') }));
+    expect(unavailableReviews()).toBe(reviews);
+    expect(document.activeElement).toBe(reviews);
+    expect(reviews.hasAttribute('aria-disabled')).toBe(false);
+    expect(toggle('Builds').hasAttribute('aria-disabled')).toBe(false);
     expect(reportBoundaryError).toHaveBeenCalledWith(
       expect.objectContaining({ message: '[plugin example@1.0.0] not ready' }),
       expect.any(String)
     );
+    await act(async () => reviews.click());
+    expect(state.write).toHaveBeenCalledTimes(1);
   });
 
-  it.each([false, true])(
-    'keeps search focus and highlight when a pending tab resolves as unavailable (pinned: %s)',
-    async (pinned) => {
-      state.showPluginTabs = true;
-      if (pinned) state.shownPluginRailTabs = ['example/reviews'];
-      let resolve!: () => void;
-      const promise = new Promise<void>((done) => {
-        resolve = done;
-      });
-      const { store, container } = render();
-      await act(async () => store.set(reviewsState, { visible: false, failure: promise }));
-      expect(toggle('Reviews').matches(':disabled')).toBe(!pinned);
-      expect(toggle('Builds').matches(':disabled')).toBe(false);
+  it.each([false, true])('keeps the focused switch across suspension (%s)', async (pinned) => {
+    state.showPluginTabs = true;
+    if (pinned) state.shownPluginRailTabs = ['example/reviews'];
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const { store } = render();
+    const reviews = toggle('Reviews');
+    reviews.focus();
+    await act(async () => store.set(reviewsState, { failure: promise }));
+    expect(unavailableReviews()).toBe(reviews);
+    expect(document.activeElement).toBe(reviews);
+    expect(reviews.hasAttribute('aria-disabled')).toBe(!pinned);
+    expect(reviews.getAttribute('aria-checked')).toBe(String(pinned));
 
-      await expectReveal(container, 'plugin-rail-tab:example/reviews', 'row', async () => {
-        await act(async () => resolve());
-        const control = toggle('Reviews');
-        expect(control.matches(':disabled')).toBe(!pinned);
-        const tile = control.closest('[data-setting-id]');
-        expect(tile?.hasAttribute('data-settings-highlight')).toBe(true);
-        expect(document.activeElement).toBe(tile);
-      });
-    }
-  );
+    await act(async () => resolve());
+    expect(toggle('Reviews')).toBe(reviews);
+    expect(document.activeElement).toBe(reviews);
+    expect(reviews.hasAttribute('aria-disabled')).toBe(false);
+    expect(reviews.getAttribute('aria-checked')).toBe(String(pinned));
+  });
 });
