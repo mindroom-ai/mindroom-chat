@@ -149,6 +149,8 @@ const room = {
   getThread: () => undefined,
   findEventById: (id: string) => roots.get(id),
 } as unknown as Room;
+const makeRoom = (roomId: string) =>
+  new Room(roomId, createClient({ baseUrl: 'https://example.org', userId: ME }), ME);
 const viewMemory: ScrollAnchorMemory = new Map();
 const view = (
   threadRootIds: string[],
@@ -308,7 +310,7 @@ describe('Compact order while scanning with the mouse', () => {
     ]);
 
     move();
-    const outgoing = { ...room };
+    const outgoing = makeRoom(ROOM_ID);
     act(() => setPendingThreadTag(outgoing, '$scheduled', 'snoozed', null));
     rerender(draw(undefined, NOW - 10));
     expect(rows()).toEqual([
@@ -366,7 +368,7 @@ describe('Compact order while scanning with the mouse', () => {
     move();
     act(() => {
       settlePendingThreadTags(room, '$a', { tags: { resolved } });
-      setPendingThreadTag({ ...room, roomId: '!other:example.org' }, '$c', 'resolved', null);
+      setPendingThreadTag(makeRoom('!other:example.org'), '$c', 'resolved', null);
     });
     rerender(view(['$c', '$b', '$a'], false));
     expect(rows()).toEqual(ids);
