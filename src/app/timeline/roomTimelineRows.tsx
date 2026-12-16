@@ -247,6 +247,7 @@ type SharedRowSizingOptions = Omit<
 };
 
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
+  readHistoricalActivity?: TimelineMessageData['readHistoricalActivity'];
   chronologicalRoom?: boolean;
   /** Extra rows to look past for dates, without changing their usual size estimates. */
   isHiddenForDate?: (event: MatrixEvent) => boolean;
@@ -380,11 +381,15 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
-    if (o.compactLayout) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
+    const historicalActivityBody = o.readHistoricalActivity?.(event);
+    if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
+    const above = rows[position - 1];
     const threadBadge =
       !o.showThreadRepliesInRoom && hasThreadReplies(o.threadRecordMapRef?.current.get(id));
     return (
-      estimateRoomRowHeight(event, rows[position - 1], {
+      estimateRoomRowHeight(event, above, {
+        historicalActivityBody,
+        forceAuthorHeader: !!(above && o.readHistoricalActivity?.(above)),
         ...estimateOpts,
         ...contentOpts,
         threadBadge,
@@ -866,6 +871,10 @@ export const renderTimelineTiles = (p: {
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
     hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
+    breaksAuthorGroup:
+      !threadId && messageData.readHistoricalActivity
+        ? (event) => messageData.readHistoricalActivity?.(event) !== undefined
+        : undefined,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,

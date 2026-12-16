@@ -1795,6 +1795,7 @@
       "messageReactionActions": {
         "reactionFailed": "无法更改你的反应，请重试。"
       },
+      "historicalActivity": "历史活动",
       "pinHistory": {
         "pinnedBy": "{{name}} 置顶了一条消息",
         "pinned": "一条消息已置顶",

@@ -1795,6 +1795,7 @@
       "messageReactionActions": {
         "reactionFailed": "反応を変更できませんでした。もう一度試してください。"
       },
+      "historicalActivity": "過去のアクティビティ",
       "pinHistory": {
         "pinnedBy": "{{name}}さんがメッセージをピン留めしました",
         "pinned": "メッセージがピン留めされました",

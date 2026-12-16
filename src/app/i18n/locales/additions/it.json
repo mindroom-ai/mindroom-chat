@@ -1855,6 +1855,7 @@
       "messageReactionActions": {
         "reactionFailed": "Impossibile modificare la tua reazione. Riprova."
       },
+      "historicalActivity": "Attività storica",
       "pinHistory": {
         "pinnedBy": "{{name}} ha fissato un messaggio",
         "pinned": "È stato fissato un messaggio",

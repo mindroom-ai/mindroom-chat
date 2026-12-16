@@ -181,6 +181,8 @@ type FoldOptions = {
   isSkipped: (event: MatrixEvent) => boolean;
   /** Visible content after a row interrupts grouping, but has no timeline position of its own. */
   hasContentAfter?: (event: MatrixEvent) => boolean;
+  /** An independent row with no speech chrome. It keeps its date and reply placement. */
+  breaksAuthorGroup?: (event: MatrixEvent) => boolean;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
   resolveReplyTarget?: ReplyTargetResolver;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
@@ -243,6 +245,7 @@ export const foldTimelineRowContexts = ({
   getEvent,
   isSkipped,
   hasContentAfter = () => false,
+  breaksAuthorGroup,
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -376,10 +379,12 @@ export const foldTimelineRowContexts = ({
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !isRowlessTimelineEvent(event);
       const insertsAfter = hasRow && hasContentAfter(event);
+      const breaksGroup = hasRow && breaksAuthorGroup?.(event);
       const absoluteIndex = getAbsoluteIndex?.(index);
       const groupsWithAbove =
         hasRow &&
         aboveHasRow &&
+        !breaksGroup &&
         !dayChanged &&
         index !== groupStartIndex &&
         !!above &&
@@ -424,7 +429,7 @@ export const foldTimelineRowContexts = ({
         }
       }
       above = event;
-      aboveHasRow = hasRow && !insertsAfter;
+      aboveHasRow = hasRow && !insertsAfter && !breaksGroup;
     }
   }
   endQuietRun();

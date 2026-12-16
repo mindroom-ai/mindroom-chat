@@ -34,6 +34,24 @@ const message = (
     ...overrides,
   });
 
+it('indexes the notice’s literal body, and the sender again on the following row', () => {
+  const body = 'Archive opened <b>for review</b>';
+  const notice = message('$activity', { body });
+  const entries = timelineFindEntries({
+    events: [message('$before', { body: 'Before' }), notice, message('$after', { body: 'After' })],
+    roomFor: () => ({ getMember: () => null }) as unknown as Room,
+    timelineSetFor: () => undefined,
+    voiceEchoes: new Map(),
+    isSkipped: () => false,
+    readHistoricalActivity: (event) => (event === notice ? body : undefined),
+  });
+  expect(extractSearchableFields(entries[1]!)).toEqual([{ field: 'body', text: body }]);
+  expect(buildTimelineFindIndex(entries, 'alice').map(({ eventId }) => eventId)).toEqual([
+    '$before',
+    '$after',
+  ]);
+});
+
 it('resolves the latest relation edit, trimming the quote and never indexing the edit row', () => {
   const event = message('$source', { body: 'original' });
   const edit = message(

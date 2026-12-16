@@ -734,6 +734,8 @@ vi.mock('../../matrix/room', async (importOriginal) => ({
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),
   getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
+  collectMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
+    .collectMessageEdits,
   getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
   getEventReactions: (
     timelineSet?: {
@@ -1415,7 +1417,7 @@ const makeEvent = (
   const localTimestamp =
     typeof unsigned.age === 'number' ? Date.now() - unsigned.age : (opts.ts ?? 0);
   return {
-    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0 },
+    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0, content: opts.content },
     isThreadRoot: opts.isThreadRoot ?? false,
     threadRootId: opts.threadRootId,
     getAssociatedId: () => opts.associatedId,
