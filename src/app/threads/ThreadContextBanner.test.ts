@@ -188,6 +188,7 @@ vi.mock('./tags/ThreadTagPicker', () => ({
 
 vi.mock('./ThreadContextBanner.css', () => ({
   Banner: 'Banner',
+  BannerEdge: 'BannerEdge',
   BannerLater: 'BannerLater',
   TriggerChip: 'TriggerChip',
   BannerResolved: 'BannerResolved',
