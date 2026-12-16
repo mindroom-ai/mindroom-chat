@@ -114,8 +114,6 @@ export type CompactThreadAttentionState =
 
 export type CompactThreadCardViewModel = {
   id: ThreadId;
-  /** The SDK holds a root accepted by thread tag mutations, not just a cached record. */
-  rootLoaded?: boolean;
   titleText: string;
   displayTitleText: string;
   previewText: string;

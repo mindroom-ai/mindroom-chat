@@ -11,7 +11,6 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
-import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { isSnoozedAt } from '../../event-store/threads/threadSnooze';
 import type { ThreadRecord } from '../../event-store/threads/types';
@@ -20,8 +19,8 @@ import { useRelativeTime } from '../../i18n/useRelativeTime';
 import { ownDirectionLine } from '../../ui/directional';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { motionAllowed } from '../../ui/listMotion';
-import { useThreadSignalsVersion } from '../cross-room/threadSignalsReader';
 import { getRoomThreadTagSnapshotMap, type ThreadTagSnapshot } from '../tags/threadTagSnapshots';
+import { useThreadRootReady } from './useThreadRootReady';
 import * as css from './CompactRoomEmptyState.css';
 import {
   COMPACT_THREAD_TITLE_LIMIT,
@@ -184,11 +183,12 @@ function RecentlyResolvedRow({
       ? new Date(resolvedDisplayTs).toLocaleString(language)
       : undefined;
   const reopenLabel = t('threadActions.reopen');
-  const reopenDisabled =
-    !canToggle ||
-    updating ||
-    !isConfirmedMatrixEventId(record.threadRootId) ||
-    !getResolvableThreadRootEvent(room, record.threadRootId);
+  const rootId = record.threadRootId;
+  const rootReady = useThreadRootReady(
+    room,
+    canToggle && isConfirmedMatrixEventId(rootId) ? rootId : undefined
+  );
+  const reopenDisabled = updating || !rootReady;
 
   return (
     <li className={css.PeekRow} data-recent-resolved-row={record.threadRootId}>
@@ -283,10 +283,6 @@ export function CompactRoomEmptyState({
       classifyCompactRoomEmptyState(threadRecordMap, filterState, now, tagSnapshots, ignoredCount),
     [threadRecordMap, filterState, now, tagSnapshots, ignoredCount]
   );
-  const canReopen =
-    canToggle && !initialPending && model.kind === 'inboxZero' && model.recentlyResolved.length > 0;
-  useThreadSignalsVersion(room.client, canReopen ? room.roomId : undefined);
-
   const activateWithFocusRestore = (
     event: React.MouseEvent<HTMLButtonElement>,
     action: () => void

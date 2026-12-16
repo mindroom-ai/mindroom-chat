@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { createClient, EventType, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -84,7 +84,6 @@ const makeRoom = (roomId = '!room:example.org', tagEvents: MatrixEvent[] = []): 
   };
   return {
     roomId,
-    client: createClient({ baseUrl: 'https://example.org' }),
     getThread: () => undefined,
     findEventById: () => undefined,
     getMember: () => null,
@@ -593,8 +592,6 @@ describe('CompactRoomEmptyState', () => {
     const userId = '@alice:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
 
     function Host() {
       const listRef = useRef<HTMLDivElement>(null);
@@ -642,20 +639,26 @@ describe('CompactRoomEmptyState', () => {
     const reopen = screen.getByRole<HTMLButtonElement>('button', {
       name: 'Reopen thread: Weekly triage',
     });
-    expect.soft(reopen.disabled).toBe(true);
-    act(() =>
-      room.getUnfilteredTimelineSet().addLiveEvent(
-        new MatrixEvent({
-          type: EventType.RoomMessage,
-          event_id: '$r1',
-          room_id: room.roomId,
-          sender: userId,
-          origin_server_ts: NOW,
-          content: { msgtype: 'm.text', body: 'Weekly triage' },
-        }),
-        { addToState: false }
-      )
-    );
+    expect(reopen.disabled).toBe(true);
+    const root = new MatrixEvent({
+      type: EventType.RoomMessage,
+      event_id: '$r1',
+      room_id: room.roomId,
+      sender: userId,
+      origin_server_ts: NOW,
+      content: { msgtype: 'm.text', body: 'Weekly triage' },
+    });
+    act(() => {
+      room.addKnownEvent(root);
+    });
+    expect(reopen.disabled).toBe(false);
+    act(() => {
+      room.forgetKnownEvent('$r1');
+    });
+    expect(reopen.disabled).toBe(true);
+    act(() => {
+      room.addKnownEvent(root);
+    });
     expect(reopen.disabled).toBe(false);
     reopen.focus();
     expect(document.activeElement).toBe(reopen);

@@ -34,6 +34,7 @@ import { CompactCardActions, focusBesideHiddenIgnoredCard } from './CompactThrea
 import { navigationIn } from './compactCardKeys';
 import { ThreadCardBadges } from './ThreadCardBadges';
 import { useThreadRootLiveCallRow } from './useThreadRootLiveCallRow';
+import { useThreadRootReady } from './useThreadRootReady';
 
 export type CompactThreadCardRowProps = {
   room: Room;
@@ -103,7 +104,10 @@ export const CompactThreadCardRow = React.memo(
       otherMatchingParticipants = matches.length ? matches : undefined;
     }
     const confirmed = isConfirmedMatrixEventId(rootId);
-    const canResolve = canToggle && !pinned && confirmed && viewModel.rootLoaded === true;
+    const canResolve = useThreadRootReady(
+      room,
+      canToggle && !pinned && confirmed ? rootId : undefined
+    );
     const showResolveAction = canResolve && !viewModel.isResolved;
     const showPinAction = canPin && confirmed;
     const swipeEnabled = canResolve && !menuOpen && !resolving;

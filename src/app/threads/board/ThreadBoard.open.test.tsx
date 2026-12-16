@@ -69,7 +69,6 @@ vi.mock('../overview/compactThreadCardViewModel', () => ({
   useCompactThreadCardViewModels: ({ threadRootIds }: { threadRootIds: string[] }) =>
     threadRootIds.map((threadRootId): CompactThreadCardViewModel => ({
       id: { roomId: ROOM_ID, threadRootId },
-      rootLoaded: true,
       titleText: threadRootId,
       displayTitleText: threadRootId,
       previewText: '',

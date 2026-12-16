@@ -55,7 +55,6 @@ const makeViewModel = (
     roomId: '!room:server',
     threadRootId,
   },
-  rootLoaded: true,
   titleText: 'Thread title',
   displayTitleText: 'Thread title',
   previewText: 'Latest reply',
@@ -212,7 +211,6 @@ const makeRoom = (loadedRootIds: readonly string[] = []) => {
   );
   return {
     roomId: '!room:server',
-    client: {},
     getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
     getThread: (id: string) =>
       roots.has(id) ? { rootEvent: roots.get(id), findEventById: () => undefined } : null,
@@ -403,7 +401,7 @@ describe('CompactRoomView', () => {
     useCompactThreadCardViewModelsMock.mockReturnValue([
       makeViewModel('$open'),
       makeViewModel('$snoozed', { snoozedUntilTs: futureTs }),
-      makeViewModel('$unloaded', { rootLoaded: false }),
+      makeViewModel('$unloaded'),
       makeViewModel('$done', { isResolved: true }),
     ]);
     let renderer!: ReturnType<typeof create>;
@@ -453,7 +451,7 @@ describe('CompactRoomView', () => {
     act(() => {
       renderer = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$announcement', '$ordinary']),
           threadRootIds: ['$announcement', '$ordinary'],
           threadRecordMap: new Map(),
           onThreadClick: vi.fn(),
@@ -638,7 +636,7 @@ describe('CompactRoomView', () => {
     act(() => {
       renderer = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$thread-resolve']),
           threadRootIds: ['$thread-resolve'],
           threadRecordMap: new Map([['$thread-resolve', makeThreadRecord('$thread-resolve')]]),
           onThreadClick,
@@ -672,7 +670,7 @@ describe('CompactRoomView', () => {
     act(() => {
       readOnly = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$thread-read-only']),
           threadRootIds: ['$thread-read-only'],
           threadRecordMap: new Map(),
           onThreadClick: vi.fn(),
@@ -697,7 +695,7 @@ describe('CompactRoomView', () => {
     act(() => {
       resolved = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$thread-resolved']),
           threadRootIds: ['$thread-resolved'],
           threadRecordMap: new Map(),
           onThreadClick: vi.fn(),
@@ -725,7 +723,7 @@ describe('CompactRoomView', () => {
     act(() => {
       renderer = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$thread-pending', '$thread-idle']),
           threadRootIds: ['$thread-pending', '$thread-idle'],
           threadRecordMap: new Map(),
           onThreadClick: vi.fn(),
@@ -748,7 +746,7 @@ describe('CompactRoomView', () => {
     act(() => {
       renderer = create(
         React.createElement(CompactRoomView, {
-          room: makeRoom(),
+          room: makeRoom(['$open', '$done']),
           threadRootIds: ['$open', '$done'],
           threadRecordMap: new Map(),
           onThreadClick,
@@ -790,7 +788,7 @@ describe('CompactRoomView', () => {
       error: undefined,
     });
     const props = {
-      room: makeRoom(),
+      room: makeRoom(['$pinned', '$pending', '$idle']),
       threadRootIds: ['$pinned', '~local-echo', '$pending', '$idle'],
       threadRecordMap: new Map(),
       onThreadClick: vi.fn(),

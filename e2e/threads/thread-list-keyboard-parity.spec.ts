@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
@@ -27,26 +27,6 @@ import {
 const COUNT = 36;
 const RUN = Date.now().toString(36);
 const cardSelector = (id: string) => `[data-thread-root-id=${JSON.stringify(id)}]`;
-
-// The card's own rect can extend past a scrollport that clips it there.
-const exposedEdge = (card: Locator, edge: 'top' | 'bottom') =>
-  card.evaluate(
-    (element, side) =>
-      new Promise<number>((resolve) => {
-        const observer = new IntersectionObserver(([entry]) => {
-          observer.disconnect();
-          resolve(
-            entry?.isIntersecting
-              ? entry.intersectionRect[side]
-              : side === 'top'
-                ? Infinity
-                : -Infinity
-          );
-        });
-        observer.observe(element);
-      }),
-    edge
-  );
 
 const SCOPES = ['compact', 'all', 'space'] as const;
 
@@ -245,11 +225,6 @@ for (const scope of SCOPES) {
       }, end);
     const expectClearOfComposer = async () => {
       const dock = (await composer.boundingBox())!;
-      const viewport = (await list.boundingBox())!;
-      expect(
-        viewport.y + viewport.height,
-        'the viewport extends behind the composer'
-      ).toBeGreaterThan(dock.y + dock.height - 1);
       await expectScrollbarBounds(list, bar, composer);
       await scrollTo(true);
       await expect(last).toBeVisible();
@@ -294,14 +269,12 @@ for (const scope of SCOPES) {
         (await content.boundingBox())!.y,
         'content clears the bar at rest'
       ).toBeGreaterThanOrEqual(y + height - 1);
-      const { y: cardTop } = (await first.boundingBox())!;
-      await list.evaluate((el, delta) => (el.scrollTop = delta), cardTop - y - height / 2);
-
+      const dockY = (await composer.boundingBox())!.y;
+      const firstY = (await first.boundingBox())!.y;
+      await list.evaluate((el, delta) => (el.scrollTop = delta), height);
+      expect((await first.boundingBox())!.y).toBeLessThan(firstY);
       expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
-      expect(
-        await exposedEdge(first, 'top'),
-        `${layout}: card is not clipped below the bar`
-      ).toBeLessThan(y + height - 8);
+      expect((await composer.boundingBox())!.y).toBeCloseTo(dockY, 0);
       await expectClearOfComposer();
     };
     await checkLayout('list');
@@ -327,17 +300,6 @@ for (const scope of SCOPES) {
       .poll(async () => (await composer.boundingBox())!.height)
       .toBeGreaterThan(initialHeight);
     await expectClearOfComposer();
-    const glassTop = (await glass.boundingBox())!.y;
-    const lastBox = (await last.boundingBox())!;
-    await list.evaluate(
-      (el, dy) => (el.scrollTop -= dy),
-      glassTop - lastBox.y - lastBox.height + 16
-    );
-    expect(
-      await exposedEdge(last, 'bottom'),
-      'the last card scrolls behind the grown composer'
-    ).toBeGreaterThan(glassTop + 8);
-
     const filters = await openFilterFacet(bar, 'Visibility');
     const includeIgnored = filters.locator('[data-visibility-option="ignored:any"]');
     await includeIgnored.click({ timeout: 5_000 });

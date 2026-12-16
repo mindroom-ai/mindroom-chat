@@ -25,6 +25,7 @@ import {
 import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
@@ -784,12 +785,37 @@ describe('AllThreadsList', () => {
         origin_server_ts: NOW,
         content: { msgtype: 'm.text', body: 'Cached thread' },
       });
-      act(() => {
-        if (done) {
-          room.createThread('$cached', undefined, [], false, true);
-          adoptCachedThreadRoot(room, root); // SDK Thread.Update, without a room timeline insertion.
-        } else room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
-      });
+      if (done) {
+        room.createThread('$cached', undefined, [], false, true);
+        const unrelated = room.createThread('$other', undefined, [], false, true);
+        const readVersion = getThreadSignalChangeReader(mx);
+        const version = readVersion(ROOM_B);
+        const find = vi.spyOn(room, 'findEventById');
+        // The first SDK Thread.Update for a different root should touch neither
+        // this card nor the workflow/checkpoint reader.
+        act(() =>
+          unrelated.adoptCachedRoot(new MatrixEvent({ ...root.event, event_id: '$other' }))
+        );
+        expect(find).not.toHaveBeenCalledWith('$cached');
+        expect(readVersion(ROOM_B)).toBe(version);
+        act(() => adoptCachedThreadRoot(room, root));
+        expect(room.getKnownEvent('$cached')).toBeUndefined();
+        expect(readVersion(ROOM_B)).toBe(version);
+      } else {
+        act(() => {
+          room.addKnownEvent(root);
+        });
+        expect(quickResolve()?.disabled).toBe(false);
+        expect(revealTray()?.textContent).toBe('Resolve');
+        pointer('pointercancel', 320);
+        act(() => {
+          room.forgetKnownEvent('$cached');
+        });
+        expect(quickResolve()).toBeNull();
+        expect(revealTray()).toBeNull();
+        pointer('pointercancel', 320);
+        act(() => room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false }));
+      }
       const trayResolve = revealTray();
       expect(trayResolve?.textContent).toBe(done ? 'Reopen thread' : 'Resolve');
       if (done) {

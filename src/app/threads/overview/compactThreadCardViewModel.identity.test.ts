@@ -135,8 +135,6 @@ describe('useCompactThreadCardViewModels identity reuse', () => {
 describe('a fork whose root the room loads later', () => {
   it('shows its badge once the root is there, though the record is unchanged', () => {
     const forkRoot = {
-      getId: () => '$a',
-      isThreadRoot: true,
       getOriginalContent: () => ({
         'io.mindroom.fork': { thread_id: '$p', event_id: '$a' },
       }),
@@ -174,8 +172,6 @@ describe('a fork whose root the room loads later', () => {
 describe('the roots of the cards', () => {
   it('are each read once as the cards are built, through the room lookup', () => {
     const forkRoot = {
-      getId: () => '$a',
-      isThreadRoot: true,
       getOriginalContent: () => ({
         'io.mindroom.fork': { thread_id: '$p', event_id: '$x' },
       }),

@@ -339,12 +339,11 @@ export const getThreadRootCandidate = (
 
 export const getValidThreadRootEvent = (
   room: Pick<Room, 'findEventById' | 'getThread'>,
-  threadRootId?: string,
-  known?: { event: MatrixEvent | undefined }
+  threadRootId?: string
 ): MatrixEvent | undefined => {
   if (!threadRootId) return undefined;
 
-  const candidateThreadRoot = known ? known.event : getThreadRootCandidate(room, threadRootId);
+  const candidateThreadRoot = getThreadRootCandidate(room, threadRootId);
 
   if (!candidateThreadRoot || candidateThreadRoot.getId() !== threadRootId) {
     return undefined;

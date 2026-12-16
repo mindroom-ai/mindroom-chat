@@ -17,7 +17,6 @@ import {
   getThreadChangeVersion,
   useThreadSignalsVersion,
 } from '../cross-room/threadSignalsReader';
-import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { RoomStateEvent, type RoomState } from 'matrix-js-sdk/lib/models/room-state';
@@ -232,7 +231,6 @@ type BuildCompactThreadCardViewModelFromRecordOptions = {
   forkedFrom?: ThreadForkRef;
   /** Null when the caller already looked for the root and the SDK does not have it. */
   rootEvent?: MatrixEvent | null;
-  rootLoaded?: boolean;
   participantModels?: ReturnType<typeof resolveCompactThreadParticipantModels>;
   now?: number;
   currentUserId?: string;
@@ -250,9 +248,6 @@ export const buildCompactThreadCardViewModelFromRecord = ({
   room,
   forkedFrom,
   rootEvent,
-  rootLoaded = typeof room.getThread === 'function' &&
-    typeof room.findEventById === 'function' &&
-    !!getResolvableThreadRootEvent(room, record.threadRootId),
   participantModels,
   now,
   currentUserId,
@@ -353,7 +348,6 @@ export const buildCompactThreadCardViewModelFromRecord = ({
       roomId: record.roomId,
       threadRootId: record.threadRootId,
     },
-    rootLoaded,
     titleText,
     displayTitleText: truncateCompactThreadText(titleText, COMPACT_THREAD_TITLE_LIMIT),
     previewText,
@@ -537,10 +531,6 @@ export const useCompactThreadCardViewModels = ({
         retainedReply,
       };
       const rootEvent = getThreadRootCandidate(room, threadRootId, thread);
-      const rootLoaded = !!getResolvableThreadRootEvent(room, threadRootId, {
-        event: rootEvent,
-        fromThread: !!thread?.rootEvent,
-      });
       const forkedFrom = getForkedFrom(room, threadRootId, rootEvent ?? null);
       const pinnedModel = rootEvent?.getOriginalContent()[THREAD_MODEL_KEY];
       const inputSignature = JSON.stringify([
@@ -551,7 +541,6 @@ export const useCompactThreadCardViewModels = ({
         record.status,
         workflow,
         // Read from the SDK room, which may not hold the root yet when the record is built.
-        rootLoaded,
         forkedFrom,
         isHookAlertRoot(rootEvent),
         pinnedModel && [rootEvent?.getSender(), pinnedModel],
@@ -574,7 +563,6 @@ export const useCompactThreadCardViewModels = ({
         room,
         forkedFrom,
         rootEvent: rootEvent ?? null,
-        rootLoaded,
         participantModels: resolveCompactThreadParticipantModels(
           room,
           threadRootId,

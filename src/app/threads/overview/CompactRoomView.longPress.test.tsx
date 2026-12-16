@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompactThreadCardViewModel } from '../../event-store/threads/types';
@@ -15,7 +15,6 @@ const { menuProps, setResolved } = vi.hoisted(() => ({
 
 const viewModel = (threadRootId: string): CompactThreadCardViewModel => ({
   id: { roomId: ROOM_ID, threadRootId },
-  rootLoaded: true,
   titleText: threadRootId,
   displayTitleText: threadRootId,
   previewText: 'No replies yet',
@@ -69,7 +68,23 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ i18n: { language: 'en' }, t: (key: string) => key }),
 }));
 
-const room = { roomId: ROOM_ID } as unknown as Room;
+const roots = new Map(
+  ['$a', '$b'].map((id) => [
+    id,
+    new MatrixEvent({
+      type: 'm.room.message',
+      event_id: id,
+      room_id: ROOM_ID,
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: id },
+    }),
+  ])
+);
+const room = {
+  roomId: ROOM_ID,
+  getThread: () => undefined,
+  findEventById: (id: string) => roots.get(id),
+} as unknown as Room;
 const list = (threadRootIds: string[], onThreadClick = vi.fn()) => (
   <CompactRoomView
     room={room}

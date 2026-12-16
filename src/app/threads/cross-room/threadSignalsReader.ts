@@ -9,7 +9,6 @@ import {
   RoomMemberEvent,
 } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { ThreadSignalsEntry } from './crossRoomThreadIndex';
 import { getBundledThreadReplyRevision } from '../../event-store/threads/threadBundledPreviews';
 import {
@@ -167,8 +166,7 @@ type ClientSignals = {
   reader: ThreadSignalsReader;
   version: (roomId: string, threadRootId?: string, contentOnly?: boolean) => number;
   /** Who listens to each room's changes, by room ID. */
-  listeners: Map<string, { callbacks: Set<() => void>; stop?: () => void }>;
-  watchRoomRoots: (room: Room) => (() => void) | undefined;
+  listeners: Map<string, Set<() => void>>;
 };
 
 const clients = new WeakMap<MatrixClient, ClientSignals>();
@@ -191,7 +189,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
   if (!client) {
     const changes = new Map<string, ThreadRecordChanges>();
     const contentChanges = new Map<string, ThreadRecordChanges>();
-    const listeners: ClientSignals['listeners'] = new Map();
+    const listeners = new Map<string, Set<() => void>>();
     const recordChange = (
       changes: Map<string, ThreadRecordChanges>,
       roomId: string,
@@ -208,7 +206,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     const mark = (roomId: string, threadRootId?: string, receiptOnly = false) => {
       recordChange(changes, roomId, threadRootId);
       if (!receiptOnly) recordChange(contentChanges, roomId, threadRootId);
-      listeners.get(roomId)?.callbacks.forEach((listener) => listener());
+      listeners.get(roomId)?.forEach((listener) => listener());
     };
     const unplacedEditThread = (room: Room, eventOrId: MatrixEvent | string) =>
       getUnplacedEditThread(room, eventOrId, client?.retainedEditOwner);
@@ -272,7 +270,6 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     onClientClose(mx, () => {
       stopForgotten();
       stopTrust();
-      listeners.forEach(({ stop }) => stop?.());
     });
     const version: ClientSignals['version'] = (roomId, threadRootId, contentOnly) => {
       const change = (contentOnly ? contentChanges : changes).get(roomId);
@@ -282,26 +279,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     const reader = createThreadSignalsReader((room, threadRootId) =>
       version(room.roomId, threadRootId)
     );
-    const watchRoomRoots = (room: Room) => {
-      if (typeof room.on !== 'function' || typeof room.removeListener !== 'function') return;
-      // An SDK thread can receive its root without a Timeline event. Stay quiet on ordinary
-      // Thread.Update events once the root is known.
-      const roots = new WeakMap<Thread, MatrixEvent>();
-      const rootChanged = (thread: Thread) => {
-        const { rootEvent } = thread;
-        if (roots.get(thread) === rootEvent) return;
-        if (rootEvent) roots.set(thread, rootEvent);
-        else roots.delete(thread);
-        mark(room.roomId, thread.id);
-      };
-      room.on(ThreadEvent.New, rootChanged);
-      room.on(ThreadEvent.Update, rootChanged);
-      return () => {
-        room.removeListener(ThreadEvent.New, rootChanged);
-        room.removeListener(ThreadEvent.Update, rootChanged);
-      };
-    };
-    client = { reader, listeners, version, watchRoomRoots };
+    client = { reader, listeners, version };
     clients.set(mx, client);
   }
   return client;
@@ -342,20 +320,13 @@ export const subscribeRoomSignals = (
   onChange: () => void
 ): (() => void) => {
   if (!canTrackSignals(mx)) return () => {};
-  const { listeners, watchRoomRoots } = getClientSignals(mx);
-  let roomListeners = listeners.get(roomId);
-  if (!roomListeners) {
-    const room = mx.getRoom(roomId);
-    const stop = room ? watchRoomRoots(room) : undefined;
-    roomListeners = { callbacks: new Set(), ...(stop && { stop }) };
-    listeners.set(roomId, roomListeners);
-  }
-  const { callbacks, stop } = roomListeners;
-  callbacks.add(onChange);
+  const { listeners } = getClientSignals(mx);
+  const roomListeners = listeners.get(roomId) ?? new Set();
+  roomListeners.add(onChange);
+  listeners.set(roomId, roomListeners);
   return () => {
-    callbacks.delete(onChange);
-    if (callbacks.size === 0 && listeners.get(roomId) === roomListeners) {
-      stop?.();
+    roomListeners.delete(onChange);
+    if (roomListeners.size === 0 && listeners.get(roomId) === roomListeners) {
       listeners.delete(roomId);
     }
   };
