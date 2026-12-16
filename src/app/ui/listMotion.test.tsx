@@ -3,7 +3,7 @@ import { useRef } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ROW_HEIGHT, ROW_WIDTH, standInForListMotion } from './__tests__/listMotionStandIn';
-import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, useListMotion } from './listMotion';
+import { cueListFold, LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, useListMotion } from './listMotion';
 
 function List({ order, pinned = [] }: { order: string[]; pinned?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -133,6 +133,25 @@ describe('useListMotion', () => {
     expect(left?.isConnected).toBe(true);
     transition(left!, 'transitionend', 'scale');
     expect(left?.isConnected).toBe(false);
+  });
+
+  it('uses ordinary motion when scroll anchoring shifts the list after a cued removal', () => {
+    const { rerender } = render(<List order={['a', 'b', 'c']} />);
+    const departing = row('a');
+    const measure = motion.rects.getMockImplementation()!;
+    motion.rects.mockImplementation(function rect(this: HTMLElement) {
+      const box = measure.call(this);
+      // The scrollport anchors B, so the list and its remaining rows move down a slot.
+      return new DOMRect(box.x, box.y + (departing.isConnected ? 0 : ROW_HEIGHT), box.width, box.height);
+    });
+    const clear = cueListFold(departing, () => undefined);
+    try {
+      rerender(<List order={['b', 'c']} />);
+      expect(motion.glided()).toEqual([]);
+      expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(false);
+    } finally {
+      clear();
+    }
   });
 
   it('follows a row that moved under another parent', () => {

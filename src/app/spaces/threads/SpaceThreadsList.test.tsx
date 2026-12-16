@@ -23,6 +23,7 @@ import {
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
 import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
+import { Cards } from '../../threads/overview/CompactRoomView.css';
 import { CardTile, ColumnExtent } from '../../threads/overview/CompactThreadColumns.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
 import {
@@ -398,6 +399,37 @@ describe('AllThreadsList in a Space', () => {
     expect(screen.getByTestId('mock-thread-actions-menu')).toBeTruthy();
     rerenderProps({ roomsById: new Map([[ROOM_A, roomsById.get(ROOM_A)!]]) });
     expect(screen.queryByTestId('mock-thread-actions-menu')).toBeNull();
+  });
+
+  it('does not hold a Grouped survivor under a newly appearing Done toggle', async () => {
+    const layout = standInForListMotion();
+    const measure = layout.rects.getMockImplementation()!;
+    layout.rects.mockImplementation(function rect(this: HTMLElement) {
+      return this.classList.contains(Cards) ? new DOMRect(0, 0, 300, 300) : measure.call(this);
+    });
+    const a = entry(ROOM_A, '$a', 'Alpha');
+    const b = entry(ROOM_A, '$b', 'Beta');
+    const { container, shellOf, rerenderProps } = renderScenario({
+      rooms: [makeRoom(ROOM_A, 'Engineering', { knownRootIds: ['$a', '$b'] })],
+      entries: [a, b],
+      sections: [{ id: 'needsYou', rootIds: [a.key, b.key] }],
+    });
+    const resolve = shellOf(ROOM_A, '$a').querySelector('[data-compact-thread-resolve]')!;
+    await act(async () => {
+      fireEvent.click(resolve);
+      expect(resolve.closest('[data-motion-row]')?.hasAttribute('data-motion-fold')).toBe(true);
+      rerenderProps({
+        sections: [
+          { id: 'needsYou', rootIds: [b.key] },
+          { id: 'done', rootIds: [a.key] },
+        ],
+        foldedSections: ['done'],
+      });
+    });
+
+    expect(container.querySelector('[data-compact-section="done"] button')).not.toBeNull();
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
+    expect(layout.glided()).toContain(b.key);
   });
 
   it.each([{ fits: true }, { fits: false }])(

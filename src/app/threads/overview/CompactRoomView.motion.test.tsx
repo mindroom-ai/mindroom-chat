@@ -146,25 +146,28 @@ describe('the compact thread list in motion', () => {
 });
 
 describe('local resolve in Compact', () => {
-  it('sends immediately, marks the live card and folds an inert copy while its neighbor glides', async () => {
+  it('sends immediately and folds an inert copy below the gliding neighbors', async () => {
     vi.useFakeTimers();
-    const { container, rerender } = render(list(['$a', '$b']));
+    const { container, rerender } = render(list(['$a', '$b', '$c']));
     const resolve = container.querySelector('[data-compact-thread-resolve]')!;
     await act(async () => {
       fireEvent.click(resolve);
       expect(sendStateEvent).toHaveBeenCalledOnce();
       expect(resolve.closest('[data-motion-row]')?.hasAttribute('data-motion-fold')).toBe(true);
-      rerender(list(['$b']));
+      rerender(list(['$b', '$c']));
     });
 
     expect(container.querySelector('[data-scroll-anchor="$a"]')).toBeNull();
     expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
     expect(motion.left()[0]?.textContent).toContain('$a');
-    expect(glided()).toEqual(['$b']);
+    expect(glided()).toEqual(['$b', '$c']);
+    const survivors = container.querySelectorAll<HTMLElement>('[data-motion-row]');
+    expect(Array.from(survivors, (row) => row.style.zIndex)).toEqual(['1', '1']);
     act(() => {
       vi.advanceTimersByTime(1000);
     });
     expect(motion.left()).toEqual([]);
+    expect(Array.from(survivors, (row) => row.style.zIndex)).toEqual(['', '']);
   });
 
   it('cancels the cue on a failed write without folding a card that stayed', async () => {
