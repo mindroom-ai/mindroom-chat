@@ -44,15 +44,10 @@ export const Editor = style([
 const frame = createContainer();
 export const EditorFrame = style({ containerName: frame, containerType: 'inline-size' });
 
-// The controls row holds the formatting toolbar beside its controls from this width on: the
-// widest leading controls (8 px padding, a model button with six effort bars 58, 4 gap, the 1 px
-// divider, 4 gap, attach, microphone and Formatting 32 each with 4 gaps, 8 px padding: 187 px),
-// the toolbar (8 gap, the 1 px hairline, 8 gap, eleven 26 px buttons, its own 1 px line and
-// eleven 4 px gaps: 340 px) and the trailing ones (8, emoji 32, 4, Send 32, 8: 84 px) make
-// 611 px at 16 px to the rem. Of those, 45 px do not scale with the rem: the model's 20 px logo,
-// its 22 px effort bars and the three 1 px lines; the other 566 px are 35.4rem. With slack,
-// 37rem and those 45 px, and never less than 40rem.
-const inlineBottomWidth = 'max(40rem, calc(37rem + 45px))';
+// Reserve room for the model chip with effort bars, Attach, Poll, voice and Formatting on
+// the leading side, and Emoji, AI edit, dictation and Send on the trailing side. With the
+// toolbar, slot padding, gaps and dividers, they need about 45rem at the default zoom.
+const inlineBottomWidth = '46rem';
 
 export const EditorOptions = style({
   padding: config.space.S200,

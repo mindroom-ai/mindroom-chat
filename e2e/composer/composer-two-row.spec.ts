@@ -425,6 +425,7 @@ const widths = (page: Page) =>
       element ? Math.round(element.getBoundingClientRect().width * 10) / 10 : 0;
     return {
       frame: width(grid?.parentElement),
+      rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
       slots: Array.from(grid?.children ?? []).map(width),
       toolbar: grid?.querySelector('[role="toolbar"]')?.scrollWidth ?? 0,
       area:
@@ -436,9 +437,10 @@ const widths = (page: Page) =>
 const expectWideFrame = async (page: Page, what: string) => {
   const at = await widths(page);
   console.log(`${what} widths: ${JSON.stringify(at)}`);
-  expect(at.frame, `${what}: the composer frame is at least 40rem wide`).toBeGreaterThanOrEqual(
-    640
-  );
+  expect(
+    at.frame / at.rem,
+    `${what}: the composer frame is at least 46rem wide`
+  ).toBeGreaterThanOrEqual(46);
   return at;
 };
 
@@ -515,7 +517,10 @@ test('the formatting toolbar shares the controls row where the composer is wide 
     await expect(toolbar).toBeVisible();
     const narrowWidths = await widths(page);
     console.log(`narrow desktop widths: ${JSON.stringify(narrowWidths)}`);
-    expect(narrowWidths.frame, 'the composer frame is under 40rem wide').toBeLessThan(640);
+    expect(
+      narrowWidths.frame / narrowWidths.rem,
+      'the composer frame is under 46rem wide'
+    ).toBeLessThan(46);
     expect((await geometry(page)).sendBelowText).toBe(true);
     await expectOwnRow(page, 'narrow desktop', formatting);
     await shot(page, 'desktop-formatting-row');
@@ -537,6 +542,10 @@ test('the formatting toolbar shares the controls row where the composer is wide 
   });
   try {
     const { page } = phone;
+    // Zoom out so a phone-sized viewport can still fit a 46rem composer.
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '90%';
+    });
     const tap = async (target: Locator) => {
       const box = await boxOf('a control', target);
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);

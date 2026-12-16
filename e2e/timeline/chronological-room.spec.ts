@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { modelCatalogStorageKey } from '../../src/app/preferences/accountStorageKeys';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
@@ -13,6 +15,7 @@ import {
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
+  sendStateEvent,
 } from '../helpers/matrix';
 
 test('a chronological room keeps tools recoverable and renders rich messages in place', async ({
@@ -116,4 +119,118 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
     .toBe(true);
   await query.fill('@room');
   await expect(find.getByText('No matches', { exact: true })).toBeVisible();
+});
+
+test('an agent room keeps formatting clear of the full set of composer controls', async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  const reader = await registerDisposableUser(`format_reader_${Date.now()}`, randomUUID());
+  const agent = await registerAgentAccount(HOMESERVER, 'format_helper');
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Sketch planning',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'io.mindroom.thread_mode', '', {
+    mode: 'thread',
+  });
+
+  // Use the real model chip from a cached catalog; no live model or edit request is needed.
+  await page.addInitScript(
+    ({ key, room, agentId }) => {
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          rooms: {
+            [room]: [
+              {
+                runtime: { userId: agentId, deviceId: 'FIXTURE', curveKey: 'fixture' },
+                agentUserIds: [agentId],
+                supportsRootModel: true,
+                models: [{ key: 'sketch', id: 'sketch', provider: 'sample' }],
+                inherited: [],
+              },
+            ],
+          },
+        })
+      );
+    },
+    { key: modelCatalogStorageKey(reader.userId), room: roomId, agentId: agent.userId }
+  );
+  await page.route('**/config.json', async (route) => {
+    const response = await route.fetch();
+    const config = (await response.json()) as Record<string, unknown>;
+    await route.fulfill({
+      response,
+      json: { ...config, mindroom: { computers: { apiUrl: baseURL } } },
+    });
+  });
+  await page.route('**/api/client-sessions/health', (route) =>
+    route.fulfill({ json: { status: 'ok', service: 'mindroom' } })
+  );
+  await page.route('**/api/client-sessions', (route) =>
+    route.fulfill({ json: { session_token: randomUUID(), expires_at: Date.now() / 1000 + 3600 } })
+  );
+  await page.route('**/api/composer/v1/status?*', (route) =>
+    route.fulfill({ json: { enabled: true, max_text_chars: 1000, max_instruction_chars: 100 } })
+  );
+  await page.route('**/api/dictation/v1/status?*', (route) =>
+    route.fulfill({ json: { enabled: true } })
+  );
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+
+  const footer = page.locator('[data-room-footer]');
+  const grid = footer.locator('[data-editor-layout]');
+  const text = footer.locator('[data-editable-name="RoomInput"]');
+  const poll = footer.getByRole('button', { name: 'Create poll' });
+  const aiEdit = footer.getByRole('button', { name: 'AI edit' });
+  const formatting = footer.getByRole('button', { name: 'Formatting', exact: true });
+  const toolbar = footer.getByRole('toolbar', { name: 'Formatting' });
+  await text.fill('Bring a sketch.');
+  await expect(aiEdit).toBeVisible();
+  await expect(poll).toBeVisible();
+  await expect(
+    footer.getByRole('button', { name: /^Choose model for the next thread/ })
+  ).toBeVisible();
+  await expect(footer.getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
+  await formatting.click();
+  await expect(toolbar).toBeVisible();
+
+  // Resize the real window accounting for the space the sidebar and gutters take up.
+  const resizeComposer = (width: number) =>
+    expect
+      .poll(async () => {
+        const { frame, viewport } = await grid.evaluate((element) => ({
+          frame: Math.round(element.parentElement!.getBoundingClientRect().width),
+          viewport: window.innerWidth,
+        }));
+        if (frame !== width) {
+          await page.setViewportSize({ width: viewport + width - frame, height: 900 });
+        }
+        return frame;
+      })
+      .toBe(width);
+
+  await resizeComposer(648);
+  const draftBox = (await text.boundingBox())!;
+  const toolbarBox = (await toolbar.boundingBox())!;
+  expect(toolbarBox.y, 'formatting sits below the draft').toBeGreaterThanOrEqual(
+    draftBox.y + draftBox.height - 1
+  );
+  expect(
+    toolbarBox.y + toolbarBox.height,
+    'formatting clears the controls row'
+  ).toBeLessThanOrEqual((await poll.boundingBox())!.y);
+
+  await resizeComposer(740);
+  const lastFormat = (await toolbar.getByRole('button').last().boundingBox())!;
+  const emoji = (await footer.getByRole('button', { name: 'Emoji', exact: true }).boundingBox())!;
+  expect(Math.abs(lastFormat.y - emoji.y), 'formatting now shares the controls row').toBeLessThan(5);
+  expect(lastFormat.x + lastFormat.width, 'formatting stops before Emoji').toBeLessThan(emoji.x);
 });
