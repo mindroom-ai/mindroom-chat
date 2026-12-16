@@ -481,6 +481,7 @@ describe('useScrollAnchorMemory', () => {
     Object.defineProperty(layout.view, 'clientHeight', { value: VIEWPORT_HEIGHT });
     const refs = refsOf(layout);
     const onViewport = vi.fn<ReportScrollViewport>();
+    const progress = { placed: false, left: false, restoreOffset: false };
     const list = (passive: boolean, viewportRevision = 0) =>
       React.createElement(AnchoredList, {
         memory,
@@ -489,6 +490,7 @@ describe('useScrollAnchorMemory', () => {
         ready: true,
         passive,
         onViewport: passive ? undefined : onViewport,
+        progress,
         viewportRevision,
       });
     act(() => {
@@ -504,11 +506,14 @@ describe('useScrollAnchorMemory', () => {
     expect(onViewport.mock.calls.map(([s]) => s.anchors[0]?.key)).toEqual(['row-5', 'row-14']);
     onViewport.mockClear();
     scrollReaderTo(layout, 280);
+    // A previous Resolve Back used pixels; the next visit still needs ordinary anchors.
+    progress.restoreOffset = true;
     act(() => renderer?.update(list(true)));
     expect(onViewport).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ scrollTop: 280 }),
       true
     );
+    expect(progress.restoreOffset).toBe(false);
   });
 
   it('keeps the previous position when it unmounts before its rows render', () => {
