@@ -66,7 +66,7 @@ vi.mock('../../i18n/useRelativeTime', () => ({ useRelativeTime: () => '' }));
 vi.mock('./useCompactThreadSections', () => ({
   useCompactThreadSections: ({ now }: { now?: number }) => {
     if (now === undefined) return undefined;
-    const working = state.resolved ? state.working.slice(1) : state.working;
+    const working = state.resolved ? state.working.filter((id) => id !== '$a') : state.working;
     const done = state.resolved ? ['$a', ...state.done] : state.done;
     return {
       sections: [

@@ -262,6 +262,29 @@ it.each(['list', 'group', 'columns'] as const)(
   }
 );
 
+it('holds the new header in the departing slot but reveals it on keyboard focus', () => {
+  state.working = ['$b', '$a'];
+  const done = '[data-compact-section="done"]';
+  const page = startReturn({ layout: 'group', delayed: true }, (host) => {
+    expect(host.querySelector(done)).toBeNull();
+  });
+  resolveAndBack(page);
+
+  const copy = page.container.querySelector<HTMLElement>(DEPARTURE)!;
+  const header = page.container.querySelector<HTMLElement>(done)!;
+  const button = header.querySelector('button')!;
+  expect(copy.textContent).toContain('$a');
+  expect(header.getBoundingClientRect().top).toBe(Number.parseFloat(copy.style.top));
+  expect(header.hasAttribute(ENTERING)).toBe(true);
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(page.container.querySelector(`[${ENTERING}]`)).toBe(header);
+
+  act(() => button.focus());
+  expect(document.activeElement).toBe(button);
+  expect(header.hasAttribute(ENTERING)).toBe(false);
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
 it.each([
   ['group', false],
   ['group', true],
