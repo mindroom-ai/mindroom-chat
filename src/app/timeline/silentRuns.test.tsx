@@ -457,6 +457,7 @@ describe('live silent replies', () => {
     const fresh = liveRun('$fresh-live', 'Checking a fresh sample', 20);
     const audit = run('$prior-audit', -10, { thread_id: ROOT }, reference());
     const unavailable = deferPage();
+    const recovered = deferPage();
     room.currentState.setStateEvents([
       new MatrixEvent({
         ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
@@ -471,7 +472,7 @@ describe('live silent replies', () => {
       referenceRequests += 1;
       if (referenceRequests === 1) return { chunk: [wire(retired), wire(audit)] };
       if (referenceRequests === 2) return unavailable.promise;
-      return { chunk: [wire(fresh), wire(audit)] };
+      return recovered.promise;
     });
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
     render(<ThreadLiveHistory room={room} />);
@@ -486,9 +487,7 @@ describe('live silent replies', () => {
     await act(async () => unavailable.reject(new Error('Reference history unavailable')));
     expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
     expect(screen.getByRole('button', { name: /^1 silent run\b/ })).toBeTruthy();
-    act(() => {
-      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
-    });
+    await act(async () => recovered.resolve({ chunk: [wire(fresh), wire(audit)] }));
     fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
     expect(send).toHaveBeenCalledWith(
       ROOM,
@@ -517,9 +516,12 @@ describe('live silent replies', () => {
     const pill = await screen.findByRole('button', { name: /working/i });
     fireEvent.click(pill);
     expect(await screen.findByText('Detached sample')).toBeTruthy();
+    const known = room.getKnownEvent('$live')!;
     act(() => {
       hasGap = true;
       room.resetLiveTimeline('gap', null);
+      // This test exercises checkpoint recovery for a parent confirmed by the new sync.
+      mx.emit(ClientEvent.Event, known);
     });
     expect(screen.queryByText('Detached sample')).toBeNull();
     expect(fetch.mock.calls.filter(([, id]) => id === '$live')).toHaveLength(2);
@@ -559,6 +561,7 @@ describe('live silent replies', () => {
       act(() => {
         hasGap = true;
         room.resetLiveTimeline('gap', null);
+        mx.emit(ClientEvent.Event, known!);
       });
       expect(getSyncedEdit('$live', mx)).toBe(old);
       expect(screen.queryByText('Pre-gap sample')).toBeNull();

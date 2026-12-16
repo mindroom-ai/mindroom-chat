@@ -332,7 +332,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
       exhausted = false;
       controller.abort();
       controller = new AbortController();
-      for (const [id, event] of visible) forgetRedacted(event, id);
+      // A gap may have contained retirement of a live parent. Keep confirmed audits, but make
+      // provisional candidates re-enter from the current timeline or refreshed references.
+      let discardedLive = false;
+      for (const [id, event] of visible) {
+        forgetRedacted(event, id);
+        if (!readSilentRun(event) && visible.delete(id)) discardedLive = true;
+      }
       releaseTargets((event) => visible.get(event.getId() ?? '') === event);
       byId.clear();
       detached.clear();
@@ -343,6 +349,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
       seenTokens.clear();
       from = undefined;
       room.getLiveTimeline().getEvents().forEach(ingest);
+      if (byId.size) publishHistory();
+      else if (discardedLive) publish();
       start();
     };
     room.on(RoomEvent.Timeline, onEvent);
