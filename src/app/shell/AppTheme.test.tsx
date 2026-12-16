@@ -324,6 +324,20 @@ describe('AppTheme', () => {
 
     act(() => changeScheme(true));
     expect(lastApplied()).toMatchObject({ name: 'dark', workspace: GreenTheme });
+
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({
+      defaultTheme: 'green', defaultConversationAppearance: 'light',
+    })));
+    expect(lastApplied()).toMatchObject({ name: 'light', workspace: GreenTheme });
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({
+      defaultTheme: 'green', defaultApplyThemeToConversations: true,
+    })));
+    expect(lastApplied()).toBe(GreenTheme);
+    act(() => store.set(themePreviewAtom, SilverTheme.id));
+    expect(lastApplied()).toBe(SilverTheme);
+    act(() => store.set(themePreviewAtom, undefined));
+    expect(lastApplied()).toBe(GreenTheme);
+    expect(localStorage.getItem('settings')).toBeNull();
   });
 });
 

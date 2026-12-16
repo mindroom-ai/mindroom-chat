@@ -76,6 +76,21 @@ describe('themeBootstrap', () => {
       expectInitialTheme('green-theme', '/login');
     });
 
+    it.each([
+      [{ defaultApplyThemeToConversations: true }, {}, GreenTheme.id],
+      [{ defaultConversationAppearance: 'dark' }, {}, DarkTheme.id],
+      [{ defaultApplyThemeToConversations: true, defaultConversationAppearance: 'dark' },
+        { applyThemeToConversations: false }, DarkTheme.id],
+      [{ defaultConversationAppearance: 'dark' }, { conversationAppearance: 'system' }, LightTheme.id],
+      [{ defaultApplyThemeToConversations: 'true', defaultConversationAppearance: 'Dark' }, {}, LightTheme.id],
+    ])('applies cached defaults %j with device values %j at startup', (config, device, expected) => {
+      setCachedConfig({ defaultTheme: 'green', ...config });
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setStoredSettings(device);
+      expectInitialTheme(expected, '/');
+      expectInitialTheme(GreenTheme.id, '/login');
+    });
+
     it('does not query the system when a deployment or fixed theme takes precedence', () => {
       const matchMedia = vi.fn(() => ({ matches: true }));
       Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia });

@@ -90,25 +90,27 @@ it('lets the user turn off the system fallback after fixed Custom is removed', (
 
 it('stores a reading choice independently of the workspace and restores it after turning off full theming', () => {
   const store = createStore();
-  store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
+  store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green', defaultApplyThemeToConversations: true, defaultConversationAppearance: 'dark' }));
   render(
     <Provider store={store}>
       <Appearance requestClose={() => undefined} />
     </Provider>
   );
   const switcher = screen.getByRole('switch', { name: 'Apply theme to conversations' });
-  expect(switcher.getAttribute('aria-checked')).toBe('false');
+  expect(switcher.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(switcher);
+  expect(store.get(settingsAtom).conversationAppearance).toBeUndefined();
   expect(screen.getByRole('button', { name: 'Green' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'System' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dark' }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'System' }));
   fireEvent.click(switcher);
   expect(switcher.getAttribute('aria-checked')).toBe('true');
-  expect(screen.queryByRole('button', { name: 'Dark' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'System' })).toBeNull();
   expect(createStore().get(settingsAtom)).toMatchObject({
-    conversationAppearance: 'dark',
+    conversationAppearance: 'system',
     applyThemeToConversations: true,
     themeId: undefined,
   });
   fireEvent.click(switcher);
-  expect(screen.getByRole('button', { name: 'Dark' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'System' })).toBeTruthy();
 });

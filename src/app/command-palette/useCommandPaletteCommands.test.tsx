@@ -168,6 +168,19 @@ describe('useCommandPaletteCommands settings', () => {
     );
   });
 
+  it('shows the deployment conversation switch and saves its inverse, not the other default', () => {
+    const { store, result } = render();
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({
+      defaultApplyThemeToConversations: true, defaultConversationAppearance: 'dark',
+    })));
+    const setting = () => find(search(result.current.commands, 'apply theme to conversations'), 'setting:applyThemeToConversations');
+    expect(setting().state).toBe('on');
+    act(() => setting().onSelect?.());
+    expect(setting().state).toBe('off');
+    expect(store.get(settingsAtom).applyThemeToConversations).toBe(false);
+    expect(store.get(settingsAtom).conversationAppearance).toBeUndefined();
+  });
+
   it('opens Settings at a setting that is no switch', () => {
     const { store, result } = render();
 

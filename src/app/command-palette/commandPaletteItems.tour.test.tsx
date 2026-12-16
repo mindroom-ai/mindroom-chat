@@ -17,6 +17,8 @@ import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { tourAtom } from '../navigation/tourState';
+import { settingsAtom } from '../preferences/settings';
+import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
 import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
@@ -106,6 +108,17 @@ describe('useCommandPaletteSource tour actions', () => {
     act(() => action?.onSelect?.());
     expect(store.get(tourAtom)).toEqual({ level });
   });
+});
+
+it('toggles the workspace through the quick action when the deployment uses full theming', () => {
+  const { store, actions } = renderSource();
+  act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultApplyThemeToConversations: true })));
+  act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
+  expect(store.get(settingsAtom)).toMatchObject({
+    themeId: 'dark-theme', useSystemTheme: false,
+    applyThemeToConversations: undefined, conversationAppearance: undefined,
+  });
+  localStorage.removeItem('settings');
 });
 
 it('matches and marks the localized thread title in the palette', async () => {
