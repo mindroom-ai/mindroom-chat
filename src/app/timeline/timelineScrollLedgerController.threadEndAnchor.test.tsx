@@ -31,6 +31,7 @@ import { ScrollableTable } from '../rich-text/ScrollableTable';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
+import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { RowInteractionScope, useRowInteraction } from '../ui/rowInteraction';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
@@ -1644,22 +1645,33 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(hasReaderChoice()).toBe(false);
   });
 
-  it.each([48, 49])('keeps the menu opener in place when history repairs row %s', async (index) => {
+  it.each([
+    [48, 'Tab'],
+    [48, 'ArrowDown'],
+    [48, 'Escape'],
+    [49, 'Tab'],
+  ] as const)('anchors the opener through repair (row %s, %s)', async (index, key) => {
     function Actions() {
       const [open, setOpen] = useState(false);
       useRowInteraction(open);
+      const closeOnEscape = (event: { key: string }) => {
+        if (event.key === 'Escape') setOpen(false);
+      };
+      const menu = useMenuBehaviour<HTMLDivElement>(
+        open ? 'menu' : undefined,
+        undefined,
+        closeOnEscape
+      );
       return (
         <>
-          <button onClick={() => setOpen(true)}>More options</button>
+          <button onClick={() => setOpen(true)} onKeyDown={closeOnEscape}>
+            More options
+          </button>
           {open &&
             createPortal(
-              <button
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') setOpen(false);
-                }}
-              >
-                Reply
-              </button>,
+              <div role="menu" {...menu}>
+                <button role="menuitem">Reply</button>
+              </div>,
               document.body
             )}
         </>
@@ -1690,18 +1702,24 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
     opener.focus();
     flushSync(() => opener.click());
-    const item = within(document.body).getByRole('button', { name: 'Reply' });
-    fireEvent.keyDown(opener, { key: 'Tab' });
-    item.focus(); // Tab's native destination is outside the scrollport, inside the row's menu.
-    flushSync(() => fireEvent.keyDown(item, { key: 'Escape' }));
-    opener.focus();
+    const item = within(document.body).getByRole('menuitem', { name: 'Reply' });
+    flushSync(() => fireEvent.keyDown(opener, { key }));
+    if (key !== 'Escape') {
+      if (key === 'Tab') item.focus(); // The browser's native Tab destination is in the portal.
+      expect(document.activeElement).toBe(item);
+      flushSync(() => fireEvent.keyDown(item, { key: 'Escape' }));
+    }
+    expect(item.isConnected).toBe(false);
+    if (key === 'Escape')
+      opener.blur(); // Direct dismissal need not restore focus to hold the row.
+    else opener.focus();
     expect(hasReaderChoice()).toBe(true);
     const y = visualTopOf(virtualizer, scrollElement, 49);
     await repair.complete();
     render();
     expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
     expect(visualTopOf(virtualizer, scrollElement, 49)).toBe(y);
-    expect(document.activeElement).toBe(opener);
+    expect(document.activeElement).toBe(key === 'Escape' ? document.body : opener);
     expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + (index < 49 ? 200 : 0));
   });
 

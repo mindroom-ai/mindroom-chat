@@ -32,7 +32,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let contact: object | undefined;
   const rowLayers = new Set<object>();
   let onRowLayersClosed: (() => void) | undefined;
-  const canAutoWrite = () => !contact && rowLayers.size === 0;
+  const hasActiveRowLayer = () => rowLayers.size > 0;
+  const canAutoWrite = () => !contact && !hasActiveRowLayer();
   const cancelPins = () => {
     intent = undefined;
     canceledThrough = readCount();
@@ -80,6 +81,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       };
     },
     canAutoWrite,
+    hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
       opening = false;
       if (kind !== 'own-send') contact = undefined;
