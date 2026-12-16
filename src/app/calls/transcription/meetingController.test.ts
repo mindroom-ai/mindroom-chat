@@ -484,6 +484,105 @@ it.each(['resume', 'refresh preferences', 'opt out', 'opt out live', 'dispose'] 
   }
 );
 
+it.each(['restore', 'prompt', 'recording', 'delivery'] as const)(
+  'observes only under opt-in across a manual meeting (%s)',
+  async (optOutAt) => {
+    const x = rig();
+    const options = {
+      enabled: true,
+      preferred: personal.id,
+      ignored: ['example.ignored'],
+      roomIds: [personal.id],
+    };
+    x.controller.setWatcher(options);
+    await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+    const automatic = x.host.setWatcherConfig.mock.lastCall?.[0];
+    expect(automatic).toMatchObject({ enabled: true, destinations: [{ id: personal.id }] });
+    await x.controller.start(shared.id);
+    const manual = {
+      enabled: false,
+      observeOnly: true,
+      destinations: [{ id: shared.id, label: shared.label, personal: false }],
+      defaultDestinationId: null,
+      ignoredBundleIds: options.ignored,
+    };
+    expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith(manual);
+    const optOut = async () => {
+      x.controller.setWatcher();
+      await vi.waitFor(() =>
+        expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith({ ...manual, observeOnly: false })
+      );
+    };
+    if (optOutAt === 'prompt') {
+      await optOut();
+      expect(x.controller.get().prompting).toBe(true);
+      expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+    }
+    x.consent(shared.id);
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    if (optOutAt === 'recording') await optOut();
+    expect(x.host.stop).not.toHaveBeenCalled();
+    x.controller.control('stop');
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+    if (optOutAt === 'delivery') await optOut();
+    const finishing = optOutAt === 'restore' ? manual : { ...manual, observeOnly: false };
+    expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith(finishing);
+    expect(x.controller.get().finishing).toBe(true);
+    const configsAtStop = x.host.setWatcherConfig.mock.calls.length;
+    x.report('$row');
+    await vi.waitFor(() =>
+      expect(x.controller.get().finishing || x.controller.get().pending).toBe(false)
+    );
+    expect(x.host.notifySaved).toHaveBeenCalledWith('native-1', {
+      roomId: shared.id,
+      destinationLabel: shared.label,
+      eventId: '$row',
+    });
+    expect(x.host.setWatcherConfig.mock.calls.slice(configsAtStop)).toEqual(
+      optOutAt === 'restore' ? [[automatic]] : []
+    );
+    if (optOutAt === 'restore')
+      expect(
+        x.request.mock.calls.filter(([path]) =>
+          path.endsWith(new URLSearchParams({ roomId: personal.id }).toString())
+        )
+      ).toHaveLength(2);
+  }
+);
+
+it('does not carry stale opt-in past the manual helper replacement', async () => {
+  const x = rig();
+  x.controller.setWatcher({
+    enabled: true,
+    preferred: personal.id,
+    ignored: [],
+    roomIds: [personal.id],
+  });
+  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+  let release!: (snapshot: MeetingCaptureStatus) => void;
+  x.host.setWatcherConfig.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      })
+  );
+  const requesting = x.controller.start(shared.id);
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  x.controller.setWatcher();
+  release({ ...(await x.host.getStatus()), watcherEnabled: false });
+  await requesting;
+  expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+    enabled: false,
+    destinations: [{ id: shared.id }],
+  });
+  expect(
+    x.host.setWatcherConfig.mock.calls.some(
+      ([config]) => 'observeOnly' in config && config.observeOnly
+    )
+  ).toBe(false);
+  expect(x.host.requestManualPrompt).toHaveBeenCalledOnce();
+});
+
 it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
   'handles a busy automatic meeting without replacing a healthy watcher (%s)',
   async (scenario) => {

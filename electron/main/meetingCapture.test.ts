@@ -212,6 +212,45 @@ describe('meeting capture host', () => {
     expect(manager.status().activeSession).toBeNull();
   });
 
+  it('forwards observe-only mode without enabling or starting an automatic watcher', () => {
+    const { helper, manager, spawn } = fixture();
+    const manual = parseMeetingConfig({ ...config, enabled: false, observeOnly: true });
+    if (!manual) throw new Error('Invalid manual config');
+    expect(manager.configure(manual).watcherEnabled).toBe(false);
+    expect(spawn).not.toHaveBeenCalled();
+    manager.prompt();
+    expect(helper.commands[0]).toMatchObject({
+      type: 'configure',
+      watcherEnabled: false,
+      observeOnly: true,
+    });
+    helper.emitMessage(session);
+    const disabled = parseMeetingConfig({ ...manual, observeOnly: false });
+    if (!disabled) throw new Error('Invalid disabled config');
+    expect(manager.configure(disabled)).toMatchObject({
+      watcherEnabled: false,
+      activeSession: { sessionId: session.sessionId },
+    });
+    expect(helper.commands.at(-1)).toMatchObject({ type: 'configure', watcherEnabled: false });
+    expect(helper.commands.at(-1)).not.toMatchObject({ observeOnly: true });
+    helper.emitMessage({
+      type: 'session-ended',
+      sessionId: session.sessionId,
+      reason: 'user-stop',
+    });
+    manager.notifySaved(session.sessionId, {
+      roomId: destination.id,
+      destinationLabel: destination.label,
+      eventId: '$row',
+    });
+    expect(helper.commands.at(-1)).toMatchObject({
+      type: 'notify-saved',
+      sessionId: session.sessionId,
+      roomId: destination.id,
+    });
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
   it('keeps the consented session and its final audio when only the watcher is disabled', () => {
     const { helper, manager, events } = fixture();
     manager.configure(config);

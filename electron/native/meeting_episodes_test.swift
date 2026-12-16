@@ -56,6 +56,39 @@ struct MeetingEpisodesTests {
             return forgetsContinuousEpisode
         }
         precondition(unremembered.isEmpty, "Same-episode manual suppression was lost after \(unremembered)")
+        manualObservation(app, automatic: enabled)
         print("Meeting episode lifecycle passed (synthetic)")
     }
+
+    static func manualObservation(_ app: MeetingProcessID, automatic: MeetingConfig) {
+        let wire = #"{"type":"configure","watcherEnabled":false,"observeOnly":true,"destinations":[{"id":"!manual:example","label":"Manual"}]}"#
+        guard case let .configure(manual)? = MeetingCommand.decode(Data(wire.utf8)) else { fatalError("Manual config") }
+        precondition(!manual.enabled && manual.destinations.first?.id != automatic.destinations.first?.id)
+        for gap in [true, false] {
+            var episodes = MeetingEpisodes()
+            episodes.configure(manual, idle: true)
+            episodes.update(users: [app], now: 1)
+            precondition(!episodes.ready(app, now: 4), "Observation must not offer passive consent in a manual room")
+            episodes.captureStarted()
+            episodes.finish(app, automatically: false)
+            episodes.update(users: [], now: gap ? 5 : 24)
+            episodes.update(users: [app], now: 25)
+            precondition(!episodes.ready(app, now: 28), "Manual delivery must not re-arm passive consent")
+            episodes.configure(automatic, idle: true)
+            precondition(episodes.ready(app, now: 28) == gap, "Opted-in manual delivery must see the next mic episode, not a brief mute")
+        }
+        var episodes = MeetingEpisodes()
+        episodes.configure(manual, idle: true)
+        episodes.update(users: [app], now: 1)
+        let off = wire.replacingOccurrences(of: #""observeOnly":true"#, with: #""observeOnly":false"#)
+        guard case let .configure(disabled)? = MeetingCommand.decode(Data(off.utf8)) else { fatalError("Disabled config") }
+        precondition(manual.matchesConsent(disabled) && !manual.matchesConsent(automatic),
+                     "Only a consent change may invalidate a pending manual token")
+        let malformed = wire.replacingOccurrences(of: #""observeOnly":true"#, with: #""observeOnly":"true""#)
+        precondition(MeetingCommand.decode(Data(malformed.utf8)) == nil)
+        episodes.configure(disabled, idle: true)
+        episodes.update(users: [app], now: 4)
+        precondition(!episodes.tracking && !episodes[app].usingMic, "An observation opt-out clears history immediately")
+    }
+
 }

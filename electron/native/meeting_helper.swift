@@ -97,8 +97,9 @@ private final class MeetingHelper {
         switch command {
         case .configure(let next):
             episodes.configure(next, idle: session == nil)
-            if next != config {
-                config = next
+            let consentChanged = !next.matchesConsent(config)
+            config = next
+            if consentChanged {
                 if let old = prompt {
                     dismissPrompt()
                     if !next.destinations.isEmpty && (old.manual || next.enabled) {

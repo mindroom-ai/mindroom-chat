@@ -76,6 +76,24 @@ it('has no capture-start IPC and rejects frames other than the authorized app ma
     ok: false,
     code: 'FORBIDDEN',
   });
+  const configure = handlers.get('desktop:meeting:configure');
+  const manual = {
+    enabled: false,
+    observeOnly: true,
+    destinations: [{ id: 'room', label: 'Test' }],
+    defaultDestinationId: null,
+  };
+  await expect(
+    configure?.({ sender: owner, senderFrame: frame }, { ...manual, observeOnly: 'false' })
+  ).resolves.toEqual({
+    ok: false,
+    code: 'BAD_ARGUMENTS',
+  });
+  await expect(configure?.({ sender: owner, senderFrame: frame }, manual)).resolves.toMatchObject({
+    ok: true,
+    value: { watcherEnabled: false, activeSession: null },
+  });
+  expect(spawn).not.toHaveBeenCalled();
   frame.url = `${APP_ORIGIN}/shell-approval`;
   await expect(status?.({ sender: owner, senderFrame: frame })).resolves.toEqual({
     ok: false,

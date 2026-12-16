@@ -25,6 +25,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
   if (
     !isRecord(input) ||
     typeof input.enabled !== 'boolean' ||
+    (input.observeOnly !== undefined && typeof input.observeOnly !== 'boolean') ||
     !Array.isArray(input.destinations) ||
     (input.defaultDestinationId !== null && !meetingId(input.defaultDestinationId)) ||
     (input.ignoredBundleIds !== undefined && !Array.isArray(input.ignoredBundleIds))
@@ -64,6 +65,7 @@ export const parseMeetingConfig = (input: unknown): MeetingWatcherConfig | undef
     : [];
   return {
     enabled: input.enabled,
+    ...(!input.enabled && input.observeOnly && { observeOnly: true }),
     destinations: [...destinations.values()],
     defaultDestinationId: preferred?.personal ? preferred.id : null,
     ignoredBundleIds: [

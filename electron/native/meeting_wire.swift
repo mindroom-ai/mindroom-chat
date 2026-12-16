@@ -14,13 +14,15 @@ struct MeetingDestination: Decodable, Equatable {
 
 struct MeetingConfig: Equatable {
     let enabled: Bool
+    let observeOnly: Bool
     let ignored: Set<String>
     let destinations: [MeetingDestination]
     let defaultID: String?
 
     init(enabled: Bool = false, ignored: Set<String> = [], destinations: [MeetingDestination] = [],
-         defaultID: String? = nil) {
+         defaultID: String? = nil, observeOnly: Bool = false) {
         self.enabled = enabled
+        self.observeOnly = observeOnly
         self.ignored = ignored
         var seen = Set<String>()
         self.destinations = destinations.prefix(20).compactMap { destination in
@@ -34,6 +36,10 @@ struct MeetingConfig: Equatable {
         self.defaultID = self.destinations.first { $0.id == defaultID && $0.personal == true }?.id
     }
 
+    func matchesConsent(_ other: Self) -> Bool {
+        enabled == other.enabled && ignored == other.ignored && destinations == other.destinations && defaultID == other.defaultID
+    }
+
     func destination(_ id: String?) -> MeetingDestination? { destinations.first { $0.id == id } }
 }
 
@@ -45,6 +51,7 @@ enum MeetingCommand {
     private struct Message: Decodable {
         let type: String
         let watcherEnabled: Bool?
+        let observeOnly: Bool?
         let ignoredBundleIds: [String]?
         let destinations: [MeetingDestination]?
         let defaultDestinationId: String?
@@ -60,7 +67,8 @@ enum MeetingCommand {
         case "configure":
             guard let enabled = message.watcherEnabled, let destinations = message.destinations else { return nil }
             return .configure(MeetingConfig(enabled: enabled, ignored: Set(message.ignoredBundleIds ?? []),
-                                            destinations: destinations, defaultID: message.defaultDestinationId))
+                                            destinations: destinations, defaultID: message.defaultDestinationId,
+                                            observeOnly: message.observeOnly ?? false))
         case "pause": return message.sessionId.map(Self.pause)
         case "resume": return message.sessionId.map(Self.resume)
         case "stop": return message.sessionId.map(Self.stop)
@@ -131,11 +139,11 @@ struct MeetingEpisodes {
     private var armed = false
 
     mutating func configure(_ config: MeetingConfig, idle: Bool) {
-        let enabled = config.enabled && !config.destinations.isEmpty
+        let observing = (config.enabled || config.observeOnly) && !config.destinations.isEmpty
         // Clear passive history on opt-out; explicit Dismiss or Stop while off can still suppress.
-        if tracking && !enabled { tracked.removeAll() }
-        tracking = enabled
-        armed = idle && tracking
+        if tracking && !observing { tracked.removeAll() }
+        tracking = observing
+        armed = idle && config.enabled && tracking
     }
 
     // Pause only passive consent until Chat finishes delivery, not mic episode observations.

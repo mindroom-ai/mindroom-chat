@@ -40,6 +40,7 @@ export type MeetingCaptureStatus = {
 
 export type MeetingWatcherConfig = {
   enabled: boolean;
+  observeOnly?: boolean;
   ignoredBundleIds?: readonly string[];
   destinations: readonly MeetingDestinationOption[];
   defaultDestinationId: string | null;

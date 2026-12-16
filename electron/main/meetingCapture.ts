@@ -222,10 +222,17 @@ export class MeetingCaptureManager {
   }
 
   private sendConfig(): void {
-    const { enabled, destinations, defaultDestinationId, ignoredBundleIds = [] } = this.config;
+    const {
+      enabled,
+      observeOnly,
+      destinations,
+      defaultDestinationId,
+      ignoredBundleIds = [],
+    } = this.config;
     this.write({
       type: 'configure',
       watcherEnabled: enabled,
+      observeOnly,
       destinations,
       defaultDestinationId,
       ignoredBundleIds,

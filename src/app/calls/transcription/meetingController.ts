@@ -83,7 +83,7 @@ export function createMeetingController({
   let configured = new Map<string, Choice>();
   // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
-  let automatic: MeetingWatcherConfig | undefined;
+  let nativeConfig: MeetingWatcherConfig | undefined;
   let dirty = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let active: Session | undefined;
@@ -155,26 +155,32 @@ export function createMeetingController({
   };
   const turnOff = () => {
     configured.clear();
-    automatic = undefined;
+    nativeConfig = undefined;
     return host.setWatcherConfig(OFF);
   };
   const configure = async (
     rooms: readonly Choice[],
     enabled: boolean,
-    preferred: string | null,
-    ignored: readonly string[] = []
+    preferred: string | null
   ) => {
-    const verified = rooms.filter(
-      ({ destination: { id, personal }, dispatch }) =>
-        dispatch.authorize() && (personal || !privateIds.has(id))
-    );
+    const usable = ({ destination: { id, personal }, dispatch, hints: source }: Choice) =>
+      (!source || source === hints) &&
+      eligible(id) &&
+      dispatch.authorize() &&
+      (personal || !privateIds.has(id));
     // Replace the prior helper/config together. An outstanding prompt in the old helper cannot
     // send a late start after we reinterpret a choice (even a reused room ID).
-    if (configured.size && (!enabled || automatic || !verified.length)) await turnOff();
-    if (scope.signal.aborted || active || !verified.length) return false;
+    if (configured.size && (!enabled || nativeConfig?.enabled || !rooms.some(usable)))
+      await turnOff();
+    const verified = rooms.filter(usable);
+    if (scope.signal.aborted || occupied() || !verified.length) return false;
+    const ignored = hints?.ignored ?? [];
+    const observeOnly =
+      !enabled && hints?.enabled && hints.roomIds.some((id) => roomIdValid(id) && eligible(id));
     const destinations = verified.map(({ destination }) => destination);
     const draft: MeetingWatcherConfig = {
       enabled,
+      ...(observeOnly && { observeOnly: true }),
       destinations,
       defaultDestinationId:
         destinations.find(
@@ -186,7 +192,7 @@ export function createMeetingController({
     destinations.forEach(({ id, personal }) => {
       if (personal) privateIds.add(id);
     });
-    automatic = enabled ? draft : undefined;
+    nativeConfig = draft;
     status(await host.setWatcherConfig(draft));
     return true;
   };
@@ -202,11 +208,15 @@ export function createMeetingController({
   };
   const refreshWatcher = async (afterSession = false) => {
     if (scope.signal.aborted) return;
-    if (automatic && !hints?.enabled) {
+    if ((nativeConfig?.enabled || nativeConfig?.observeOnly) && !hints?.enabled) {
       // Stop observing immediately, without dropping active consent or the saved-session IDs.
       const offered = configured;
-      const disabled = { ...automatic, enabled: false };
-      automatic = undefined;
+      const disabled = {
+        ...nativeConfig,
+        enabled: false,
+        ...(nativeConfig.observeOnly && { observeOnly: false }),
+      };
+      nativeConfig = disabled;
       dirty = false;
       try {
         status(await host.setWatcherConfig(disabled));
@@ -215,7 +225,7 @@ export function createMeetingController({
       }
       return;
     }
-    const restore = afterSession && !dirty ? automatic : undefined;
+    const restore = afterSession && !dirty && nativeConfig?.enabled ? nativeConfig : undefined;
     if ((!dirty && !restore) || busy()) return;
     dirty = false;
     if (view.status?.supported === false || (!configured.size && !hints?.enabled)) return;
@@ -238,13 +248,8 @@ export function createMeetingController({
           dirty = true;
           return;
         }
-        const ok = await configure(
-          rooms,
-          !!current?.enabled,
-          current?.preferred ?? null,
-          current?.ignored
-        );
-        if (!ok && current?.enabled) scheduleRetry();
+        const ok = await configure(rooms, !!current?.enabled, current?.preferred ?? null);
+        if (!ok && hints?.enabled) scheduleRetry();
       }
     } catch {
       if (hints?.enabled) scheduleRetry();
@@ -264,7 +269,7 @@ export function createMeetingController({
           ? [await check(roomId, scope.signal, undefined, true)]
           : await choices(current?.roomIds ?? []);
       if (scope.signal.aborted || occupied() || (roomId === undefined && current !== hints)) return;
-      if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null, current?.ignored)))
+      if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null)))
         throw new Error('No verified destinations');
       if (scope.signal.aborted) return;
       if ([...configured.values()].some(({ dispatch }) => !dispatch.authorize())) {
@@ -308,7 +313,7 @@ export function createMeetingController({
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
     const choice = configured.get(native.destinationId);
-    if (occupied() || !choice || (!view.prompting && !(automatic && hints?.enabled))) {
+    if (occupied() || !choice || (!view.prompting && !(nativeConfig?.enabled && hints?.enabled))) {
       const incumbent = active;
       const offered = configured;
       if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });
