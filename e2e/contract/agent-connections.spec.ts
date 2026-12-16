@@ -31,7 +31,7 @@ const test = agentTest.extend<{ connectionsPage: Page }>({
 
 test.use({ agentStackArgs: ['--model', 'stub', '--client-sessions', '--connections'] });
 test.describe.configure({ timeout: 300_000 });
-// The default contract jobs may pin a backend that predates the Connections bearer endpoints.
+// The default contract jobs may pin a backend that predates the personal Connections session endpoints.
 test.skip(process.env.E2E_NATIVE_CONNECTIONS !== '1', 'Requires a paired native Connections stack');
 
 const postTo = (page: Page, url: string) =>
@@ -76,6 +76,8 @@ test('opens native Connections from a conversation and saves personal MCP access
   expect(openId.status()).toBe(200);
   expect(exchange.status()).toBe(200);
   expect(identity.status()).toBe(200);
+  const authorization = await identity.request().headerValue('authorization');
+  expect(authorization?.split(' ', 1)[0]).toBe('MindRoom-Connections');
   const { matrix_user_id: matrixUserId, display_name: displayName } = (await identity.json()) as {
     matrix_user_id: string;
     display_name: string;

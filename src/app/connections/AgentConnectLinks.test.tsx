@@ -101,6 +101,9 @@ describe('AgentConnectLinkFeature', () => {
   it.each([
     ['/connections/', '?view=agents'],
     ['/connections/#model-accounts', '?view=models'],
+    ['/connections/models', '?view=models'],
+    ['/connections/apps', '?view=apps'],
+    ['/connections/#agent-%6Dind_bob', '?view=agents&agent=mind_bob'],
     ['/connections', '?view=agents'],
     ['/connections/egress', '?view=keys'],
     ['/connections/egress/#egress-agent-%73hared_dev', '?view=keys&agent=shared_dev'],
@@ -165,6 +168,10 @@ describe('AgentConnectLinkFeature', () => {
     'https://app.example.org/connections/mcp/authorize',
     'https://app.example.org/connections/unknown',
     'https://app.example.org/connections/#unknown',
+    'https://app.example.org/connections/apps?next=/connections/models',
+    'https://app.example.org/connections/models#unknown',
+    'https://app.example.org/connections/#agent-some%2Fone',
+    'https://app.example.org/connections/#agent-%E0%A4%A',
     'https://app.example.org/connections/egress#egress-agent-some%2Fone',
     'https://app.example.org/connections/egress#egress-agent-%E0%A4%A',
     'https://name:pass@app.example.org/connections/',
@@ -191,6 +198,9 @@ describe('AgentConnectLinkFeature', () => {
   it.each([
     ['/connections', '/connections/'],
     ['/connections/#model-accounts', '/connections/#model-accounts'],
+    ['/connections/models', '/connections/models'],
+    ['/connections/apps', '/connections/apps'],
+    ['/connections/#agent-%6Dind_bob', '/connections/#agent-mind_bob'],
     ['/connections/contacts/', '/connections/contacts/'],
     [
       '/connections/egress#egress-agent-%73hared_dev',
@@ -204,6 +214,7 @@ describe('AgentConnectLinkFeature', () => {
     expect(mocks.openPortal).toHaveBeenCalledExactlyOnceWith('https://app.example.org', {
       portalPath,
     });
+    expect(anchor.href).toBe(`https://app.example.org${path}`);
   });
 
   it('leaves discovered portal links to the browser in bundled apps', () => {

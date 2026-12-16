@@ -418,7 +418,7 @@ it.each(['proof', '/api/connections/session/token', '/api/connections/me'])(
       return Response.json(
         pathname === '/api/connections/me'
           ? me
-          : { matrix_user_id: subject, token: 'fixture-bearer', expires_in: 60 }
+          : { matrix_user_id: subject, token: 'fixture-connections-token', expires_in: 60 }
       );
     });
     vi.stubGlobal('fetch', fetch);
@@ -438,6 +438,10 @@ it.each(['proof', '/api/connections/session/token', '/api/connections/me'])(
 
 it.each([
   ['models', '/connections/#model-accounts', false],
+  ['apps', '/connections/apps', false],
+  ['agents&agent=mind_bob', '/connections/#agent-mind_bob', false],
+  ['agents&agent=demo%2Fother', '/connections/', false],
+  ['agents&agent=mind_bob', '/connections/#agent-mind_bob', true],
   ['keys&agent=demo_1', '/connections/egress#egress-agent-demo_1', false],
   ['keys&agent=demo%3Fnext%3Dbad', '/connections/egress', false],
   ['contacts', '/connections/contacts', false],

@@ -5,7 +5,10 @@ const PORTAL_ROOT = '/connections';
 const PORTAL_PATH = `${PORTAL_ROOT}/`;
 const PORTAL_CONTACTS_PATH = `${PORTAL_PATH}contacts`;
 const PORTAL_KEYS_PATH = `${PORTAL_PATH}egress`;
+const PORTAL_APPS_PATH = `${PORTAL_PATH}apps`;
+const PORTAL_MODELS_PATH = `${PORTAL_PATH}models`;
 const MODELS_HASH = '#model-accounts';
+const AGENT_PREFIX = '#agent-';
 const KEYS_AGENT_PREFIX = '#egress-agent-';
 const HANDOFF_PATH = '/api/connections/session/handoff';
 const PORTAL_WINDOW_NAME = 'mindroom-connections';
@@ -37,9 +40,15 @@ const connectionsPortalPathname = ({ pathname, search }: URL): string | undefine
   return pathname.startsWith(PORTAL_PATH) ? pathname : undefined;
 };
 
-const isPortalAgentName = (name: string): boolean => /^[a-zA-Z0-9_]+$/.test(name);
+// Match StandaloneConnectionsHost's agent IDs and send it a literal ID it can read.
+const isPortalAgentName = (name: string): boolean => /^[\w-]+$/.test(name);
 
-/** Intercept only known portal links, preserving their pathname and fragment for browser handoff. */
+const agentFromHash = (hash: string, prefix: string): string | undefined => {
+  const agent = hash.startsWith(prefix) ? decodeRouteParam(hash.slice(prefix.length)) : '';
+  return isPortalAgentName(agent) ? agent : undefined;
+};
+
+/** Intercept only known query-free portal links and keep their destination for browser handoff. */
 export function parseConnectionsPortalLink(
   url: URL
 ): { view: ConnectionsView; portalPath: string; agent?: string } | undefined {
@@ -51,26 +60,30 @@ export function parseConnectionsPortalLink(
   if (pathname === PORTAL_ROOT) {
     if (!hash) return { view: 'agents', portalPath };
     if (hash === MODELS_HASH) return { view: 'models', portalPath };
+    const agent = agentFromHash(hash, AGENT_PREFIX);
+    if (agent) {
+      return { view: 'agents', portalPath: connectionsBrowserPath('agents', agent), agent };
+    }
   }
+  if (pathname === PORTAL_APPS_PATH && !hash) return { view: 'apps', portalPath };
+  if (pathname === PORTAL_MODELS_PATH && !hash) return { view: 'models', portalPath };
   if (pathname === PORTAL_CONTACTS_PATH && !hash) return { view: 'contacts', portalPath };
   if (pathname === PORTAL_KEYS_PATH) {
     if (!hash) return { view: 'keys', portalPath };
-    const agent = hash.startsWith(KEYS_AGENT_PREFIX)
-      ? decodeRouteParam(hash.slice(KEYS_AGENT_PREFIX.length))
-      : '';
-    if (isPortalAgentName(agent)) return { view: 'keys', portalPath, agent };
+    const agent = agentFromHash(hash, KEYS_AGENT_PREFIX);
+    if (agent) return { view: 'keys', portalPath, agent };
   }
   return undefined;
 }
 
-/** Build the manual browser fallback; views without a standalone page use the portal root. */
+/** Build the manual browser fallback using the standalone portal's section URLs. */
 export function connectionsBrowserPath(view: ConnectionsView, agentName?: string): string {
   if (view === 'models') return `${PORTAL_PATH}${MODELS_HASH}`;
   if (view === 'contacts') return PORTAL_CONTACTS_PATH;
-  if (view !== 'keys') return PORTAL_PATH;
-  return agentName && isPortalAgentName(agentName)
-    ? `${PORTAL_KEYS_PATH}${KEYS_AGENT_PREFIX}${agentName}`
-    : PORTAL_KEYS_PATH;
+  if (view === 'apps') return PORTAL_APPS_PATH;
+  const agent = agentName && isPortalAgentName(agentName) ? agentName : '';
+  if (view === 'keys') return `${PORTAL_KEYS_PATH}${agent ? KEYS_AGENT_PREFIX + agent : ''}`;
+  return view === 'agents' && agent ? `${PORTAL_PATH}${AGENT_PREFIX}${agent}` : PORTAL_PATH;
 }
 
 const isReadyMessage = (data: unknown): boolean =>

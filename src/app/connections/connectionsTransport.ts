@@ -12,6 +12,7 @@ import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 
 const API_PATH = '/api/connections';
 const SESSION_PATH = `${API_PATH}/session/token`;
+const CONNECTIONS_AUTH_SCHEME = 'MindRoom-Connections';
 let nextScopeKey = 0;
 
 export type ConnectionsRequestInit = Pick<RequestInit, 'method' | 'headers' | 'signal'> & {
@@ -65,7 +66,7 @@ export function createConnectionsTransport(
       void fetch(sessionUrl.href, {
         method: 'DELETE',
         headers: {
-          Authorization: `Bearer ${credential.token}`,
+          Authorization: `${CONNECTIONS_AUTH_SCHEME} ${credential.token}`,
           'X-MindRoom-Connections-User': userId,
         },
         credentials: 'omit',
@@ -166,7 +167,7 @@ export function createConnectionsTransport(
           if (credential.expiresAt <= Date.now())
             throw new MindroomServerError('Connections session expired.', 401);
           const headers = new Headers(request.headers);
-          headers.set('Authorization', `Bearer ${credential.token}`);
+          headers.set('Authorization', `${CONNECTIONS_AUTH_SCHEME} ${credential.token}`);
           const response = await send(url, { ...request, headers }, signal);
           assertCurrent(signal);
           if (response.status === 401 && session === credential) session = undefined;
@@ -177,7 +178,8 @@ export function createConnectionsTransport(
         if (
           isRead &&
           response.status === 401 &&
-          response.headers.get('WWW-Authenticate')?.toLowerCase() === 'bearer'
+          response.headers.get('WWW-Authenticate')?.toLowerCase() ===
+            CONNECTIONS_AUTH_SCHEME.toLowerCase()
         ) {
           assertCurrent(signal);
           response = await sendWithSession(await untilAborted(credentialFor(), signal));

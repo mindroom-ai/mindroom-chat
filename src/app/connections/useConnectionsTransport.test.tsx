@@ -72,7 +72,7 @@ const readJson = (response: Response): Promise<unknown> => response.json();
 const readStatus = async (response: Response) => response.status;
 const refusal = (status: number, scheme?: string) =>
   new Response(null, { status, headers: scheme ? { 'WWW-Authenticate': scheme } : {} });
-const staleSession = () => refusal(401, 'Bearer');
+const staleSession = () => refusal(401, 'MindRoom-Connections');
 
 const fixture = (
   options: {
@@ -103,15 +103,17 @@ const fixture = (
       expect(JSON.parse(String(init.body))).toEqual({ openid_token: proof });
       expect(headers.get('authorization')).toBeNull();
       return options.issueStatus
-        ? refusal(options.issueStatus, 'Bearer')
+        ? refusal(options.issueStatus)
         : Response.json({
-            token: `bearer-${origin}-${user}-${++issues}`,
+            token: `connections-${origin}-${user}-${++issues}`,
             matrix_user_id: options.issuedFor ?? user,
             expires_in: 60,
           });
     }
     expect(headers.get('x-mindroom-connections-user')).toBe(user);
-    expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}-${issues}`);
+    expect(headers.get('authorization')).toBe(
+      `MindRoom-Connections connections-${origin}-${user}-${issues}`
+    );
     if (pathname === usagePath && options.usage) return options.usage();
     if (pathname === me) return Response.json({ matrix_user_id: user });
     if (pathname === tokenPath && init.method === 'DELETE') throw new TypeError('Offline');
@@ -143,10 +145,14 @@ it('releases the held session once on route leave, even if the DELETE fails', as
   await expect(transport.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(200);
   updateHost({ visiting: false });
   await expect(transport.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
+  const identity = fetch.mock.calls.find(([url]) => url === `${first}${me}`)?.[1];
+  expect(new Headers(identity?.headers).get('authorization')).toBe(
+    `MindRoom-Connections connections-${first}-${alice}-1`
+  );
   const closing = fetch.mock.lastCall?.[1];
   expect(closing).toMatchObject({ method: 'DELETE', credentials: 'omit', redirect: 'error' });
   expect(Object.fromEntries(new Headers(closing?.headers))).toEqual({
-    authorization: `Bearer bearer-${first}-${alice}-1`,
+    authorization: `MindRoom-Connections connections-${first}-${alice}-1`,
     'x-mindroom-connections-user': alice,
   });
   expect(closing?.signal?.aborted).not.toBe(true);
@@ -260,10 +266,11 @@ it('renews once for concurrent usage reads after a backend restart', async () =>
 });
 
 it.each([
-  [401, 'Bearer', 2],
+  [401, 'mindroom-connections', 2],
+  [401, 'Bearer', 1],
   [401, undefined, 1],
   [401, 'Basic', 1],
-  [403, 'Bearer', 1],
+  [403, 'MindRoom-Connections', 1],
 ] as const)('makes only %s/%s allowed usage attempts', async (status, scheme, attempts) => {
   const usage = vi.fn(() => refusal(status, scheme));
   fixture({ usage });
@@ -294,7 +301,7 @@ it('ignores a stale-session challenge that arrives after switching accounts', as
   await expect(result.current!.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: bob });
 });
 
-it('does not replay a mutation even with an explicit Bearer challenge', async () => {
+it('does not replay a mutation even with an explicit Connections challenge', async () => {
   const fetch = fixture({ mutation: staleSession });
   const { result } = mount();
   await expect(result.current!.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(401);
