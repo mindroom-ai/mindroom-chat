@@ -180,6 +180,19 @@ export const CompactThreadCardRow = React.memo(
       });
     };
 
+    const openAnchoredMenu = (trigger: HTMLElement, keyboard: boolean, anchor = trigger) => {
+      onOpenMenu({
+        roomId,
+        rootId,
+        viewModel,
+        anchor: anchor.getBoundingClientRect(),
+        trigger,
+        focusIndex: keyboard
+          ? navigationIn(trigger)?.ids.indexOf(motionRowKey ?? rootId)
+          : undefined,
+      });
+    };
+
     const openMenuAt = (x: number, y: number, shell: HTMLElement) => {
       onOpenMenu({
         roomId,
@@ -230,14 +243,7 @@ export const CompactThreadCardRow = React.memo(
           if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
           event.preventDefault();
           event.stopPropagation();
-          onOpenMenu({
-            roomId,
-            rootId,
-            viewModel,
-            anchor: event.currentTarget.getBoundingClientRect(),
-            trigger: event.target as HTMLElement,
-            focusIndex: navigationIn(event.currentTarget)?.ids.indexOf(motionRowKey ?? rootId),
-          });
+          openAnchoredMenu(event.target as HTMLElement, true, event.currentTarget);
         }}
       >
         {/* What moves when the list changes (`useListMotion`): the element around it stays put,
@@ -289,15 +295,7 @@ export const CompactThreadCardRow = React.memo(
               menuOpen={menuOpen}
               onResolve={() => setResolved(true)}
               onPin={() => onPin(rootId, pinned)}
-              onOpenMenu={(event) =>
-                onOpenMenu({
-                  roomId,
-                  rootId,
-                  viewModel,
-                  anchor: event.currentTarget.getBoundingClientRect(),
-                  trigger: event.currentTarget,
-                })
-              }
+              onOpenMenu={(event) => openAnchoredMenu(event.currentTarget, event.detail === 0)}
             />
           </CompactCardSwipe>
         </div>
