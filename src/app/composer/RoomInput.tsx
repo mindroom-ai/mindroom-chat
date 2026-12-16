@@ -210,7 +210,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: corner.field,
+  borderRadius: corner.composer,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });

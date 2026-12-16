@@ -5,7 +5,7 @@ import { hasOpenOverlay } from '../lib/openOverlay';
 import { ROOM_COMPOSER } from '../room/composerSelectors';
 import * as css from './TourHandoff.css';
 import { hasCoarsePointer, prefersReducedMotion } from './tourMotion';
-import { SPOTLIGHT_GAP } from './TourSpotlight';
+import { SPOTLIGHT_GAP, composerSpotlightRadius } from './TourSpotlight';
 
 /**
  * The open room's composer, if it can be typed in: a thread that fills the page puts the room's
@@ -77,6 +77,7 @@ export function TourHandoff({ onEnd }: { onEnd: () => void }): JSX.Element | nul
         className={css.Ring}
         data-tour-handoff=""
         style={{
+          borderRadius: composerSpotlightRadius,
           transform: `translate(${box.x - SPOTLIGHT_GAP}px, ${box.y - SPOTLIGHT_GAP}px)`,
           width: box.width + 2 * SPOTLIGHT_GAP,
           height: box.height + 2 * SPOTLIGHT_GAP,
