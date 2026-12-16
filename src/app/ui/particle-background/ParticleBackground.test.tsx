@@ -31,7 +31,10 @@ const stubWebGL2 = (
 ) =>
   vi.stubGlobal('document', {
     createElement: () => ({ getContext }),
-    documentElement: { classList: { contains: (name: string) => themeClasses.has(name) } },
+    documentElement: {
+      classList: { contains: (name: string) => themeClasses.has(name) },
+      style: { getPropertyValue: () => '' },
+    },
   });
 
 describe('MindRoomParticleBackground', () => {

@@ -335,8 +335,8 @@ test.describe('agent reasoning header', () => {
   });
 
   // MindRoom writes a blank line around each tool marker. Those lines leave no empty line under the
-  // folded tool row: it sits the app's paragraph spacing (8 px) from the reply's text, in the
-  // formatted body MindRoom sends and in the body alone, which the app renders the same way.
+  // folded tool row: it uses the thread's compact paragraph spacing, in both the formatted body
+  // MindRoom sends and the plain body the app formats.
   test('keeps paragraph spacing between the tool row and the reply text', async ({ page }) => {
     test.slow();
     await page.setViewportSize({ width: 1280, height: 1600 });
@@ -398,7 +398,7 @@ test.describe('agent reasoning header', () => {
       });
     }
 
-    const GAP = 8;
+    const GAP = 4;
     for (const { shape } of cases) {
       const toolsThenText = await toolRowGaps(
         replyWith(`Done ${shape}.`),

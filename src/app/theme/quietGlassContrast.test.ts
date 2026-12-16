@@ -11,11 +11,14 @@ import {
   inDarkTheme,
 } from '../preferences/themeNames';
 import { DEFAULT_SETTINGS } from '../preferences/settings';
+import { themePaletteField } from './themePalette';
 
 // Read the actual rules and resolved palette values, not a second table of expected colors.
 const rules = new Map<string, StyleRule>();
 let themeClasses: typeof import('./colors.css').themeClasses;
+let readingPalettes: typeof import('./colors.css').readingPalettes;
 let buttonClass: typeof import('../ui/kit/Button.css').Button;
+let usernameClass: typeof import('../messages/layout/layout.css').Username;
 let pillClass: string;
 let tagHueVar: string;
 
@@ -27,8 +30,9 @@ beforeAll(async () => {
     },
   });
   try {
-    ({ themeClasses } = await import('./colors.css'));
+    ({ themeClasses, readingPalettes } = await import('./colors.css'));
     ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
+    ({ Username: usernameClass } = await import('../messages/layout/layout.css'));
     ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
       await import('../threads/tags/ThreadTagPill.css'));
   } finally {
@@ -126,32 +130,116 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
   }
 });
 
-it.each(['light', 'dark'] as const)(
-  'keeps any workspace accent readable in %s conversations',
-  async (kind) => {
+it.each([
+  [
+    'light',
+    [
+      ['#F8F8F8', '#EDEDEE', '#E1E1E1', '#E4E4E4', '#1D1C1D'],
+      ['#FFFFFF', '#F4F4F4', '#E7E7E7', '#EAEAEA', '#1D1C1D'],
+      ['#EAEAEA', '#E0E0E0', '#D5D5D5', '#D8D8D8', '#1D1C1D'],
+    ],
+  ],
+  [
+    'dark',
+    [
+      ['#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8'],
+      ['#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8'],
+      ['#212428', '#323538', '#484A4E', '#3C3F43', '#F8F8F8'],
+    ],
+  ],
+] as const)(
+  'uses Slack neutrals with readable workspace accents in %s conversations',
+  async (kind, expected) => {
     const { THEMES, resolveAppTheme, resolveDeploymentThemes } = await import('./useTheme');
-    const { readingSurfaces, themePalettes } = await import('./colors.css');
     const deployment = resolveDeploymentThemes({
       customTheme: { palette: { Primary: { Main: '#777' } } },
     });
+    const groups = ['Background', 'Surface', 'SurfaceVariant'] as const;
+    const tokens = [
+      'Container',
+      'ContainerHover',
+      'ContainerActive',
+      'ContainerLine',
+      'OnContainer',
+    ] as const;
     for (const workspace of [...THEMES, deployment.customTheme!]) {
       const reading = resolveAppTheme(
-        { ...DEFAULT_SETTINGS, conversationAppearance: kind },
+        { ...DEFAULT_SETTINGS, applyThemeToConversations: false, conversationAppearance: kind },
         deployment,
         kind,
         workspace.id
       );
       expect(reading.kind).toBe(kind);
-      expect(reading.workspace ?? reading).toBe(workspace);
-      const palette = reading.themePalette ?? themePalettes[kind];
-      expect(palette.surface).toBe(themePalettes[kind].surface);
-      for (const group of readingSurfaces[kind]) {
-        for (const surface of [group.Container, group.ContainerHover, group.ContainerActive]) {
-          contrast(palette.primary, surface, workspace.name);
+      expect(reading.workspace).toBe(workspace);
+      expect(reading.pageColor).toBe(expected[0][0]);
+      expect(reading.classNames).toContain(themeClasses[kind]);
+      const readingClass = readingPalettes[kind].className;
+      expect(reading.classNames).toContain(readingClass);
+      const baseClass = themeClasses[kind];
+      const palette = reading.themePalette;
+      const base = (rules.get(baseClass) ?? rules.get(`.${baseClass}`))?.vars;
+      const overlay = rules.get(readingClass)?.selectors?.['body&']?.vars;
+      if (!palette || !base || !overlay) throw new Error(`Missing ${kind} conversation palette`);
+      for (const [ref, value] of Object.entries(overlay)) expect(value, ref).not.toBe(base[ref]);
+      const vars = { ...base, ...overlay };
+      const overrides = Object.fromEntries(reading.paletteOverrides ?? []);
+      const resolve = (ref: string) => {
+        const name = ref.slice(4, -1);
+        return overrides[name] ?? vars[ref] ?? vars[name] ?? '';
+      };
+      // Jump highlights, resting rows, hover and selected rows/cards all carry foreground text.
+      const conversationFills = [resolve(color.Primary.Container)];
+
+      for (const [index, name] of groups.entries()) {
+        const shades = tokens.map((token) => {
+          const value = resolve(color[name][token]);
+          const field = themePaletteField(name, token);
+          if (field) expect(palette[field]).toBe(value);
+          return value;
+        });
+        expect(shades, name).toEqual(expected[index]);
+        for (const surface of shades.slice(0, 3)) {
+          conversationFills.push(surface);
+          contrast(resolve(color[name].OnContainer), surface, `${kind} ${name} text`);
         }
       }
-      contrast(palette.onPrimary, palette.primary, workspace.name);
-      contrast(palette.onPrimary, palette.primaryHover, workspace.name);
+      for (const name of ['Primary', 'Secondary', 'Critical', 'Success', 'Warning'] as const) {
+        const tone = color[name];
+        for (const token of ['Main', 'MainHover', 'MainActive', 'MainLine'] as const) {
+          const ink = resolve(tone[token]);
+          for (const fill of conversationFills) {
+            contrast(ink, fill, `${kind} ${workspace.name} ${name}.${token} on ${fill}`);
+          }
+          if (token !== 'MainLine') contrast(resolve(tone.OnMain), ink, `${kind} ${name}.OnMain`);
+        }
+        for (const token of ['Container', 'ContainerHover', 'ContainerActive'] as const) {
+          contrast(resolve(tone.OnContainer), resolve(tone[token]), `${kind} ${name}.${token}`);
+        }
+      }
+
+      // MessageBase paints hover, selection and jump highlights; BubbleContent overlays its own fill.
+      const senderBackgrounds = [
+        color.Surface.Container,
+        color.Surface.ContainerHover,
+        color.Surface.ContainerActive,
+        color.Primary.Container,
+        color.SurfaceVariant.Container,
+      ];
+      const darkSelector = inDarkTheme('&');
+      const splitSelector = `body.${readingPalettes[kind].className} &:not(:where([data-workspace-theme] *))`;
+      for (const tone of ['lead', 'moderator', 'member'] as const) {
+        const rule = usernameClass({ tone })
+          .split(' ')
+          .map((cls) => rules.get(cls))
+          .find((style) => style?.selectors?.[darkSelector]);
+        const foreground =
+          rule?.selectors?.[splitSelector]?.color ??
+          (kind === 'dark' ? rule?.selectors?.[darkSelector]?.color : rule?.color);
+        if (typeof foreground !== 'string') throw new Error(`Missing ${tone} name color`);
+        for (const background of senderBackgrounds) {
+          contrast(foreground, resolve(background), `${kind} ${tone} name on ${background}`);
+        }
+      }
     }
   }
 );

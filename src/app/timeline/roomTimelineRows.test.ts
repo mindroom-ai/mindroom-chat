@@ -63,7 +63,7 @@ describe('timeline row sizing', () => {
       const rowPx = 8 + 22 + headerPx;
 
       expect(room.estimateSize(0)).toBe(rowPx + 0.5); // Room's unmeasured row offset.
-      expect(thread.estimateSize(0)).toBe(rowPx);
+      expect(thread.estimateSize(0)).toBe(rowPx - 12); // Halve the author gap and trim padding.
     }
   );
 
@@ -91,7 +91,7 @@ describe('timeline row sizing', () => {
     const { estimateSize } = room
       ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows } })
       : threadTimelineRowSizing({ ...options, threadEvents: rows });
-    const chrome = room ? 68.5 : 68;
+    const chrome = room ? 68.5 : 56;
 
     expect(estimateSize(0)).toBe(chrome + 176);
     manualExpansionState.set('$first', true);
@@ -123,15 +123,16 @@ describe('timeline row sizing', () => {
       68.5 + 264 + 155
     );
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
-    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
+    const threadChrome = 56;
+    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
     expect(threadTimelineRowSizing({ ...thread, pasteAttachments }).estimateSize(0)).toBe(
-      68 + 264 + 155
+      threadChrome + 264 + 155
     );
-    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(68 + 176);
+    expect(threadTimelineRowSizing(thread).estimateSize(0)).toBe(threadChrome + 176);
 
     const zoom = { foldedBodyPx: 220 };
     expect(roomTimelineRowSizing({ ...room, ...zoom }).estimateSize(0)).toBe(68.5 + 220);
-    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(68 + 220);
+    expect(threadTimelineRowSizing({ ...thread, ...zoom }).estimateSize(0)).toBe(threadChrome + 220);
   });
 });
 
