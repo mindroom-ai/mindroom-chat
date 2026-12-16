@@ -81,7 +81,6 @@ const makeRunOptions = () => {
     notifyEventsChanged: vi.fn(),
     hydrateThreadFromCache: vi.fn(),
     isCurrentThreadOpen: vi.fn(() => true),
-    pinThreadToBottomOnOpen: vi.fn(),
     scheduleReconcile: vi.fn(async () => ({
       repaired: false,
       fetchedCount: 0,

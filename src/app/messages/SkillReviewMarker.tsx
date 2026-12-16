@@ -46,6 +46,7 @@ function FileDiff({ file }: { file: SkillReviewFile }) {
             aria-label={t('messageCodeBlock.wrap')}
             title={t('messageCodeBlock.wrap')}
             aria-pressed={wrap}
+            data-message-disclosure-toggle=""
             onClick={() => setWrap((value) => !value)}
           >
             <WrapTextIcon />
@@ -132,6 +133,7 @@ export function SkillReviewMarker({ review }: { review: SkillReviewNotice }) {
         ref={triggerRef}
         type="button"
         className={css.MarkerTrigger}
+        data-message-disclosure-toggle={expandable ? '' : undefined}
         aria-expanded={expandable ? expanded : !!open}
         aria-controls={expandable ? panelId : undefined}
         aria-describedby={descriptionId}

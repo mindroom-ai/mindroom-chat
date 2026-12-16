@@ -937,7 +937,9 @@ describe('InlineCanvasFrame as a host', () => {
     expect(container.textContent).toContain('updated this page.');
     // The staged answer was for the page before the update.
     expect(sendButton()).toBeNull();
-    act(() => buttonNamed('Load update')!.click());
+    const loadUpdate = buttonNamed('Load update')!;
+    expect(loadUpdate.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+    act(() => loadUpdate.click());
     expect(frame()).not.toBe(shown);
     expect(frame().srcdoc).toContain('Latest');
   });

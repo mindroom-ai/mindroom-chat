@@ -356,9 +356,17 @@ export const useTimelineSelectionRange = ({
     },
     [indexes, minSelectableIndex, revision, viewKey]
   );
-  const getPinnedSelectionRange = useCallback(() => {
+  const getPinnedSelectionRange = useCallback((purpose: 'retention' | 'reading' = 'retention') => {
     const list = committed.current;
-    return list && resolveBounds(list.indexes, selectionPins(list, drag.current).pinned);
+    if (!list) return undefined;
+    const selection = list.inner.ownerDocument.getSelection();
+    if (purpose === 'reading' && selection?.isCollapsed !== false) return undefined;
+    const { pinned } = selectionPins(
+      list,
+      purpose === 'retention' ? drag.current : undefined,
+      selection
+    );
+    return resolveBounds(list.indexes, pinned);
   }, []);
   const isSelectionDragging = useCallback(() => drag.current !== undefined, []);
   return { mergeRange, getPinnedSelectionRange, isSelectionDragging };

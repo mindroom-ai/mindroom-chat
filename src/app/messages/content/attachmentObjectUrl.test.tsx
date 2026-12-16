@@ -103,15 +103,22 @@ describe('object URLs of attachments that load while their row goes away', () =>
     expect(revoked).toEqual(objectUrls);
   });
 
-  it('are released when a PDF finishes loading after it unmounted', async () => {
+  it.each(['icon', 'text'])('releases a late PDF URL after %s opener unmounts', async (variant) => {
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
-        <ReadPdfFile {...attachment} mimeType="application/pdf" renderViewer={() => null} />
+        <ReadPdfFile
+          {...attachment}
+          mimeType="application/pdf"
+          iconOnly={variant === 'icon'}
+          renderViewer={() => null}
+        />
       );
     });
+    const opener = renderer.root.findByType('button');
+    const disclosure: unknown = opener.props['data-message-disclosure-toggle'];
     act(() => {
-      renderer.root.findByType('button').props.onClick();
+      opener.props.onClick();
     });
     expect(mocks.downloads).toHaveLength(1);
 
@@ -120,6 +127,7 @@ describe('object URLs of attachments that load while their row goes away', () =>
 
     expect(objectUrls).toHaveLength(1);
     expect(revoked).toEqual(objectUrls);
+    expect(disclosure).toBe('');
   });
 
   it('are released when the video player unmounts after it loaded', async () => {
