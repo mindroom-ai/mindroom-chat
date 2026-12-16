@@ -7,6 +7,9 @@ const CONTROL =
   'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="link"], [tabindex]';
 const HIDDEN = '[inert], [hidden], [aria-hidden="true"]';
 
+export const isIndirectReadingFocus = (focus: Element, interaction: Element): boolean =>
+  focus.matches(READING_SURFACE) && interaction.closest(CONTROL) !== focus;
+
 const onlyVisiblePane = () => {
   const [first, second] = [...document.querySelectorAll(ACTIVE)].filter(
     (pane) => !pane.closest(HIDDEN)
@@ -20,6 +23,7 @@ export function answerVisibleRecommendation(
   isCurrent: (card: Element) => boolean
 ): boolean {
   const { activeElement: focus, body } = document;
+  if (focus && lastInteraction && isIndirectReadingFocus(focus, lastInteraction)) return false;
   const origin = focus === body ? lastInteraction : focus;
   // With no input yet, only a single active pane can own the chord.
   const pane = origin ? origin.closest(PANE) : onlyVisiblePane();

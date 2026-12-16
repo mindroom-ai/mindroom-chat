@@ -374,7 +374,13 @@ it.each(['data-message-reading-row', 'data-thread-context-banner'])(
     expect(enter()).toBe(true);
     menu.focus();
     expect(enter()).toBe(true);
-    expect(choose).toHaveBeenCalledTimes(2);
+    surface.focus();
+    expect(enter()).toBe(false); // A focus move from the focused control can establish reading intent.
+    fireEvent.pointerDown(menu);
+    expect(enter()).toBe(true); // The parent already had focus, so there is no focusin.
+    fireEvent.pointerDown(surface);
+    expect(enter()).toBe(false);
+    expect(choose).toHaveBeenCalledTimes(4);
   }
 );
 
