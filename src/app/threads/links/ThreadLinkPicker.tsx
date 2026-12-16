@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { MatrixEventEvent, RoomEvent, ThreadEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEventEvent,
+  RoomEvent,
+  ThreadEvent,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { endpointKey } from '../../event-store/thread-links/threadLinkIndex';
 import { isZeroReplyStandaloneThreadRootEvent } from '../../event-store/threads/compactThreadRootData';

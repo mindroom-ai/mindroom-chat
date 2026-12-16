@@ -160,7 +160,8 @@ describe('thread receipt unread state with SDK models', () => {
     append(new MatrixEvent({ ...message('$mine', 2000).event, sender: USER_ID }));
     expect(room.hasUserReadEvent(USER_ID, '$root')).toBe(true);
 
-    const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: '$root' });
+    const reference = { rel_type: RelationType.Reference, event_id: '$root' };
+    const content = { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference };
     append(
       new MatrixEvent({ ...message('$link', 4000).event, type: MINDROOM_THREAD_LINK, content })
     );
@@ -171,7 +172,7 @@ describe('thread receipt unread state with SDK models', () => {
         content: {
           ciphertext: 'opaque',
           [SUPPRESS_PUSH_KEY]: true,
-          'm.relates_to': content['m.relates_to'],
+          'm.relates_to': reference,
         },
       })
     );

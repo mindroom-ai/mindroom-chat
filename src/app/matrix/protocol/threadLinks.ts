@@ -54,4 +54,5 @@ export const isThreadLinkMarker = (event: MatrixEvent): boolean => {
 /** An encrypted reference may be a marker, including when its first decryption failed. */
 export const isThreadLinkCandidate = (event: MatrixEvent): boolean =>
   event.getType() === MINDROOM_THREAD_LINK ||
-  (event.isEncrypted() && event.getWireContent()['m.relates_to']?.rel_type === RelationType.Reference);
+  (event.isEncrypted() &&
+    event.getWireContent()['m.relates_to']?.rel_type === RelationType.Reference);

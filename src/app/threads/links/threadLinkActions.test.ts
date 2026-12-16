@@ -88,17 +88,17 @@ it('aborts the sibling endpoint fetch when parallel validation fails', async () 
   const { mx, fetch, send } = setup();
   const cancelled = vi.fn();
   fetch.mockRejectedValueOnce(new Error('Root lookup failed'));
-  fetch.mockImplementationOnce((_roomId, _eventId, options) =>
-    new Promise((_resolve, reject) => {
-      options?.abortSignal?.addEventListener('abort', () => {
-        cancelled();
-        reject(new Error('Sibling fetch aborted'));
-      });
-    })
+  fetch.mockImplementationOnce(
+    (_roomId, _eventId, options) =>
+      new Promise((_resolve, reject) => {
+        options?.abortSignal?.addEventListener('abort', () => {
+          cancelled();
+          reject(new Error('Sibling fetch aborted'));
+        });
+      })
   );
-  await expect(addThreadLink(mx, first, second, new AbortController().signal)).rejects.toThrow(
-    'Root lookup failed'
-  );
+  const signal = new AbortController().signal;
+  await expect(addThreadLink(mx, first, second, signal)).rejects.toThrow('Root lookup failed');
   expect(cancelled).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
 });
