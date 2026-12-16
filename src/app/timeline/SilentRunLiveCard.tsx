@@ -79,7 +79,7 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
         onToggle={() => setOpen(!open)}
         label={
           <>
-            {t('mindroomUi.messages.silentRun.checks', { count: 1 })}
+            {t('thread.workflow.working')}
             {' · '}
             <bdi>{displayName}</bdi>
           </>

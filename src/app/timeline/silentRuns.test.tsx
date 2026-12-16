@@ -407,7 +407,7 @@ describe('live silent replies', () => {
     vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
     render(<ThreadLiveHistory room={room} />);
-    const pill = await screen.findByRole('button', { name: /silent run/i });
+    const pill = await screen.findByRole('button', { name: /working/i });
     expect(pill.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('Sample checkpoint')).toBeNull();
     const stop = screen.getByRole('button', { name: 'Stop reply' });
@@ -461,7 +461,7 @@ describe('live silent replies', () => {
       chunk: id === ROOT ? [stale, parent, forged, wrongRoot, unreadable, redacted].map(wire) : [],
     }));
     render(<ThreadLiveHistory room={room} />);
-    const pill = await screen.findByRole('button', { name: /silent run/i });
+    const pill = await screen.findByRole('button', { name: /working/i });
     const stops = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Stop reply' });
     expect(stops).toHaveLength(1);
     expect(stops[0]?.disabled).toBe(true);
@@ -483,7 +483,7 @@ describe('live silent replies', () => {
     }));
     render(<ThreadLiveHistory room={room} />);
     await waitFor(() => expect(decrypt).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: /silent run/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     const encrypted = decrypt.mock.calls[0]![0];
     await act(async () => {
       await encrypted.attemptDecryption({
@@ -491,7 +491,7 @@ describe('live silent replies', () => {
       } as never);
       mx.emit(MatrixEventEvent.Decrypted, encrypted);
     });
-    fireEvent.click(await screen.findByRole('button', { name: /silent run/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /working/i }));
     expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
   });
@@ -536,7 +536,8 @@ describe('live silent replies', () => {
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
     act(() => working(room, parent, false));
     expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
-    expect(result.current.rows.rows).toEqual([]);
+    expect(result.current.view.breaks.has('$live')).toBe(false);
+    expect(isRowlessTimelineEvent(parent)).toBe(true);
   });
 });
 
