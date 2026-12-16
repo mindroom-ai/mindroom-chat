@@ -140,6 +140,7 @@ import { captureAccountGuard, liveCaptureAtom } from './capture/liveCapture';
 import * as uploadCss from './upload/UploadBoard.css';
 
 type SubmitOptions = { voiceOnly?: boolean; sendAnyway?: string };
+type ComposerProblem = CommandProblem & { kind?: 'model-pending' };
 
 const CreatePollDialog = React.lazy(async () => ({
   default: (await import('./polls/CreatePollDialog')).CreatePollDialog,
@@ -461,16 +462,21 @@ export function RoomInput({
   // Home's ask field does not run client slash commands (such as /leave) on an unseen room.
   const commandList = useMemo(() => (ask ? [] : Object.values(commands)), [ask, commands]);
   const [commandProblem, setCommandProblem] = useState<
-    CommandProblem & { document: Descendant[] }
+    ComposerProblem & { document: Descendant[] }
   >();
   const showCommandProblem = useCallback(
-    (problem: CommandProblem) => setCommandProblem({ ...problem, document: editor.children }),
+    (problem: ComposerProblem) => setCommandProblem({ ...problem, document: editor.children }),
     [editor]
   );
 
   const showModelSendBlocked = useCallback(
-    () => showCommandProblem({ message: t('composer.modelChangePending') }),
+    () => showCommandProblem({ kind: 'model-pending', message: t('composer.modelChangePending') }),
     [showCommandProblem, t]
+  );
+  // A media-only retry can send without editing or resetting the draft.
+  const clearModelSendBlocked = useCallback(
+    () => setCommandProblem((problem) => (problem?.kind === 'model-pending' ? undefined : problem)),
+    []
   );
 
   useLayoutEffect(() => {
@@ -842,6 +848,7 @@ export function RoomInput({
           return showModelSendBlocked();
         const detached = dictation.detachForSend();
         if (!detached) return;
+        clearModelSendBlocked();
         handoffComposerDictationSend({
           ...live,
           store,
@@ -907,6 +914,7 @@ export function RoomInput({
           ? voice.sendAtPress(takeText, settled !== true, explicitMode)
           : undefined;
       if (voiceSend) {
+        clearModelSendBlocked();
         setSubmittingDraft(textKey);
         await voiceSend.finally(() => {
           if (mountedRef.current)
@@ -970,6 +978,7 @@ export function RoomInput({
           }
         );
         if (!pending) return release();
+        clearModelSendBlocked();
         ask?.onSendingChange?.(true);
         pendingRootModel = !skipsRootModel(textContent) ? takeRootModelDraft(room) : undefined;
         if (pendingFallback) {
@@ -1061,6 +1070,7 @@ export function RoomInput({
         dismissLostFiles();
         dismissLostPastes();
       }
+      if (textContent) clearModelSendBlocked();
       setSubmittingDraft(textKey);
       ask?.onSendingChange?.(true);
       try {
@@ -1105,6 +1115,7 @@ export function RoomInput({
       ask,
       attachments,
       buildTextContent,
+      clearModelSendBlocked,
       clearReplyDraft,
       commands,
       composer,

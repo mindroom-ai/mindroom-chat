@@ -13,6 +13,7 @@ import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
 import { isRecord } from '../lib/isRecord';
+import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { isUnreadableYet } from '../matrix/decryptionWaits';
 import {
   THREAD_MODEL_KEY,
@@ -274,6 +275,8 @@ export class ModelController {
 
   private started = false;
 
+  private unbindDeactivation?: () => void;
+
   private owners = 0;
 
   constructor(private readonly mx: MatrixClient) {
@@ -298,6 +301,7 @@ export class ModelController {
   private start(): void {
     if (
       (this.started && !this.disposed) ||
+      isClientDeactivated(this.mx) ||
       this.mx.getSyncState() === SyncState.Stopped ||
       this.mx.getUserId() !== this.userId
     )
@@ -318,6 +322,8 @@ export class ModelController {
     mx.on(ClientEvent.Sync, this.onSync);
     if (typeof document !== 'undefined')
       document.addEventListener('visibilitychange', this.onVisibility);
+    // Logout can still receive events while its transports drain, before sync stops.
+    this.unbindDeactivation = onClientDeactivate(mx, this.dispose);
     if (restarting) this.badgeCatalogs.forEach((_, id) => this.notifyRoomModels(id));
     this.scopes.forEach((scope) => {
       if (restarting) this.reseed(scope);
@@ -326,7 +332,12 @@ export class ModelController {
   }
 
   private active(): boolean {
-    return this.started && !this.disposed && this.mx.getUserId() === this.userId;
+    return (
+      this.started &&
+      !this.disposed &&
+      !isClientDeactivated(this.mx) &&
+      this.mx.getUserId() === this.userId
+    );
   }
 
   private liveOffer(kept: readonly RoomCatalog[] = []): RoomCatalog | undefined {
@@ -1481,6 +1492,8 @@ export class ModelController {
   dispose = (): void => {
     if (this.disposed) return;
     this.disposed = true;
+    this.unbindDeactivation?.();
+    this.unbindDeactivation = undefined;
     this.scopes.forEach((scope) => {
       this.invalidate(scope);
       if (scope.needsRefresh === 'catalog') scope.needsRefresh = undefined;

@@ -15,6 +15,7 @@ import {
   type IContent,
 } from 'matrix-js-sdk';
 import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { markClientDeactivated } from '../matrix/client/closeClient';
 import { disposeModelController, getModelController } from '../models/modelController';
 import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
@@ -156,9 +157,9 @@ vi.mock('../editor/autocomplete/UserMentionAutocomplete', () => ({
   },
 }));
 vi.mock('../emoji/board/LazyEmojiBoard', () => ({ EmojiBoard: () => null }));
-vi.mock('../matrix/send/msgContent', () => ({
+vi.mock('../matrix/send/msgContent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/send/msgContent')>()),
   getAudioMsgContent: vi.fn(),
-  getFileMsgContent: vi.fn(),
   getImageMsgContent: vi.fn(),
   getVideoMsgContent: vi.fn(),
 }));
@@ -566,6 +567,63 @@ describe('sending after a thread model pick', () => {
       expect(send).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('does not release a held send during logout before sync stops', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    await mountComposer(followUpDraft, { room, threadId: modelThread });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      markClientDeactivated(state.client!);
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'wasn’t confirmed'
+    );
+  });
+
+  it('clears the model warning after retrying a captionless attachment', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    const mxc = 'mxc://example.org/notes';
+    state.staged = [
+      { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+    ];
+    state.uploads = [{ file, status: UploadStatus.Success, mxc }];
+    state.plainText = '';
+    await mountComposer([{ type: 'paragraph', children: [{ text: '' }] }], {
+      room,
+      threadId: modelThread,
+    });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+      'Wait for the model change'
+    );
+    await act(async () => {
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        msgtype: 'm.file',
+        url: mxc,
+        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+      }),
+      expect.any(String)
+    );
+    expect(state.resetEditor).not.toHaveBeenCalled();
+    expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
+  });
 
   it('keeps the room and other threads independent of a pending reset', async () => {
     const { room, controller, send, ack } = await setupModelChange();
