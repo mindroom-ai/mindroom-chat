@@ -43,7 +43,7 @@ const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>()
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   const mx = room.client;
-  const { leases, leaseOwners, syncReadiness } = useSilentRunLeases(
+  const { leases, fallbackPowerLevels } = useSilentRunLeases(
     typeof mx?.fetchRelations === 'function' ? room : undefined
   );
   const trustVersion = useAgentTrustVersion(room.roomId, mx);
@@ -371,16 +371,14 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
     snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
   return useMemo(() => {
     void trustVersion;
-    void leaseOwners;
-    void syncReadiness;
     return {
       audits: events.filter((event) => !!readSilentRun(event)),
       live:
         threadId && events.length
-          ? selectRunningSilentRuns(room, events, leases, threadId)
+          ? selectRunningSilentRuns(room, events, leases, threadId, fallbackPowerLevels)
           : EMPTY_LIVE,
     };
-  }, [events, leaseOwners, leases, room, syncReadiness, threadId, trustVersion]);
+  }, [events, fallbackPowerLevels, leases, room, threadId, trustVersion]);
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */

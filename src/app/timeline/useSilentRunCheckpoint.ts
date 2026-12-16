@@ -7,6 +7,7 @@ import {
   SyncState,
   type MatrixEvent,
   type Room,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
 import { getSyncedEdit, getSyncedReplyPhase, onSyncedEdit } from '../matrix/client/syncedEdits';
@@ -47,6 +48,14 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     const onSync = (state: SyncState, previous: SyncState | null) => {
       if (state === SyncState.Syncing && previous !== SyncState.Syncing) load();
     };
+    const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
+      if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      // The gap may have contained redactions of detached checkpoints. Do not retain their text
+      // while the replacement history reloads, or if the request fails.
+      fetched.current = NO_EDITS;
+      refresh();
+      load();
+    };
     const onDecrypted = (edit: MatrixEvent) => {
       if (fetched.current.includes(edit)) refresh();
     };
@@ -63,6 +72,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     });
     parent.on(MatrixEventEvent.Replaced, refresh);
     room.on(RoomEvent.Redaction, onRedaction);
+    room.on(RoomEvent.TimelineReset, onReset);
     mx.on(ClientEvent.Event, onRedaction);
     mx.on(ClientEvent.Sync, onSync);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
@@ -72,6 +82,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       offEdits();
       parent.off(MatrixEventEvent.Replaced, refresh);
       room.off(RoomEvent.Redaction, onRedaction);
+      room.off(RoomEvent.TimelineReset, onReset);
       mx.off(ClientEvent.Event, onRedaction);
       mx.off(ClientEvent.Sync, onSync);
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);

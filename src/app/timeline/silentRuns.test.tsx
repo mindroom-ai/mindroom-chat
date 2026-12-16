@@ -446,6 +446,36 @@ describe('live silent replies', () => {
     expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
   });
 
+  it('drops detached checkpoint text across a room timeline gap even if reload fails', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const checkpoint = event('$detached-checkpoint', 10, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+      'm.new_content': { ...parent.getContent(), body: 'Detached sample' },
+    });
+    const refresh = deferPage();
+    let hasGap = false;
+    working(room, parent);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => {
+      if (id === ROOT) return { chunk: [wire(parent)] };
+      return hasGap ? refresh.promise : { chunk: [wire(checkpoint)] };
+    });
+    render(<ThreadLiveHistory room={room} />);
+    const pill = await screen.findByRole('button', { name: /working/i });
+    fireEvent.click(pill);
+    expect(await screen.findByText('Detached sample')).toBeTruthy();
+    act(() => {
+      hasGap = true;
+      room.resetLiveTimeline('gap', null);
+    });
+    expect(screen.queryByText('Detached sample')).toBeNull();
+    expect(fetch.mock.calls.filter(([, id]) => id === '$live')).toHaveLength(2);
+    await act(async () => refresh.reject(new Error('Replacement history unavailable')));
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Checking sample sensor')).toBeTruthy();
+    expect(screen.queryByText('Detached sample')).toBeNull();
+  });
+
   it('shows an agent once trusted while an older reference page is still pending', async () => {
     const { mx, room } = fixture();
     const parent = new MatrixEvent({ ...wire(liveRun()), sender: ROSTER_AGENT });
@@ -542,7 +572,7 @@ describe('live silent replies', () => {
     expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
   });
 
-  it('uses a room-mode parent without reference only when leased or state publication was denied', () => {
+  it('falls back after Working permission is revoked only with caught-up power and retirement state', () => {
     const { mx, room } = fixture();
     const parent = liveRun();
     const content = parent.getOriginalContent();
@@ -560,11 +590,10 @@ describe('live silent replies', () => {
         ),
         state_key: '',
       });
+    // Matrix retains the empty state event from when the agent could still publish Working.
+    room.currentState.setStateEvents([state(0)]);
+    working(room, parent, false);
     room.currentState.setStateEvents([state(50)]);
-    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([
-      readRunningSilentRun(parent),
-    ]);
-    expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
     const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: true });
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Prepared);
     const events = [parent];
@@ -582,13 +611,21 @@ describe('live silent replies', () => {
     );
     expect(result.current.view.breaks.has('$live')).toBe(false);
     act(() => {
-      sync.mockReturnValue({ fromCache: false });
-      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
+      sync.mockReturnValue(null);
+      mx.emit(ClientEvent.Sync, SyncState.Error, SyncState.Prepared);
     });
+    expect(result.current.view.breaks.has('$live')).toBe(false);
+    act(() => mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Error));
+    expect(result.current.view.breaks.has('$live')).toBe(false);
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting, { catchingUp: true });
+    });
+    expect(result.current.view.breaks.has('$live')).toBe(false);
+    act(() => mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Syncing));
     expect(result.current.rows.rows).toEqual([parent]);
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
-    act(() => working(room, parent, false));
-    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
+    // With permission restored, the same empty lease is authoritative again.
+    act(() => room.currentState.setStateEvents([state(0)]));
     expect(result.current.view.breaks.has('$live')).toBe(false);
     expect(isRowlessTimelineEvent(parent)).toBe(true);
     const sizing = roomTimelineRowSizing({

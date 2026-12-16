@@ -87,19 +87,17 @@ export const useMembershipFolds = ({
   }, [enabled, isSkippedRef, mx, roomId]);
 
   const room = enabled ? (mx.getRoom?.(roomId) ?? null) : null;
-  const { leases, leaseOwners, syncReadiness } = useSilentRunLeases(room ?? undefined);
+  const { leases, fallbackPowerLevels } = useSilentRunLeases(room ?? undefined);
   const trustVersion = useAgentTrustVersion(roomId, mx);
   const live = useMemo(() => {
     void decryptions;
     void trustVersion;
-    void leaseOwners;
-    void syncReadiness;
     return room
-      ? selectRunningSilentRuns(room, events, leases, null)
+      ? selectRunningSilentRuns(room, events, leases, null, fallbackPowerLevels)
           .filter(({ event }) => !isSkipped(event))
           .map((run) => liveSilentRunFold(run, room))
       : [];
-  }, [decryptions, events, isSkipped, leaseOwners, leases, room, syncReadiness, trustVersion]);
+  }, [decryptions, events, fallbackPowerLevels, isSkipped, leases, room, trustVersion]);
   const breakIds = useMemo(() => new Set(live.map(({ key }) => key)), [live]);
   const folds = useMemo(() => {
     void decryptions;

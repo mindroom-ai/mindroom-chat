@@ -3,12 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { EventType, KnownMembership } from 'matrix-js-sdk';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useLiveClock } from '../lib/hooks/useLiveClock';
+import { matchesEnum } from '../lib/matchesEnum';
 import { formatWorkDuration } from '../lib/time';
+import { getClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { roomActiveRuns } from '../matrix/protocol/activeRunsContract';
 import { getContentToolTraceEvents } from '../matrix/protocol/toolTrace';
-import { getEventReactions, getRoomStatePermissions } from '../matrix/room';
+import { getEventReactions, getRoomStatePermissions, getStateEvent } from '../matrix/room';
 import { RenderMessageContent } from '../messages/content/RenderMessageContent';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-custom-html-parser';
 import { useLiveReplyContent } from '../messages/live/useLiveReplyContent';
@@ -49,15 +51,19 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
   if (event.isRedacted() || phase !== 'live') return null;
   const permitted =
     !!viewerId &&
-    room.getMyMembership() === KnownMembership.Join &&
+    matchesEnum(room.getMyMembership(), KnownMembership.Join) &&
     getRoomStatePermissions(room).event(EventType.Reaction, viewerId);
   const stopping = stopState === 'pending';
   const stop = () => {
+    const powerLevels =
+      getClientSyncReadiness(mx) === 'live'
+        ? getStateEvent(room, EventType.RoomPowerLevels)
+        : undefined;
     if (
       !permitted ||
       stopping ||
       event.isRedacted() ||
-      !isRunningSilentRun(room, live, roomActiveRuns(room).runs)
+      !isRunningSilentRun(room, live, roomActiveRuns(room).runs, powerLevels)
     )
       return;
     setStopState('pending');

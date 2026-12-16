@@ -7,32 +7,32 @@ import { MINDROOM_ACTIVE_RUNS_EVENT, type ActiveRun } from '../matrix/protocol/a
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isMemberJoinedOrUnloaded } from '../matrix/protocol/roomAgentTrust';
 import { readRunningSilentRun, type RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
-import { getRoomStatePermissions, getStateEvent } from '../matrix/room';
+import { getRoomStatePermissions } from '../matrix/room';
 
-// A newly published empty lease changes the denied-state fallback even if the active set is empty.
 export const useSilentRunLeases = (room: Room | undefined) => {
   const { runs: leases } = useRoomActiveRuns(room ?? null);
-  const leaseOwners = useStateEvents(room, MINDROOM_ACTIVE_RUNS_EVENT)
-    .map((event) => event.getStateKey())
-    .join('\0');
-  const syncReadiness = useClientSyncReadiness(room?.client);
-  return { leases, leaseOwners, syncReadiness };
+  const powerLevels = useStateEvents(room, EventType.RoomPowerLevels).find(
+    (event) => event.getStateKey() === '' && !event.isRedacted()
+  );
+  const caughtUp = useClientSyncReadiness(room?.client) === 'live';
+  return { leases, fallbackPowerLevels: caughtUp ? powerLevels : undefined };
 };
 
 export const isRunningSilentRun = (
   room: Room,
   run: RunningSilentRun,
-  leases: readonly ActiveRun[]
+  leases: readonly ActiveRun[],
+  fallbackPowerLevels: MatrixEvent | undefined
 ) =>
   run.event.getRoomId() === room.roomId &&
   isTrustedMindroomAgent(run.sender, room.myUserId, room) &&
   isMemberJoinedOrUnloaded(room, run.sender) &&
   !room.client.getSyncStateData?.()?.fromCache &&
   (leases.some(({ agentId, threadId }) => agentId === run.sender && threadId === run.threadId) ||
-    // Rooms that never allowed this agent to publish Working use durable parent retirement.
-    // Never bypass a known empty or expired lease, or guess when a run should expire.
-    (!!getStateEvent(room, EventType.RoomPowerLevels) &&
-      !getStateEvent(room, MINDROOM_ACTIVE_RUNS_EVENT, run.sender) &&
+    // When current power levels deny Working, even a retained empty lease cannot describe the
+    // current run. Use durable parent retirement instead, but only after catching up with sync.
+    (!!fallbackPowerLevels &&
+      !fallbackPowerLevels.isRedacted() &&
       !getRoomStatePermissions(room).stateEvent(MINDROOM_ACTIVE_RUNS_EVENT, run.sender)));
 
 /** A responder's reply turns serialize under MessageTarget.lifecycle_key (room and thread). */
@@ -40,12 +40,14 @@ export function selectRunningSilentRuns(
   room: Room,
   events: readonly MatrixEvent[],
   leases: readonly ActiveRun[],
-  threadId: string | null
+  threadId: string | null,
+  fallbackPowerLevels?: MatrixEvent
 ): RunningSilentRun[] {
   const newest = new Map<string, RunningSilentRun>();
   for (const event of events) {
     const run = readRunningSilentRun(event);
-    if (run?.threadId !== threadId || !isRunningSilentRun(room, run, leases)) continue;
+    if (run?.threadId !== threadId || !isRunningSilentRun(room, run, leases, fallbackPowerLevels))
+      continue;
     const previous = newest.get(run.sender);
     if (!previous || isEventOrderedAfter(event, previous.event)) newest.set(run.sender, run);
   }
