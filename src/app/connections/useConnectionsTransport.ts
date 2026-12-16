@@ -5,7 +5,7 @@ import {
   useAuthoritativeClientConfig,
 } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
-import { isClientDeactivated, onClientClose } from '../matrix/client/closeClient';
+import { onClientDeactivate } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -46,24 +46,23 @@ export function useConnectionsTransport(origin?: string): ConnectionsTransport |
   useLayoutEffect(() => {
     const { mx, userId, origin, sessionId, store, trusted } = scope;
     if (!trusted || !origin || !userId || !sessionId) return undefined;
-    const isCurrent = () =>
+    const isInScope = () =>
       mx.clientRunning &&
-      !isClientDeactivated(mx) &&
       mx.getUserId() === userId &&
       getActiveSession()?.sessionId === sessionId &&
       nativeConnectionsOrigins(
         getAuthoritativeClientConfig(),
         store.get(getComputerServicePreferenceAtom(userId))
       ).includes(origin);
-    const transport = createConnectionsTransport(mx, origin, userId, isCurrent);
+    const transport = createConnectionsTransport(mx, origin, userId, isInScope);
     const stopOnSwitch = subscribeToSessionStore(() => {
       if (getActiveSession()?.sessionId !== sessionId) transport.dispose();
     });
-    const stopOnClose = onClientClose(mx, transport.dispose);
+    const stopOnDeactivate = onClientDeactivate(mx, transport.dispose);
     setCurrent({ scope, transport });
     return () => {
       stopOnSwitch();
-      stopOnClose();
+      stopOnDeactivate();
       transport.dispose();
     };
   }, [scope]);

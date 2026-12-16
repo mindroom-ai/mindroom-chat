@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { flushMindroomBeforeRevoke } from '../computer/mindroomTransportLifecycle';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { markClientClosed } from '../matrix/client/closeClient';
@@ -174,6 +175,48 @@ it('releases the held session once on route leave, even if the DELETE fails', as
   ]);
 });
 
+it('releases only the held session during logout while the route is still mounted', async () => {
+  const started = deferred<void>();
+  const response = deferred<Response>();
+  const fetch = fixture({
+    usage: () => {
+      started.resolve();
+      return response.promise;
+    },
+  });
+  const { result } = mount();
+  const transport = result.current!;
+  await transport.request(me, {}, readJson);
+  const pending = expect(transport.request(usagePath, {}, readStatus)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  await started.promise;
+  const beforeLogout = fetch.mock.calls.length;
+  const flushing = flushMindroomBeforeRevoke(client);
+  const abortedOnDeactivate = fetch.mock.lastCall?.[1].signal?.aborted;
+  const late = expect(transport.request(me, {}, readJson)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  await flushing;
+  markClientClosed(client);
+  transport.dispose();
+  response.resolve(staleSession());
+  await Promise.all([pending, late]);
+
+  expect(fetch).toHaveBeenLastCalledWith(`${first}${tokenPath}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `MindRoom-Connections connections-${first}-${alice}-1`,
+      'X-MindRoom-Connections-User': alice,
+    },
+    credentials: 'omit',
+    redirect: 'error',
+  });
+  expect(fetch).toHaveBeenCalledTimes(beforeLogout + 1);
+  expect(abortedOnDeactivate).toBe(true);
+  expect(issueProof).toHaveBeenCalledTimes(1);
+});
+
 it('does not mint proof after leaving during the first binding check', async () => {
   const versions = deferred<Response>();
   const fetch = fixture().mockReturnValueOnce(versions.promise);
@@ -195,13 +238,17 @@ it('does not mint proof after leaving during the first binding check', async () 
   expect(issueProof).not.toHaveBeenCalled();
 });
 
-it.each(['trust loss', 'client close', 'expiry', 'no credential'])(
+it.each(['trust loss', 'trust loss during logout', 'client close', 'expiry', 'no credential'])(
   'does not send a DELETE on leave after %s',
   async (reason) => {
     const fetch = fixture();
     const { result, updateHost } = mount();
     if (reason !== 'no credential') await result.current!.request(me, {}, readJson);
-    if (reason === 'trust loss') updateHost({ apiUrl: second });
+    if (reason === 'trust loss' || reason === 'trust loss during logout') {
+      const flushing = reason === 'trust loss during logout' && flushMindroomBeforeRevoke(client);
+      updateHost({ apiUrl: second });
+      await flushing;
+    }
     if (reason === 'client close') markClientClosed(client);
     if (reason === 'expiry') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_001);
     updateHost({ visiting: false });

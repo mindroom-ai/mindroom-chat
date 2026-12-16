@@ -8,6 +8,7 @@ import {
   MindroomServerError,
   untilAborted,
 } from '../lib/mindroomRequestError';
+import { isClientClosed, isClientDeactivated } from '../matrix/client/closeClient';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 
 const API_PATH = '/api/connections';
@@ -44,7 +45,7 @@ export function createConnectionsTransport(
   mx: MatrixClient,
   origin: string,
   userId: string,
-  isCurrent: () => boolean
+  isInScope: () => boolean
 ) {
   const sessionUrl = new URL(SESSION_PATH, origin);
   const lifetime = new AbortController();
@@ -53,16 +54,18 @@ export function createConnectionsTransport(
   let exchange: Promise<Session> | undefined;
 
   const assertCurrent = (signal: AbortSignal) => {
-    if (signal.aborted || !isCurrent()) throw cancelled();
+    if (signal.aborted || isClientDeactivated(mx) || !isInScope()) throw cancelled();
   };
   const dispose = () => {
+    if (live.aborted) return;
     const credential = session;
     session = undefined;
     lifetime.abort();
     if (!credential) return;
     // Layout cleanup can run before the new trust config is published.
     queueMicrotask(() => {
-      if (credential.expiresAt <= Date.now() || !isCurrent()) return;
+      // A held session can be released during deactivation, but not after close.
+      if (credential.expiresAt <= Date.now() || isClientClosed(mx) || !isInScope()) return;
       void fetch(sessionUrl.href, {
         method: 'DELETE',
         headers: {
