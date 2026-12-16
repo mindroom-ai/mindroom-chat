@@ -10,12 +10,16 @@ import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { getLongTextMxcUri } from '../matrix/protocol/longText';
 import {
   findPasteMarkersInText,
+  getPasteAttachmentFile,
   MINDROOM_PASTE_MARKER_START,
 } from '../matrix/protocol/pasteAttachmentMarker';
 import { getThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isTranscribingPlaceholder } from '../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../matrix/room';
+import { MEDIA_SPOILER_PROPERTY } from '../matrix/send/msgContent';
 import { readCanvasResponse } from '../messages/canvas/canvasMessages';
+import { getMediaCaption } from '../messages/content/bodyUrls';
+import { renderComposerMarkdown } from '../rich-text/markdown/composerMarkdown';
 import { revealDirectionControls } from '../ui/directional';
 import {
   readableScrollBounds,
@@ -30,12 +34,22 @@ import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
 
 const disclosureTag = /<details(?=[\s/>]|$)/i;
+const mediaTypes = new Set<unknown>([MsgType.Image, MsgType.Video, MsgType.Audio, MsgType.File]);
 
 export const stickyPromptBody = (content: Record<string, unknown>) => {
-  const { msgtype, body, formatted_body: html } = content;
-  // Only ordinary text: these rows can replace the wire body, even for the viewer's own sends.
+  const { msgtype, formatted_body: html } = content;
+  let { body } = content;
+  if (msgtype !== MsgType.Text) {
+    if (
+      !mediaTypes.has(msgtype) ||
+      content[MEDIA_SPOILER_PROPERTY] === true ||
+      (msgtype === MsgType.File && getPasteAttachmentFile(content))
+    )
+      return undefined;
+    body = getMediaCaption(content);
+  }
+  // These rows can replace the wire body, even for the viewer's own sends.
   if (
-    msgtype !== MsgType.Text ||
     typeof body !== 'string' ||
     readCanvasResponse(content) ||
     isTranscribingPlaceholder(content) ||
@@ -58,9 +72,10 @@ export const stickyPromptBody = (content: Record<string, unknown>) => {
     !prose.trim() ||
     /^\s*>/.test(prose) ||
     text.includes(MINDROOM_PASTE_MARKER_START) ||
-    text.indexOf('||') !== text.lastIndexOf('||') ||
     disclosureTag.test(text) ||
-    (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))
+    (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html))) ||
+    (text.indexOf('||') !== text.lastIndexOf('||') &&
+      renderComposerMarkdown(text).includes('<span data-mx-spoiler'))
   )
     return undefined;
   return prose;

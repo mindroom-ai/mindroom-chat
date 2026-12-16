@@ -6,6 +6,7 @@ import {
 } from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { MEDIA_SPOILER_PROPERTY } from '../matrix/send/msgContent';
 import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
 import { attachmentSendRows } from './attachmentSendRows';
 import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
@@ -202,9 +203,17 @@ it('reads the prose after a Markdown quote but does not preview the quote itself
   ).toBeUndefined();
 });
 
-it('keeps a single literal || in a coding question', () => {
-  const body = 'Why does `a || b` return `b` here?';
+it.each([
+  'Why does `a || b` return `b` here?',
+  'What does a || b || c return?',
+  'What does `a || b || c` return?',
+])('keeps literal OR operators: %s', (body) => {
   expect(stickyPromptBody({ msgtype: 'm.text', body })).toBe(body);
+});
+
+it.each(['m.image', 'm.file'])('reads a native %s caption instead of the filename', (msgtype) => {
+  const body = 'Why did the export fail?';
+  expect(stickyPromptBody({ msgtype, body, filename: 'export.log' })).toBe(body);
 });
 
 it('does not preview the fallback of a canvas response receipt', () => {
@@ -257,6 +266,26 @@ it.each([
   { body: 'Question\n\n<details><summary>More</summary>secret</details>' },
   { body: 'Question\n\n<Details\nclass="note">secret</Details>' },
   { body: 'A filename', msgtype: 'm.image' },
+  { body: 'export.log', filename: 'export.log', msgtype: 'm.file' },
+  { body: 'A location', filename: 'location.txt', msgtype: 'm.location' },
+  {
+    body: 'Spoiler caption',
+    filename: 'export.png',
+    msgtype: 'm.image',
+    [MEDIA_SPOILER_PROPERTY]: true,
+  },
+  {
+    body: 'Hidden caption',
+    filename: 'export.log',
+    msgtype: 'm.file',
+    formatted_body: '<span data-mx-spoiler>Hidden caption</span>',
+  },
+  {
+    body: 'Paste card fallback',
+    filename: 'mindroom-paste-a3f19c.txt',
+    msgtype: 'm.file',
+    url: 'mxc://example.org/paste',
+  },
 ])('does not expose spoilers, disclosures, or attachment bodies: %j', (content) => {
   expect(stickyPromptBody({ msgtype: 'm.text', ...content })).toBeUndefined();
 });
