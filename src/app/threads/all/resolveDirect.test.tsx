@@ -12,6 +12,11 @@ import { runShortcut } from '../../shortcuts/useShortcut';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import { CompactRoomView } from '../overview/CompactRoomView';
 import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
+import {
+  COMPACT_THREAD_SECTION_ORDER,
+  type CompactThreadSectionId,
+} from '../overview/compactThreadSections';
+import { MOUSE_REST_HOLD_MS } from '../overview/useCompactScrollFallback';
 import { deferred } from '../open/test-utils/deferred';
 import { resetPendingThreadTagsForTests, usePendingThreadTagsVersion } from '../tags/threadTagPending';
 import { hasEffectiveResolvedTag } from '../tags/useMutateThreadTags';
@@ -42,9 +47,16 @@ afterEach(() => {
   cleanup();
   resetPendingThreadTagsForTests();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
-function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all') {
+function setup(
+  layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all',
+  {
+    rootIds = ['$a', '$b', '$c'],
+    buckets,
+  }: { rootIds?: string[]; buckets?: Record<string, CompactThreadSectionId> } = {}
+) {
   const grouped = layout === 'group' || layout === 'columns';
   if (layout === 'columns') onTestFinished(stubColumnLayout());
   const motion = standInForListMotion();
@@ -55,10 +67,10 @@ function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all'
       this.matches(`${viewSelector}, [data-compact-room-list], [data-compact-columns-board]`) ||
       [...this.children].some((child) => child.matches(viewSelector))
     )
-      return new DOMRect(0, 0, 680, 600);
+      return new DOMRect(0, 0, buckets ? 1360 : 680, 600);
     const column = this.closest<HTMLElement>('[data-compact-column]');
     if (!column) return rect.call(this);
-    const x = column.dataset.compactColumn === 'done' ? 340 : 0;
+    const x = Array.from(column.parentElement!.children).indexOf(column) * 340;
     if (this === column || this.hasAttribute('data-compact-column-body'))
       return new DOMRect(x, 0, 320, 600);
     const row = this.closest('[data-motion-row]');
@@ -81,7 +93,7 @@ function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all'
       content: { room_version: '11', creator: ME },
     }),
   ]);
-  const entries = ['$a', '$b', '$c'].map((rootId) => {
+  const entries = rootIds.map((rootId) => {
     room.getUnfilteredTimelineSet().addLiveEvent(
       new MatrixEvent({
         type: EventType.RoomMessage,
@@ -99,11 +111,12 @@ function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all'
     const projected = entries.map((entry) =>
       makeSpaceThreadEntry({
         ...entry,
-        isResolved: hasEffectiveResolvedTag(room, entry.threadRootId),
+        isResolved:
+          buckets?.[entry.threadRootId] === 'done' ||
+          hasEffectiveResolvedTag(room, entry.threadRootId),
       })
     );
     const open = projected.filter(({ isResolved }) => !isResolved);
-    const done = projected.filter(({ isResolved }) => isResolved);
     return {
       openIds: (retain ? projected : open).map(({ threadRootId }) => threadRootId),
       records: new Map(
@@ -112,10 +125,16 @@ function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all'
       entryByKey: new Map(projected.map((entry) => [entry.key, entry])),
       entryKeys: (retain ? projected : open).map(({ key }) => key),
       sections: grouped
-        ? [
-            { id: 'working' as const, rootIds: open.map(({ key }) => key) },
-            ...(done.length ? [{ id: 'done' as const, rootIds: done.map(({ key }) => key) }] : []),
-          ]
+        ? COMPACT_THREAD_SECTION_ORDER.flatMap((id) => {
+            const members = projected
+              .filter(({ threadRootId, isResolved }) =>
+                id === (isResolved ? 'done' : (buckets?.[threadRootId] ?? 'working'))
+              )
+              .map(({ key }) => key);
+            return members.length || (buckets && id === 'needsYou')
+              ? [{ id, rootIds: members }]
+              : [];
+          })
         : undefined,
     };
   };
@@ -192,47 +211,59 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
   expect(page.onOpenThread).not.toHaveBeenCalled();
 });
 
-it('keeps the fold when a delayed Space projection clamps the bottom scroll offset', async () => {
-  const page = setup('space');
-  const result = deferred<{ event_id: string }>();
-  const send = vi.spyOn(page.mx, 'sendStateEvent').mockReturnValue(result.promise);
-  const view = page.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
-  let requestedTop = 200;
-  vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(100);
-  vi.spyOn(view, 'scrollHeight', 'get').mockImplementation(
-    () => Number(view.dataset.compactCardCount) * 100
-  );
-  vi.spyOn(view, 'scrollTop', 'get').mockImplementation(() =>
-    Math.min(requestedTop, view.scrollHeight - view.clientHeight)
-  );
-  const rect = page.motion.rects.getMockImplementation()!;
-  page.motion.rects.mockImplementation(function (this: HTMLElement) {
-    const box = rect.call(this);
-    if (this === view) return new DOMRect(0, 0, box.width, view.clientHeight);
-    return this.closest('[data-motion-row]')
-      ? new DOMRect(box.x, box.y - view.scrollTop, box.width, box.height)
-      : box;
-  });
-  fireEvent.scroll(view);
+it.each(['bottom clamp', 'anchor correction'])(
+  'keeps the fold when the delayed Space projection causes a %s',
+  async (adjustment) => {
+    const clamp = adjustment === 'bottom clamp';
+    const page = setup('space', {
+      rootIds: clamp ? ['$a', '$b', '$c'] : ['$a', '$b', '$c', '$d', '$e'],
+    });
+    const target = clamp ? '$c' : '$b';
+    const result = deferred<{ event_id: string }>();
+    const send = vi.spyOn(page.mx, 'sendStateEvent').mockReturnValue(result.promise);
+    const view = page.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+    const start = clamp ? 200 : 150;
+    let requestedTop = start;
+    vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(100);
+    vi.spyOn(view, 'scrollHeight', 'get').mockImplementation(
+      () => Number(view.dataset.compactCardCount) * 100
+    );
+    vi.spyOn(view, 'scrollTop', 'get').mockImplementation(() =>
+      Math.min(requestedTop, view.scrollHeight - view.clientHeight)
+    );
+    vi.spyOn(view, 'scrollTop', 'set').mockImplementation((top) => {
+      requestedTop = top;
+    });
+    const rect = page.motion.rects.getMockImplementation()!;
+    page.motion.rects.mockImplementation(function (this: HTMLElement) {
+      const box = rect.call(this);
+      if (this === view) return new DOMRect(0, 0, box.width, view.clientHeight);
+      return this.closest('[data-motion-row]')
+        ? new DOMRect(box.x, box.y - view.scrollTop, box.width, box.height)
+        : box;
+    });
+    fireEvent.scroll(view);
 
-  fireEvent.click(page.row('$c').querySelector('[data-compact-thread-resolve]')!);
-  expect(send).toHaveBeenCalledTimes(1);
-  expect(view.scrollTop).toBe(200);
-  expect(page.departure()).toBeNull();
+    fireEvent.click(page.row(target).querySelector('[data-compact-thread-resolve]')!);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(view.scrollTop).toBe(start);
+    expect(page.departure()).toBeNull();
 
-  page.project();
-  expect(view.scrollTop).toBe(100);
-  const held = page.departure();
-  expect(held?.textContent).toContain('Summary $c');
-  fireEvent.scroll(view); // The browser reports its clamp after the list commit.
-  expect(page.departure()).toBe(held);
-  await act(async () => result.resolve({ event_id: '$saved' }));
-  await waitFor(() => expect(page.playing()).toBe(held));
+    page.project();
+    expect(view.scrollTop).toBe(start - 100);
+    if (!clamp) expect(view.scrollHeight - view.clientHeight).toBeGreaterThan(start);
+    const held = page.departure();
+    expect(held?.textContent).toContain(`Summary ${target}`);
+    fireEvent.scroll(view); // The browser delivers the notification after the list commit.
+    expect(page.departure()).toBe(held);
+    await act(async () => result.resolve({ event_id: '$saved' }));
+    await waitFor(() => expect(page.playing()).toBe(held));
 
-  requestedTop = 50;
-  fireEvent.scroll(view);
-  expect(page.departure()).toBeNull();
-});
+    view.scrollTop = 25;
+    fireEvent.scroll(view);
+    expect(page.departure()).toBeNull();
+  }
+);
 
 it('writes from the Compact quick action, but only acknowledges a successful departure', async () => {
   const page = setup('compact');
@@ -278,6 +309,46 @@ it('folds from the Grouped card menu into expanded Done without waiting for dism
   expect(document.querySelector('[role="menu"]')).not.toBeNull();
   expect(page.onOpenThread).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['group', false],
+  ['group', true],
+  ['columns', false],
+  ['columns', true],
+] as const)(
+  'settles the last Working card under a real mouse hold in %s (moves: %s)',
+  async (layout, moves) => {
+    vi.useFakeTimers();
+    const page = setup(layout, { buckets: { $b: moves ? 'later' : 'done', $c: 'done' } });
+    const section = (id: string) =>
+      page.container.querySelector(
+        layout === 'columns' ? `[data-compact-column="${id}"]` : `[data-compact-section="${id}"]`
+      );
+    const quick = page.row('$a').querySelector('[data-compact-thread-resolve]')!;
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+    fireEvent.pointerMove(quick, pointer);
+    fireEvent.pointerDown(quick, pointer);
+    fireEvent.pointerUp(quick, pointer);
+    await act(async () => fireEvent.click(quick));
+    expect(section('working')).not.toBeNull();
+
+    page.project();
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    const playing = page.playing();
+    if (moves) expect(playing?.textContent).toContain('Summary $a');
+    else expect(page.departure()).toBeNull();
+    expect(section('working')).toBeNull();
+    expect(section('needsYou')).not.toBeNull();
+    const later = section('later');
+    if (moves) expect(later).not.toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(MOUSE_REST_HOLD_MS));
+    expect(section('working')).toBeNull();
+    expect(section('later')).toBe(later);
+    expect(page.playing()).toBe(playing);
+  }
+);
 
 it.each(['touch', 'trackpad', 'parked tray'])(
   'folds a Columns card at rest after Resolve by %s',
