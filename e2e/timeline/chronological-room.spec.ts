@@ -141,16 +141,6 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
     msgtype: 'm.text',
     body: 'Meet in the studio.',
   });
-  await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
-    msgtype: 'm.text',
-    body: 'I will bring paper.',
-    'm.relates_to': {
-      rel_type: 'm.thread',
-      event_id: rootId,
-      is_falling_back: true,
-      'm.in_reply_to': { event_id: rootId },
-    },
-  });
 
   // Use the real model chip from a cached catalog; no live model or edit request is needed.
   await page.addInitScript(
@@ -205,10 +195,13 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   });
   await page.setViewportSize({ width: 1180, height: 900 });
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-  await page.evaluate((route) => {
-    window.history.pushState(null, '', route);
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  }, `/home/${encodeURIComponent(roomId)}/`);
+  const roomPath = `/home/${encodeURIComponent(roomId)}/`;
+  const navigate = (path: string) =>
+    page.evaluate((route) => {
+      window.history.pushState(null, '', route);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+  await navigate(roomPath);
   await page
     .locator('[data-room-view-switch][aria-pressed="true"]')
     .filter({ visible: true })
@@ -268,10 +261,11 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
 
   await formatting.click();
   await expect(toolbar).toBeHidden();
-  await page.getByRole('button', { name: 'Open thread: Meet in the studio.', exact: true }).click();
+  await navigate(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
   const splitter = page.getByTestId('thread-column').getByRole('separator');
   await splitter.press('End');
-  await expect.poll(async () => Math.round((await footer.boundingBox())!.width)).toBe(360);
+  await expect.poll(async () => (await footer.boundingBox())?.width).toBe(360);
+  await expect(text).toHaveText('Bring a sketch.');
 
   const frame = await grid.evaluate((element) => {
     const { left, right } = element.parentElement!.getBoundingClientRect();
@@ -280,8 +274,12 @@ test('an agent room keeps all composer controls reachable at narrow and wide wid
   const send = footer.getByRole('button', { name: 'Send message', exact: true });
   const sendBox = (await send.boundingBox())!;
   const draft = (await text.boundingBox())!;
-  expect(sendBox.y, 'the draft stays above Send').toBeGreaterThanOrEqual(draft.y + draft.height - 1);
+  expect(sendBox.y, 'the draft stays above Send').toBeGreaterThanOrEqual(
+    draft.y + draft.height - 1
+  );
   expect(sendBox.x, 'Send starts inside the composer').toBeGreaterThanOrEqual(frame.left);
-  expect(sendBox.x + sendBox.width, 'Send ends inside the composer').toBeLessThanOrEqual(frame.right);
+  expect(sendBox.x + sendBox.width, 'Send ends inside the composer').toBeLessThanOrEqual(
+    frame.right
+  );
   await send.click({ trial: true });
 });
