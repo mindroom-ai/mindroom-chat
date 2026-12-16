@@ -1,6 +1,7 @@
 import { EventType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { SUPPRESS_PUSH_KEY } from './aiRun';
 
 export const MINDROOM_THREAD_LINK = 'io.mindroom.thread.link';
@@ -54,5 +55,5 @@ export const isThreadLinkMarker = (event: MatrixEvent): boolean => {
 /** A detached history read has to let the device open references before it knows their type. */
 export const isThreadLinkCandidate = (event: MatrixEvent): boolean =>
   event.getType() === MINDROOM_THREAD_LINK ||
-  (event.getType() === EventType.RoomMessageEncrypted &&
+  (matchesEnum(event.getType(), EventType.RoomMessageEncrypted) &&
     event.getWireContent()['m.relates_to']?.rel_type === RelationType.Reference);

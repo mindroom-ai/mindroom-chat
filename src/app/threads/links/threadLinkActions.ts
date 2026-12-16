@@ -18,6 +18,7 @@ import {
 } from '../../event-store/threads/threadUtils';
 import { abortDeadline } from '../../lib/combineAbortSignals';
 import { isEventId } from '../../lib/matrixIds';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { untilAborted } from '../../lib/mindroomRequestError';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { parseMatrixToRoomEvent } from '../../matrix/matrix-to';
@@ -49,7 +50,8 @@ export const isLinkableMessage = (event: MatrixEvent) =>
   !event.isState() &&
   !event.isRedacted() &&
   !isUnreadableYet(event) &&
-  (isVisibleThreadTextMessageEventType(event.getType()) || event.getType() === EventType.Sticker);
+  (isVisibleThreadTextMessageEventType(event.getType()) ||
+    matchesEnum(event.getType(), EventType.Sticker));
 
 const threadForMessage = (event: MatrixEvent) => {
   const relation = event.getRelation();

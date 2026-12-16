@@ -1,6 +1,7 @@
-import { createClient, KnownMembership, Room, type IEvent } from 'matrix-js-sdk';
+import { createClient, KnownMembership, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { isRecord } from '../../lib/isRecord';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
@@ -35,7 +36,8 @@ it('sends only local root references, and removes a pair when either room accept
   const signal = new AbortController().signal;
   await addThreadLink(mx, first, second, signal);
   expect(send).toHaveBeenCalledTimes(2);
-  const id: unknown = (send.mock.calls[0]?.[2] as IEvent['content']).id;
+  const content: unknown = send.mock.calls[0]?.[2];
+  const id = isRecord(content) ? content.id : undefined;
   expect(id).toMatch(/^[a-f0-9]{64}$/);
   [first, second].forEach(({ roomId, threadId }, index) => {
     expect(send.mock.calls[index]?.slice(0, 3)).toEqual([

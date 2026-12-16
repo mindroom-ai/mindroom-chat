@@ -10,6 +10,7 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { onClientClose } from '../../matrix/client/closeClient';
 import {
   MINDROOM_THREAD_LINK,
@@ -175,7 +176,7 @@ export function observeThreadLinks(mx: MatrixClient) {
     if (!isJoinedRoom(room)) forget(room.roomId);
   };
   const accountData = (event: MatrixEvent) => {
-    if (event.getType() === EventType.IgnoredUserList) index.refresh();
+    if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
   };
   mx.on(ClientEvent.Event, record);
   mx.on(RoomEvent.Timeline, onTimeline);
