@@ -18,7 +18,7 @@ import { getLatestEdit, getReleasableEdits, resolveMessageEdits } from '../matri
 
 const isUsableCheckpoint = (room: Room, parent: MatrixEvent, edit: MatrixEvent) => {
   const id = edit.getId();
-  return !!id && !isKnownRedactedEventId(room, id) && isSilentRunCheckpoint(parent, edit);
+  return !!id && isSilentRunCheckpoint(parent, edit) && !isKnownRedactedEventId(room, id);
 };
 
 /** Only mounted, leased live parents need replacement history. Audits are immutable. */
@@ -97,6 +97,11 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
     mx.on(ClientEvent.Event, onEvent);
     mx.on(ClientEvent.Sync, onSync);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
+    // On mount only, seed from the current raw segment. Never replay the retained side of a gap.
+    for (const edit of room.getLiveTimeline().getEvents()) {
+      if (isUsableCheckpoint(room, parent, edit)) edits.set(edit, true);
+    }
+    if (edits.size) update();
     void load();
     return () => {
       controller?.abort();

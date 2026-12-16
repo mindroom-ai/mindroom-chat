@@ -43,7 +43,7 @@ export const useRunningSilentRuns = (
     const onMembership = (_event: MatrixEvent, member: RoomMember, previous?: string) => {
       if (
         member.roomId === room.roomId &&
-        (member.membership === 'join') !== ((previous ?? 'join') === 'join') &&
+        (previous === undefined || (member.membership === 'join') !== (previous === 'join')) &&
         isTrustedMindroomAgent(member.userId, room.myUserId, room)
       )
         refreshMembership();
@@ -112,6 +112,7 @@ const isRunningSilentSender = (
     // current run. Use durable parent retirement instead, but only after catching up with sync.
     (!!fallbackPowerLevels &&
       !fallbackPowerLevels.isRedacted() &&
+      room.getMember(sender)?.membership === 'join' &&
       !getRoomStatePermissions(room).stateEvent(MINDROOM_ACTIVE_RUNS_EVENT, sender)));
 
 /** A responder's reply turns serialize under MessageTarget.lifecycle_key (room and thread). */

@@ -130,7 +130,7 @@ it.each([false, true])(
       }),
       { addToState: false }
     );
-    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
+    vi.spyOn(mx, 'fetchRelations').mockRejectedValue(new Error('Checkpoint repair unavailable'));
     renderCards(previous);
     const pill = await screen.findByRole('button', { name: /working/i });
     fireEvent.click(pill);

@@ -138,10 +138,10 @@ const reference = (eventId = ROOT) => ({
 });
 const cipher = (id: string, offset: number, extras = {}) =>
   event(id, offset, 'm.room.encrypted', { ...silent, ciphertext: 'placeholder', ...extras });
-const fixture = () => {
+const fixture = (lazyLoadMembers = false) => {
   trustAgentsOfViewer(ME);
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME, store: new MemoryStore() });
-  const room = new Room(ROOM, mx, ME);
+  const room = new Room(ROOM, mx, ME, { lazyLoadMembers });
   mx.store.storeRoom(room);
   const live = room.getLiveTimeline().getEvents();
   return { mx, room, live };
@@ -478,8 +478,8 @@ describe('live silent replies', () => {
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   });
 
-  it('follows joins and leaves for a prefix-trusted fallback Working pill', async () => {
-    const { mx, room } = fixture();
+  it('waits for fallback membership hydration and follows leaves and rejoins', async () => {
+    const { mx, room } = fixture(true);
     const parent = liveRun();
     const sender = parent.getSender()!;
     const membership = (value: KnownMembership, offset: number) =>
@@ -495,14 +495,25 @@ describe('live silent replies', () => {
         ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
         state_key: '',
       }),
-      membership(KnownMembership.Join, 0),
     ]);
+    room.updateMyMembership(KnownMembership.Join);
+    const members = vi.spyOn(mx, 'members').mockResolvedValue({
+      chunk: [wire(membership(KnownMembership.Join, 0))],
+    } as never);
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
     vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
       chunk: id === ROOT ? [wire(parent)] : [],
     }));
-    render(<ThreadLiveHistory room={room} />);
-    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+    await act(async () => {
+      render(<ThreadLiveHistory room={room} />);
+    });
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    expect(members).not.toHaveBeenCalled();
+    await act(async () => {
+      await room.loadMembersIfNeeded();
+    });
+    expect(members).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /working/i })).toBeTruthy();
     act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     act(() => room.currentState.setStateEvents([membership(KnownMembership.Join, 20)]));
@@ -517,6 +528,10 @@ describe('live silent replies', () => {
     const unavailable = deferPage();
     const recovered = deferPage();
     room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...wire(event('$joined', 0, 'm.room.member', { membership: 'join' })),
+        state_key: retired.getSender(),
+      }),
       new MatrixEvent({
         ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
         state_key: '',
@@ -833,7 +848,13 @@ describe('live silent replies', () => {
         state_key: '',
       });
     // Matrix retains the empty state event from when the agent could still publish Working.
-    room.currentState.setStateEvents([state(0)]);
+    room.currentState.setStateEvents([
+      state(0),
+      new MatrixEvent({
+        ...wire(event('$joined', 0, 'm.room.member', { membership: 'join' })),
+        state_key: parent.getSender(),
+      }),
+    ]);
     working(room, parent, false);
     room.currentState.setStateEvents([state(50)]);
     const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: true });
