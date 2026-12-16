@@ -1,5 +1,5 @@
 import { color } from 'folds';
-import { primaryColors, readingPalettes, themeClasses } from './colors.css';
+import { primaryColors, readingPalettes } from './colors.css';
 import type { Theme } from './useTheme';
 
 const rgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -64,7 +64,7 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   };
   const theme: Theme = {
     ...reading,
-    classNames: reading.classNames.map((cls) => (cls === themeClasses[kind] ? className : cls)),
+    classNames: [...reading.classNames, className],
     pageColor: palette.background,
     workspace,
     fonts: workspace.fonts,

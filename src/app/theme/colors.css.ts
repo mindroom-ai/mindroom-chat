@@ -1,4 +1,4 @@
-import { createTheme, globalStyle } from '@vanilla-extract/css';
+import { assignVars, createTheme, globalStyle, style } from '@vanilla-extract/css';
 import { color } from 'folds';
 import { DARK_THEMES, LIGHT_THEMES, type ThemeName } from '../preferences/themeNames';
 import { type Palette, type ThemePalette, toThemePalette } from './themePalette';
@@ -1341,15 +1341,22 @@ const darkReadingPalette: Palette = {
   Critical: readingTone(darkAccents.Critical, { Main: '#F4A5A9', MainHover: '#F4A7AB' }),
 };
 
-const defineReadingPalette = (palette: Palette, name: string) => ({
-  className: createTheme(color, palette, name),
-  palette: toThemePalette(palette),
-  surfaces: [palette.Background, palette.Surface, palette.SurfaceVariant],
-});
+const defineReadingPalette = (base: Palette, palette: Palette, name: string) => {
+  const inherited: Readonly<Record<string, string>> = assignVars(color, base);
+  const vars = Object.fromEntries(
+    Object.entries(assignVars(color, palette)).filter(([ref, value]) => inherited[ref] !== value)
+  );
+  return {
+    // The reading body carries both classes; beat the base class without relying on CSS order.
+    className: style({ selectors: { 'body&': { vars } } }, name),
+    palette: toThemePalette(palette),
+    surfaces: [palette.Background, palette.Surface, palette.SurfaceVariant],
+  };
+};
 
 export const readingPalettes = {
-  light: defineReadingPalette(lightReadingPalette, 'lightReadingTheme'),
-  dark: defineReadingPalette(darkReadingPalette, 'darkReadingTheme'),
+  light: defineReadingPalette(lightPalette, lightReadingPalette, 'lightReadingTheme'),
+  dark: defineReadingPalette(darkPalette, darkReadingPalette, 'darkReadingTheme'),
 };
 
 // Scrollbars (src/index.css draws them): a thumb that stays visible on every track of a theme

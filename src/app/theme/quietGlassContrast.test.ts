@@ -172,12 +172,16 @@ it.each([
       expect(reading.kind).toBe(kind);
       expect(reading.workspace).toBe(workspace);
       expect(reading.pageColor).toBe(expected[0][0]);
-      expect(reading.classNames).not.toContain(themeClasses[kind]);
+      expect(reading.classNames).toContain(themeClasses[kind]);
+      const readingClass = readingPalettes[kind].className;
+      expect(reading.classNames).toContain(readingClass);
+      const baseClass = themeClasses[kind];
       const palette = reading.themePalette;
-      const vars = reading.classNames
-        .map((selector) => (rules.get(selector) ?? rules.get(`.${selector}`))?.vars)
-        .find(Boolean);
-      if (!palette || !vars) throw new Error(`Missing ${kind} conversation palette`);
+      const base = (rules.get(baseClass) ?? rules.get(`.${baseClass}`))?.vars;
+      const overlay = rules.get(readingClass)?.selectors?.['body&']?.vars;
+      if (!palette || !base || !overlay) throw new Error(`Missing ${kind} conversation palette`);
+      for (const [ref, value] of Object.entries(overlay)) expect(value, ref).not.toBe(base[ref]);
+      const vars = { ...base, ...overlay };
       const overrides = Object.fromEntries(reading.paletteOverrides ?? []);
       const resolve = (ref: string) => {
         const name = ref.slice(4, -1);
