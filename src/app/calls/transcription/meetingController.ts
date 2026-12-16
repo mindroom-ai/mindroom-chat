@@ -202,11 +202,6 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
       finishing: !!draining,
       ...(error && { issue: error }),
     });
-    const unconfirmed = () =>
-      update({
-        issue: 'deliveryUnconfirmed',
-        roomId: eligible(destination.id) ? destination.id : undefined,
-      });
     try {
       if (error || !call) {
         call?.dispose();
@@ -226,7 +221,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         : undefined;
       if (scope.signal.aborted) return;
       if (!eventId || !dispatch.authorize()) {
-        unconfirmed();
+        update({ issue: 'deliveryUnconfirmed' });
         return;
       }
       update({ result: { destination, eventId } });
@@ -234,7 +229,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         .notifySaved(event.sessionId, { roomId: id, destinationLabel: label, eventId })
         .catch(() => undefined);
     } catch {
-      unconfirmed();
+      update({ issue: 'deliveryUnconfirmed' });
     } finally {
       if (call && !error) update({ finishing: false });
       void offers.refresh(event.reason !== 'helper-crashed');
@@ -304,6 +299,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
 
   return {
     get: () => view,
+    eligible,
     subscribe: (change: () => void) => {
       changes.add(change);
       return () => {
@@ -313,8 +309,8 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     setWatcher: offers.setWatcher,
     recheckRoom: (id: string) => {
       if (scope.signal.aborted) return;
-      if (view.issue === 'deliveryUnconfirmed' && view.roomId === id && !eligible(id))
-        update({ roomId: undefined });
+      // Recompute recovery eligibility without dropping the room pin used to place the warning.
+      if (view.issue === 'deliveryUnconfirmed' && view.roomId === id) update({});
       offers.recheckRoom(id);
     },
     start: offers.start,

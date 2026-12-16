@@ -83,15 +83,31 @@ const useAccount = () => {
   );
 };
 
-/** Observes already-owned capture; never starts native detection or subscribes to native audio. */
-export const useMeetingCapture = () => {
+/** Chat's room strip uses the pin for placement, independent of recovery eligibility. */
+export const useRoomMeetingCapture = () => {
   const current = useAccount();
   const state = useSyncExternalStore(
     current?.owner.subscribe ?? subscribe,
     current?.owner.get ?? empty,
     empty
   );
-  return { state, controller: current?.controls };
+  const canRecover =
+    state?.issue === 'deliveryUnconfirmed' &&
+    !!state.roomId &&
+    !!current?.owner.eligible(state.roomId);
+  return { state, controller: current?.controls, canRecover };
+};
+
+/** Observes already-owned capture; never starts native detection or subscribes to native audio. */
+export const useMeetingCapture = () => {
+  const { state, controller, canRecover } = useRoomMeetingCapture();
+  return {
+    state:
+      state?.issue === 'deliveryUnconfirmed' && !canRecover
+        ? { ...state, roomId: undefined }
+        : state,
+    controller,
+  };
 };
 
 /** Register one optional provider of room hints. Chat checks them with the core service. */

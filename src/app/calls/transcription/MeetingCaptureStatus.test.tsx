@@ -11,9 +11,10 @@ const ui = vi.hoisted(() => ({
   permission: vi.fn(),
 }));
 vi.mock('./meetingCaptureState', () => ({
-  useMeetingCapture: () => ({
+  useRoomMeetingCapture: () => ({
     state: ui.state,
     controller: { control: ui.control, open: ui.open, permission: ui.permission },
+    canRecover: ui.state?.issue === 'deliveryUnconfirmed',
   }),
 }));
 afterEach(() => {

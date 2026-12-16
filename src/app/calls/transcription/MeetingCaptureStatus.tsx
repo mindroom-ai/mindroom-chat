@@ -1,7 +1,7 @@
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { KitButton } from '../../ui/kit/Button';
-import { useMeetingCapture, type CaptureProblem } from './meetingCaptureState';
+import { useRoomMeetingCapture, type CaptureProblem } from './meetingCaptureState';
 import * as css from './MeetingCaptureStatus.css';
 
 const copy = 'featureUi.calls.meeting';
@@ -35,7 +35,7 @@ const issueKind = (issue: CaptureProblem) => {
 
 export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const { t } = useTranslation();
-  const { state, controller } = useMeetingCapture();
+  const { state, controller, canRecover } = useRoomMeetingCapture();
   if (!controller || state?.roomId !== roomId) return null;
   const { recording, stopping, finishing, result, pending, prompting, issue, gap } = state;
   const unconfirmed = issue === 'deliveryUnconfirmed';
@@ -72,7 +72,7 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
           label: t('featureUi.quickCapture.screenshot.openSettings'),
           run: () => controller.permission(permission),
         }
-      : unconfirmed
+      : canRecover
         ? { label: t('featureUi.lobby.roomItem.openRoom'), run: () => controller.open(roomId) }
         : undefined;
   return (

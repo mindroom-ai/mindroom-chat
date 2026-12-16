@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { useMeetingCapture, useMeetingWatcher } from '../../../client-sdk/desktop';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type {
   MeetingCaptureEvent,
@@ -21,13 +23,15 @@ import {
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
+import { awaitTranscript } from './confirmedTranscript';
 import MeetingCaptureOwner from './MeetingCaptureOwner';
-import { useMeetingCapture, useMeetingWatcher } from './meetingCaptureState';
+import { MeetingCaptureStatus as CaptureStrip } from './MeetingCaptureStatus';
 
-const navigation = vi.hoisted(() => ({ room: '' }));
+const navigation = vi.hoisted(() => ({ room: '', navigateRoom: vi.fn() }));
 vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => navigation.room }));
-vi.mock('../../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => ({}) }));
+vi.mock('../../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
 vi.mock('../window/callWindowState', () => ({ useCallViewFloats: () => false }));
+vi.mock('./confirmedTranscript', () => ({ awaitTranscript: vi.fn(async () => undefined) }));
 
 const API = '/api/call-transcripts/v1';
 const startPath = `${API}/rooms/${encodeURIComponent(roomId)}/call`;
@@ -53,7 +57,7 @@ function Start() {
       <button type="button" onClick={() => void controller.start()}>
         Choose
       </button>
-      <output>{state.issue}</output>
+      <output data-room-id={state.roomId}>{state.issue}</output>
     </>
   ) : null;
 }
@@ -67,7 +71,11 @@ function Watcher({ mode }: { mode: true | 'chooser' | 'multiple' }) {
   return null;
 }
 
-function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = false) {
+function rig(
+  config?: ClientConfig,
+  watch: boolean | 'chooser' | 'multiple' = false,
+  children?: ReactNode
+) {
   const t = setup();
   const { mx } = t;
   const matrixRoom = mx.getRoom(roomId)!;
@@ -135,6 +143,7 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = fa
         <MeetingCaptureOwner />
         <Start />
         {watch && <Watcher mode={watch} />}
+        {children}
       </MatrixClientProvider>
     </ClientConfigProvider>
   );
@@ -170,6 +179,80 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = fa
   const stop = () => emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
   return { ...t, app, tree, host, session, start, consent, emit, startedAtMs, speech, stop };
 }
+
+it.each(['while finishing', 'after confirmation fails'] as const)(
+  'keeps the warning only in the pinned room but removes recovery when it is encrypted %s',
+  async (when) => {
+    const finishing = when === 'while finishing';
+    let finish!: () => void;
+    const confirm = vi
+      .mocked(awaitTranscript)
+      .mockClear()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = finishing
+              ? () => reject(new Error('Receipt check failed'))
+              : () => resolve(undefined);
+          })
+      );
+    navigation.navigateRoom.mockClear();
+    const t = rig(
+      undefined,
+      false,
+      <>
+        <div data-testid="pinned">
+          <CaptureStrip roomId={roomId} />
+        </div>
+        <div data-testid="other">
+          <CaptureStrip roomId={otherRoomId} />
+        </div>
+      </>
+    );
+    const strip = within(screen.getByTestId('pinned'));
+    const other = screen.getByTestId('other');
+    await t.start();
+    act(t.consent);
+    await strip.findByText('Recording');
+    fireEvent.click(strip.getByRole('button', { name: 'Stop transcription' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    const room = t.mx.getRoom(roomId)!;
+    const encrypt = () => vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const publishEncryption = () => {
+      t.mx.emit(
+        RoomStateEvent.Events,
+        new MatrixEvent({ type: 'm.room.encryption', room_id: roomId, state_key: '' }),
+        new RoomState(roomId),
+        null
+      );
+    };
+    if (finishing) {
+      encrypt();
+      act(publishEncryption);
+      expect(strip.getByRole('status').textContent).toBe(
+        'Recording stopped. Finishing transcript…'
+      );
+    }
+    await act(async () => finish());
+    const sdkIssue = screen.getByText('deliveryUnconfirmed');
+    if (!finishing) {
+      expect(sdkIssue.getAttribute('data-room-id')).toBe(roomId);
+      expect(other.firstChild).toBeNull();
+      const recovery = strip.getByRole('button', { name: 'Open Room' });
+      fireEvent.click(recovery);
+      expect(navigation.navigateRoom).toHaveBeenCalledExactlyOnceWith(roomId);
+      encrypt();
+      fireEvent.click(recovery); // Room eligibility changed before the rerender.
+      expect(navigation.navigateRoom).toHaveBeenCalledOnce();
+      act(publishEncryption);
+    }
+    expect(strip.getByRole('status').textContent).toBe('Couldn’t confirm the transcript.');
+    expect(strip.queryByRole('button')).toBeNull();
+    expect(other.firstChild).toBeNull();
+    expect(sdkIssue.hasAttribute('data-room-id')).toBe(false);
+    expect(t.host.notifySaved).not.toHaveBeenCalled();
+  }
+);
 
 it.each([false, true])(
   'keeps the Matrix room pin through navigation and leave (configured API: %s)',
