@@ -21,6 +21,7 @@ type VirtualizerInternals = {
   _measureElement?: (row: Element, index: number) => void;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
+  pendingWrite?: { target: number; lowMaxes?: number[] } | null;
   scrollState?: { phase?: string; toEnd?: boolean } | null;
   notify?: (sync: boolean) => void;
   _resizeBatch?: VirtualizerResizeBatch | null;
@@ -93,6 +94,18 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
 
 export const readLiveClassificationOffset = (virtualizer: unknown): number | null | undefined =>
   readInternals(virtualizer)?._liveClassificationOffset?.();
+
+/** The landed offset of a core write that has not received its scroll event yet. */
+export const readPendingVirtualizerLanding = (virtualizer: unknown, top: number) => {
+  const write = readInternals(virtualizer)?.pendingWrite;
+  // An outstanding write alone is not evidence: native movement can beat its event.
+  if (
+    write &&
+    (Math.abs(write.target - top) < 1 || write.lowMaxes?.some((max) => Math.abs(max - top) < 1.5))
+  )
+    return top;
+  return undefined;
+};
 
 export const readUnseenLiveOffset = (virtualizer: unknown): number | null | undefined =>
   readInternals(virtualizer)?._unseenLiveOffset?.();

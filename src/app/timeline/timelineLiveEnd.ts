@@ -31,6 +31,7 @@ import {
   hasAnySmoothScrollPhase,
   hasPendingVirtualizerAnchor,
   readLiveClassificationOffset,
+  readPendingVirtualizerLanding,
   readVirtualizerHoldOffset,
 } from './virtualizerPort';
 
@@ -399,18 +400,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-      // Use the same ownership classification as scroll capture, even before the event arrives.
-      // Only a viewport without the virtualizer port falls back to raw geometry.
-      const liveOffset = readLiveClassificationOffset(cur.virtualizer);
-      const readerTop = liveOffset === undefined ? element.scrollTop : liveOffset;
-      if (
-        prev?.revision === revision &&
-        readerTop !== null &&
-        readerTop < prev.top + correction - prev.correction - 1 &&
-        distanceBelowView(element) > 1
-      ) {
-        bottomFollow.disarm();
-        return;
+      if (prev?.revision === revision) {
+        const top = element.scrollTop;
+        const expectedTop =
+          readPendingVirtualizerLanding(cur.virtualizer, top) ??
+          prev.top + correction - prev.correction;
+        if (top < expectedTop - 1 && distanceBelowView(element) > 1) {
+          bottomFollow.disarm();
+          return;
+        }
       }
       return { opening, revision, correction };
     },
