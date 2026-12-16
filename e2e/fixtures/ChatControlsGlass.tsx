@@ -11,6 +11,7 @@ import {
   UploadCardError,
   UploadCardProgress,
 } from '../../src/app/composer/upload/UploadCard';
+import { UploadBoard, UploadBoardContent } from '../../src/app/composer/upload/UploadBoard';
 import { PasteAttachmentContent } from '../../src/app/messages/content/PasteAttachmentContent';
 import { MsgType } from 'matrix-js-sdk';
 
@@ -140,21 +141,24 @@ export function ChatControlsGlass() {
             />
           </div>
           <div data-testid="upload">
-            <UploadCard
-              outlined
-              before={<Icon src={Icons.File} />}
-              bottom={<UploadCardProgress sentBytes={640} totalBytes={1000} />}
-            >
-              <Text size="T300">Uploading notes.txt</Text>
-            </UploadCard>
-          </div>
-          <div data-testid="upload-error">
-            <UploadCard
-              outlined
-              bottom={<UploadCardError>Upload interrupted. Retry.</UploadCardError>}
-            >
-              <Text size="T300">draft.txt</Text>
-            </UploadCard>
+            <UploadBoard header={null}>
+              <UploadBoardContent>
+                <UploadCard name="survey.json.zip" mimeType="application/zip">
+                  <UploadCardProgress value={640} total={1000} label="survey.json.zip">
+                    1.0 KB
+                  </UploadCardProgress>
+                </UploadCard>
+                <UploadCard
+                  name="draft.txt"
+                  mimeType="text/plain"
+                  bottom={<UploadCardError>Upload interrupted. Retry.</UploadCardError>}
+                >
+                  <Text as="span" size="T200" priority="300">
+                    42 KB
+                  </Text>
+                </UploadCard>
+              </UploadBoardContent>
+            </UploadBoard>
           </div>
         </section>
       </div>

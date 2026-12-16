@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { DefaultReset, color, config } from 'folds';
-import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
+import { DefaultReset, color, config, toRem } from 'folds';
+import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { controlsTopInset, headerInset } from '../../ui/styles/RoomOverlay.css';
 
 // Upload panels float above the composer. Their shared anchor takes no clicks, so the
@@ -54,6 +54,7 @@ export const UploadBoard = style([
   DefaultReset,
   glassSurface({ level: 'overlay', variant: 'Surface' }),
   glassFloating,
+  glassOutline,
   {
     width: '100%',
     // As wide as a folds dialog (size.DialogWidth, 23.75rem); at most half the viewport tall,
@@ -94,11 +95,11 @@ export const UploadBoardHeaderContent = style({
 export const UploadBoardContent = style({
   minHeight: 0,
   flexGrow: 1,
-  padding: `0 ${config.space.S300} ${config.space.S300}`,
+  paddingInline: toRem(6),
+  paddingBlockEnd: toRem(6),
   overflowY: 'auto',
   display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S200,
 });
 
 // An expanded board must keep enough of its list scrollport for the file name and actions.

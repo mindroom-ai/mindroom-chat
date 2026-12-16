@@ -13,11 +13,9 @@ import { UploadStatus, type TUploadItem } from '../matrix/state/upload';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { roomUploadAtomFamily } from './roomInputDrafts';
 import { UploadCard, UploadCardProgress } from './upload/UploadCard';
-import { getFileTypeIcon } from './upload/UploadCardRenderer';
 import { pendingUploadSendsAtom, type PendingUploadSend } from './pendingUploadSend';
 import * as css from './PendingSubmissionPane.css';
 import * as uploadCss from './upload/UploadBoard.css';
-import { UploadCardPreview } from './upload/UploadCard.css';
 
 /** Selection belongs to the host, not to the send that can outlive it. */
 export function usePendingThread(context: string | undefined, open: (id: string) => boolean) {
@@ -58,7 +56,6 @@ export function usePendingThread(context: string | undefined, open: (id: string)
 
 function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
   const upload = useAtomValue(roomUploadAtomFamily(file));
-  const name = revealDirectionControls(originalFile.name);
   const mimeType = originalFile.type || file.type;
   const previewUrl = useObjectURL(
     mimeType.startsWith('image/') && originalFile instanceof Blob ? originalFile : undefined
@@ -69,27 +66,22 @@ function PendingCard({ item: { file, originalFile } }: { item: TUploadItem }) {
       : { loaded: upload.status === UploadStatus.Success ? file.size : 0, total: file.size };
   return (
     <UploadCard
-      outlined
-      before={
-        previewUrl ? (
-          <img className={UploadCardPreview} src={previewUrl} alt="" />
-        ) : (
-          <Icon src={getFileTypeIcon(mimeType)} />
-        )
-      }
+      name={originalFile.name}
+      mimeType={mimeType}
+      previewUrl={previewUrl}
       after={
         upload.status === UploadStatus.Success && (
           <Icon size="100" src={Icons.Check} style={{ color: color.Success.Main }} />
         )
       }
-      bottom={<UploadCardProgress sentBytes={loaded} totalBytes={total} />}
     >
-      <Text as="bdi" size="H6" truncate title={name}>
-        {name}
-      </Text>
-      <Text size="T200" priority="300">
+      <UploadCardProgress
+        value={loaded}
+        total={total}
+        label={revealDirectionControls(originalFile.name)}
+      >
         {bytesToSize(originalFile.size)}
-      </Text>
+      </UploadCardProgress>
     </UploadCard>
   );
 }
@@ -126,9 +118,13 @@ export function PendingSubmissionPane({
           </Text>
         </div>
       )}
-      {pending.items.map((item, index) => (
-        <PendingCard key={index} item={item} />
-      ))}
+      {pending.items.length > 0 && (
+        <div>
+          {pending.items.map((item, index) => (
+            <PendingCard key={index} item={item} />
+          ))}
+        </div>
+      )}
     </div>
   );
   const cancel = pending.cancellable && (

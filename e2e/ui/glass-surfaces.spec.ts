@@ -53,7 +53,7 @@ for (const theme of ['light', 'dark']) {
     await page.goto(`/e2e/fixtures/glass-surfaces.html?controls&theme=${theme}`);
     await page.evaluate(() => Promise.all([...document.fonts].map((font) => font.load())));
     const surfaces = [
-      ...['recording', 'attachment', 'paste', 'upload', 'upload-error'].map((id) =>
+      ...['recording', 'attachment', 'paste', 'upload'].map((id) =>
         page.getByTestId(id).locator(':scope > *')
       ),
       page.getByTestId('link'),
@@ -96,7 +96,7 @@ for (const theme of ['light', 'dark']) {
       ).toBe('none');
     }
     const outlined = [
-      ...['attachment', 'upload', 'upload-error', 'recording'].map((id) =>
+      ...['attachment', 'upload', 'recording'].map((id) =>
         page.getByTestId(id).locator(':scope > *')
       ),
       page.getByTestId('link'),
