@@ -174,7 +174,12 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           stored('$after', -1, 'After'),
         ],
       });
-      const renderer = await renderThreadedView(false, undefined, { room, viewMode });
+      // Natural order keeps the fallback's ordinary messages in the row list.
+      const filterState: ThreadFilterState = {
+        ...createDefaultThreadFilterState(),
+        sortBy: 'natural',
+      };
+      const renderer = await renderThreadedView(false, filterState, { room, viewMode });
       try {
         expect(renderer.root.findAllByType(RoomRowsTimeline)).toHaveLength(1);
         const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
