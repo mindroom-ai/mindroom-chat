@@ -19,21 +19,22 @@ function ReadAvailability({
 /** Mount the registered hook for one keyed tab while customizing, not while indexing search. */
 export function PluginRailTabAvailability({
   tab,
+  fallback,
   children,
 }: {
   tab: RegisteredRailTab;
+  fallback: ReactNode;
   children: RenderAvailability;
 }) {
   if (!tab.useState) return children(true);
-  const unavailable = children(false);
   return (
     <ErrorBoundary
-      fallback={unavailable}
+      fallback={fallback}
       onError={(thrown: unknown, { componentStack }) =>
         reportBoundaryError(pluginFailure(tab.tag, thrown), componentStack)
       }
     >
-      <Suspense fallback={unavailable}>
+      <Suspense fallback={fallback}>
         <ReadAvailability useTabState={tab.useState}>{children}</ReadAvailability>
       </Suspense>
     </ErrorBoundary>

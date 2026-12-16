@@ -4,13 +4,13 @@ const HIGHLIGHT_MS = 2000;
 const HIGHLIGHT_ATTRIBUTE = 'data-settings-highlight';
 
 // Controls that take focus without opening a phone's keyboard.
-const CONTROL = 'button:not([disabled]), [role="switch"], input[type="checkbox"]';
+const CONTROL = ':is(button, [role="switch"], input[type="checkbox"]):not(:disabled)';
 
 /**
  * Scrolls the setting `id` inside `container` into view, highlights it for a moment and moves
- * focus to the tile if explicitly focusable, otherwise to its first control. A page that loads
- * its settings (sessions, packs) gets about two seconds to show it. Returns a cleanup that stops
- * looking and ends the highlight.
+ * focus to its first enabled control, or to the tile if it has no enabled control or is showing
+ * a fallback. A page that loads its settings (sessions, packs) gets about two seconds to show it.
+ * Returns a cleanup that stops looking and ends the highlight.
  */
 export const revealSetting = (container: HTMLElement | null, id: string): (() => void) => {
   let attempts = 0;
@@ -27,10 +27,11 @@ export const revealSetting = (container: HTMLElement | null, id: string): (() =>
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     found.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
     found.setAttribute(HIGHLIGHT_ATTRIBUTE, '');
-    const focus = found.hasAttribute('tabindex')
-      ? found
+    // A fallback's switch can still allow unpinning, but it won't survive when the tab loads.
+    const control = found.querySelector('[data-settings-reveal-fallback]')
+      ? null
       : found.querySelector<HTMLElement>(CONTROL);
-    focus?.focus({ preventScroll: true });
+    (control ?? found).focus({ preventScroll: true });
     timer = setTimeout(() => found?.removeAttribute(HIGHLIGHT_ATTRIBUTE), HIGHLIGHT_MS);
   };
   look();

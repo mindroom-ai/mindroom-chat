@@ -70,6 +70,14 @@ function AccountSettingSwitch({
 function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
   const { t } = useTranslation();
   const toggle = usePluginRailTabToggle(tab.key);
+  const renderSwitch = (available: boolean) => (
+    <SidebarSettingSwitch
+      title={tab.label}
+      description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
+      toggle={toggle}
+      available={available}
+    />
+  );
   // Keep the search target mounted while the tab hook suspends or fails.
   return (
     <div
@@ -78,15 +86,11 @@ function PluginSettingSwitch({ tab }: { tab: RegisteredRailTab }) {
       role="group"
       aria-label={tab.label}
     >
-      <PluginRailTabAvailability tab={tab}>
-        {(available) => (
-          <SidebarSettingSwitch
-            title={tab.label}
-            description={tab.description || t('mindroomUi.sidebar.visibilityMenu.showInSidebar')}
-            toggle={toggle}
-            available={available}
-          />
-        )}
+      <PluginRailTabAvailability
+        tab={tab}
+        fallback={<div data-settings-reveal-fallback="">{renderSwitch(false)}</div>}
+      >
+        {renderSwitch}
       </PluginRailTabAvailability>
     </div>
   );

@@ -12,18 +12,21 @@ import { use } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../../config/useClientConfig';
 import type { AccountSettingsPatch } from '../../matrix/hooks/useAccountSettings';
+import type { PluginRailTabState } from '../../plugins/railTabs';
 import { DEFAULT_MINDROOM_ACCOUNT_SETTINGS } from '../../preferences/accountSettings';
 import { translateFromEn } from '../../../test/utils/i18n';
 import { revealSetting } from '../revealSetting';
 import { searchSettings } from '../settingsSearchIndex';
 import { AgentInterfaceSettings } from './AgentInterfaceSettings';
 
-const reviewsState = atom<{ visible: boolean; failure?: Error | Promise<void> }>({ visible: true });
+const reviewsState = atom<PluginRailTabState & { failure?: Error | Promise<void> }>({
+  visible: true,
+});
 function useReviewsState() {
-  const { visible, failure } = useAtomValue(reviewsState);
+  const { failure, ...state } = useAtomValue(reviewsState);
   if (failure instanceof Error) throw failure;
   if (failure) use(failure);
-  return { visible };
+  return state;
 }
 const reportBoundaryError = vi.hoisted(() => vi.fn());
 vi.mock('../../bug-reports/error-reporting/errorReporting', () => ({ reportBoundaryError }));
@@ -104,15 +107,21 @@ const render = (config: ClientConfig = {}, visible = true) => {
 
 const toggle = (name: string) => screen.getByRole('switch', { name });
 
-async function expectReveal(container: HTMLElement, id: string, afterReveal?: () => Promise<void>) {
-  const target = toggle('Reviews').closest<HTMLElement>('[data-setting-id]')!;
+async function expectReveal(
+  container: HTMLElement,
+  id: string,
+  focus: 'row' | 'switch',
+  afterReveal?: () => Promise<void>
+) {
+  const control = toggle('Reviews');
+  const target = control.closest<HTMLElement>('[data-setting-id]')!;
   const scroll = vi.fn();
   Object.defineProperty(target, 'scrollIntoView', { value: scroll });
   vi.stubGlobal('CSS', { escape: (value: string) => value });
   const clear = revealSetting(container, id);
   try {
     expect(scroll).toHaveBeenCalled();
-    expect(document.activeElement).toBe(target);
+    expect(document.activeElement).toBe(focus === 'switch' ? control : target);
     expect(target.hasAttribute('data-settings-highlight')).toBe(true);
     await afterReveal?.();
   } finally {
@@ -246,13 +255,24 @@ describe('Settings > Sidebar', () => {
       [{ key: 'example/reviews', label: 'Reviews', description: 'Review requests' }]
     );
     expect(result?.setting.page).toBe('sidebar');
-    await expectReveal(container, result!.setting.id);
+    await expectReveal(container, result!.setting.id, 'row');
 
     act(() => store.set(reviewsState, { visible: true }));
     expect(toggle('Reviews').matches(':disabled')).toBe(false);
     expect(screen.getByText('Review requests')).toBeTruthy();
     expect(state.write).not.toHaveBeenCalled();
   });
+
+  it.each([{ visible: true }, { dot: true }])(
+    'focuses the enabled switch when search reveals a ready tab (%j)',
+    async (tabState) => {
+      state.showPluginTabs = true;
+      const { container, store } = render();
+      act(() => store.set(reviewsState, tabState));
+      expect(toggle('Reviews').matches(':disabled')).toBe(false);
+      await expectReveal(container, 'plugin-rail-tab:example/reviews', 'switch');
+    }
+  );
 
   it('lets users unpin unavailable tabs and restores the pin on save failure', async () => {
     state.showPluginTabs = true;
@@ -301,7 +321,7 @@ describe('Settings > Sidebar', () => {
     act(() => store.set(reviewsState, { visible: true, failure: new Error('not ready') }));
     expect(toggle('Reviews').matches(':disabled')).toBe(true);
     expect(toggle('Builds').matches(':disabled')).toBe(false);
-    await expectReveal(container, 'plugin-rail-tab:example/reviews');
+    await expectReveal(container, 'plugin-rail-tab:example/reviews', 'row');
     expect(reportBoundaryError).toHaveBeenCalledWith(
       expect.objectContaining({ message: '[plugin example@1.0.0] not ready' }),
       expect.any(String)
@@ -322,7 +342,7 @@ describe('Settings > Sidebar', () => {
       expect(toggle('Reviews').matches(':disabled')).toBe(!pinned);
       expect(toggle('Builds').matches(':disabled')).toBe(false);
 
-      await expectReveal(container, 'plugin-rail-tab:example/reviews', async () => {
+      await expectReveal(container, 'plugin-rail-tab:example/reviews', 'row', async () => {
         await act(async () => resolve());
         const control = toggle('Reviews');
         expect(control.matches(':disabled')).toBe(!pinned);
