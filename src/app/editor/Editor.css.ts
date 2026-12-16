@@ -20,6 +20,7 @@ export const textMinHeightStyle = { minHeight: fallbackVar(textMinHeight, '0px')
 const bottomPadding = createVar();
 const bottomWrap = createVar();
 const bottomRule = createVar();
+const controlsWrap = createVar();
 
 // A floating glass card: the material draws its rim, so only focus adds a line inside it. The
 // control level, as in room-light.png: a lighter tint and a soft shadow around the card.
@@ -51,6 +52,8 @@ const inlineBottomWidth = '46rem';
 
 export const EditorOptions = style({
   padding: config.space.S200,
+  flexWrap: fallbackVar(controlsWrap, 'nowrap'),
+  '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
 
 // One row: the controls beside the text box, the bottom row under all three.
@@ -64,6 +67,7 @@ const rowLayout = {
     [bottomPadding]: `0 ${config.space.S200} ${config.space.S200}`,
     [bottomWrap]: 'wrap',
     [bottomRule]: 'none',
+    [controlsWrap]: 'nowrap',
   },
   gridTemplateAreas: rowAreas,
 };
@@ -91,6 +95,8 @@ export const EditorGridStacked = style({
     [textPaddingTop]: config.space.S300,
     [textPaddingBottom]: config.space.S100,
     [textPaddingInline]: config.space.S300,
+    // Let the auto-sized tracks give up width in a narrow split pane instead of clipping Send.
+    [controlsWrap]: 'wrap',
     [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${config.space.S300} + ${config.space.S100})`,
   },
   gridTemplateAreas: '"text text text" "bottom bottom bottom" "before . after"',
@@ -98,7 +104,12 @@ export const EditorGridStacked = style({
   '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
   '@container': {
     [`${frame} (min-width: ${inlineBottomWidth})`]: {
-      vars: { [bottomPadding]: '0', [bottomWrap]: 'nowrap', [bottomRule]: 'block' },
+      vars: {
+        [bottomPadding]: '0',
+        [bottomWrap]: 'nowrap',
+        [bottomRule]: 'block',
+        [controlsWrap]: 'nowrap',
+      },
       gridTemplateAreas: '"text text text" "before bottom after"',
       '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
     },

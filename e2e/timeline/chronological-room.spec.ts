@@ -121,7 +121,7 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   await expect(find.getByText('No matches', { exact: true })).toBeVisible();
 });
 
-test('an agent room keeps formatting clear of the full set of composer controls', async ({
+test('an agent room keeps all composer controls reachable at narrow and wide widths', async ({
   page,
   context,
 }) => {
@@ -137,14 +137,25 @@ test('an agent room keeps formatting clear of the full set of composer controls'
   await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'io.mindroom.thread_mode', '', {
     mode: 'thread',
   });
-  await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+  const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'Meet in the studio.',
+  });
+  await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'I will bring paper.',
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: rootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: rootId },
+    },
   });
 
   // Use the real model chip from a cached catalog; no live model or edit request is needed.
   await page.addInitScript(
     ({ key, room, agentId }) => {
+      localStorage.setItem('mindroom.threadColumn.layout', '"beside"');
       localStorage.setItem(
         key,
         JSON.stringify({
@@ -203,7 +214,7 @@ test('an agent room keeps formatting clear of the full set of composer controls'
     .filter({ visible: true })
     .click();
 
-  const footer = page.locator('[data-room-footer]');
+  const footer = page.locator('[data-room-footer][data-footer-of="room"]');
   const grid = footer.locator('[data-editor-layout]');
   const text = footer.locator('[data-editable-name="RoomInput"]');
   const poll = footer.getByRole('button', { name: 'Create poll' });
@@ -254,4 +265,23 @@ test('an agent room keeps formatting clear of the full set of composer controls'
     'formatting now shares the controls row'
   ).toBeLessThan(5);
   expect(lastFormat.x + lastFormat.width, 'formatting stops before Emoji').toBeLessThan(emoji.x);
+
+  await formatting.click();
+  await expect(toolbar).toBeHidden();
+  await page.getByRole('button', { name: 'Open thread: Meet in the studio.', exact: true }).click();
+  const splitter = page.getByTestId('thread-column').getByRole('separator');
+  await splitter.press('End');
+  await expect.poll(async () => Math.round((await footer.boundingBox())!.width)).toBe(360);
+
+  const frame = await grid.evaluate((element) => {
+    const { left, right } = element.parentElement!.getBoundingClientRect();
+    return { left, right };
+  });
+  const send = footer.getByRole('button', { name: 'Send message', exact: true });
+  const sendBox = (await send.boundingBox())!;
+  const draft = (await text.boundingBox())!;
+  expect(sendBox.y, 'the draft stays above Send').toBeGreaterThanOrEqual(draft.y + draft.height - 1);
+  expect(sendBox.x, 'Send starts inside the composer').toBeGreaterThanOrEqual(frame.left);
+  expect(sendBox.x + sendBox.width, 'Send ends inside the composer').toBeLessThanOrEqual(frame.right);
+  await send.click({ trial: true });
 });
