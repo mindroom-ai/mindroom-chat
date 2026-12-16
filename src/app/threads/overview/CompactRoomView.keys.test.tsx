@@ -147,14 +147,14 @@ describe('the thread keys on the compact thread list', () => {
     stubVisibleCompactCard(card('$a'));
     card('$a').focus();
     expect(resolveKeys()).toBe(true);
-    expect(state.setResolved).toHaveBeenLastCalledWith('$a', true);
+    expect(state.setResolved).toHaveBeenLastCalledWith('$a', true, expect.any(Function));
     expect(document.activeElement).toBe(card('$b'));
 
     // The last card hands the focus to the one above it, reopened as well as resolved.
     stubVisibleCompactCard(card('$c'));
     card('$c').focus();
     expect(resolveKeys()).toBe(true);
-    expect(state.setResolved).toHaveBeenLastCalledWith('$c', false);
+    expect(state.setResolved).toHaveBeenLastCalledWith('$c', false, expect.any(Function));
     expect(document.activeElement).toBe(card('$b'));
   });
 
@@ -226,7 +226,7 @@ describe('the thread keys on the compact thread list', () => {
       act(() => {
         expect(resolveKeys()).toBe(true);
       });
-      expect(state.setResolved).toHaveBeenLastCalledWith('$card95', true);
+      expect(state.setResolved).toHaveBeenLastCalledWith('$card95', true, expect.any(Function));
       expect(document.activeElement).toBe(card('$card93'));
     });
 

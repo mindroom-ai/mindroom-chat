@@ -42,7 +42,7 @@ import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWak
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadTags } from './tags/useThreadTags';
-import { hasEffectiveResolvedTag, useMutateThreadTags } from './tags/useMutateThreadTags';
+import { useMutateThreadTags, type PrepareResolveWrite } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -485,12 +485,13 @@ export function ThreadContextBanner({
   );
 
   const location = useContext(UNSAFE_LocationContext)?.location;
-  const prepareResolve = useCallback(() => {
-    if (!mutableThreadRootId || onClose) return undefined;
-    return prepareResolveReturn(location, room, mutableThreadRootId, fillsPage, () =>
-      hasEffectiveResolvedTag(room, mutableThreadRootId)
-    );
-  }, [fillsPage, location, mutableThreadRootId, onClose, room]);
+  const prepareResolve = useCallback<PrepareResolveWrite>(
+    (stillResolved) => {
+      if (!mutableThreadRootId || onClose) return undefined;
+      return prepareResolveReturn(location, room, mutableThreadRootId, fillsPage, stillResolved);
+    },
+    [fillsPage, location, mutableThreadRootId, onClose, room]
+  );
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
     void setResolved(mutableThreadRootId, !headerModel.isResolved, prepareResolve);

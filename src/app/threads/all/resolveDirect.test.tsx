@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
-import { act, cleanup, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
-import { afterEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { trackpadSwipeClaimers } from '../../navigation/trackpadSwipeClaim';
 import { runShortcut } from '../../shortcuts/useShortcut';
 import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
+import { CompactRoomView } from '../overview/CompactRoomView';
+import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
+import { deferred } from '../open/test-utils/deferred';
 import { resetPendingThreadTagsForTests } from '../tags/threadTagPending';
 import { hasEffectiveResolvedTag } from '../tags/useMutateThreadTags';
 import {
@@ -23,14 +29,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup() {
+function setup(layout: 'all' | 'compact' | 'group' | 'columns' = 'all') {
+  const grouped = layout === 'group' || layout === 'columns';
+  if (layout === 'columns') onTestFinished(stubColumnLayout());
   const motion = standInForListMotion();
   const rect = motion.rects.getMockImplementation()!;
-  const viewSelector = '[data-space-threads-list]';
+  const viewSelector = '[data-compact-room-view], [data-space-threads-list]';
   motion.rects.mockImplementation(function (this: HTMLElement) {
-    return this.matches(viewSelector) || this.querySelector(`:scope > ${viewSelector}`)
-      ? new DOMRect(0, 0, 300, 600)
-      : rect.call(this);
+    if (
+      this.matches(`${viewSelector}, [data-compact-room-list], [data-compact-columns-board]`) ||
+      [...this.children].some((child) => child.matches(viewSelector))
+    )
+      return new DOMRect(0, 0, 680, 600);
+    const column = this.closest<HTMLElement>('[data-compact-column]');
+    if (!column) return rect.call(this);
+    const x = column.dataset.compactColumn === 'done' ? 340 : 0;
+    if (this === column || this.hasAttribute('data-compact-column-body'))
+      return new DOMRect(x, 0, 320, 600);
+    const row = this.closest('[data-motion-row]');
+    if (row) {
+      const index = [...column.querySelectorAll('[data-motion-row]')].indexOf(row);
+      return new DOMRect(x, 50 + index * 100, 320, 100);
+    }
+    return rect.call(this);
   });
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
@@ -59,22 +80,74 @@ function setup() {
     );
     return makeSpaceThreadEntry({ roomId: ROOM, threadRootId: rootId });
   });
-  const page = renderAllThreadsList({ mx, rooms: [room], entries, initialPath: '/threads/' });
-  const project = () => {
+  const projection = (retain = grouped) => {
     const projected = entries.map((entry) =>
       makeSpaceThreadEntry({
         ...entry,
         isResolved: hasEffectiveResolvedTag(room, entry.threadRootId),
       })
     );
-    page.rerenderProps({
+    const open = projected.filter(({ isResolved }) => !isResolved);
+    const done = projected.filter(({ isResolved }) => isResolved);
+    return {
+      openIds: (retain ? projected : open).map(({ threadRootId }) => threadRootId),
+      records: new Map(
+        projected.map(({ threadRootId, threadRecord }) => [threadRootId, threadRecord])
+      ),
       entryByKey: new Map(projected.map((entry) => [entry.key, entry])),
-      entryKeys: projected.filter(({ isResolved }) => !isResolved).map(({ key }) => key),
-    });
+      entryKeys: (retain ? projected : open).map(({ key }) => key),
+      sections: grouped
+        ? [
+            { id: 'working' as const, rootIds: open.map(({ key }) => key) },
+            ...(done.length ? [{ id: 'done' as const, rootIds: done.map(({ key }) => key) }] : []),
+          ]
+        : undefined,
+    };
   };
+  const onOpenThread = vi.fn();
+  const page = (() => {
+    if (layout !== 'compact') {
+      const list = renderAllThreadsList({
+        mx,
+        rooms: [room],
+        entries,
+        initialPath: '/threads/',
+        props: {
+          ...projection(),
+          appWide: !grouped,
+          columns: layout === 'columns',
+          onOpenThread,
+        },
+      });
+      return { ...list, project: (retain?: boolean) => list.rerenderProps(projection(retain)) };
+    }
+    const memory = { current: new Map() };
+    const compact = (retain?: boolean) => {
+      const { records, openIds } = projection(retain);
+      return (
+        <MemoryRouter>
+          <MatrixClientProvider value={mx}>
+            <CompactRoomView
+              room={room}
+              threadRootIds={openIds}
+              threadRecordMap={records}
+              compactRoomScrollStateRef={memory}
+              onThreadClick={onOpenThread}
+            />
+          </MatrixClientProvider>
+        </MemoryRouter>
+      );
+    };
+    const list = render(compact());
+    return { ...list, project: (retain?: boolean) => list.rerender(compact(retain)) };
+  })();
+  const row = (rootId: string) =>
+    page.container.querySelector<HTMLElement>(`[data-scroll-anchor="${rootId}"]`)!;
   const card = (rootId: string) =>
-    page.shellOf(ROOM, rootId).querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
-  return { ...page, motion, mx, card, project };
+    row(rootId).querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+  const departure = () => page.container.querySelector<HTMLElement>(DEPARTURE);
+  const playing = () => page.container.querySelector<HTMLElement>(PLAYING);
+  return { ...page, motion, mx, card, row, departure, playing, onOpenThread };
 }
 
 it('folds only the latest departing shortcut card, without taking focus or waiting to write', async () => {
@@ -86,17 +159,121 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
     });
     page.project();
   };
-  const playing = () => page.container.querySelector(PLAYING);
   page.card('$a').focus();
   resolve();
   expect(send).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(page.card('$b'));
-  await waitFor(() => expect(playing()?.textContent).toContain('Summary $a'));
+  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $a'));
   resolve();
   expect(send).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(page.card('$c'));
-  await waitFor(() => expect(playing()?.textContent).toContain('Summary $b'));
-  expect(page.motion.left()).toEqual([playing()]);
+  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $b'));
+  expect(page.motion.left()).toEqual([page.playing()]);
   expect(page.container.querySelectorAll(DEPARTURE)).toHaveLength(1);
   expect(page.onOpenThread).not.toHaveBeenCalled();
 });
+
+it('writes from the Compact quick action, but only acknowledges a successful departure', async () => {
+  const page = setup('compact');
+  const result = deferred<{ event_id: string }>();
+  const send = vi
+    .spyOn(page.mx, 'sendStateEvent')
+    .mockReturnValueOnce(result.promise)
+    .mockResolvedValue({ event_id: '$saved' });
+  const quick = (rootId: string) => page.row(rootId).querySelector('[data-compact-thread-resolve]')!;
+  fireEvent.click(quick('$a'));
+  expect(send).toHaveBeenCalledTimes(1);
+  page.project();
+  expect(page.departure()).not.toBeNull();
+  expect(page.playing()).toBeNull();
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => result.reject(new Error('offline')));
+  expect(error).toHaveBeenCalledWith('[CompactRoomView] Resolve failed:', expect.any(Error));
+  page.project();
+  expect(page.departure()).toBeNull();
+  expect(page.card('$a')).toBeTruthy();
+
+  await act(async () => fireEvent.click(quick('$a')));
+  page.project(true); // This filter keeps the resolved row in its original slot.
+  expect(page.departure()).toBeNull();
+  await act(async () => fireEvent.click(quick('$b')));
+  page.project();
+  await waitFor(() => expect(page.playing()?.textContent).toContain('$b'));
+  expect(page.onOpenThread).not.toHaveBeenCalled();
+});
+
+it('folds from the Grouped card menu into expanded Done without waiting for dismissal', async () => {
+  const page = setup('group');
+  const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+  fireEvent.contextMenu(page.card('$a'));
+  const resolve = await waitFor(() => {
+    const item = document.querySelector<HTMLElement>('[data-thread-action="resolve"]');
+    expect(item).not.toBeNull();
+    return item!;
+  });
+  await act(async () => fireEvent.click(resolve));
+  expect(send).toHaveBeenCalledTimes(1);
+  page.project();
+  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $a'));
+  expect(page.row('$a').previousElementSibling?.getAttribute('data-compact-section')).toBe('done');
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  expect(page.onOpenThread).not.toHaveBeenCalled();
+});
+
+it.each(['touch', 'trackpad', 'parked tray'])(
+  'folds a Columns card at rest after Resolve by %s',
+  async (via) => {
+    const page = setup('columns');
+    const send = vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+    const track = page.row('$a').querySelector<HTMLElement>('[data-compact-card-swipe="track"]')!;
+    if (via === 'touch') {
+      const pointer = (type: string, clientX: number) =>
+        fireEvent(
+          track,
+          Object.assign(new MouseEvent(type, { bubbles: true, clientX }), {
+            pointerId: 1,
+            pointerType: 'touch',
+            isPrimary: true,
+          })
+        );
+      fireEvent.touchStart(track, { touches: [{ clientX: 400, clientY: 0, identifier: 1 }] });
+      pointer('pointerdown', 400);
+      pointer('pointermove', 370);
+      pointer('pointermove', 100);
+      await act(async () => pointer('pointerup', 100));
+    } else {
+      const path: Element[] = [];
+      for (let el: HTMLElement | null = track; el; el = el.parentElement) path.push(el);
+      act(() => {
+        const claim = [...trackpadSwipeClaimers]
+          .map((claimer) =>
+            claimer.claim({
+              path,
+              deltaX: via === 'trackpad' ? 300 : 90,
+              deltaY: 0,
+              rtl: false,
+              blockedByDom: false,
+            })
+          )
+          .find(Boolean);
+        expect(claim).toBeDefined();
+        claim!.end();
+      });
+      if (via === 'parked tray') {
+        const button = page.row('$a').querySelector(
+          '[data-parked] [data-compact-card-swipe-action="resolve"]'
+        )!;
+        await act(async () => fireEvent.click(button));
+      }
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    page.project();
+    await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $a'));
+    expect(page.playing()?.querySelector('[data-compact-card-swipe="action"]')).toBeNull();
+    expect(
+      page.playing()?.querySelector<HTMLElement>('[data-compact-card-swipe="track"]')?.style.transform
+    ).toBe('');
+    expect(page.card('$a').closest('[data-compact-column="done"]')).not.toBeNull();
+    expect(page.onOpenThread).not.toHaveBeenCalled();
+  }
+);

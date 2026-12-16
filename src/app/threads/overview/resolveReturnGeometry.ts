@@ -66,7 +66,12 @@ const measure = (nodes: HTMLElement[], viewport: DOMRect) =>
     : [];
 
 /** Capture geometry, not membership: the live layout remains the source of scroll and focus. */
-export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, view: HTMLElement) => {
+export const captureResolveDeparture = (
+  host: HTMLElement,
+  row: HTMLElement,
+  view: HTMLElement,
+  direct: boolean
+) => {
   const id = row.getAttribute(ROW);
   const origin = host.getBoundingClientRect();
   const source = row.getBoundingClientRect();
@@ -122,13 +127,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       snapshot.style.setProperty(css.CHECK_GUTTER, `${endCut + css.CHECK_GUTTER_PX}px`);
   }
 
-  return (
-    next: HTMLElement,
-    stop: () => void,
-    returningFocus: boolean,
-    pendingWrite: boolean,
-    direct: boolean
-  ) => {
+  return (next: HTMLElement, stop: () => void, returningFocus: boolean, pendingWrite: boolean) => {
     const viewport = next.getBoundingClientRect();
     if (!viewport.width) return undefined;
     if (Math.abs(viewport.width - origin.width) > 2) return null;
@@ -189,7 +188,13 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       return parts;
     };
     const liveRow = (rows: HTMLElement[]) => rows.find((element) => element.getAttribute(ROW) === id);
+    const stayed = (live: HTMLElement, bounds: DOMRect) => {
+      const { left, top } = relativeRect(live, bounds);
+      return Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5;
+    };
     const rows = read(next, ROW);
+    const live = liveRow(rows);
+    if (direct && live && stayed(live, viewport)) return null;
     // All Threads checks visibility before it focuses; other moves can reach the live list directly.
     if (
       !direct &&
@@ -206,12 +211,8 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, vie
       const bounds = next.getBoundingClientRect();
       const rows = read(next, ROW);
       const live = liveRow(rows);
-      if (live) {
-        if (!direct && returningFocus) return stop();
-        // Read the real destination before holding columns at their source positions again.
-        const { left, top } = relativeRect(live, bounds);
-        if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return stop();
-      }
+      // Read the real destination before holding columns at their source positions again.
+      if (live && ((!direct && returningFocus) || stayed(live, bounds))) return stop();
       parts.forEach((part) => part.finish());
       parts = holdLayout(rows, bounds);
     });

@@ -267,7 +267,7 @@ describe('Compact order while scanning with the mouse', () => {
 
     fireEvent.pointerUp(resolve, mouse);
     fireEvent.click(resolve);
-    expect(state.setResolved).toHaveBeenCalledWith('$a', true);
+    expect(state.setResolved).toHaveBeenCalledWith('$a', true, expect.any(Function));
     expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
     rest(600);
     move();

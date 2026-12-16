@@ -63,7 +63,7 @@ export function useFocusedThreadCardKeys({
       if (card.ownerDocument.activeElement === card && card.closest('[data-compact-column-body]'))
         view.focus({ preventScroll: true });
     }
-    resolve(() => prepareWrite(card));
+    resolve((stillResolved) => prepareWrite(card, stillResolved));
     return true;
   });
 }

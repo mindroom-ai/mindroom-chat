@@ -244,12 +244,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     prepareResolve: props.prepareResolve,
     prepareWrite,
   });
-  // The action itself can move once it has projected, even while the menu holds other cards.
-  const softBypass = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  // A projected menu Resolve can move its card, but not the other cards the menu holds.
   const bypassIds =
-    !pointerPressed && directId && projectedDeparture(directId)
-      ? new Set([...(softBypass ?? []), directId])
-      : softBypass;
+    !pointerPressed && directId === menuKey && directId && projectedDeparture(directId)
+      ? new Set([directId])
+      : hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -488,7 +487,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           summaryText={getMenuSummaryText(menu, singleRoom, menuRecord)}
           anchor={menu.anchor}
           initialDialog={menu.initialDialog}
-          prepareResolve={() => prepareWrite(findCompactCard(resolvedHostRef.current, menuKey))}
+          prepareResolve={(stillResolved) =>
+            prepareWrite(findCompactCard(resolvedHostRef.current, menuKey), stillResolved)
+          }
           onClose={(nextIgnored) => closeMenu(menu, menuKey, nextIgnored)}
           onOpenThread={() => {
             if (clearMenu(menu)) {

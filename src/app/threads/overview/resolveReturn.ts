@@ -6,7 +6,7 @@ import { joinPathComponent } from '../../routes/pathUtils';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
-import { hasEffectiveResolvedTag, type PrepareResolveWrite } from '../tags/useMutateThreadTags';
+import type { PrepareResolveWrite } from '../tags/useMutateThreadTags';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
 import { compactViewOf, isVisibleCompactCard } from './compactCardKeys';
 import { captureResolveDeparture } from './resolveReturnGeometry';
@@ -38,7 +38,10 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
   return () => host.removeEventListener('scroll', onScroll, true);
 };
 
-export type PrepareCardResolve = (card?: HTMLElement) => ReturnType<PrepareResolveWrite>;
+export type PrepareCardResolve = (
+  card: HTMLElement | undefined,
+  stillResolved: () => boolean
+) => ReturnType<PrepareResolveWrite>;
 
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
@@ -113,7 +116,7 @@ export function useResolveReturn(
       if (left === undefined) return;
       const pendingWrite = arrived && !paused && !write.written;
       if (!presentation) {
-        presentation = frame.show(list, stop, returningFocus, pendingWrite, !!direct);
+        presentation = frame.show(list, stop, returningFocus, pendingWrite);
         if (presentation === null && arrived && !paused) return stop();
         if (presentation?.holdPress(pressed, false)) return;
       }
@@ -184,17 +187,14 @@ export function useResolveReturn(
       room,
       root,
       id,
-      show: captureResolveDeparture(list, row, view),
+      show: captureResolveDeparture(list, row, view, direct),
     } satisfies ReturnFrame;
   };
   const captureRef = useLatestRef(capture);
   const prepare = useCallback<PrepareCardResolve>(
-    (card) => {
+    (card, stillResolved) => {
       const captured = captureRef.current(card, true);
       if (!captured) return undefined;
-      const { room, root } = captured;
-      const stillResolved = () => hasEffectiveResolvedTag(room, root);
-      if (stillResolved()) return undefined;
       const frame: ReturnFrame = { ...captured, arrivalKey: captured.openingKey };
       rememberResolveReturn(undefined);
       setDirect(frame);

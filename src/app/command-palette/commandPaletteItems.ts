@@ -48,7 +48,6 @@ import { useMarkRoomsRead } from '../notifications/useMarkRoomsRead';
 import { archivedRoomsAtom, isRoomVisible } from '../matrix/state/archivedRooms';
 import { isThreadPinned } from '../event-store/threads/threadPinning';
 import { prepareResolveReturn } from '../threads/overview/resolveReturnVisit';
-import { hasEffectiveResolvedTag } from '../threads/tags/useMutateThreadTags';
 import { useThreadResolution, useToggleThreadResolution } from '../threads/tags/useRoomThreadTags';
 import {
   type CommandPaletteQuickActionId,
@@ -303,7 +302,7 @@ export const useCommandPaletteSource = ({
     const markCurrentThread = (resolved: boolean) =>
       canResolveThread
         ? () => {
-            void setResolved(currentThreadId, resolved, () => {
+            void setResolved(currentThreadId, resolved, (stillResolved) => {
               if (store.get(conversationBehindPanelAtom) || store.get(conversationCoveredAtom))
                 return undefined;
               return prepareResolveReturn(
@@ -311,7 +310,7 @@ export const useCommandPaletteSource = ({
                 currentRoom,
                 currentThreadId,
                 store.get(conversationUnderThreadAtom),
-                () => hasEffectiveResolvedTag(currentRoom, currentThreadId)
+                stillResolved
               );
             });
           }

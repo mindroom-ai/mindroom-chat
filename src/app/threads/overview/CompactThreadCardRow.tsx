@@ -126,9 +126,10 @@ export const CompactThreadCardRow = React.memo(
       [shownRef]
     );
     const setResolved = (resolved: boolean) =>
-      onSetResolved(rootId, resolved, () =>
+      onSetResolved(rootId, resolved, (stillResolved) =>
         prepareWrite(
-          shellRef.current?.querySelector<HTMLElement>('[data-thread-root-id]') ?? undefined
+          shellRef.current?.querySelector<HTMLElement>('[data-thread-root-id]') ?? undefined,
+          stillResolved
         )
       );
     const snoozeNow = useSnoozeNow([viewModel.snoozedUntilTs]);
