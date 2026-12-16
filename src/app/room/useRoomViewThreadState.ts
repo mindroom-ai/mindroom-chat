@@ -347,7 +347,7 @@ export const useRoomViewThreadState = ({
             : undefined;
       }
       const returnCard = returnsToRoom ? effectiveThreadId : exitTarget?.overviewCard;
-      if (byKey && returnCard) requestOverviewCardReturn(mx, originPath, returnCard);
+      if (byKey === true && returnCard) requestOverviewCardReturn(mx, originPath, returnCard);
       if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
           replace: true,

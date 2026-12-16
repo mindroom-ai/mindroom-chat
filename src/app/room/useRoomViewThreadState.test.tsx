@@ -262,9 +262,9 @@ describe('useRoomViewThreadState', () => {
     expect(enabled(useEdgeSwipeForward)).toBe(false);
   });
 
-  it.each([undefined, true] as const)(
+  it.each(['programmatic', 'keyboard', 'click'] as const)(
     'keeps the effective thread just left and requests card return only by key (%s)',
-    (byKey) => {
+    (input) => {
       const exitPath = `/home/${encodeURIComponent(ROOM_ID)}/`;
       const request = vi
         .spyOn(historyStack, 'requestOverviewCardReturn')
@@ -280,10 +280,16 @@ describe('useRoomViewThreadState', () => {
         }),
       });
 
-      act(() => current().handleExitThread(byKey));
+      // The banner passes its click event straight to the same Back handler.
+      const signal =
+        input === 'keyboard' ? true : input === 'click' ? new MouseEvent('click') : undefined;
+      act(() => {
+        Reflect.apply(current().handleExitThread, undefined, [signal]);
+      });
 
       expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
-      if (byKey) expect(request).toHaveBeenCalledExactlyOnceWith(expect.anything(), exitPath, '$a');
+      if (input === 'keyboard')
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.anything(), exitPath, '$a');
       else expect(request).not.toHaveBeenCalled();
     }
   );
