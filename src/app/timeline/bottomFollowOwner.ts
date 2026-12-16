@@ -58,7 +58,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   const mayFollowThreadEdge = () =>
     allowsThreadGapRead() ||
     ((readProtection === undefined || readProtection === 'end') &&
-      !(opening && (typeof destination === 'object' || destination === 'pending')));
+      destination !== 'pending' &&
+      !(opening && typeof destination === 'object'));
   return {
     commitThreadVisit: (
       visit: string,
@@ -83,14 +84,16 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       isOpeningThread(visit, nextVisit) && threadDestination(visit, nextVisit) === 'latest',
     threadDestination,
     resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
-      if (threadVisit !== visit || !opening || destination !== 'pending') return false;
-      destination = choice;
-      readProtection =
-        choice === 'gap' || (typeof choice === 'object' && choice.incomplete)
-          ? 'gap'
-          : typeof choice === 'object'
-            ? 'end'
-            : undefined;
+      if (threadVisit !== visit || destination !== 'pending') return false;
+      // After takeover this decision is only about receipts, not where to place a divider.
+      destination = opening ? choice : 'none';
+      if (choice === 'gap' || (typeof choice === 'object' && choice.incomplete)) {
+        readProtection = 'gap';
+      } else if (typeof choice === 'object') {
+        readProtection = opening || readProtection === 'end' ? 'end' : 'unreached';
+      } else {
+        readProtection = undefined;
+      }
       return true;
     },
     threadReadProtection: (visit: string, restoredProtection?: ThreadReadProtection) =>
@@ -101,8 +104,12 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       readProtection = 'unreached';
       return true;
     },
-    reachRecoveredThreadEdge: (visit: string) => {
-      if (threadVisit !== visit || readProtection !== 'unreached') return false;
+    reachThreadEdge: (visit: string) => {
+      if (threadVisit !== visit || opening) return false;
+      // A real arrival can precede receipt proof. Pending still blocks reads, and an
+      // actual gap will discard this arrival rather than crediting it after a prepend.
+      if (readProtection !== 'unreached' && !(destination === 'pending' && !readProtection))
+        return false;
       readProtection = 'end';
       return true;
     },
@@ -144,6 +151,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
       opening = false;
+      if (destination === 'pending') destination = 'latest';
       deliberateLatest ||= true;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();

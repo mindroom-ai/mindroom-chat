@@ -24,7 +24,7 @@ test.use({
   serviceWorkers: 'block',
 });
 
-const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
+const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delayed') => {
   const tag = `${receipt}_${Date.now().toString(36)}`;
   const password = 'thread-gap-fixture-password';
   const reader = await registerDisposableUser(`gap_reader_${tag}`, password);
@@ -50,8 +50,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
     // eslint-disable-next-line no-await-in-loop
     replies.push(await send(`Release note ${i + 1}`));
   }
-  const read =
-    receipt === 'latest' ? replies.at(-1)! : receipt === 'recent' ? replies.at(-3)! : replies[1]!;
+  const read = replies.at({ latest: -1, recent: -3, delayed: -40, older: 1 }[receipt])!;
   await matrixFetch(
     homeserver,
     `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`,
@@ -64,10 +63,20 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
   // Older history must come from the thread's relations pagination, not a room context fetch.
   await page.route(withheldEventPaths, withholdEvents(new Set(replies.slice(0, -30))));
   const { promise: olderPages, resolve: releaseOlder } = deferred<void>();
+  const { promise: boundaryPage, resolve: releaseBoundary } = deferred<void>();
+  let boundaryRequested = false;
   let olderRequested = false;
+  const withoutBoundary = withholdEvents(new Set([read]));
   await page.route(threadRelations(root), async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has('from') && url.searchParams.get('dir') !== 'f') {
+    if (receipt === 'delayed' && !boundaryRequested) {
+      if (url.searchParams.get('limit') !== '200') {
+        await withoutBoundary(route);
+        return;
+      }
+      boundaryRequested = true;
+      await boundaryPage;
+    } else if (url.searchParams.has('from') && url.searchParams.get('dir') !== 'f') {
       olderRequested = true;
       await olderPages;
     }
@@ -93,7 +102,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
     const id = receiptTarget(response.request());
     if (id && response.ok()) acknowledged.push(id);
   });
-  if (receipt !== 'older') {
+  if (receipt === 'recent' || receipt === 'latest') {
     await page.addInitScript(
       ([first, last]) => {
         const sample = () => {
@@ -142,11 +151,14 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
       await loginWithPassword(page, { homeserver, ...reader });
       await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
       await page.goto(threadPath(room, root, target));
-      if (!target) await expect.poll(() => olderRequested).toBe(true);
+      if (!target) {
+        await expect.poll(() => (receipt === 'delayed' ? boundaryRequested : olderRequested)).toBe(true);
+      }
     },
     send,
     permalinkTarget: replies.at(-25)!,
     root,
+    releaseBoundary,
     releaseOlder,
     acknowledged,
     dispatched,
@@ -299,6 +311,77 @@ test('Jump to Latest replaces a reply permalink without returning to unread', as
     await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
     await expect(thread.warning).toHaveCount(0);
     await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+  } finally {
+    thread.releaseOlder();
+  }
+});
+
+test('a reader who takes over before receipt proof can still acknowledge the live edge', async ({
+  page,
+}) => {
+  const thread = await seed(page, 'delayed');
+  try {
+    await thread.open();
+    const scroll = scrollBox(page);
+    const box = await scroll.boundingBox();
+    if (!box) throw new Error('Missing thread scroller');
+    const previous = await scroll.evaluate((node) => node.scrollTop);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 210);
+    await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(previous);
+    await expect(thread.warning).toHaveCount(0);
+    expect(thread.dispatched).toEqual([]);
+
+    // The first page containing the receipt target may now arrive; older pages are still held.
+    thread.releaseBoundary();
+    await expect(thread.loadOlder).toBeVisible();
+    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
+    expect(thread.dispatched).toEqual([]);
+    await page.mouse.wheel(0, 10_000);
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+  } finally {
+    thread.releaseBoundary();
+    thread.releaseOlder();
+  }
+});
+
+test('moving a passively recovered thread keeps its protected live-edge position', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const thread = await seed(page, 'older');
+  try {
+    await thread.open();
+    await expect(thread.warning).toBeVisible();
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    thread.releaseOlder();
+    await expect(thread.loadOlder).toHaveCount(0);
+    await expect(thread.warning).toHaveCount(0);
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+
+    const samplePlace = () =>
+      scrollBox(page).evaluate((node) => {
+        const view = node.getBoundingClientRect();
+        const top = view.top + (Number.parseFloat(getComputedStyle(node).scrollPaddingTop) || 0);
+        for (const row of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
+          const box = row.getBoundingClientRect();
+          if (box.bottom > top && box.top < view.bottom)
+            return { id: row.dataset.messageId, offset: Math.round(box.top - top) };
+        }
+        return undefined;
+      });
+    const place = await samplePlace();
+    expect(place).toBeDefined();
+    await page.getByRole('button', { name: 'Thread options', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+    const side = page.getByTestId('second-thread-panel');
+    await expect(side.locator(`[data-message-id=${JSON.stringify(thread.newest)}]`)).toBeInViewport();
+    await expect.poll(samplePlace).toEqual(place);
+    await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    await wait(600);
+    expect(thread.dispatched).toEqual([]);
   } finally {
     thread.releaseOlder();
   }

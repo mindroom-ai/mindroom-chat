@@ -41,7 +41,7 @@ describe('bottom follow requests', () => {
     expect(owner.resolveThreadOpening('a', choice)).toBe(true);
     owner.disarm(); // Load Older takes over.
     expect(owner.threadReadProtection('a')).toBe('gap');
-    expect(owner.reachRecoveredThreadEdge('a')).toBe(false);
+    expect(owner.reachThreadEdge('a')).toBe(false);
     expect(owner.isFollowing(edge)).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('b')).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
@@ -49,11 +49,42 @@ describe('bottom follow requests', () => {
     expect(owner.isOpeningThread('a')).toBe(false);
     expect(owner.threadReadProtection('a')).toBe('unreached');
     expect(owner.isFollowing(edge)).toBe(false);
-    expect(owner.reachRecoveredThreadEdge('b')).toBe(false);
-    expect(owner.reachRecoveredThreadEdge('a')).toBe(true);
+    expect(owner.reachThreadEdge('b')).toBe(false);
+    expect(owner.reachThreadEdge('a')).toBe(true);
     expect(owner.threadReadProtection('a')).toBe('end');
     expect(owner.isFollowing({ ...edge, scrollTop: 0 })).toBe(false);
     expect(owner.isFollowing(edge)).toBe(true);
+  });
+
+  it.each([false, true])(
+    'finishes read evidence after takeover without placing an anchor (arrival before proof: %s)',
+    (arrivedFirst) => {
+      const owner = createBottomFollowOwner();
+      const edge = { scrollTop: 10, scrollHeight: 110, clientHeight: 100 };
+      owner.commitThreadVisit('a', 'pending');
+      owner.disarm();
+      if (arrivedFirst) expect(owner.reachThreadEdge('a')).toBe(true);
+      expect(owner.isFollowing(edge)).toBe(false);
+
+      expect(owner.resolveThreadOpening('a', { eventId: '$first', incomplete: false })).toBe(true);
+      expect(owner.threadDestination('a')).toBe('none');
+      expect(owner.isOpeningThread('a')).toBe(false);
+      expect(owner.threadReadProtection('a')).toBe(arrivedFirst ? 'end' : 'unreached');
+      expect(owner.isFollowing(edge)).toBe(arrivedFirst);
+      if (!arrivedFirst) expect(owner.reachThreadEdge('a')).toBe(true);
+      expect(owner.isFollowing(edge)).toBe(true);
+    }
+  );
+
+  it('does not credit an arrival made before the visit discovers a real history gap', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('a', 'pending');
+    owner.disarm();
+    owner.reachThreadEdge('a');
+    expect(owner.resolveThreadOpening('a', 'gap')).toBe(true);
+    expect(owner.threadReadProtection('a')).toBe('gap');
+    expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
+    expect(owner.threadReadProtection('a')).toBe('unreached');
   });
 
   it('continues an explicit Latest only into its intended permalink replacement', () => {

@@ -41,13 +41,15 @@ export const readThreadOpeningEvidence = ({
       },
     ];
   });
-  let unresolved = false;
+  let unresolvedThreaded = false;
+  let unresolvedUnthreaded = false;
   const evidence = exactThreadReceiptState(room, viewerId, threadId, {
     thread,
     knownTargets: collectThreadReceiptEvents(replies),
     includeUnresolvedUnthreaded: false,
-    onUnresolved: () => {
-      unresolved = true;
+    onUnresolved: (scope) => {
+      if (scope === 'threaded') unresolvedThreaded = true;
+      else unresolvedUnthreaded = true;
     },
   });
   // A verified reply/receipt target in the connected live window proves the rest of the
@@ -58,9 +60,16 @@ export const readThreadOpeningEvidence = ({
       const id = event.getId();
       return id !== undefined && id !== threadId && evidence.readPositions.has(id);
     });
+  const unreadReplies = replies.filter(
+    ({ event, finish }) =>
+      event.getSender() !== viewerId && isAfterThreadReceipt(evidence, event, finish)
+  );
+  // Auxiliary room receipts could move the boundary later, but cannot undo positive proof
+  // that the connected backlog is read. Check all replies, including earlier late finishes.
+  const unresolved =
+    unresolvedThreaded || (unresolvedUnthreaded && !(receiptInTail && !unreadReplies.length));
   return {
-    replies,
-    evidence,
+    unreadReplies,
     incomplete: unresolved || !(complete || receiptInTail),
     unresolved,
     receiptInTail,
@@ -76,8 +85,8 @@ export const resolveThreadOpening = ({
   visibleRow: (id: string, event: MatrixEvent) => string | undefined;
   requireReceiptInTail?: boolean;
 }): ThreadOpeningChoice | undefined => {
-  const { room, threadId, viewerId, events, tailComplete } = history;
-  const { replies, evidence, incomplete, unresolved, receiptInTail } =
+  const { room, threadId, viewerId, events } = history;
+  const { unreadReplies, incomplete, unresolved, receiptInTail } =
     readThreadOpeningEvidence(history);
   // While older history is still loading, only a verified position in the live window
   // can establish the opening before the session settles.
@@ -88,17 +97,10 @@ export const resolveThreadOpening = ({
     if (eventId) return { eventId, incomplete };
   }
   if (!unresolved) {
-    for (const { event, finish } of replies) {
-      if (event.getSender() === viewerId || !isAfterThreadReceipt(evidence, event, finish))
-        continue;
+    for (const { event } of unreadReplies) {
       const eventId = visibleRow(event.getId()!, event);
       if (eventId) return { eventId, incomplete };
     }
   }
-  // A verified receipt covering the connected tail can establish that Latest is already read
-  // even if much older replies haven't been paged into this window.
-  const tail = replies.at(-1);
-  const tailAlreadyRead =
-    tailComplete && !unresolved && tail && !isAfterThreadReceipt(evidence, tail.event, tail.finish);
-  return !incomplete || tailAlreadyRead ? 'latest' : 'gap';
+  return incomplete ? 'gap' : 'latest';
 };

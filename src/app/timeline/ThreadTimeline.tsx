@@ -335,7 +335,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const restoredProtection = restore?.readProtection;
   const readProtection = bottomFollow.threadReadProtection(visit, restoredProtection);
   const incompleteOpening = readProtection === 'gap';
-  const blocksOpeningRead = incompleteOpening || readProtection === 'unreached';
+  const blocksOpeningRead =
+    openingDestination === 'pending' || incompleteOpening || readProtection === 'unreached';
   const mayHaveOpeningUnread = !!readProtection || openingDestination === 'pending';
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
@@ -934,8 +935,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ]);
   const serverSyncApplied = useServerSyncApplied(mx);
   const decideOpening = (deadline = false) => {
-    if (!bottomFollow.isOpeningThread(visit) || bottomFollow.threadDestination(visit) !== 'pending')
-      return false;
+    if (bottomFollow.threadDestination(visit) !== 'pending') return false;
     // A replayed sync can be missing a receipt this device just sent before a reload.
     if (!openingHistory || (!deadline && !serverSyncApplied)) return false;
     const choice = resolveThreadOpening({
@@ -1334,7 +1334,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       scrollThreadToEnd,
       setAtBottom,
       onReaderReachedEdge: () => {
-        if (readerScrolledRef.current.value && bottomFollow.reachRecoveredThreadEdge(visit))
+        if (readerScrolledRef.current.value && bottomFollow.reachThreadEdge(visit))
           forceLayoutRender();
       },
       unread: unreadOpening && {
@@ -1417,18 +1417,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () =>
       !hideOpeningThreadRows &&
       !hasProvisionalTextInView() &&
-      (bottomFollow.allowsThreadGapRead() ||
-        (!blocksOpeningRead &&
-          (openingDestination !== 'pending' ||
-            session.snapshot.history.backwardBoundaryConfirmed))),
-    [
-      bottomFollow,
-      hasProvisionalTextInView,
-      hideOpeningThreadRows,
-      blocksOpeningRead,
-      openingDestination,
-      session.snapshot.history.backwardBoundaryConfirmed,
-    ]
+      (bottomFollow.allowsThreadGapRead() || !blocksOpeningRead),
+    [bottomFollow, hasProvisionalTextInView, hideOpeningThreadRows, blocksOpeningRead]
   );
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>

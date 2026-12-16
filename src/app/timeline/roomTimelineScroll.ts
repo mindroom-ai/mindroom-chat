@@ -171,7 +171,8 @@ export const useThreadReadingPlace = (
     const capture = () => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
-      if (atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
+      const protection = protectionRef.current;
+      if (!protection && atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
         memory.place = undefined;
         return;
       }
@@ -181,7 +182,6 @@ export const useThreadReadingPlace = (
         if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          const protection = protectionRef.current;
           memory.place = {
             eventId,
             offset: box.top - top,

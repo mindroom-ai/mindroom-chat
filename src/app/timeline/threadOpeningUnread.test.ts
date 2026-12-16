@@ -29,6 +29,7 @@ const open = (
   events: MatrixEvent[],
   {
     threadReceipt,
+    unknownUnthreaded = false,
     rootRead = true,
     complete = true,
     requireReceiptInTail = false,
@@ -36,6 +37,7 @@ const open = (
     visibleRow = (id: string) => id,
   }: {
     threadReceipt?: string;
+    unknownUnthreaded?: boolean;
     rootRead?: boolean;
     complete?: boolean;
     requireReceiptInTail?: boolean;
@@ -46,6 +48,7 @@ const open = (
   const room = {
     roomId,
     findEventById: (id: string) => events.find((event) => event.getId() === id),
+    getLastUnthreadedReceiptFor: () => (unknownUnthreaded ? { ts: 999 } : undefined),
     getReadReceiptForUserId: () =>
       rootRead ? { eventId: rootId, data: { ts: 10, thread_id: 'main' } } : undefined,
   } as unknown as Room;
@@ -102,6 +105,12 @@ describe('ordinary thread opening evidence', () => {
     const events = [root, answer, first, later, finish];
     expect(open(events, { threadReceipt: '$first' })).toEqual(unread('$answer'));
     expect(open(events, { threadReceipt: '$finish' })).toBe('latest');
+    const withUnknownRoomReceipt = { complete: false, unknownUnthreaded: true };
+    expect(open(events, { ...withUnknownRoomReceipt, threadReceipt: '$finish' })).toBe('latest');
+    // The last reply was read, but that doesn't read the later finish of an older reply.
+    expect(open(events, { ...withUnknownRoomReceipt, threadReceipt: '$later' })).toBe('gap');
+    expect(open(events, { ...withUnknownRoomReceipt, threadReceipt: '$missing' })).toBe('gap');
+    expect(open(events, withUnknownRoomReceipt)).toBe('gap');
   });
 
   it('excludes hidden and redacted rows, but uses the row that actually shows grouped content', () => {
