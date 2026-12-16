@@ -13,8 +13,8 @@ export const FileCard = style([
 ]);
 
 export const CompactFileCard = style({
-  inlineSize: 'fit-content',
-  maxInlineSize: 'min(100%, 29rem)',
+  inlineSize: '29rem',
+  maxInlineSize: '100%',
 });
 
 export const FileRow = style({

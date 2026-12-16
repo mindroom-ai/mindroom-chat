@@ -287,6 +287,16 @@ describe('useToolbarClearance', () => {
     expect(renderRow(108, 1000, 46, 'data-file-actions')).toBe(-2);
   });
 
+  it('leaves a short file’s actions clear when the header leaves no room to move the toolbar', () => {
+    const onClearance = vi.fn();
+    renderRow(94, undefined, 12, 'data-file-actions', {
+      rowHeight: 62,
+      toolbar: [-14, 32],
+      onClearance,
+    });
+    expect(onClearance).toHaveBeenLastCalledWith({ offset: 12, placement: 'obstructed' });
+  });
+
   it('rechecks clearance on changes to row, toolbar or sender line size', () => {
     const observed: Element[] = [];
     vi.stubGlobal(
