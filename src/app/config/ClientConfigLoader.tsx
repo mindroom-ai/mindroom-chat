@@ -142,21 +142,6 @@ const readLocationUrl = (): URL | undefined => {
   }
 };
 
-/** Drops the marker a sign-in recovery navigation leaves in the URL, keeping history state. */
-const removeRecoveryNavigationMarker = () => {
-  const url = readLocationUrl();
-  if (!url?.searchParams.has(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM)) return;
-  const { history } = window;
-  if (!history) return;
-  url.searchParams.delete(AUTHENTICATION_RECOVERY_NAVIGATION_PARAM);
-  const path = [url.pathname, url.search, url.hash].join('');
-  try {
-    history.replaceState(history.state, '', path);
-  } catch {
-    // A document that refuses history updates keeps the marker; it is harmless.
-  }
-};
-
 /** Without a recovery owner, a top-level navigation lets the proxy run its sign-in. */
 const navigateForSignIn = () => {
   const url = readLocationUrl();
@@ -241,7 +226,6 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   }, []);
 
   useEffect(() => {
-    removeRecoveryNavigationMarker();
     load(startedWithCacheRef.current);
     return () => {
       requestRef.current += 1;

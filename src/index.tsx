@@ -304,10 +304,9 @@ runSafely('app update watch', () => {
   // An update the Mac app downloaded itself offers the same card (src/app/native/nativeUpdate.ts).
   watchNativeUpdate();
 });
-runSafely('recovery marker', () => {
-  // Reading sessionStorage throws where site data is blocked; startup must go on.
-  if (window.sessionStorage.getItem(SW_CONTROL_RELOAD_KEY) === '1') clearRecoveryMarker();
-});
+// The proxy and worker have already seen the navigation. Keep its marker out of the router's
+// initial location, even when cached config renders immediately.
+runSafely('recovery marker', clearRecoveryMarker);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {

@@ -582,35 +582,4 @@ describe('client configuration loading', () => {
     expect((shownError as Error).message).toBe('Failed to load client configuration (HTTP 503).');
     act(() => renderer.unmount());
   });
-
-  it('removes only the authentication recovery marker on normal startup', async () => {
-    const historyState = { route: 'thread', unsentDraft: true };
-    const replaceState = vi.fn();
-    vi.stubGlobal('window', {
-      history: { replaceState, state: historyState },
-      location: {
-        href: `https://chat.example.com/home/room?tab=members&${AUTHENTICATION_RECOVERY_NAVIGATION_PARAM}=1#event`,
-      },
-    });
-    globalThis.fetch = vi.fn(
-      () =>
-        new Promise<Response>(() => {
-          // Held configuration request.
-        })
-    );
-    let renderer!: ReturnType<typeof create>;
-
-    await act(async () => {
-      renderer = create(
-        createLoaderElement(
-          ClientConfigLoader,
-          { fallback: () => React.createElement('span', null, 'Loading') },
-          () => React.createElement('span', null, 'Chats')
-        )
-      );
-    });
-
-    expect(replaceState).toHaveBeenCalledWith(historyState, '', '/home/room?tab=members#event');
-    act(() => renderer.unmount());
-  });
 });
