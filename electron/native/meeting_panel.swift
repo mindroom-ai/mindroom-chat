@@ -61,6 +61,7 @@ final class MeetingPanel {
     private let panel = MeetingPanelWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                           backing: .buffered, defer: false)
     private var timer: Timer?
+    private weak var promptStatus: NSTextField?
     private var updateCapture: ((CaptureState, Int) -> Void)?
     var showingToast: Bool { timer != nil }
 
@@ -82,6 +83,7 @@ final class MeetingPanel {
     func hide() {
         timer?.invalidate()
         timer = nil
+        promptStatus = nil
         updateCapture = nil
         panel.orderOut(nil)
         panel.contentView = nil
@@ -91,6 +93,13 @@ final class MeetingPanel {
     func setPromptVisible(_ visible: Bool) {
         if visible && !panel.isVisible { panel.orderFrontRegardless() }
         if !visible { panel.orderOut(nil) }
+    }
+
+    func showMicInputUnavailable() {
+        guard let promptStatus else { return }
+        promptStatus.stringValue = "Not recording. Couldn’t verify mic activity. Try again."
+        place(width: panel.frame.width, anchor: panel.frame)
+        setPromptVisible(true)
     }
 
     func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
@@ -147,7 +156,9 @@ final class MeetingPanel {
         mic.setAccessibilityElement(false)
         let header = row([mic, label(manual ? "MANUAL TRANSCRIPTION" : "MIC ACTIVITY", size: 10, bold: true), NSView()])
         let observed = manual && app.map { micUsers.contains($0.identity) } == true
-        var body: [NSView] = [header, title, label(observed ? "Microphone in use. Not recording." : "Not recording.")]
+        let status = label(observed ? "Microphone in use. Not recording." : "Not recording.")
+        promptStatus = status
+        var body: [NSView] = [header, title, status]
         if app == nil { body.append(appPicker) }
         body += [label("Audio", bold: true),
                  label("Your default microphone and all audio from the selected app. For a browser, that includes every tab.")]

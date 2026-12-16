@@ -160,7 +160,10 @@ private final class MeetingHelper {
         if micPermission() == "not-determined" {
             let snapshot = process.snapshot(ignoring: config.ignored)
             guard snapshot.apps.contains(app) else { cancelPrompt(); return }
-            guard let trigger = snapshot.consentTrigger(for: app, manual: prompt.manual) else { return }
+            guard let trigger = snapshot.consentTrigger(for: app, manual: prompt.manual) else {
+                panel.showMicInputUnavailable()
+                return
+            }
             guard trigger else { cancelPrompt(); return }
             panel.setPromptVisible(false)
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
@@ -181,7 +184,7 @@ private final class MeetingHelper {
         let snapshot = process.snapshot(ignoring: config.ignored)
         // The mic trigger can disappear while the system permission sheet is open, before the next tick.
         guard let trigger = snapshot.consentTrigger(for: app, manual: prompt.manual) else {
-            panel.setPromptVisible(true)
+            panel.showMicInputUnavailable()
             return
         }
         guard trigger else { cancelPrompt(); return }
