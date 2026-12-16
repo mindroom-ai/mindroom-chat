@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import type { MouseEvent, RefObject } from 'react';
 import { Icon, IconButton, Icons, type RectCords } from 'folds';
 import { FocusTrap } from 'focus-trap-react';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,8 @@ export type RoomNavOptionsProps = {
   removeFromSpaceId?: string;
   /** Shown while the row is hovered, holds focus or has its menu open; hidden, it stays mounted. */
   shown: boolean;
+  /** Anchor button-opened menus to the whole row when a disclosure trails the trigger. */
+  buttonAnchorRef?: RefObject<HTMLElement | null>;
   anchor: RectCords | undefined;
   onAnchorChange: (anchor: RectCords | undefined) => void;
   showDialog: (dialog: RoomActionDialog) => void;
@@ -26,6 +28,7 @@ export function RoomNavOptions({
   spaceId,
   removeFromSpaceId,
   shown,
+  buttonAnchorRef,
   anchor,
   onAnchorChange,
   showDialog,
@@ -33,8 +36,8 @@ export function RoomNavOptions({
   const { t } = useTranslation();
   const menuOpen = anchor !== undefined;
   const closeMenu = () => onAnchorChange(undefined);
-  const anchorToButton = (event: MouseEvent<HTMLButtonElement>) =>
-    onAnchorChange(event.currentTarget.getBoundingClientRect());
+  const openFromButton = (event: MouseEvent<HTMLButtonElement>) =>
+    onAnchorChange((buttonAnchorRef?.current ?? event.currentTarget).getBoundingClientRect());
 
   const menu = (
     <FocusTrap
@@ -67,7 +70,7 @@ export function RoomNavOptions({
           radii="300"
           aria-label={t('featureUi.roomNav.roomNavItem.moreOptions')}
           aria-pressed={menuOpen}
-          onClick={anchorToButton}
+          onClick={openFromButton}
         >
           <Icon size="50" src={Icons.VerticalDots} />
         </IconButton>
