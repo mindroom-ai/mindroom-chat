@@ -199,6 +199,7 @@ export function startExternalCall({
   const upload = async (callId: string, queued: Stretch, signal: AbortSignal) => {
     try {
       const event = trimBefore(queued, resumeAfter);
+      if (event !== queued) notify(onGap);
       if (!event) return;
       const form = new FormData();
       form.append(

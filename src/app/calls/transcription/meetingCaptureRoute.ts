@@ -72,6 +72,7 @@ export async function resolveMeetingDispatch(
   // but consent on that route is not transferable after a change in deployment policy.
   const policy = roomRoutePolicy();
   const competingOrigin = () => {
+    // Only the newest trusted publication room calls would elect competes, not superseded entries.
     const origin = direct && roomPublishedMindroomOrigin(room);
     return origin !== direct?.origin ? origin : undefined;
   };

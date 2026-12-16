@@ -150,7 +150,7 @@ export const useRoomMindroomServer = (
   };
 };
 
-/** Resolve the same room transport on demand, without making a long-lived owner follow navigation. */
+/** Resolve an explicit capture route. Unlike ordinary room routing, direct requires configured trust. */
 export const resolveRoomMindroomTransport = async (
   mx: MatrixClient,
   room: Room,
@@ -168,7 +168,7 @@ export const resolveRoomMindroomTransport = async (
   const server = publishedServer(
     published,
     bound ? 'bound' : 'unbound',
-    trustedServerOrigins(computers)
+    trustedServerOrigins(computers) ?? new Set<string>()
   );
   const { roomId } = room;
   if (room.getMyMembership() !== 'join' || mx.getRoom(roomId) !== room) return undefined;
@@ -185,7 +185,7 @@ export const resolveRoomMindroomTransport = async (
       const trusted = trustedServerOrigins(getClientConfig()?.mindroom?.computers);
       return (
         room.getMember(server.agentUserId)?.membership === 'join' &&
-        (!trusted || trusted.has(targetKey)) &&
+        trusted?.has(targetKey) === true &&
         roomAgentServers(room).some(
           (entry) => entry.agentUserId === server.agentUserId && entry.apiUrl === targetKey
         )

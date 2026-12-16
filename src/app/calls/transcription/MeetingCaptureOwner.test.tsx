@@ -257,12 +257,16 @@ it.each(['while finishing', 'after confirmation fails'] as const)(
   }
 );
 
-it.each([false, true])(
-  'keeps the Matrix room pin through navigation and leave (configured API: %s)',
-  async (configured) => {
+it.each(['no publication', 'unbound', 'bound but unchecked'] as const)(
+  'keeps the Matrix room pin through navigation and leave (%s)',
+  async (route) => {
     navigation.room = roomId;
-    const config = configured ? hostnameConfig : undefined;
+    const config = route === 'unbound' ? hostnameConfig : undefined;
     const t = rig(config);
+    if (route === 'bound but unchecked') {
+      publish(t.mx, publishedOrigin);
+      directRequests(t.mx, { current: 'bound' }, publishedOrigin);
+    }
     await t.start();
     expect(t.requests).toMatchObject([
       {
@@ -369,7 +373,8 @@ const publish = (mx: MatrixClient, apiOrigin: string) => {
 
 const directRequests = (
   mx: MatrixClient,
-  binding: { current: 'bound' | 'unbound' | 'unavailable' }
+  binding: { current: 'bound' | 'unbound' | 'unavailable' },
+  origin = configuredOrigin
 ) => {
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ access_token: 'openid-ticket' });
   const requests: string[] = [];
@@ -387,7 +392,7 @@ const directRequests = (
       const url = new URL(input);
       if (url.pathname.endsWith('/versions')) return versions();
       requests.push(url.href);
-      if (url.origin !== configuredOrigin) throw new Error(`Unexpected origin: ${url.origin}`);
+      if (url.origin !== origin) throw new Error(`Unexpected origin: ${url.origin}`);
       if (url.pathname === '/api/client-sessions')
         return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
       if (url.pathname === `${API}/destination`)
@@ -497,10 +502,14 @@ it('rejects held consent when the competing origin can now win room routing', as
   expect(requests).toEqual(before);
 });
 
-it.each([false, true])(
-  'uses the trusted published direct room, never the bare configured deployment (policy changed: %s)',
-  async (changed) => {
-    const t = rig(hostnameConfig);
+it.each(['stable', 'changed', 'allowlist only'] as const)(
+  'uses the trusted published direct room, never the bare configured deployment (%s)',
+  async (policy) => {
+    const t = rig(
+      policy === 'allowlist only'
+        ? { mindroom: { computers: { trustedApiUrls: [publishedOrigin] } } }
+        : hostnameConfig
+    );
     const room = t.mx.getRoom(roomId)!;
     const advertised = new MatrixEvent({
       type: 'io.mindroom.server',
@@ -548,7 +557,7 @@ it.each([false, true])(
     await t.start();
     expect(t.hellos).toHaveLength(0);
     expect(reads).toEqual(['/api/client-sessions', `${API}/destination`]);
-    if (changed) {
+    if (policy === 'changed') {
       // A newly authorized deployment is not a replacement for the room pin.
       t.app.rerender(t.tree({ ...hostnameConfig, homeserverList: [t.session.baseUrl] }));
       act(t.consent);

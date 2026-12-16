@@ -234,25 +234,30 @@ describe('external call transport', () => {
     await flush(700);
     const self = pcmStretch(680, 'self');
     const remote = pcmStretch(690, 'remote');
+    const fresh = pcmStretch(710, 'remote');
     call.push(pcmStretch(200, 'self')); // Ends exactly at the cutoff; no retained samples.
     call.push(self); // Enqueued before the resume acknowledgment.
     expect(send).not.toHaveBeenCalled();
+    expect(onGap).not.toHaveBeenCalled();
     resume.resolve(snapshot());
     await flush();
+    expect(onGap).toHaveBeenCalledTimes(2); // The whole first self stretch and the second one's prefix.
     const invalid = pcmStretch(699, 'remote');
     invalid.wav[36] = 0; // Not canonical data framing; it must not be rewritten.
     call.push(invalid);
     call.push(pcmStretch(-1, 'remote', 2_000)); // Predates this session even though it overlaps the cutoff.
     call.push({ ...remote, sessionId: 'stale' });
+    call.push(pcmStretch(200, 'remote')); // Fully stale, but arrives after resume.
     call.push(remote); // Received after the acknowledgment, but its first samples predate it.
+    call.push(fresh);
     await call.finish();
-    expect(ids(send)).toEqual(['self:700', 'remote:700']);
-    expect(onGap).not.toHaveBeenCalled();
-    for (const [i, event] of [self, remote].entries()) {
+    expect(ids(send)).toEqual(['self:700', 'remote:700', 'remote:710']);
+    expect(onGap).toHaveBeenCalledTimes(5); // Two per lane plus the malformed crossing WAV.
+    for (const [i, event] of [self, remote, fresh].entries()) {
       const form = send.mock.calls[i]?.[1]?.body as FormData;
       const bytes = await (form.get('audio') as File).arrayBuffer();
       const data = new DataView(bytes);
-      const skipped = (1_700 - event.startedAtMs) * 32;
+      const skipped = Math.max(0, 1_700 - event.startedAtMs) * 32;
       expect(data.getUint32(4, true)).toBe(bytes.byteLength - 8);
       expect(data.getUint32(40, true)).toBe(event.durationMs * 32 - skipped);
       expect(new Uint8Array(bytes, 44)).toEqual(event.wav.subarray(44 + skipped));
