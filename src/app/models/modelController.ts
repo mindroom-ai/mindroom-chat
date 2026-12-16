@@ -116,6 +116,7 @@ type Command = {
   scope: Scope;
   runtime: ModelRuntime;
   agentUserIds: string[];
+  offer?: RoomCatalog;
   operation: 'set' | 'reset';
   /** The catalog key, which the selection reports once the runtime applies it. */
   model?: string;
@@ -196,6 +197,14 @@ const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   ...(supportsRootModel(catalog) && { supportsRootModel: true }),
   inherited: catalog.response.selection.inherited,
 });
+const offerScopeKey = ({ runtime, agentUserIds, inherited }: RoomCatalog): string =>
+  JSON.stringify([
+    runtime.id,
+    [...new Set(agentUserIds)].sort(),
+    [...new Set(inherited.map(({ entity, user_id }) => JSON.stringify([entity, user_id])))].sort(),
+  ]);
+const sameOfferScope = (a?: RoomCatalog, b?: RoomCatalog): boolean =>
+  !!a && !!b && (a === b || offerScopeKey(a) === offerScopeKey(b));
 const mergeRuntimeCatalogs = <T extends RoomCatalog>(
   previous: readonly T[],
   incoming: readonly T[]
@@ -346,12 +355,16 @@ export class ModelController {
 
   private reseed(scope: Scope): void {
     const { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
+    const previous = scope.snapshot.runtime && this.liveOffer(scope.kept);
     scope.kept = kept;
     if (!seed.eligible && !scope.snapshot.eligible) return;
-    const { runtime, selectionUnknown, override, reasoning } = scope.snapshot;
+    const { selectionUnknown, override, reasoning } = scope.snapshot;
+    const sameScope = sameOfferScope(previous, this.liveOffer(kept));
+    if (previous && !sameScope)
+      this.updateThreadOverrides(scope, [[previous.runtime.id, null]], false);
     const knownSelection =
       seed.runtime &&
-      seed.runtime.id === runtime?.id &&
+      sameScope &&
       !(selectionUnknown || scope.needsRefresh) &&
       offersChoice(seed, override, reasoning);
     this.publish(scope, {
@@ -1021,6 +1034,7 @@ export class ModelController {
       scope,
       runtime,
       agentUserIds: this.mutationAgents(scope)!,
+      offer: this.currentRoomOffer(scope),
       operation,
       model,
       // A picked level is always named, the default too: the catalog's default may be stale.
@@ -1052,7 +1066,7 @@ export class ModelController {
       if (!threadId || !this.currentCommand(command)) return;
       let root: MatrixEvent | undefined;
       // Only an offer-backed command lacks the runtime's own confirmation of the thread.
-      if (!scope.catalogs.size) {
+      if (command.offer) {
         root =
           localRoot(threadId) ?? new MatrixEvent(await this.mx.fetchRoomEvent(roomId, threadId));
         if (!this.currentCommand(command)) return;
@@ -1072,6 +1086,7 @@ export class ModelController {
       if (!this.currentCommand(command)) return;
       if (
         (root && !isModelThreadRoot(localRoot(threadId) ?? root, roomId, threadId)) ||
+        (command.offer && !sameOfferScope(command.offer, this.currentRoomOffer(scope))) ||
         scope.snapshot.runtime?.id !== runtime.id ||
         !this.mutationAgents(scope) ||
         !hasJoinedModelAgent(this.mx, scope.room, runtime, command.agentUserIds) ||
@@ -1240,7 +1255,9 @@ export class ModelController {
       const override = command.model ?? null;
       const reasoning = command.level ?? null;
       const catalog = scope.catalogs.get(command.runtime.id);
-      if (catalog) {
+      const matchesOffer =
+        !command.offer || sameOfferScope(command.offer, this.currentRoomOffer(scope));
+      if (catalog && matchesOffer) {
         catalog.response = {
           ...catalog.response,
           selection: {
@@ -1250,11 +1267,11 @@ export class ModelController {
           },
         };
       }
-      this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
+      if (matchesOffer) this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
       this.publish(scope, {
         pending: !!scope.send,
         ...(scope.snapshot.runtime?.id === command.runtime.id &&
-          (catalog || offersChoice(scope.snapshot, override, reasoning)
+          (matchesOffer && (catalog || offersChoice(scope.snapshot, override, reasoning))
             ? { override, reasoning, selectionUnknown: undefined }
             : { override: null, reasoning: null, selectionUnknown: true })),
         error: undefined,

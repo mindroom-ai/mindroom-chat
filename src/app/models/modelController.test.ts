@@ -2666,18 +2666,50 @@ describe('model mutation acknowledgement', () => {
       h.send.mock.calls[call]![2] as unknown as Record<string, any>;
 
     it.each([
-      ['removes the model', [], false, false],
-      ['removes the level', [{ ...sol, reasoning_levels: ['high'] }], false, false],
-      ['removes the model before the ACK', [], true, false],
-      ['keeps the choice', [sol], false, true],
-      ['keeps a known reset', [], false, true],
+      ['removes the model', [], 'after ACK', false],
+      ['removes the level', [{ ...sol, reasoning_levels: ['high'] }], 'after ACK', false],
+      ['removes the model before the ACK', [], 'before ACK', false],
+      ['keeps the choice', [sol], 'after ACK', true],
+      ['keeps a known reset', [], 'after ACK', true],
+      ['adds an agent', [sol], 'after ACK', false],
+      ['adds a team before the ACK', [sol], 'before ACK', false],
+      ['adds a team before send', [sol], 'before send', false],
+      ['reorders identities and changes defaults', [sol], 'after ACK', true],
     ] as const)(
       'rechecks an offer pick when a sibling catalog %s',
-      async (change, models, lateAck, known) => {
+      async (change, models, timing, known) => {
         const h = setup();
         const fast = { key: 'fast', provider: 'openai', id: 'model' };
-        await h.discover({ models: [fast, sol] }, h.room, '$earlier');
+        const second = '@mindroom_second:test';
+        const extra = change === 'adds an agent' ? '@mindroom_extra:test' : '@mindroom_team:test';
+        const addsIdentity = change.startsWith('adds');
+        h.member(second);
+        h.member(extra); // Already joined; only its addressability changes in the new offer.
+        const agentIds = [helper, second];
+        const inherited = [
+          { entity: 'helper', user_id: helper, model: 'fast' },
+          { entity: 'second', user_id: second, model: 'fast' },
+        ];
+        await h.discover(
+          {
+            models: [fast, sol],
+            agent_user_ids: agentIds,
+            selection: { override: null, inherited },
+          },
+          h.room,
+          '$earlier'
+        );
         h.controller.subscribe(h.room, '$root', () => {});
+        let resolveRoot: (() => void) | undefined;
+        if (timing === 'before send') {
+          const root = h.room.findEventById('$root')!.event;
+          h.room.forgetKnownEvent('$root');
+          h.fetchEvent.mockReturnValue(
+            new Promise((resolve) => {
+              resolveRoot = () => resolve(root);
+            })
+          );
+        }
         const reset = change === 'keeps a known reset';
         if (reset) h.controller.resetToRoomDefault(h.room, '$root');
         else h.controller.selectModel(h.room, '$root', 'sol', 'xhigh');
@@ -2690,21 +2722,45 @@ describe('model mutation acknowledgement', () => {
           );
           await flush();
         };
-        if (!lateAck) await ack();
+        if (timing === 'after ACK') await ack();
 
         h.controller.subscribe(h.room, '$reload', () => {});
         await flush();
-        h.response(h.request(), { models: [fast, ...models] });
+        const nextAgents = [...agentIds];
+        const nextInherited = [...inherited];
+        if (change === 'adds an agent') nextAgents.push(extra);
+        if (addsIdentity) nextInherited.push({ entity: 'extra', user_id: extra, model: 'fast' });
+        const reordered = change === 'reorders identities and changes defaults';
+        if (reordered) {
+          nextAgents.reverse();
+          nextInherited.reverse();
+        }
+        h.response(h.request(), {
+          models: [fast, ...models],
+          agent_user_ids: nextAgents,
+          selection: {
+            override: null,
+            inherited: reordered
+              ? nextInherited.map((entry) => ({ ...entry, model: 'sol' }))
+              : nextInherited,
+          },
+        });
         await flush();
-        if (lateAck) await ack();
+        if (timing === 'before ACK') await ack();
+        if (timing === 'before send') {
+          resolveRoot!();
+          await flush();
+          expect(h.send).not.toHaveBeenCalled();
+        }
         expect(h.snapshot()).toMatchObject({
+          pending: false,
           canMutate: true,
           override: known && !reset ? 'sol' : null,
           reasoning: known && !reset ? 'xhigh' : null,
           selectionUnknown: known ? undefined : true,
         });
         expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual(
-          reset ? [] : [{ runtimeId: h.snapshot().runtime?.id, override: 'sol' }]
+          reset || addsIdentity ? [] : [{ runtimeId: h.snapshot().runtime?.id, override: 'sol' }]
         );
       }
     );
