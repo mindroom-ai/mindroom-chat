@@ -27,6 +27,7 @@ import {
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { useLayoutEffect, useMemo, useState } from 'react';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getLoadedThreadSilentRuns,
@@ -54,6 +55,7 @@ import {
 import {
   isSilentScheduledEvent,
   readSilentRun,
+  readRunningSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
@@ -78,6 +80,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useWindowKeepsNewestRow } from './roomTimelinePaginationWindow';
 import { SilentRunBreak } from './SilentRunAuditCard';
+import { selectRunningSilentRuns } from './silentRunPresentation';
 import { DAY_DIVIDER_ESTIMATE_PX } from './timelineRowEstimate';
 import { useTimelinePagination } from './timelinePaginationController';
 import { projectThreadSilentRuns, useThreadSilentRuns } from './useThreadSilentRuns';
@@ -347,6 +350,7 @@ function ThreadLiveHistory({ room }: { room: Room }) {
   );
   return (
     <MatrixClientProvider value={room.client}>
+      <ClientConfigProvider value={{}}>
       {renderTimelineTiles({
         virtualItems: rows.map((item, index) => ({
           index, key: item.getId()!, size: 40, start: index * 40, end: (index + 1) * 40, lane: 0,
@@ -363,6 +367,7 @@ function ThreadLiveHistory({ room }: { room: Room }) {
         isQuietMarkerRow: () => false,
         measureElement: vi.fn(),
       })}
+      </ClientConfigProvider>
     </MatrixClientProvider>
   );
 }
@@ -371,13 +376,15 @@ describe('live silent replies', () => {
   it('opens collapsed on reload and Stops the exact original without an agent reaction', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
-    const checkpoint = event('$checkpoint', 10, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
-      'm.new_content': { ...parent.getContent(), body: 'Sample checkpoint' },
-    });
+    const checkpoint = (id: string, offset: number, body: string) =>
+      event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+        'm.new_content': { ...parent.getContent(), body },
+      });
+    let latest = checkpoint('$checkpoint', 10, 'Sample checkpoint');
     working(room, parent);
     const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
-      chunk: id === ROOT ? [wire(parent)] : [wire(checkpoint)],
+      chunk: id === ROOT ? [wire(parent)] : [wire(latest)],
     }));
     vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
     const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
@@ -389,6 +396,10 @@ describe('live silent replies', () => {
     fireEvent.click(pill);
     expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
+    latest = checkpoint('$reconnected', 20, 'Recovered progress');
+    act(() => { mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting); });
+    expect(await screen.findByText('Recovered progress')).toBeTruthy();
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(stop);
     await waitFor(() => expect(send).toHaveBeenCalledWith(ROOM, null, 'm.reaction', {
       'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
@@ -414,10 +425,60 @@ describe('live silent replies', () => {
     }));
     render(<ThreadLiveHistory room={room} />);
     const pill = await screen.findByRole('button', { name: /silent run/i });
-    expect(screen.getAllByRole('button', { name: 'Stop reply' })).toHaveLength(1);
+    const stops = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Stop reply' });
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.disabled).toBe(true);
     fireEvent.click(pill);
     expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
     expect(screen.queryByText('Old progress')).toBeNull();
+  });
+
+  it('recovers after a late key without exposing Stop when the backend disables it', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    parent.getContent()[RUN].show_stop_button = false;
+    delete parent.getContent()['m.relates_to'];
+    working(room, parent);
+    const unreadable = cipher('$live', 0, { ...reference(), ...quiet });
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(unreadable)] : [],
+    }));
+    render(<ThreadLiveHistory room={room} />);
+    await waitFor(() => expect(decrypt).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /silent run/i })).toBeNull();
+    const encrypted = decrypt.mock.calls[0]![0];
+    await act(async () => {
+      await encrypted.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: parent.event }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, encrypted);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /silent run/i }));
+    expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+  });
+
+  it('uses a room-mode parent without reference only when leased or state publication was denied', () => {
+    const { room } = fixture();
+    const parent = liveRun();
+    const content = parent.getOriginalContent();
+    delete content[RUN].thread_id;
+    expect(readRunningSilentRun(parent)).toBeUndefined();
+    delete content['m.relates_to'];
+    expect(readRunningSilentRun(parent)?.threadId).toBeNull();
+    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
+    const state = (restriction: number) => new MatrixEvent({
+      ...wire(event('$levels', 0, 'm.room.power_levels', {
+        events: { [MINDROOM_ACTIVE_RUNS_EVENT]: restriction },
+      })),
+      state_key: '',
+    });
+    room.currentState.setStateEvents([state(50)]);
+    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([readRunningSilentRun(parent)]);
+    expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
+    working(room, parent, false);
+    expect(selectRunningSilentRuns(room, [parent], [], null)).toEqual([]);
   });
 });
 
