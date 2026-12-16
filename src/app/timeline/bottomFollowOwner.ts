@@ -1,5 +1,6 @@
 import type { MutableRefObject } from 'react';
 import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+import type { ThreadOpeningChoice } from './threadOpeningUnread';
 
 /**
  * The shared pin request. Footer producers set `footerPinDeferred`; live arrivals and edits set
@@ -21,7 +22,10 @@ export const requestBottomPin = (
 };
 
 type Geometry = Parameters<typeof isAtLatestEdge>[0];
-export type ThreadOpeningDestination = 'latest' | 'target' | 'restore' | 'none';
+type InitialDestination = 'latest' | 'target' | 'restore' | 'none' | 'pending';
+type ThreadOpeningDestination = InitialDestination | ThreadOpeningChoice;
+const automaticallyPlaced = (destination: InitialDestination) =>
+  destination === 'latest' || destination === 'pending';
 
 /** Explicit intent may cross a gap; otherwise only the actual latest edge follows. */
 export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
@@ -31,6 +35,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let threadVisit: string | undefined;
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
+  let deliberateLatest = false;
+  let provisionalContent = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
   let onRowLayersClosed: (() => void) | undefined;
@@ -41,25 +47,47 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     canceledThrough = readCount();
     revision += 1;
   };
-  const threadDestination = (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
+  const threadDestination = (visit: string, nextVisit: InitialDestination = 'none') =>
     threadVisit === visit ? destination : nextVisit;
   // Only the render planning the next visit can use the route's initial destination.
-  const isOpeningThread = (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
-    threadVisit === visit ? opening : nextVisit === 'latest';
+  const isOpeningThread = (visit: string, nextVisit: InitialDestination = 'none') =>
+    threadVisit === visit ? opening : automaticallyPlaced(nextVisit);
+  const allowsThreadGapRead = () => deliberateLatest;
+  const mayFollowThreadEdge = () =>
+    deliberateLatest ||
+    (!provisionalContent &&
+      destination !== 'gap' &&
+      !(typeof destination === 'object' && (opening || destination.incomplete)) &&
+      !(destination === 'pending' && opening));
   return {
-    commitThreadVisit: (visit: string, initialDestination: ThreadOpeningDestination) => {
+    commitThreadVisit: (visit: string, initialDestination: InitialDestination) => {
       if (threadVisit === visit) return;
       threadVisit = visit;
       cancelPins();
       destination = initialDestination;
-      opening = destination === 'latest';
+      opening = automaticallyPlaced(initialDestination);
+      deliberateLatest = false;
+      provisionalContent = false;
       contact = undefined;
       rowLayers.clear();
     },
     isOpeningThread,
-    isOpeningThreadAtLatest: (visit: string, nextVisit: ThreadOpeningDestination = 'none') =>
+    isOpeningThreadAtLatest: (visit: string, nextVisit: InitialDestination = 'none') =>
       isOpeningThread(visit, nextVisit) && threadDestination(visit, nextVisit) === 'latest',
     threadDestination,
+    resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
+      if (threadVisit !== visit || !opening || destination !== 'pending') return false;
+      destination = choice;
+      return true;
+    },
+    completeUnreadPlacement: (visit: string) => {
+      if (threadVisit === visit) opening = false;
+    },
+    allowsThreadGapRead,
+    mayFollowThreadEdge,
+    setThreadProvisionalContent: (visit: string, pending: boolean) => {
+      if (threadVisit === visit) provisionalContent = pending;
+    },
     pauseForContact: (token: object) => {
       intent = undefined;
       canceledThrough = readCount();
@@ -93,6 +121,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
       opening = false;
+      deliberateLatest = true;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
       intent = kind === 'own-send' ? 'own-send' : 'explicit';
@@ -104,7 +133,9 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     isArmed: () => intent !== undefined,
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
-      canAutoWrite() && (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
+      canAutoWrite() &&
+      (intent !== undefined ||
+        (mayFollowThreadEdge() && !!scroll && isAtLatestEdge(scroll, latestAtTop))),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;

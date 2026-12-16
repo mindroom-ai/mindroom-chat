@@ -18,6 +18,7 @@ import {
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
 import { isAtHeldListEnd } from './timelineLiveEnd';
+import { unreadDividerFitsAtEnd } from './timelineOpeningGeometry';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
@@ -151,8 +152,7 @@ export const settleShortUnreadOpening = (
   if (!divider?.isConnected || !root.contains(divider)) return false;
   const gap = root.scrollHeight - root.clientHeight - root.scrollTop;
   if (gap <= 1) return false;
-  const viewTop = root.getBoundingClientRect().top + readScrollPadding(root).top;
-  if (divider.getBoundingClientRect().top - gap < viewTop - 1) return false;
+  if (!unreadDividerFitsAtEnd(root, divider, gap)) return false;
   beforeScroll?.();
   scrollToBottom(root, 'instant');
   return true;

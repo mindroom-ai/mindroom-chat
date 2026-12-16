@@ -291,9 +291,11 @@ export function ThreadLoadOlderLine({
 export function ThreadLoadingLines({
   loadError,
   loading,
+  incompleteUnread,
 }: {
   loadError: boolean;
   loading: boolean;
+  incompleteUnread?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -302,6 +304,13 @@ export function ThreadLoadingLines({
         <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
           <Text size="T300" priority="300">
             {t('mindroomUi.threads.mindroomRoomTimeline.failedToLoadThisThread')}
+          </Text>
+        </Box>
+      )}
+      {incompleteUnread && (
+        <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
+          <Text size="T300" priority="300">
+            {t('mindroomUi.threads.mindroomRoomTimeline.earlierUnread')}
           </Text>
         </Box>
       )}

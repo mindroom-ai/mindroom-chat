@@ -110,6 +110,7 @@ export type TimelineScrollLedgerControllerOptions = {
   opensAtLatest?: boolean;
   suspendThreadHistoryAnchor?: boolean;
   threadOpeningVisit?: string;
+  threadOpeningIndex?: number;
   editingRowKey?: string;
   explicitFoldIntent?: object;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
@@ -185,6 +186,7 @@ export const useTimelineScrollLedgerController = ({
   opensAtLatest = false,
   suspendThreadHistoryAnchor = false,
   threadOpeningVisit,
+  threadOpeningIndex,
   editingRowKey,
   foldedRowKeys = EMPTY_KEYS,
   closedBreakKeys = EMPTY_KEYS,
@@ -602,9 +604,10 @@ export const useTimelineScrollLedgerController = ({
             )
           : defaultRangeExtractor(range);
       const indexes = mergeRange(base, range);
-      return retainedIndex === undefined || indexes.includes(retainedIndex)
-        ? indexes
-        : [...indexes, retainedIndex].sort((a, b) => a - b);
+      const extra = [retainedIndex, threadOpeningIndex].filter(
+        (index): index is number => index !== undefined && !indexes.includes(index)
+      );
+      return extra.length ? [...new Set([...indexes, ...extra])].sort((a, b) => a - b) : indexes;
     },
     [
       mergeRange,
@@ -612,6 +615,7 @@ export const useTimelineScrollLedgerController = ({
       projector,
       retainedIndex,
       threadId,
+      threadOpeningIndex,
       threadResizeTick,
       threadSizeVersion,
     ]

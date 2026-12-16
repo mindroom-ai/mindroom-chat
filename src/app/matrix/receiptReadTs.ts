@@ -344,6 +344,7 @@ export const exactThreadReceiptState = (
     knownEvents = [],
     knownTargets,
     includeUnresolvedUnthreaded = true,
+    onUnresolved,
   }: {
     thread?: Thread | null | undefined;
     lookup?: RoomReceiptLookup | undefined;
@@ -351,6 +352,7 @@ export const exactThreadReceiptState = (
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
     /** Display can estimate with receipt time; sending must use actual event positions. */
     includeUnresolvedUnthreaded?: boolean;
+    onUnresolved?: () => void;
   } = {}
 ) => {
   const readPositions = new Map<string | undefined, number>();
@@ -367,6 +369,7 @@ export const exactThreadReceiptState = (
       : undefined;
     if (resolved !== undefined) advance(eventId, resolved);
     else if (includeUnresolvedUnthreaded) advance(eventId, ts);
+    else onUnresolved?.();
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
@@ -380,6 +383,7 @@ export const exactThreadReceiptState = (
           ? getThreadReceiptTargetTs(userId, roomId, threadId, id)
           : undefined;
     if (typeof ts === 'number' && Number.isFinite(ts)) advance(id, ts);
+    else onUnresolved?.();
   }
   return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
 };

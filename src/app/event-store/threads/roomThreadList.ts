@@ -41,7 +41,7 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
  * A reply that can leave its thread unread: not an agent's title notice, which never counts
  * (design decision #17), as the server never counts one in a room it can read (Tuwunel #149).
  */
-const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
+export const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
 
 const extraReplies = (thread: Thread) => [

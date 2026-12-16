@@ -102,6 +102,12 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
+import {
+  getCachedLongTextContent,
+  getLongTextSource,
+  subscribeLongTextHydration,
+} from '../matrix/protocol/longText';
+import { resolveThreadOpening } from './threadOpeningUnread';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
@@ -187,7 +193,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ? 'restore'
       : isLocalEchoEventId(threadId)
         ? 'none'
-        : 'latest';
+        : forkAt
+          ? 'latest'
+          : 'pending';
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -317,6 +325,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   // Completing a restored place does not open the same visit at the bottom. Fork previews
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThreadAtLatest(visit, initialDestination);
+  const openingDestination = bottomFollow.threadDestination(visit, initialDestination);
+  const unreadOpening = typeof openingDestination === 'object' ? openingDestination : undefined;
+  const unreadMarkerRef = useRef<HTMLDivElement>(null);
+  const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
+  const incompleteOpening = openingDestination === 'gap' || !!unreadOpening?.incomplete;
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, initialDestination);
@@ -859,6 +872,47 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHiddenBeforeFolding,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const isHiddenBeforeTurnFolds = useCallback(
+    (event: MatrixEvent) =>
+      !!silentRuns?.breaks.has(event.getId() ?? '') ||
+      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
+      workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
+      isHiddenBeforeFolding(event),
+    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
+  );
+  const decideOpening = (deadline = false) => {
+    if (!bottomFollow.isOpeningThread(visit) || bottomFollow.threadDestination(visit) !== 'pending')
+      return false;
+    const { open, history } = session.snapshot;
+    if (!deadline && (!open.settled || open.firstPaintHeld)) return false;
+    const choice =
+      viewerId && threadEvents.length
+        ? resolveThreadOpening({
+            room,
+            thread: threadState.thread,
+            threadId,
+            viewerId,
+            events: ownThreadEvents,
+            complete:
+              history.backwardBoundaryConfirmed && timelineAtLiveEnd && !open.firstPaintHeld,
+            visibleRow: (id, event) => {
+              const anchor = attachmentSends.anchorByTail.get(id);
+              if (anchor && threadEventIndexMap.has(anchor)) return anchor;
+              return threadEventIndexMap.has(id) &&
+                !isHiddenBeforeTurnFolds(event) &&
+                !secretRequestTimeline.hiddenEventIds.has(id)
+                ? id
+                : undefined;
+            },
+          })
+        : 'gap';
+    if (!bottomFollow.resolveThreadOpening(visit, choice)) return false;
+    forceLayoutRender();
+    return true;
+  };
+  useLayoutEffect(() => {
+    decideOpening();
+  });
   const collectBreakBeforeEventIds = useCallback(() => {
     void rowDataRevision;
     void silentWakeRevision;
@@ -870,7 +924,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       : (room.getUnfilteredTimelineSet().getTimelines?.() ?? []).flatMap((timeline) =>
           timeline.getEvents().filter((event) => eventBelongsToThread(event, threadId))
         );
-    return collectThreadSilentWakeBreaks(
+    const breaks = collectThreadSilentWakeBreaks(
       forkPoint ? readThreadEvents : ownThreadRows,
       forkPrefix.events,
       threadEvents,
@@ -882,7 +936,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       },
       threadId
     );
+    return unreadOpening ? new Set([...(breaks ?? []), unreadOpening.eventId]) : breaks;
   }, [
+    unreadOpening,
     forkPoint,
     forkPrefix.events,
     mx,
@@ -940,14 +996,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [getRowContent, pluginGroups]
   );
   const groupedTailIds = pluginGroups?.hiddenEventIds;
-  const isHiddenBeforeTurnFolds = useCallback(
-    (event: MatrixEvent) =>
-      !!silentRuns?.breaks.has(event.getId() ?? '') ||
-      threadSummaryTimeline.hiddenEventIds.has(event.getId() ?? '') ||
-      workflowRunShelves.hiddenEventIds.has(event.getId() ?? '') ||
-      isHiddenBeforeFolding(event),
-    [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
-  );
   const isTurnRowSkipped = useMemo(
     () =>
       groupedTailIds
@@ -969,6 +1017,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => indexThreadBackgroundJobs(backgroundJobs).get(threadId),
     [backgroundJobs, threadId]
   );
+  const turnPins = useMemo(
+    () => (unreadOpening ? new Set([...pinnedRowIds, unreadOpening.eventId]) : pinnedRowIds),
+    [pinnedRowIds, unreadOpening]
+  );
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
@@ -978,7 +1030,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineSet: rowTimelineSet,
     isSkipped: isTurnRowSkipped,
     isQuietMarker: isTurnQuietMarker,
-    pinnedIds: pinnedRowIds,
+    pinnedIds: turnPins,
     backgroundState,
   });
   const closedBreakKeys = useMemo(
@@ -993,6 +1045,20 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadTailLoaded,
   });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
+  // A short preview isn't evidence that the full answer fits at the live edge.
+  const coldUnread =
+    unreadIndex !== undefined &&
+    threadEvents.slice(unreadIndex).some((row) => {
+      const source = getLongTextSource(getRowContent(row));
+      return !!source && !getCachedLongTextContent(source, mx);
+    });
+  useLayoutEffect(() => {
+    bottomFollow.setThreadProvisionalContent(visit, coldUnread);
+  }, [bottomFollow, visit, coldUnread]);
+  useEffect(
+    () => (coldUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
+    [coldUnread, mx]
+  );
   useThreadReadingPlace(threadReadingMemory, scrollElement, restoring, atLiveEndRef);
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
@@ -1103,6 +1169,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     threadOpeningVisit: visit,
+    threadOpeningIndex:
+      unreadIndex !== undefined && bottomFollow.isOpeningThread(visit)
+        ? unreadIndex + threadLeadingOffset
+        : undefined,
     editingRowKey: attachmentEditId
       ? (attachmentSends.anchorByTail.get(attachmentEditId) ?? attachmentEditId)
       : feature.editingEventId,
@@ -1211,13 +1281,49 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadUserScrolled,
     timelineAtLiveEnd,
   });
+  const followRepairedEdits = useTimelineLiveEnd({
+    ...timelineLiveEndBase(mx, scroll, list),
+    roomId: room.roomId,
+    surface: 'thread',
+    threadOpening: {
+      visit,
+      hasRows: threadEvents.length > 0,
+      scrollThreadToEnd,
+      setAtBottom,
+      unread: unreadOpening && {
+        divider: unreadMarkerRef,
+        scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
+      },
+    },
+    recordReaderChoice: ledger.recordReaderChoice,
+    hasThreadReaderChoice: ledger.hasThreadReaderChoice,
+    itemCount,
+    latestAtTop: false,
+    committedView: `${viewKey}|${viewMode}`,
+    focusItem,
+    matchesReply: (id) =>
+      id !== displayOnlyEvent?.getId() &&
+      (ownThreadEventIndexMapRef.current.has(id) ||
+        room.findEventById(id)?.threadRootId === threadId),
+    atLiveEndRef,
+  });
   const openingInactive = useCallback(
-    () => !bottomFollow.isOpeningThread(visit),
-    [bottomFollow, visit]
+    () =>
+      !bottomFollow.isOpeningThread(visit) ||
+      (typeof openingDestination === 'object' && unreadIndex === undefined),
+    [bottomFollow, openingDestination, unreadIndex, visit]
   );
   const hideOpeningThreadRows = useThreadOpeningReveal({
-    viewKey,
-    opensAtLatest: openingAtLatest,
+    viewKey: visit,
+    opensAtLatest: openingAtLatest || openingDestination === 'gap',
+    waitsForUnread: openingDestination === 'pending' || !!unreadOpening,
+    onDeadline: forkAt
+      ? undefined
+      : () => {
+          if (decideOpening(true)) return true;
+          if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+          return false;
+        },
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1228,6 +1334,27 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewportSize: virtualizer.scrollRect?.height,
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
+  useLayoutEffect(() => {
+    if (!hideOpeningThreadRows && openingDestination === 'gap')
+      bottomFollow.completeUnreadPlacement(visit);
+  }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
+  const canReadOpening = useCallback(
+    () =>
+      !hideOpeningThreadRows &&
+      (bottomFollow.allowsThreadGapRead() ||
+        (!coldUnread &&
+          !incompleteOpening &&
+          (openingDestination !== 'pending' ||
+            session.snapshot.history.backwardBoundaryConfirmed))),
+    [
+      bottomFollow,
+      coldUnread,
+      hideOpeningThreadRows,
+      incompleteOpening,
+      openingDestination,
+      session.snapshot.history.backwardBoundaryConfirmed,
+    ]
+  );
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
       isHiddenBeforeTurnFolds(event) ||
@@ -1255,6 +1382,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     isHidden: isReplyAboveRowHidden,
     folds: turnFolds.view,
     displayOnlyEvent,
+    canReadFinish: canReadOpening,
+    requiresUnreadEnd: () => !!unreadOpening && !bottomFollow.allowsThreadGapRead(),
     onVisibleFinish: (finish) => {
       const { thread } = threadState;
       if (thread) {
@@ -1289,6 +1418,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       threadEvents: readThreadEvents,
       threadTailLoaded: threadTailLoaded && !restoring,
       timelineAtLiveEnd: timelineAtLiveEnd && !restoring,
+      canReadThreadEnd: canReadOpening,
     }
   );
 
@@ -1422,7 +1552,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     showLoadOlder: showThreadLoadOlder && !hideOpeningThreadRows && !find.open,
     hasUserScrollIntent: threadUserScrolled,
     readerTookOver: openingInactive,
-    allowShortWheel: initialDestination === 'latest' && !forkAt && session.snapshot.open.settled,
+    allowShortWheel: initialDestination === 'pending' && session.snapshot.open.settled,
     leadingOffset: threadLeadingOffset,
     paginateBack: threadPagination.paginateBack,
   });
@@ -1445,24 +1575,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const { paginateBack: paginateThreadBack } = threadPagination;
   const handleLoadOlderThread = useCallback(() => void paginateThreadBack(), [paginateThreadBack]);
-
-  const followRepairedEdits = useTimelineLiveEnd({
-    ...timelineLiveEndBase(mx, scroll, list),
-    roomId: room.roomId,
-    surface: 'thread',
-    threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
-    recordReaderChoice: ledger.recordReaderChoice,
-    hasThreadReaderChoice: ledger.hasThreadReaderChoice,
-    itemCount,
-    latestAtTop: false,
-    committedView: `${viewKey}|${viewMode}`,
-    focusItem,
-    matchesReply: (id) =>
-      id !== displayOnlyEvent?.getId() &&
-      (ownThreadEventIndexMapRef.current.has(id) ||
-        room.findEventById(id)?.threadRootId === threadId),
-    atLiveEndRef,
-  });
 
   const onEditsApplied = useCallback(() => {
     followRepairedEdits();
@@ -1574,6 +1686,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         <ThreadLoadingLines
           loadError={session.snapshot.open.loadError}
           loading={threadEvents.length === 0 && threadInitialRenderMode === 'loading'}
+          incompleteUnread={openingDestination === 'gap' && !hideOpeningThreadRows}
         />
       }
       scroll={scroll}
@@ -1585,7 +1698,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
-      atBottom={atBottom}
+      atBottom={atBottom && (!incompleteOpening || bottomFollow.allowsThreadGapRead())}
       replyAbove={
         replyAbove.shown && (
           <ReplyAboveAction
@@ -1611,10 +1724,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
         readingPlace.current?.finish();
         handleJumpToLatestTap();
+        forceLayoutRender();
       }}
       tiles={{
         threadId,
         threadEvents,
+        threadUnreadIndex: unreadIndex,
+        incompleteUnread: unreadOpening?.incomplete,
+        unreadMarkerRef,
         threadLoadOlderAt,
         threadLoadOlderNode: showThreadLoadOlder ? (
           <ThreadLoadOlderLine

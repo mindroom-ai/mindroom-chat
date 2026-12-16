@@ -136,6 +136,8 @@ export const useThreadReplyAbove = ({
   isHidden,
   folds,
   displayOnlyEvent,
+  requiresUnreadEnd,
+  canReadFinish,
   onVisibleFinish,
 }: CandidateOptions & {
   viewKey: string;
@@ -145,6 +147,9 @@ export const useThreadReplyAbove = ({
   list: TimelineListLedger;
   /** A displayed row that is not part of the thread's readable history. */
   displayOnlyEvent?: MatrixEvent;
+  /** For an opening backlog, the first line of an answer isn't its finish. */
+  requiresUnreadEnd?: () => boolean;
+  canReadFinish?: () => boolean;
   onVisibleFinish: (finish: MatrixEvent) => void;
 }) => {
   const room = thread?.room;
@@ -218,6 +223,9 @@ export const useThreadReplyAbove = ({
         (foldedAnchors.has(id) ? tile : getEventElementById(tile, id))?.getBoundingClientRect();
       const isVisible = (row: DOMRect | undefined) =>
         !!row && row.bottom > row.top && row.bottom > top && row.top < bottom;
+      const requiresEnd = requiresUnreadEnd?.();
+      const reached = (row: DOMRect | undefined) =>
+        !!row && isVisible(row) && (!requiresEnd || row.bottom <= bottom + 1);
       const state =
         thread && receiptEvents.size
           ? getThreadReadState(thread, viewerId, undefined, receiptEvents)
@@ -247,11 +255,11 @@ export const useThreadReplyAbove = ({
             (!thread || !viewerId || !isThreadFinishRead(thread, viewerId, finish, state));
           if (!unreadReply && !unreadFinish) continue;
           const tile = mountedTile(foldedAnchors.get(id) ?? id);
-          if (!isVisible(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
+          if (!reached(replyBounds(id, tile) ?? tile?.getBoundingClientRect())) return true;
         }
         return false;
       };
-      const reading = !outOfSight && readerSees();
+      const reading = !outOfSight && readerSees() && canReadFinish?.() !== false;
       let finishToRead: Extract<Candidate, { finish: MatrixEvent }> | undefined;
       for (const candidate of candidates) {
         const mounted = mountedTile(candidate.anchorId);
@@ -259,14 +267,15 @@ export const useThreadReplyAbove = ({
         if (candidate.kind !== 'streaming') {
           const { finish, finishId } = candidate;
           const visible = isVisible(row);
+          const reachedEnd = reached(row);
           const viewedBefore = viewed.has(finishId);
           if (!visible && !viewedBefore && !candidate.canNotify) continue;
           if (thread && viewerId && isThreadFinishRead(thread, viewerId, finish, state)) continue;
-          if (reading && visible) viewed.add(finishId);
+          if (reading && reachedEnd) viewed.add(finishId);
           if (
             reading &&
             !finishToRead &&
-            (visible || viewedBefore) &&
+            (reachedEnd || viewedBefore) &&
             !sent.has(finishId) &&
             candidate.replyId !== displayOnlyEvent?.getId() &&
             viewerId !== candidate.senderId &&

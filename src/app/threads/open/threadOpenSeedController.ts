@@ -38,7 +38,9 @@ export const createThreadOpenSeedSession = ({
 }: CreateThreadOpenSeedSessionOptions): ThreadOpenSeedSession => {
   const initialRoomThreadEvents = getLoadedRoomThreadEvents(room, threadId);
   const hasInitialRoomThreadVisibleEvents = initialRoomThreadEvents.length > 0;
-  const initialThreadMemorySeedEvents = loadLatestHistory ? getThreadOpenSeedSnapshot(room, threadId) : [];
+  const initialThreadMemorySeedEvents = loadLatestHistory
+    ? getThreadOpenSeedSnapshot(room, threadId)
+    : [];
   const initialThreadModelSeedEvents = loadLatestHistory
     ? getLoadedThreadModelSeedEvents(room, threadId, initialThreadMemorySeedEvents)
     : [];

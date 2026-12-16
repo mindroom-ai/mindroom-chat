@@ -6,6 +6,33 @@ import {
 } from './bottomFollowOwner';
 
 describe('bottom follow requests', () => {
+  it('owns a pending unread visit without following the provisional bottom', () => {
+    const owner = createBottomFollowOwner();
+    const edge = { scrollTop: 10, scrollHeight: 110, clientHeight: 100 };
+    owner.commitThreadVisit('a', 'pending');
+    expect(owner.isOpeningThread('a')).toBe(true);
+    expect(owner.isOpeningThreadAtLatest('a')).toBe(false);
+    expect(owner.isFollowing(edge)).toBe(false);
+    expect(owner.resolveThreadOpening('a', { eventId: '$first', incomplete: false })).toBe(true);
+    expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
+    expect(owner.isFollowing(edge)).toBe(false);
+    owner.completeUnreadPlacement('a');
+    expect(owner.threadDestination('a')).toEqual({ eventId: '$first', incomplete: false });
+    expect(owner.isFollowing(edge)).toBe(true);
+  });
+
+  it('drops pending work on takeover and cannot resolve it for a new visit', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('a', 'pending');
+    owner.disarm();
+    expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
+    owner.commitThreadVisit('b', 'pending');
+    expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
+    expect(owner.resolveThreadOpening('b', 'gap')).toBe(true);
+    owner.arm();
+    expect(owner.allowsThreadGapRead()).toBe(true);
+  });
+
   it.each(['target', 'restore'] as const)('does not upgrade a %s visit to Latest', (place) => {
     const owner = createBottomFollowOwner();
     owner.commitThreadVisit('a', place);

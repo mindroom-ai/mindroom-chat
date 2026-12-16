@@ -1,0 +1,117 @@
+import { MatrixEvent, ReceiptType, type Room, type Thread } from 'matrix-js-sdk';
+import { describe, expect, it } from 'vitest';
+import { resolveThreadOpening } from './threadOpeningUnread';
+
+const rootId = '$root';
+const roomId = '!room:test';
+const reader = '@reader:test';
+const writer = '@writer:test';
+const message = (id: string, ts: number, sender = writer, content = {}) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: roomId,
+    type: 'm.room.message',
+    origin_server_ts: ts,
+    sender,
+    content: {
+      msgtype: 'm.text',
+      body: id,
+      ...(id !== rootId && { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } }),
+      ...content,
+    },
+  });
+const root = message(rootId, 10);
+const first = message('$first', 20);
+const later = message('$later', 30);
+const own = message('$own', 40, reader);
+
+const open = (
+  events: MatrixEvent[],
+  {
+    threadReceipt,
+    rootRead = true,
+    complete = true,
+    visibleRow = (id: string) => id,
+  }: {
+    threadReceipt?: string;
+    rootRead?: boolean;
+    complete?: boolean;
+    visibleRow?: (id: string) => string | undefined;
+  } = {}
+) => {
+  const room = {
+    roomId,
+    findEventById: (id: string) => events.find((event) => event.getId() === id),
+    getReadReceiptForUserId: () =>
+      rootRead ? { eventId: rootId, data: { ts: 10, thread_id: 'main' } } : undefined,
+  } as unknown as Room;
+  const thread = {
+    room,
+    id: rootId,
+    rootEvent: root,
+    events,
+    getReadReceiptForUserId: (_user: string, _real: boolean, type: ReceiptType) =>
+      threadReceipt && type === ReceiptType.Read
+        ? { eventId: threadReceipt, data: { ts: 999, thread_id: rootId } }
+        : undefined,
+  } as unknown as Thread;
+  return resolveThreadOpening({
+    room,
+    thread,
+    threadId: rootId,
+    viewerId: reader,
+    events,
+    complete,
+    visibleRow,
+  });
+};
+
+const unread = (eventId: string, incomplete = false) => ({ eventId, incomplete });
+
+describe('ordinary thread opening evidence', () => {
+  it('reads the root by the main timeline rules and puts it before unread replies', () => {
+    expect(open([root, first, later], { rootRead: false })).toEqual(unread(rootId));
+    expect(open([root, first, later])).toEqual(unread('$first'));
+    expect(open([root], { rootRead: false })).toEqual(unread(rootId));
+  });
+
+  it('does not use receipt send time and ignores own replies', () => {
+    expect(open([root, first, later, own], { threadReceipt: '$first' })).toEqual(unread('$later'));
+    expect(open([root, first, later, own], { threadReceipt: '$later' })).toBe('latest');
+  });
+
+  it('places a late finish at its original reply, not at the newer reply or the edit', () => {
+    const answer = message('$answer', 11);
+    const finish = message('$finish', 35, writer, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$answer' },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Finished.',
+        'io.mindroom.stream_status': 'completed',
+      },
+      'io.mindroom.stream_status': 'completed',
+    });
+    answer.makeReplaced(finish);
+    const events = [root, answer, first, later, finish];
+    expect(open(events, { threadReceipt: '$first' })).toEqual(unread('$answer'));
+    expect(open(events, { threadReceipt: '$finish' })).toBe('latest');
+  });
+
+  it('excludes hidden and redacted rows, but uses the row that actually shows grouped content', () => {
+    const redacted = message('$redacted', 15);
+    redacted.event.unsigned = { redacted_because: { type: 'm.room.redaction' } };
+    expect(
+      open([root, redacted, first, later], {
+        visibleRow: (id) => (id === '$first' ? undefined : id === '$later' ? '$group' : id),
+      })
+    ).toEqual(unread('$group'));
+  });
+
+  it('distinguishes a verified gap candidate, an unknown receipt, and no receipt', () => {
+    expect(open([root, first], { complete: false })).toEqual(unread('$first', true));
+    expect(open([root, first], { complete: false, threadReceipt: '$unknown' })).toBe('gap');
+    expect(open([root, own], { complete: false })).toBe('gap');
+    expect(open([root, first], { threadReceipt: '$unknown' })).toBe('gap');
+    expect(open([root, first])).toEqual(unread('$first'));
+  });
+});

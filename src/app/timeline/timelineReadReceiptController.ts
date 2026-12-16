@@ -110,6 +110,8 @@ type ReadReceiptControllerOptions = {
    */
   threadEvents?: readonly MatrixEvent[];
   threadTailLoaded?: boolean;
+  /** Checked again when the receipt frame runs, after any opening or view change. */
+  canReadThreadEnd?: () => boolean;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string };
 };
@@ -220,6 +222,7 @@ export const useTimelineReadReceiptController = (
     threadId,
     threadInitialRenderMode = 'live',
     threadTailLoaded = false,
+    canReadThreadEnd,
     timelineAtLiveEnd,
   } = options;
   const contextRef = useLatestRef<ReadContext>(options);
@@ -245,6 +248,7 @@ export const useTimelineReadReceiptController = (
       const context = contextRef.current;
       if (!mountedRef.current || context.room.roomId !== roomId || context.threadId !== threadId)
         return false;
+      if (threadId && context.canReadThreadEnd?.() === false) return false;
       const anchor = atBottomAnchorRef.current;
       if (!anchor || !atLiveEndRef.current || !readerSees()) return false;
       return isLatestAnchorInReach(anchor, getScrollElement(), latestAtTopRef.current, reach);
@@ -379,6 +383,7 @@ export const useTimelineReadReceiptController = (
     readThreadOnceLanded(contextRef.current, stillReading);
   }, [
     atBottom,
+    canReadThreadEnd,
     contextRef,
     readerSees,
     stillReading,

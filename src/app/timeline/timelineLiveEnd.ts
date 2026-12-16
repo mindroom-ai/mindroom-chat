@@ -25,6 +25,7 @@ import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS, waitForScrollQuiescence } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
+import { threadUnreadOpeningTop } from './timelineOpeningGeometry';
 import type {
   DirectLiveEndPinFollow,
   TimelineScrollLedgerController,
@@ -264,6 +265,7 @@ export interface TimelineLiveEndOptions {
   threadOpening?: {
     visit: string;
     hasRows: boolean;
+    unread?: { divider: RefObject<HTMLElement | null>; scrollToOffset: (top: number) => void };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
   };
@@ -400,12 +402,14 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
     (element: HTMLElement) => {
       const cur = latestRef.current;
       const opening = cur.threadOpening;
-      if (!opening || !bottomFollow.isOpeningThreadAtLatest(opening.visit)) return;
+      if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
       if (isDisclosureRevealActive(element)) {
         bottomFollow.disarm();
         return;
       }
       if (!opening.hasRows || !threadWriteSafe(element)) return;
+      const destination = bottomFollow.threadDestination(opening.visit);
+      if (destination === 'pending') return;
       const prev = openingPositionRef.current;
       const revision = bottomFollow.readRevision();
       const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
@@ -419,7 +423,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
           return;
         }
       }
-      return { opening, revision, correction };
+      return { opening, revision, correction, destination };
     },
     [bottomFollow, latestRef, threadWriteSafe]
   );
@@ -428,7 +432,17 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const placement = readOpening(element);
       if (!placement) return false;
       const cur = latestRef.current;
-      const { opening, revision, correction } = placement;
+      const { opening, revision, correction, destination } = placement;
+      if (typeof destination === 'object') {
+        const divider = opening.unread?.divider.current;
+        if (!divider || !element.contains(divider)) return false;
+        const top = threadUnreadOpeningTop(element, divider);
+        if (Math.abs(element.scrollTop - top) > 1) opening.unread?.scrollToOffset(top);
+        if (Math.abs(element.scrollTop - top) > 1) return false;
+        bottomFollow.completeUnreadPlacement(opening.visit);
+        opening.setAtBottom(distanceBelowView(element) <= 1 && !destination.incomplete);
+        return true;
+      }
       const previousTop = element.scrollTop;
       const firstPlacement = openingPositionRef.current?.revision !== revision;
       if (
@@ -441,7 +455,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
       return true;
     },
-    [latestRef, readOpening]
+    [bottomFollow, latestRef, readOpening]
   );
 
   const resolveActivePin = useCallback(
@@ -500,7 +514,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         return height;
       };
       const opening = readOpening(ctx.scrollElement);
-      if (opening && openingPositionRef.current?.revision === opening.revision) {
+      if (
+        opening?.destination === 'latest' &&
+        openingPositionRef.current?.revision === opening.revision
+      ) {
         const written = followDirectLiveEnd(ctx, readTargetSpacer());
         if (written !== undefined) {
           openingPositionRef.current = {
@@ -754,6 +771,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             } else if (
               grew &&
               atLiveEndRef.current &&
+              (!isThread || bottomFollow.mayFollowThreadEdge()) &&
               !held &&
               (!isThread || threadWriteSafe(scrollElement))
             ) {
