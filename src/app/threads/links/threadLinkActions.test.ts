@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { isRecord } from '../../lib/isRecord';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
 const sender = '@casey:example.org';
@@ -106,7 +107,7 @@ it('aborts the sibling endpoint fetch when parallel validation fails', async () 
 it('resolves a pasted reply permalink without using its server hints or crossing membership', async () => {
   const { mx, rooms, fetch } = setup();
   const signal = new AbortController().signal;
-  const url = `https://matrix.to/#/${second.roomId}/$reply?via=example.org`;
+  const url = `${NATIVE_APP_WEB_ORIGIN}/${second.roomId}/$reply?via=example.org`;
   fetch.mockResolvedValueOnce({
     room_id: second.roomId,
     event_id: '$reply',
@@ -117,6 +118,8 @@ it('resolves a pasted reply permalink without using its server hints or crossing
       'm.relates_to': { rel_type: 'm.thread', event_id: second.threadId },
     },
   });
+  await expect(resolvePastedThread(mx, `${url}&threadId=$other`, signal)).resolves.toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
   await expect(resolvePastedThread(mx, url, signal)).resolves.toEqual(second);
   rooms[1]?.updateMyMembership(KnownMembership.Leave);
   await expect(resolvePastedThread(mx, url, signal)).resolves.toBeUndefined();

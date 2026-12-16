@@ -83,7 +83,7 @@ export async function resolvePastedThread(
   href: string,
   signal: AbortSignal
 ): Promise<ThreadEndpoint | undefined> {
-  const ref = parseMatrixToRoomEvent(href.trim(), { allowExtraParams: true });
+  const ref = parseMatrixToRoomEvent(href.trim());
   if (!ref || !isEventId(ref.eventId) || signal.aborted) return undefined;
   const deadline = abortDeadline(8_000, signal);
   try {
