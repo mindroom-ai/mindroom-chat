@@ -372,6 +372,10 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           unread: unread
             ? {
                 divider,
+                // The divider fixture supplies synthetic coordinates to isolate ledger anchoring.
+                revealed: () => false,
+                hasPreview: () => false,
+                windowMeasured: () => true,
                 scrollToOffset: controller.virtualizer.scrollToOffset,
                 anchorMeasurements: controller.anchorUnreadLanding,
               }
@@ -1416,15 +1420,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it.each(['empty', 'spinner'] as const)(
-    'keeps the opening pin after the reveal timer expires on a loading pane (%s)',
+    'keeps the opening pin and reveal budget until a loading pane has replies (%s)',
     async (stub) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, stub);
       const inner = scrollElement.firstElementChild as HTMLElement;
-      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS - 1));
+      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
       expect(inner.style.visibility).toBe('hidden');
-      flushSync(() => vi.advanceTimersByTime(1));
-      expect(inner.style.visibility).toBe('');
       expect(getVirtualizer().options.count).toBe(stub === 'spinner' ? 1 : 0);
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
@@ -1433,6 +1435,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
       expect(bottom).toBeGreaterThan(0);
       expect(scrollElement.scrollTop).toBe(bottom);
+      flushSync(() => vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS));
+      expect(inner.style.visibility).toBe('');
+      expect(inner.querySelector('[data-message-id="$latest"]')).not.toBeNull();
     }
   );
 
