@@ -2699,6 +2699,33 @@
         "copied": "Demande copiée. Collez-la dans votre brouillon."
       }
     },
+    "personalCodex": {
+      "title": "Mes comptes Codex",
+      "organizationUsage": "Utilisation de l’organisation",
+      "description": "Activité MindRoom associée à chaque connexion sur les sept derniers jours glissants. Les estimations au tarif de l’API ne sont pas des factures. Les relevés de quota s’actualisent avec l’utilisation de Codex et peuvent inclure d’autres applications.",
+      "server": "Serveur",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Actualiser mes comptes Codex",
+      "loading": "Vérification de vos comptes Codex…",
+      "pending": "Le rapport d’activité est en cours de préparation. Le quota peut apparaître en premier. Vous pouvez actualiser à nouveau.",
+      "unavailable": "Le rapport personnel n’est pas disponible sur ce serveur.",
+      "empty": "Aucune connexion Codex personnelle n’a été signalée.",
+      "defaultConnection": "Connexion par défaut",
+      "notReported": "Non renseigné",
+      "apiEstimate": "Estimation API : {{cost}}",
+      "partial": "Données partielles",
+      "asOf": "Activité relevée le {{time}} UTC",
+      "observed": "Quota relevé le {{time}} UTC",
+      "expired": "Une période de quota a expiré. En attente d’un nouveau relevé.",
+      "details": "Détails de l’activité et du quota",
+      "daily": "Activité quotidienne (UTC)",
+      "history": "Relevés de quota (UTC)",
+      "primary": "Période principale",
+      "secondary": "Période secondaire",
+      "used": "{{percent}} utilisé",
+      "pace": "Au rythme récent, environ {{percent}} pourraient être utilisés avant la réinitialisation.",
+      "paceExhausted": "Au rythme récent, le quota pourrait être épuisé avant la réinitialisation."
+    },
     "usage": {
       "title": "Utilisation et limites",
       "navLowQuota": "Utilisation (quota bas)",

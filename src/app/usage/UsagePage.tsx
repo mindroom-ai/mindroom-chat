@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
 import { Badge, Spinner, Text } from 'folds';
 import { IconAlertTriangle, IconGauge, IconRefresh } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
@@ -16,22 +16,11 @@ import { buildUsageCalendar7d, formatCompactTokens, formatUsd } from './usageCal
 import { UsageBreakdown } from './UsageBreakdown';
 import { UsageDailyChart } from './UsageDailyChart';
 import { useProviderUsage } from './useProviderUsage';
+import { useMinuteClock } from './useMinuteClock';
 import { ModelChips, UsageOverviewSection } from './UsageTokensView';
 import * as css from './UsagePage.css';
 
-const COUNTDOWN_TICK_MS = 60_000;
 const SUBSCRIPTION_QUOTA_PROVIDERS = new Set(['codex', 'claude_code']);
-
-const useMinuteClock = (active: boolean, resetKey?: string): number => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    if (!active) return undefined;
-    const id = window.setInterval(() => setNow(Date.now()), COUNTDOWN_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [active, resetKey]);
-  return now;
-};
 
 const isSubscriptionAccount = (account: ProviderAccountUsage): boolean =>
   account.windows.length > 0 ||
@@ -129,7 +118,15 @@ function SubscriptionAccountCard({
   );
 }
 
-export function UsagePage() {
+export function UsagePage({
+  personal,
+  personalLoading,
+  retryPersonal,
+}: {
+  personal?: ReactNode;
+  personalLoading?: boolean;
+  retryPersonal?: () => void;
+}) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -230,101 +227,122 @@ export function UsagePage() {
       </PageHeader>
       <PageScroll>
         <PageContent>
-          {usage.loading && !usage.available ? (
-            <div className={css.CenterState} role="status">
-              <Spinner size="300" variant="Secondary" />
-              <Text size="T300" priority="300">
-                {t('mindroomUi.usage.loading')}
-              </Text>
-            </div>
-          ) : !snapshot ? (
-            <div className={css.CenterState} data-testid="usage-unavailable">
-              <IconGauge size={36} stroke={1.5} aria-hidden="true" />
-              <Text as="h2" size="H4">
-                {t('mindroomUi.usage.unavailableTitle')}
-              </Text>
-              <Text size="T300" priority="300">
-                {t('mindroomUi.usage.unavailableBody')}
-              </Text>
-              <KitButton onClick={() => usage.refresh(true)}>
-                {t('mindroomUi.usage.retry')}
-              </KitButton>
-            </div>
-          ) : (
-            <div className={css.PageStack}>
-              {snapshot.partial && (
-                <div className={css.PartialNotice} role="status" data-testid="partial-data-notice">
-                  <IconAlertTriangle size={16} stroke={1.8} aria-hidden="true" />
-                  <span>{t('mindroomUi.usage.partialData')}</span>
-                </div>
-              )}
+          <div className={css.PageStack}>
+            {personal}
+            {personal && !snapshot ? null : (usage.loading || personalLoading) &&
+              !usage.available &&
+              !snapshot ? (
+              <div className={css.CenterState} role="status">
+                <Spinner size="300" variant="Secondary" />
+                <Text size="T300" priority="300">
+                  {t('mindroomUi.usage.loading')}
+                </Text>
+              </div>
+            ) : !snapshot ? (
+              <div className={css.CenterState} data-testid="usage-unavailable">
+                <IconGauge size={36} stroke={1.5} aria-hidden="true" />
+                <Text as="h2" size="H4">
+                  {t('mindroomUi.usage.unavailableTitle')}
+                </Text>
+                <Text size="T300" priority="300">
+                  {t('mindroomUi.usage.unavailableBody')}
+                </Text>
+                <KitButton
+                  onClick={() => {
+                    usage.refresh(true);
+                    retryPersonal?.();
+                  }}
+                >
+                  {t('mindroomUi.usage.retry')}
+                </KitButton>
+              </div>
+            ) : (
+              <>
+                {personal && (
+                  <h2 className={css.SectionHeading}>
+                    {t('mindroomUi.personalCodex.organizationUsage')}
+                  </h2>
+                )}
+                {snapshot.partial && (
+                  <div
+                    className={css.PartialNotice}
+                    role="status"
+                    data-testid="partial-data-notice"
+                  >
+                    <IconAlertTriangle size={16} stroke={1.8} aria-hidden="true" />
+                    <span>{t('mindroomUi.usage.partialData')}</span>
+                  </div>
+                )}
 
-              {!hasAnyUsageData ? (
-                <div className={css.CenterState}>
-                  <Text size="T300" priority="300">
-                    {t('mindroomUi.usage.noAccounts')}
-                  </Text>
-                </div>
-              ) : (
-                <>
-                  <UsageOverviewSection
-                    snapshot={snapshot}
-                    calendar={calendar}
-                    language={language}
-                  />
+                {!hasAnyUsageData ? (
+                  <div className={css.CenterState}>
+                    <Text size="T300" priority="300">
+                      {t('mindroomUi.usage.noAccounts')}
+                    </Text>
+                  </div>
+                ) : (
+                  <>
+                    <UsageOverviewSection
+                      snapshot={snapshot}
+                      calendar={calendar}
+                      language={language}
+                    />
 
-                  {subscriptionAccounts.length > 0 && (
-                    <section data-testid="subscription-quotas-section">
-                      <div className={css.SectionKicker}>
-                        <h2 className={css.KickerTitle}>
-                          {t('mindroomUi.usage.subscriptionQuotas')}
-                        </h2>
-                        {hasPaceTick && (
-                          <span className={css.MutedText}>{t('mindroomUi.usage.paceLegend')}</span>
-                        )}
-                      </div>
-                      <div
-                        className={css.CardGrid}
-                        data-testid="usage-limits-grid"
-                        data-mobile={phone || undefined}
-                      >
-                        {subscriptionAccounts.map((account, index) => (
-                          <SubscriptionAccountCard
-                            key={account.id}
-                            account={account}
-                            allAccounts={snapshot.accounts}
-                            spanFull={
-                              !phone &&
-                              subscriptionAccounts.length % 2 === 1 &&
-                              index === subscriptionAccounts.length - 1
-                            }
-                            language={language}
-                            now={now}
-                          />
-                        ))}
-                      </div>
-                    </section>
-                  )}
+                    {subscriptionAccounts.length > 0 && (
+                      <section data-testid="subscription-quotas-section">
+                        <div className={css.SectionKicker}>
+                          <h2 className={css.KickerTitle}>
+                            {t('mindroomUi.usage.subscriptionQuotas')}
+                          </h2>
+                          {hasPaceTick && (
+                            <span className={css.MutedText}>
+                              {t('mindroomUi.usage.paceLegend')}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className={css.CardGrid}
+                          data-testid="usage-limits-grid"
+                          data-mobile={phone || undefined}
+                        >
+                          {subscriptionAccounts.map((account, index) => (
+                            <SubscriptionAccountCard
+                              key={account.id}
+                              account={account}
+                              allAccounts={snapshot.accounts}
+                              spanFull={
+                                !phone &&
+                                subscriptionAccounts.length % 2 === 1 &&
+                                index === subscriptionAccounts.length - 1
+                              }
+                              language={language}
+                              now={now}
+                            />
+                          ))}
+                        </div>
+                      </section>
+                    )}
 
-                  <UsageDailyChart
-                    key={`daily-${runtimeKey}`}
-                    snapshot={snapshot}
-                    calendar={calendar}
-                    colors={colors}
-                    language={language}
-                    compact={phone}
-                  />
-                  <UsageBreakdown
-                    key={`breakdown-${runtimeKey}`}
-                    snapshot={snapshot}
-                    calendar={calendar}
-                    colors={colors}
-                    language={language}
-                  />
-                </>
-              )}
-            </div>
-          )}
+                    <UsageDailyChart
+                      key={`daily-${runtimeKey}`}
+                      snapshot={snapshot}
+                      calendar={calendar}
+                      colors={colors}
+                      language={language}
+                      compact={phone}
+                    />
+                    <UsageBreakdown
+                      key={`breakdown-${runtimeKey}`}
+                      snapshot={snapshot}
+                      calendar={calendar}
+                      colors={colors}
+                      language={language}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </div>
         </PageContent>
       </PageScroll>
     </Page>

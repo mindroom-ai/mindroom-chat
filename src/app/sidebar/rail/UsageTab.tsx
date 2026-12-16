@@ -11,6 +11,7 @@ import {
   SidebarItemBadge,
   SidebarItemTooltip,
 } from '../../ui/sidebar/SidebarItem';
+import { usePersonalCodexAvailability } from '../../computer/PersonalCodexAvailability';
 import { useProviderUsage } from '../../usage/useProviderUsage';
 import { useRailVisibilityMenuTrigger } from './railVisibilityMenuContext';
 
@@ -23,18 +24,23 @@ const LOW_QUOTA_DOT_STYLE: CSSProperties = {
   boxShadow: `0 0 0 2px ${color.Background.Container}`,
 };
 
-/** Whether any runtime has reported provider usage data for this session. */
-export const useHasProviderUsage = (): boolean => useProviderUsage().available;
+const useUsageNavigation = () => {
+  const { available, hasLowQuota } = useProviderUsage();
+  const { servers } = usePersonalCodexAvailability();
+  return { available: available || servers.length > 0, hasLowQuota };
+};
+
+export const useHasUsage = (): boolean => useUsageNavigation().available;
 
 /**
- * The Usage button of the icon rail: progressively reveals once a runtime answers with provider
- * usage data (matching CanvasesTab) and shows a subtle amber dot while any window is under 15%.
+ * The Usage button of the icon rail: progressively reveals once a runtime offers organization
+ * or personal usage and shows a subtle amber dot while any window is under 15%.
  */
 export function UsageTab() {
   const navigate = useNavigate();
   const active = useUsageSelected();
   const { t } = useTranslation();
-  const { available, hasLowQuota } = useProviderUsage();
+  const { available, hasLowQuota } = useUsageNavigation();
   const railMenuProps = useRailVisibilityMenuTrigger('usage');
   const tooltip = t('nav.usage');
   const label = hasLowQuota ? t('mindroomUi.usage.navLowQuota') : tooltip;

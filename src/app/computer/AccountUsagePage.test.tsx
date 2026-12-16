@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { MatrixClient } from 'matrix-js-sdk';
+import '../ui/__tests__/kitSetup';
+import { matrixPeerKey, responseTargetKeys } from '../lib/mindroomHttp';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { markClientClosed } from '../matrix/client/closeClient';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import fixture from '../usage/__fixtures__/codexAccountUsage.json';
+import { AccountUsagePage } from './AccountUsagePage';
+import {
+  PersonalCodexAvailability,
+  usePersonalCodexAvailability,
+} from './PersonalCodexAvailability';
+import { MindroomTransport } from './mindroomTransport';
+import { useAccountMindroomTransports } from './useAccountMindroomTransports';
+
+vi.mock('./useAccountMindroomTransports', () => ({ useAccountMindroomTransports: vi.fn() }));
+vi.mock('../usage/useProviderUsage', () => ({
+  useProviderUsage: () => ({
+    available: false,
+    runtimes: [],
+    ensureLoaded: () => undefined,
+    refresh: () => undefined,
+  }),
+}));
+vi.mock('../i18n/useAppLanguageCode', () => ({ useAppLanguageCode: () => 'en' }));
+vi.mock('react-i18next', async () => {
+  const { translateFromEn } = await import('../../test/utils/i18n');
+  return { useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }) };
+});
+
+afterEach(() => {
+  cleanup();
+  onlineManager.setOnline(true);
+  vi.useRealTimers();
+});
+
+const path = '/api/client/codex-usage';
+function route(
+  host: string,
+  {
+    available = true,
+    report = () => fixture,
+    probeStatus = () => 200,
+  }: { available?: boolean; report?: () => unknown; probeStatus?: () => number } = {}
+) {
+  const room = `!room:${host}`;
+  const target = matrixPeerKey(room, `@mindroom_agent:${host}`);
+  const send = vi.fn(async (url: string) => {
+    const response =
+      url === `${path}/available`
+        ? Response.json({ available }, { status: probeStatus() })
+        : Response.json(await report());
+    responseTargetKeys.set(response, target);
+    return response;
+  });
+  return {
+    server: new MindroomTransport(matrixPeerKey(room), undefined, undefined, { send }),
+    send,
+    target,
+  };
+}
+
+function AvailabilityEcho() {
+  const { servers } = usePersonalCodexAvailability();
+  return <span>{servers.length ? 'Personal usage offered' : 'No personal usage'}</span>;
+}
+
+function app(candidates: MindroomTransport[]) {
+  vi.mocked(useAccountMindroomTransports).mockReturnValue({ candidates, discoveryPending: false });
+  const query = new QueryClient();
+  const client = {} as MatrixClient;
+  const tree = (open: boolean, mx = client) => (
+    <QueryClientProvider client={query}>
+      <MatrixClientProvider value={mx}>
+        <ScreenSizeProvider value={ScreenSize.Mobile}>
+          <PersonalCodexAvailability>
+            <AvailabilityEcho />
+            <AvailabilityEcho />
+            {open && <AccountUsagePage />}
+          </PersonalCodexAvailability>
+        </ScreenSizeProvider>
+      </MatrixClientProvider>
+    </QueryClientProvider>
+  );
+  const view = render(tree(false));
+  return { client, open: (mx?: MatrixClient) => view.rerender(tree(true, mx)) };
+}
+
+it('shares an encrypted capability probe and shows a non-admin breakdown only after opening Usage', async () => {
+  const { server, send, target } = route('one.test');
+  const view = app([server, server]);
+  await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+  expect(send.mock.calls).toEqual([
+    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
+  ]);
+  view.open();
+  const card = await screen.findByRole('article', { name: 'fictional-work' });
+  expect(send.mock.calls.at(-1)).toEqual([
+    path,
+    expect.objectContaining({ method: 'GET', targetKey: target }),
+  ]);
+  expect(screen.queryByTestId('usage-unavailable')).toBeNull();
+  expect(within(card).getAllByText('API estimate: $2.05').length).toBeGreaterThan(0);
+  const summary = within(card).getByText('Activity and quota details');
+  fireEvent.click(summary);
+  expect(summary.closest('details')?.open).toBe(true);
+  expect(within(card).getByText('Daily activity (UTC)')).toBeTruthy();
+  expect(within(card).getByText('fictional-codex')).toBeTruthy();
+  expect(within(card).getByText('Research')).toBeTruthy();
+  expect(within(card).getByText('Quota readings (UTC)')).toBeTruthy();
+});
+
+it('does not read a report from an unsupported server', async () => {
+  const negative = route('old.test', { available: false });
+  const view = app([negative.server]);
+  view.open();
+  await screen.findByTestId('usage-unavailable');
+  expect(negative.send).toHaveBeenCalledOnce();
+  expect(screen.getAllByText('No personal usage')).toHaveLength(2);
+});
+
+it('pins the chosen server and drops late results after changing route and client', async () => {
+  let finish: (body: typeof fixture) => void = () => undefined;
+  const late = new Promise<typeof fixture>((resolve) => {
+    finish = resolve;
+  });
+  const first = route('one.test', { report: () => late });
+  const second = route('two.test', {
+    report: () => ({ ...fixture, accounts: [{ ...fixture.accounts[0]!, connection: 'second' }] }),
+  });
+  const view = app([first.server, second.server]);
+  await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+  view.open();
+  const picker = await screen.findByRole('button', { name: 'Server' });
+  await waitFor(() => expect(first.send).toHaveBeenCalledTimes(2));
+  expect(second.send).toHaveBeenCalledOnce();
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByText('@mindroom_agent:two.test (Matrix)'));
+  await screen.findByRole('article', { name: 'second' });
+  await act(async () => finish(fixture));
+  expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
+  const newIdentity = route('two.test', { available: false });
+  vi.mocked(useAccountMindroomTransports).mockReturnValue({
+    candidates: [newIdentity.server],
+    discoveryPending: false,
+  });
+  act(() => markClientClosed(view.client));
+  expect(screen.queryByRole('article', { name: 'second' })).toBeNull();
+  view.open({} as MatrixClient);
+  await screen.findByTestId('usage-unavailable');
+  expect(newIdentity.send).toHaveBeenCalledOnce();
+});
+
+it('covers a multi-minute pending scan, then bounds further retries and offers manual refresh', async () => {
+  let pending = true;
+  const backend = route('pending.test', {
+    report: () =>
+      pending
+        ? {
+            ...fixture,
+            as_of: null,
+            pending: true,
+            accounts: [
+              {
+                ...fixture.accounts[0],
+                reported_tokens_7d: null,
+                api_equivalent_usd_7d: null,
+                incomplete: true,
+                by_day: [],
+                by_model: [],
+                by_agent: [],
+                history: [],
+              },
+            ],
+          }
+        : fixture,
+  });
+  const view = app([backend.server]);
+  await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-15T12:01:00Z'));
+  await act(async () => view.open());
+  expect(screen.getByText(/activity report is still being prepared/)).toBeTruthy();
+  expect(screen.getByText('76% left')).toBeTruthy();
+  expect(screen.queryByText(/recent pace/)).toBeNull();
+
+  await act(async () => vi.advanceTimersByTimeAsync(125_000));
+  const refresh = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Refresh my Codex accounts',
+  });
+  expect(refresh.disabled).toBe(true);
+  pending = false;
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.getByText(/about 48% could be used by reset/)).toBeTruthy();
+
+  pending = true;
+  await act(async () => fireEvent.click(refresh));
+  const from = backend.send.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(360_000));
+  expect(backend.send.mock.calls.length - from).toBe(14);
+  expect(refresh.disabled).toBe(false);
+  pending = false;
+  await act(async () => fireEvent.click(refresh));
+  expect(screen.getByText(/about 48% could be used by reset/)).toBeTruthy();
+  const reads = backend.send.mock.calls.length;
+
+  vi.setSystemTime(new Date('2026-12-15T15:01:00Z'));
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(screen.queryByText('76% left')).toBeNull();
+  expect(screen.getByText(/quota window has expired/)).toBeTruthy();
+  expect(backend.send).toHaveBeenCalledTimes(reads);
+});
+
+it.each(['reconnect', 'manual retry'] as const)(
+  'recovers the open page after transient discovery failure on %s',
+  async (action) => {
+    let status = 503;
+    const backend = route('starting.test', { probeStatus: () => status });
+    const view = app([backend.server]);
+    view.open();
+    await screen.findByTestId('usage-unavailable', {}, { timeout: 3_000 });
+    expect(backend.send.mock.calls.every(([url]) => url === `${path}/available`)).toBe(true);
+    status = 200;
+    if (action === 'reconnect') {
+      act(() => onlineManager.setOnline(false));
+      act(() => onlineManager.setOnline(true));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    }
+    await screen.findByRole('article', { name: 'fictional-work' });
+  }
+);

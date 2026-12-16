@@ -133,11 +133,13 @@ const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
 export const useRoomMindroomServerMap = (
   mx: MatrixClient,
   enabled: boolean,
-  roomIds?: readonly string[]
+  roomIds?: readonly string[],
+  distinctAccountPeers = false
 ) => {
   const { bindingState, trusted, deploymentUrl } = useRoutingConfig(enabled);
   const [version, refresh] = useForceUpdate();
   const ready = bindingState !== 'pending';
+  const accountScanPaused = distinctAccountPeers && !enabled;
   useEffect(() => {
     if (!enabled || !ready) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -175,7 +177,7 @@ export const useRoomMindroomServerMap = (
   }, [mx, enabled, ready, refresh]);
   const routes = useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
-    if (bindingState === 'pending') return EMPTY_ROUTES;
+    if (bindingState === 'pending' || accountScanPaused) return EMPTY_ROUTES;
     const directs = deploymentUrl
       ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
       : undefined;
@@ -184,15 +186,17 @@ export const useRoomMindroomServerMap = (
         isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
     );
     const routes = new Map<string, MindroomTransport>();
+    const peerGroups = new Set<string>();
     const rooms = roomIds ? roomIds.map((id) => mx.getRoom(id)) : mx.getRooms();
     for (const room of rooms) {
       if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
+      const members = room.getJoinedMembers();
       const publishedUrl = publishedServerUrl(published, bindingState, trusted);
       const useDeployment =
         deploymentUrl &&
         (published.length > 0 ||
-          hasJoinedAgent(room.getJoinedMembers(), room.myUserId) ||
+          hasJoinedAgent(members, room.myUserId) ||
           isMindroomAgentUserIdForViewer(roomBoundRoster(room)?.boundUserId, room.myUserId) ||
           agentDirects.some(([userId, roomIds]) => {
             if (!roomIds.includes(room.roomId)) return false;
@@ -202,13 +206,40 @@ export const useRoomMindroomServerMap = (
       const transport = roomTransport(
         mx,
         room.roomId,
-        room.getJoinedMembers(),
+        members,
         published,
         publishedUrl ?? (useDeployment ? deploymentUrl : undefined)
       );
-      if (transport) routes.set(room.roomId, transport);
+      if (!transport) continue;
+      // Account-wide encrypted reads need one route per set of peers, not per shared room.
+      if (
+        distinctAccountPeers &&
+        transport.hasMatrix &&
+        !transport.directOrigin?.startsWith('https:')
+      ) {
+        const peers = JSON.stringify(
+          members
+            .map((member) => member.userId)
+            .filter(
+              (id) => id !== room.myUserId && isMindroomAgentUserIdForViewer(id, room.myUserId)
+            )
+            .sort()
+        );
+        if (peerGroups.has(peers)) continue;
+        peerGroups.add(peers);
+      }
+      routes.set(room.roomId, transport);
     }
     return routes;
-  }, [mx, bindingState, trusted, deploymentUrl, version, roomIds]);
+  }, [
+    mx,
+    bindingState,
+    trusted,
+    deploymentUrl,
+    version,
+    roomIds,
+    distinctAccountPeers,
+    accountScanPaused,
+  ]);
   return { routes, pending: enabled && !ready };
 };

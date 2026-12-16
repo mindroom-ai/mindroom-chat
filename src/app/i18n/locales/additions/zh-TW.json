@@ -2517,6 +2517,33 @@
         "copied": "請求已複製。請貼到您的草稿中。"
       }
     },
+    "personalCodex": {
+      "title": "我的 Codex 帳戶",
+      "organizationUsage": "組織用量",
+      "description": "各連線標記的近七天 MindRoom 活動。依 API 定價估算的金額不是帳單。配額讀數會隨 Codex 使用而更新，可能包含其他應用程式的用量。",
+      "server": "伺服器",
+      "matrixServer": "{{agent}}（Matrix）",
+      "refresh": "重新整理我的 Codex 帳戶",
+      "loading": "正在檢查你的 Codex 帳戶…",
+      "pending": "活動報告仍在準備中，配額可能先顯示。你可以再重新整理。",
+      "unavailable": "這部伺服器無法提供個人報告。",
+      "empty": "未回報個人 Codex 連線。",
+      "defaultConnection": "預設連線",
+      "notReported": "未回報",
+      "apiEstimate": "API 費用估算：{{cost}}",
+      "partial": "部分資料",
+      "asOf": "活動截至 {{time}} UTC",
+      "observed": "配額記錄於 {{time}} UTC",
+      "expired": "一個配額週期已結束，正在等待新的讀數。",
+      "details": "活動與配額詳細資料",
+      "daily": "每日活動（UTC）",
+      "history": "配額讀數（UTC）",
+      "primary": "主要週期",
+      "secondary": "次要週期",
+      "used": "已使用 {{percent}}",
+      "pace": "依最近的速度，重設時可能會使用約 {{percent}}。",
+      "paceExhausted": "依最近的速度，配額可能在重設前用完。"
+    },
     "usage": {
       "title": "用量與限制",
       "navLowQuota": "用量（配額偏低）",

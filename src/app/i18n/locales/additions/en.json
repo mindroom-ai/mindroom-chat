@@ -2608,6 +2608,33 @@
         "copied": "Request copied. Paste it into your draft."
       }
     },
+    "personalCodex": {
+      "title": "My Codex accounts",
+      "organizationUsage": "Organization usage",
+      "description": "MindRoom activity tagged to each connection, over a rolling seven days. API-price estimates are not bills. Quota readings update with Codex use and can include other apps.",
+      "server": "Server",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Refresh my Codex accounts",
+      "loading": "Checking your Codex accounts…",
+      "pending": "The activity report is still being prepared. Quota can appear first. You can refresh again.",
+      "unavailable": "The personal report is unavailable on this server.",
+      "empty": "No personal Codex connections were reported.",
+      "defaultConnection": "Default connection",
+      "notReported": "Not reported",
+      "apiEstimate": "API estimate: {{cost}}",
+      "partial": "Partial data",
+      "asOf": "Activity as of {{time}} UTC",
+      "observed": "Quota observed {{time}} UTC",
+      "expired": "A quota window has expired. Waiting for a new reading.",
+      "details": "Activity and quota details",
+      "daily": "Daily activity (UTC)",
+      "history": "Quota readings (UTC)",
+      "primary": "Primary window",
+      "secondary": "Secondary window",
+      "used": "{{percent}} used",
+      "pace": "At the recent pace, about {{percent}} could be used by reset.",
+      "paceExhausted": "At the recent pace, quota could run out before reset."
+    },
     "usage": {
       "title": "Usage & Limits",
       "navLowQuota": "Usage (low quota)",

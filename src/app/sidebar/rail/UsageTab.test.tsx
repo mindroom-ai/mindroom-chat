@@ -9,6 +9,7 @@ import { UsageTab } from './UsageTab';
 
 const state = vi.hoisted(() => ({
   available: false,
+  personal: false,
   hasLowQuota: false,
 }));
 
@@ -27,6 +28,10 @@ vi.mock('../../usage/useProviderUsage', () => ({
     ensureLoaded: vi.fn(),
     refresh: vi.fn(),
   }),
+}));
+
+vi.mock('../../computer/PersonalCodexAvailability', () => ({
+  usePersonalCodexAvailability: () => ({ servers: state.personal ? [{}] : [] }),
 }));
 
 vi.mock('../../ui/sidebar/SidebarItem', () => ({
@@ -71,6 +76,7 @@ const render = (path = '/home/') => {
 describe('UsageTab', () => {
   beforeEach(() => {
     state.available = false;
+    state.personal = false;
     state.hasLowQuota = false;
     container = document.createElement('div');
     root = createRoot(container);
@@ -94,6 +100,18 @@ describe('UsageTab', () => {
     expect(container.querySelector('[data-location]')?.getAttribute('data-location')).toBe(
       '/usage/'
     );
+  });
+
+  it('offers Usage to an account with personal support and no admin runtime', () => {
+    state.personal = true;
+    render();
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Usage"]');
+    expect(button).not.toBeNull();
+    act(() => button?.click());
+    expect(container.querySelector('[data-location]')?.getAttribute('data-location')).toBe(
+      '/usage/'
+    );
+    expect(container.querySelector('[data-usage-low-quota]')).toBeNull();
   });
 
   it('shows the subtle amber badge dot only when hasLowQuota is true', () => {
