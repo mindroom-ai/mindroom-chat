@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixError, type Room } from 'matrix-js-sdk';
+import { SENDER_IGNORED } from '../../event-store/cache/useRoomEvent';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
 import { endpointKey, type ThreadEndpoint } from '../../event-store/thread-links/threadLinkIndex';
 import { useThreadSummaryStateMap } from '../../event-store/threads/threadSummaryState';
@@ -75,12 +76,14 @@ function ConnectionRow({
       setError(undefined);
       const deadline = abortDeadline(8_000, controller.signal);
       const hasReplies = !!thread && getThreadTimelineEvents(thread).length > 0;
-      // A missing root can still have accessible replies. Don't wait for a room key.
+      // Check without decryption. Visible replies can outlive a missing root, not override an ignore.
       const unavailable = await findMessage(mx, room, other.threadId, deadline.signal, false)
         .then(
           (event) =>
             event ? !isThreadLinkAuthorVisible(event, mx.getIgnoredUsers()) : !hasReplies,
-          (error: unknown) => !hasReplies && isThreadHistoryUnavailable(error)
+          (error: unknown) =>
+            (error instanceof MatrixError && error.errcode === SENDER_IGNORED) ||
+            (!hasReplies && isThreadHistoryUnavailable(error))
         )
         .finally(deadline.stop);
       lookup.current = undefined;

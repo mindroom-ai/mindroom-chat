@@ -240,10 +240,12 @@ it.each([
   'replies',
   'ignored',
   'ignored with replies',
+  'sender ignored with replies',
 ])('opens a linked destination only when appropriate: %s', async (outcome) => {
   const { mx, room, root, show, ignoreAuthor } = setup();
   for (const id of ['$source', '$target']) threadLinkIndex(mx).record(new MatrixEvent(marker(id)));
   const ignoredRoot = outcome.startsWith('ignored');
+  const senderIgnored = outcome === 'sender ignored with replies';
   const target = root('$target', 1, ignoredRoot ? AUTHOR : ME);
   if (outcome === 'cached')
     cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
@@ -273,13 +275,14 @@ it.each([
     await act(async () => {
       if (outcome === 'forbidden' || outcome === 'replies')
         pending.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      else if (senderIgnored) pending.reject(new MatrixError({ errcode: 'M_SENDER_IGNORED' }, 404));
       else if (outcome === 'missing')
         pending.reject(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
       else if (outcome === 'offline') pending.reject(new Error('Offline'));
       else pending.resolve({ ...target.event, type: EventType.RoomMessageEncrypted });
     });
   }
-  if (outcome === 'forbidden' || outcome === 'missing' || ignoredRoot) {
+  if (outcome === 'forbidden' || outcome === 'missing' || ignoredRoot || senderIgnored) {
     expect(navigateRoomThread).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toBe('Thread not found');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Unlink thread' }).disabled).toBe(
