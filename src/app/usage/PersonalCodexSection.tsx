@@ -12,7 +12,7 @@ import {
   type PersonalCodexAccount,
   type PersonalCodexUsage,
 } from './personalCodexUsage';
-import { formatCompactTokens, formatUsd } from './usageCalendar';
+import { formatCompactTokens, formatDay, formatUsd } from './usageCalendar';
 import { useMinuteClock } from './useMinuteClock';
 import * as css from './UsagePage.css';
 
@@ -50,7 +50,6 @@ function Amounts({
 function Details({ account }: { account: PersonalCodexAccount }) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const day = dateTimeFormat(language, { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const time = utc(language);
   const groups = [
     [t(`${codex}.daily`), account.by_day, true],
@@ -80,7 +79,7 @@ function Details({ account }: { account: PersonalCodexAccount }) {
                       {label === null ? (
                         t('mindroomUi.usage.unattributed')
                       ) : daily ? (
-                        day.format(Date.parse(label))
+                        formatDay(label, language, 'short')
                       ) : (
                         <bdi>{label}</bdi>
                       )}
@@ -216,10 +215,10 @@ export function PersonalCodexSection(props: SectionProps) {
   const status =
     !server || failed
       ? 'unavailable'
-      : report?.pending
-        ? 'pending'
-        : loading
-          ? 'loading'
+      : loading
+        ? 'loading'
+        : report?.pending
+          ? 'pending'
           : !report?.accounts.length
             ? 'empty'
             : undefined;

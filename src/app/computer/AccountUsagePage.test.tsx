@@ -149,7 +149,7 @@ it('can retry initially unavailable organization usage from personal Refresh', a
   expect(refreshOrg).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
   expect(refreshOrg).toHaveBeenCalledExactlyOnceWith(true);
-  await waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(backend.send).toHaveBeenCalledTimes(4));
 });
 
 it('does not read a report from an unsupported server', async () => {
@@ -223,7 +223,8 @@ it('covers a multi-minute pending scan, then bounds further retries and offers m
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-15T12:01:00Z'));
   await act(async () => view.open());
-  expect(screen.getByText(/activity report is still being prepared/)).toBeTruthy();
+  expect(screen.getByText(/checking your Codex accounts/i)).toBeTruthy();
+  expect(screen.queryByText(/you can refresh again/i)).toBeNull();
   expect(screen.getByText('76% left')).toBeTruthy();
   expect(screen.queryByText(/recent pace/)).toBeNull();
 
@@ -242,6 +243,7 @@ it('covers a multi-minute pending scan, then bounds further retries and offers m
   await act(async () => vi.advanceTimersByTimeAsync(360_000));
   expect(backend.send.mock.calls.length - from).toBe(14);
   expect(refresh.disabled).toBe(false);
+  expect(screen.getByText(/you can refresh again/i)).toBeTruthy();
   pending = false;
   await act(async () => fireEvent.click(refresh));
   expect(screen.getByText(/about 48% could be used by reset/)).toBeTruthy();
@@ -318,35 +320,43 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }))
   );
-  expect(linked.send).toHaveBeenCalledTimes(3);
+  expect(linked.send).toHaveBeenCalledTimes(4);
   expect(linked.send).toHaveBeenLastCalledWith(
     path,
     expect.objectContaining({ method: 'GET', targetKey: linked.target })
   );
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
 });
 
-it('offers Matrix after a cached HTTPS success begins failing, without switching the open report', async () => {
+it('rechecks capabilities on Refresh without switching away from the pinned HTTPS report', async () => {
   vi.useFakeTimers();
   let reachable = true;
   const send = vi.fn(async (url: string) => {
     if (!reachable) throw new MindroomServerError('Offline', 0);
     return Response.json(url === `${path}/available` ? { available: true } : fixture);
   });
-  const linked = route('published.test', { direct: { send } as unknown as ClientSessions });
+  const linked = route('published.test', {
+    direct: { send } as unknown as ClientSessions,
+    available: () => !reachable,
+  });
   const view = app([linked.server], [linked.server]);
   await act(async () => vi.advanceTimersByTimeAsync(10));
   await act(async () => view.open());
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
-  expect(linked.send).not.toHaveBeenCalled();
 
-  await act(async () => vi.advanceTimersByTimeAsync(300_100));
   reachable = false;
-  act(() => onlineManager.setOnline(false));
-  act(() => onlineManager.setOnline(true));
-  await act(async () => vi.advanceTimersByTimeAsync(10));
-  expect(send).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    `${path}/available`,
+    path,
+    `${path}/available`,
+    path,
+  ]);
   expect(linked.send.mock.calls).toEqual([
+    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
     [`${path}/available`, expect.objectContaining({ method: 'GET' })],
   ]);
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
@@ -381,19 +391,18 @@ it('discovers newly enabled support while focused without reading the report off
 });
 
 it.each([true, false, null])(
-  'checks independent Matrix installations when HTTPS support is %s',
+  'checks distinct Matrix installations sharing an origin when HTTPS support is %s',
   async (available) => {
     const send = vi.fn(() =>
       Promise.resolve(Response.json({ available }, { status: available === null ? 404 : 200 }))
     );
     const direct = { send } as unknown as ClientSessions;
-    const linked = route('published.test', { direct, available: false });
-    const independent = route('matrix-only.test');
+    const linked = route('published.test', { direct });
+    const independent = route('other-installation.test', { direct });
     app([linked.server, independent.server], [linked.server]);
     await waitFor(() => expect(independent.send).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
+    await waitFor(() => expect(linked.send).toHaveBeenCalledOnce());
+    expect(screen.getAllByText('Personal usage offered')).toHaveLength(2);
     expect(send).toHaveBeenCalledOnce();
-    if (available) expect(linked.send).not.toHaveBeenCalled();
-    else await waitFor(() => expect(linked.send).toHaveBeenCalledOnce());
   }
 );

@@ -138,8 +138,8 @@ export const matrixInstallation = (
   const peers = room ? joinedModelCandidates(mx, room) : [];
   const key = peers.length ? peers.sort().join('\0') : routeKey;
   return isMindroomAgentUserIdForViewer(router, mx.getUserId())
-    ? { key: `bound:${router}\0${key}`, peers, anchored: true }
-    : { key, peers, anchored: false };
+    ? { key: `bound:${router}\0${key}`, anchored: true }
+    : { key, anchored: false };
 };
 
 const EMPTY_ROUTES: ReadonlyMap<string, MindroomTransport> = new Map();
@@ -208,7 +208,9 @@ export const useRoomMindroomServerMap = (
       if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
       const members = room.getJoinedMembers();
-      const publishedUrl = publishedServerUrl(published, bindingState, trusted);
+      const publishedUrl = distinctAccountPeers
+        ? undefined
+        : publishedServerUrl(published, bindingState, trusted);
       const useDeployment =
         !distinctAccountPeers &&
         deploymentUrl &&
@@ -220,25 +222,13 @@ export const useRoomMindroomServerMap = (
             const membership = room.getMember(userId)?.membership;
             return membership !== KnownMembership.Leave && membership !== KnownMembership.Ban;
           }));
-      const installation = distinctAccountPeers
-        ? matrixInstallation(mx, room, room.roomId)
-        : undefined;
-      // A room-scoped route can elect any eligible peer. Only collapse its offer into HTTPS
-      // when every peer actually advertised that trusted origin, not a deployment fallback.
-      const origin = installation
-        ? publishedUrl &&
-          installation.peers.length &&
-          installation.peers.every((id) =>
-            published.some((server) => server.agentUserId === id && server.apiUrl === publishedUrl)
-          )
-          ? publishedUrl
-          : undefined
-        : (publishedUrl ?? (useDeployment ? deploymentUrl : undefined));
+      const origin = publishedUrl ?? (useDeployment ? deploymentUrl : undefined);
       const transport = roomTransport(mx, room.roomId, members, published, origin);
       if (!transport) continue;
-      if (installation && transport.hasMatrix) {
-        if (peerGroups.has(installation.key)) continue;
-        peerGroups.add(installation.key);
+      if (distinctAccountPeers && transport.hasMatrix) {
+        const { key } = matrixInstallation(mx, room, room.roomId);
+        if (peerGroups.has(key)) continue;
+        peerGroups.add(key);
       }
       routes.set(room.roomId, transport);
     }

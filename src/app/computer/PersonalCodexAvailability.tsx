@@ -29,8 +29,7 @@ function probeOptions(
   mx: MatrixClient,
   scope: number,
   route: MindroomTransport,
-  carrier: MindroomCarrierKind,
-  enabled = true
+  carrier: MindroomCarrierKind
 ) {
   return queryOptions({
     // An HTTPS origin gets one probe, regardless of how many rooms advertise it.
@@ -40,7 +39,6 @@ function probeOptions(
       carrier,
       carrier === 'direct' ? route.directOrigin : route.key,
     ],
-    enabled,
     queryFn: ({ signal }) =>
       route.withResponse(
         '/api/client/codex-usage/available',
@@ -76,28 +74,15 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
     () => isClientDeactivated(mx)
   );
   const { directRoutes, matrixRoutes, discoveryPending } = usePersonalCodexTransports(!closed);
-  const direct = useQueries({
-    queries: directRoutes.map((route) => probeOptions(mx, scope, route, 'direct')),
+  // HTTPS origins and Matrix installations are independent, even when peers advertise that URL.
+  const probes = useQueries({
+    queries: [
+      ...directRoutes.map((route) => probeOptions(mx, scope, route, 'direct')),
+      ...matrixRoutes.map((route) => probeOptions(mx, scope, route, 'matrix')),
+    ],
   });
-  const https = new Map(directRoutes.map((route, i) => [route.directOrigin, direct[i]]));
-  const encrypted = useQueries({
-    queries: matrixRoutes.map((route) => {
-      // A hybrid origin here was explicitly published by its peers. Only wait for the
-      // selected HTTPS probe or skip a known healthy overlap, never infer support from a URL.
-      const primary = route.directOrigin ? https.get(route.directOrigin) : undefined;
-      return probeOptions(
-        mx,
-        scope,
-        route,
-        'matrix',
-        !primary || primary.isError || (!primary.isPending && !primary.data)
-      );
-    }),
-  });
-  const probes = [...direct, ...encrypted];
   const servers = new Map<string, PersonalCodexServer>();
   if (!closed) {
-    // HTTPS recovery can stop a redundant Matrix probe, but must not hide a usable offer.
     for (const { data } of probes)
       if (data && !servers.has(data.label)) servers.set(data.label, data);
   }
@@ -109,8 +94,7 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
           !closed &&
           (discoveryPending || probes.some((probe) => !probe.isFetched && probe.isLoading)),
         retry: () => {
-          for (const probe of probes)
-            if (probe.isEnabled) void probe.refetch({ cancelRefetch: false });
+          for (const probe of probes) void probe.refetch({ cancelRefetch: false });
         },
       }}
     >

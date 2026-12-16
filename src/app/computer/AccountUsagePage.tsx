@@ -27,8 +27,8 @@ export function AccountUsagePage() {
             {...usage}
             refresh={() => {
               retryOrganization();
+              retry?.();
               if (server) usage.refresh();
-              else retry?.();
             }}
             selected={selected}
             select={(key) => setChoice({ client: mx, key })}
