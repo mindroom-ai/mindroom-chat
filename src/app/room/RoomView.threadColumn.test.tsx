@@ -480,17 +480,21 @@ const tree = (props: Partial<RoomViewProps> = {}, screenSize = ScreenSize.Deskto
 const renderView = (props: Partial<RoomViewProps> = {}, screenSize = ScreenSize.Desktop) =>
   render(tree(props, screenSize));
 const rerenderView = (rerender: (ui: ReactNode) => void) => rerender(tree());
-it('keeps exactly one reachable meeting control in the full-width pending upload pane', () => {
-  state.thread = undefined;
-  state.pendingUpload = true;
-  vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
-  renderView({}, ScreenSize.Mobile);
-  const pane = screen.getByTestId('thread-column');
-  expect(pane.textContent).toContain('Pending upload');
-  expect(screen.queryAllByTestId('meeting-status')).toHaveLength(1);
-  const stop = within(pane).getByRole('button', { name: 'Stop transcription' });
-  expect(stop.closest('[inert]')).toBeNull();
-});
+it.each(['thread', 'pending upload'])(
+  'shows one strip in the active full-width %s pane',
+  (kind) => {
+    if (kind === 'pending upload') {
+      state.thread = undefined;
+      state.pendingUpload = true;
+    }
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    renderView({}, ScreenSize.Mobile);
+    const pane = screen.getByTestId('thread-column');
+    expect(screen.queryAllByTestId('meeting-status')).toHaveLength(1);
+    const stop = within(pane).getByRole('button', { name: 'Stop transcription' });
+    expect(stop.closest('[inert]')).toBeNull();
+  }
+);
 
 it('passes the For me action from the room to its timeline', () => {
   state.thread = undefined;

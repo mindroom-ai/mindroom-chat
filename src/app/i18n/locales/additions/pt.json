@@ -857,10 +857,13 @@
         "busy": "Já há uma reunião em andamento",
         "checking": "Verificando esta conversa…",
         "consent": "Confirme a reunião na janela do Mac.",
-        "live": "Transcrevendo",
-        "paused": "Transcrição pausada",
-        "finishing": "Finalizando a transcrição…",
+        "live": "Gravando",
+        "paused": "Gravação pausada",
+        "stopping": "Parando a gravação…",
+        "finishing": "Gravação encerrada. Finalizando a transcrição…",
         "saved": "Transcrição salva",
+        "private": "Privada",
+        "shared": "Compartilhada",
         "gap": "Não foi possível transcrever parte do áudio.",
         "pause": "Pausar transcrição",
         "resume": "Retomar transcrição",
@@ -869,8 +872,8 @@
         "issue": {
           "ineligible": "Não foi possível verificar esta conversa para transcrição.",
           "roomBusy": "Já há uma chamada nesta conversa.",
-          "permission": "A permissão de áudio foi negada. Confira os Ajustes do Sistema antes de tentar novamente.",
-          "unconfirmed": "A entrega não foi confirmada. Procure a transcrição no tópico da chamada.",
+          "permission": "A permissão de áudio foi negada.",
+          "unconfirmed": "Não foi possível confirmar a transcrição.",
           "failed": "Não foi possível continuar a transcrição."
         }
       },

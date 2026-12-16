@@ -841,10 +841,13 @@
         "busy": "Er is al een vergadering bezig",
         "checking": "Gesprek wordt gecontroleerd…",
         "consent": "Bevestig de vergadering in het Mac-venster.",
-        "live": "Transcriptie loopt",
-        "paused": "Transcriptie gepauzeerd",
-        "finishing": "Transcriptie afronden…",
+        "live": "Opname loopt",
+        "paused": "Opname gepauzeerd",
+        "stopping": "Opname wordt gestopt…",
+        "finishing": "Opname gestopt. Het transcript wordt afgerond…",
         "saved": "Transcriptie opgeslagen",
+        "private": "Privé",
+        "shared": "Gedeeld",
         "gap": "Een deel van de audio kon niet worden getranscribeerd.",
         "pause": "Transcriptie pauzeren",
         "resume": "Transcriptie hervatten",
@@ -853,8 +856,8 @@
         "issue": {
           "ineligible": "Dit gesprek kon niet worden geverifieerd voor transcriptie.",
           "roomBusy": "Er is al een oproep in dit gesprek.",
-          "permission": "Toegang tot audio is geweigerd. Controleer de systeeminstellingen voordat je het opnieuw probeert.",
-          "unconfirmed": "Bezorging is niet bevestigd. Zoek het transcript in de thread van de oproep.",
+          "permission": "Toegang tot audio is geweigerd.",
+          "unconfirmed": "Het transcript kon niet worden bevestigd.",
           "failed": "De transcriptie kon niet worden voortgezet."
         }
       },

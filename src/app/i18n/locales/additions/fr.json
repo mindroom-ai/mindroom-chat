@@ -857,10 +857,13 @@
         "busy": "Une réunion est déjà en cours",
         "checking": "Vérification de la conversation…",
         "consent": "Confirmez la réunion dans la fenêtre du Mac.",
-        "live": "Transcription en cours",
-        "paused": "Transcription en pause",
-        "finishing": "Finalisation de la transcription…",
+        "live": "Enregistrement",
+        "paused": "Enregistrement en pause",
+        "stopping": "Arrêt de l’enregistrement…",
+        "finishing": "Enregistrement arrêté. Finalisation de la transcription…",
         "saved": "Transcription enregistrée",
+        "private": "Privé",
+        "shared": "Partagé",
         "gap": "Une partie de l’audio n’a pas pu être transcrite.",
         "pause": "Mettre la transcription en pause",
         "resume": "Reprendre la transcription",
@@ -869,8 +872,8 @@
         "issue": {
           "ineligible": "Cette conversation n’a pas pu être vérifiée pour la transcription.",
           "roomBusy": "Un appel est déjà en cours dans cette conversation.",
-          "permission": "L’accès à l’audio a été refusé. Vérifiez les réglages système avant de réessayer.",
-          "unconfirmed": "La livraison n’a pas été confirmée. Recherchez la transcription dans le fil de l’appel.",
+          "permission": "L’accès à l’audio a été refusé.",
+          "unconfirmed": "Impossible de confirmer la transcription.",
           "failed": "La transcription n’a pas pu continuer."
         }
       },

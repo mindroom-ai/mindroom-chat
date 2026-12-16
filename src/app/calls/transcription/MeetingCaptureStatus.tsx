@@ -1,7 +1,19 @@
-import { Button, Icon, Icons, Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { KitButton } from '../../ui/kit/Button';
 import { useMeetingCapture, type CaptureProblem } from './meetingCaptureState';
-import * as css from './CallRow.css';
+import * as css from './MeetingCaptureStatus.css';
+
+const copy = 'featureUi.calls.meeting';
+const glyph = {
+  live: Icons.Mic,
+  paused: Icons.Pause,
+  consent: Icons.Info,
+  saved: Icons.Check,
+  checking: Icons.Clock,
+  stopping: Icons.Clock,
+  finishing: Icons.Clock,
+};
 
 const issueKind = (issue: CaptureProblem) => {
   switch (issue) {
@@ -26,83 +38,112 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
   const { state, controller } = useMeetingCapture();
   if (!controller || state?.roomId !== roomId) return null;
   const { recording, stopping, finishing, result, pending, prompting, issue, gap } = state;
+  const unconfirmed = issue === 'deliveryUnconfirmed';
   const message = result
     ? 'saved'
-    : finishing || stopping
-      ? 'finishing'
-      : recording?.phase === 'live'
-        ? 'live'
-        : recording?.phase === 'paused'
-          ? 'paused'
-          : prompting
-            ? 'consent'
-            : pending || recording
-              ? 'checking'
-              : undefined;
+    : unconfirmed
+      ? undefined
+      : stopping
+        ? 'stopping'
+        : finishing
+          ? 'finishing'
+          : recording?.phase === 'live' || recording?.phase === 'paused'
+            ? recording.phase
+            : prompting
+              ? 'consent'
+              : pending || recording
+                ? 'checking'
+                : undefined;
   if (!message && !issue) return null;
+
+  const problem = issue && t(`${copy}.issue.${issueKind(issue)}`);
+  const destination = recording?.destination ?? result?.destination;
+  const permission =
+    issue === 'MICROPHONE_DENIED'
+      ? 'microphone'
+      : issue === 'SYSTEM_AUDIO_DENIED' && 'system-audio';
+  const next = result
+    ? {
+        label: t(`${copy}.open`),
+        run: () => controller.open(result.destination.id, result.eventId),
+      }
+    : permission
+      ? {
+          label: t('featureUi.quickCapture.screenshot.openSettings'),
+          run: () => controller.permission(permission),
+        }
+      : unconfirmed
+        ? { label: t('featureUi.lobby.roomItem.openRoom'), run: () => controller.open(roomId) }
+        : undefined;
   return (
-    <div className={css.MeetingNotice} data-meeting-capture="">
-      {message && (
-        <div className={css.Header} role="status">
-          <Icon src={Icons.Mic} size="100" aria-hidden />
-          <Text as="span" size="T300" className={css.Title}>
-            {t(`featureUi.calls.meeting.${message}`)}
+    <div className={css.Strip} data-meeting-capture="">
+      <div className={css.Details}>
+        <div className={css.State}>
+          <span aria-hidden className={css.Signal} data-phase={message}>
+            <Icon src={message ? glyph[message] : Icons.Warning} size="100" />
+          </span>
+          <Text as="span" size="B300" role="status">
+            {message ? t(`${copy}.${message}`) : problem}
           </Text>
-          {recording && (
-            <Text as="span" size="T300">
-              <bdi>{recording.appName}</bdi>
+        </div>
+        {destination && (
+          <div className={css.Context}>
+            {recording && (
+              <Text as="span" size="T200" className={css.App} title={recording.appName}>
+                <bdi>{recording.appName}</bdi>
+              </Text>
+            )}
+            <Text as="span" size="T200" className={css.Audience}>
+              {t(destination.personal ? `${copy}.private` : `${copy}.shared`)}
             </Text>
+          </div>
+        )}
+        {message && problem && (
+          <Text as="span" size="T200" role="alert">
+            {problem}
+          </Text>
+        )}
+        {gap && (
+          <Text as="span" size="T200">
+            {t(`${copy}.gap`)}
+          </Text>
+        )}
+      </div>
+      {(recording || next) && (
+        <div className={css.Actions}>
+          {recording && (
+            <>
+              <KitButton
+                className={css.Action}
+                size="sm"
+                fill="None"
+                disabled={stopping}
+                onClick={() => controller.control(recording.paused ? 'resume' : 'pause')}
+              >
+                {t(recording.paused ? `${copy}.resume` : `${copy}.pause`)}
+              </KitButton>
+              <KitButton
+                className={css.Action}
+                size="sm"
+                tone="critical"
+                disabled={stopping}
+                onClick={() => controller.control('stop')}
+              >
+                {t(`${copy}.stop`)}
+              </KitButton>
+            </>
+          )}
+          {next && (
+            <KitButton
+              className={css.Action}
+              size="sm"
+              tone={result ? 'primary' : 'neutral'}
+              onClick={next.run}
+            >
+              {next.label}
+            </KitButton>
           )}
         </div>
-      )}
-      {issue && (
-        <Text as="p" size="T300" role="alert">
-          {t(`featureUi.calls.meeting.issue.${issueKind(issue)}`)}
-        </Text>
-      )}
-      {gap && (
-        <Text as="p" size="T200">
-          {t('featureUi.calls.meeting.gap')}
-        </Text>
-      )}
-      {recording && (
-        <div className={css.Actions}>
-          <Button
-            size="300"
-            radii="Pill"
-            variant="Secondary"
-            fill="Soft"
-            disabled={stopping}
-            onClick={() => controller.control(recording.paused ? 'resume' : 'pause')}
-          >
-            <Text size="B300">
-              {t(
-                recording.paused
-                  ? 'featureUi.calls.meeting.resume'
-                  : 'featureUi.calls.meeting.pause'
-              )}
-            </Text>
-          </Button>
-          <Button
-            size="300"
-            radii="Pill"
-            variant="Secondary"
-            fill="Soft"
-            disabled={stopping}
-            onClick={() => controller.control('stop')}
-          >
-            <Text size="B300">{t('featureUi.calls.meeting.stop')}</Text>
-          </Button>
-        </div>
-      )}
-      {result && (
-        <button
-          type="button"
-          className={css.Link}
-          onClick={() => controller.open(result.destination.id, result.eventId)}
-        >
-          <Text size="T300">{t('featureUi.calls.meeting.open')}</Text>
-        </button>
       )}
     </div>
   );

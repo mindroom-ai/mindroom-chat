@@ -841,10 +841,13 @@
         "busy": "Zaten devam eden bir toplantı var",
         "checking": "Sohbet doğrulanıyor…",
         "consent": "Toplantıyı Mac penceresinde onaylayın.",
-        "live": "Yazıya dökülüyor",
-        "paused": "Yazıya dökme duraklatıldı",
-        "finishing": "Yazıya dökme tamamlanıyor…",
+        "live": "Kaydediliyor",
+        "paused": "Kayıt duraklatıldı",
+        "stopping": "Kayıt durduruluyor…",
+        "finishing": "Kayıt durduruldu. Döküm tamamlanıyor…",
         "saved": "Döküm kaydedildi",
+        "private": "Özel",
+        "shared": "Paylaşılan",
         "gap": "Sesin bir bölümü yazıya dökülemedi.",
         "pause": "Yazıya dökmeyi duraklat",
         "resume": "Yazıya dökmeyi sürdür",
@@ -853,8 +856,8 @@
         "issue": {
           "ineligible": "Bu sohbetin yazıya dökme için uygunluğu doğrulanamadı.",
           "roomBusy": "Bu sohbette zaten bir arama var.",
-          "permission": "Ses izni reddedildi. Yeniden denemeden önce Sistem Ayarları’nı kontrol edin.",
-          "unconfirmed": "Teslim doğrulanmadı. Döküm için arama dizisini kontrol edin.",
+          "permission": "Ses izni reddedildi.",
+          "unconfirmed": "Döküm doğrulanamadı.",
           "failed": "Yazıya dökme işlemine devam edilemedi."
         }
       },
