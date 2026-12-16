@@ -1373,6 +1373,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     viewKey: visit,
     opensAtLatest: openingAtLatest || openingDestination === 'gap',
     waitsForUnread: openingDestination === 'pending' || !!unreadOpening,
+    placingUnread: unreadOpening ? placingUnread : undefined,
     onDeadline: forkAt
       ? undefined
       : () => {

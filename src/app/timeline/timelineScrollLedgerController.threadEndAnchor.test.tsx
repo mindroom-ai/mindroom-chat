@@ -275,7 +275,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         bottomFollow.commitThreadVisit(visit, unread ? 'pending' : 'latest');
         if (unread)
           bottomFollow.resolveThreadOpening(visit, { eventId: '$m-2', incomplete: false });
-      }, [visit, unread]);
+      }, [visit]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
       const itemCount = keys.length + Number(showLoadingSpinner);

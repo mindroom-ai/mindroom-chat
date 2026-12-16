@@ -130,6 +130,34 @@ describe('useThreadOpeningReveal', () => {
     expect(lastMounted).toHaveBeenCalledTimes(2);
   });
 
+  it('reveals a measured unread landing even when the layout inputs have not moved', () => {
+    let placingUnread = true;
+    const scrollRef = { current: scrollArea(AT_TOP) };
+    const rows = messages(21);
+    const readerTookOver = () => !placingUnread;
+    function Unread() {
+      shown.hidden = useThreadOpeningReveal({
+        viewKey: 'view',
+        opensAtLatest: false,
+        waitsForUnread: true,
+        placingUnread,
+        rows,
+        scrollRef,
+        readerTookOver,
+      });
+      return null;
+    }
+
+    act(() => {
+      renderer = create(<Unread />);
+    });
+    expect(shown.hidden).toBe(true);
+
+    placingUnread = false;
+    act(() => renderer?.update(<Unread />));
+    expect(shown.hidden).toBe(false);
+  });
+
   it('shows the rows of a thread opened at a target event at once', () => {
     render({ geometry: AT_TOP, opensAtLatest: false });
     expect(shown.hidden).toBe(false);

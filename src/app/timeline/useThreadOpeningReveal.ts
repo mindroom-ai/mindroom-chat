@@ -14,6 +14,8 @@ type ThreadOpeningRevealOptions = {
   opensAtLatest: boolean;
   /** Pending evidence or an unread target being placed by the same opening owner. */
   waitsForUnread?: boolean;
+  /** A chosen unread position can finish placing without changing layout geometry. */
+  placingUnread?: boolean;
   /** Return true only when this commit still needs to render its opening choice. */
   onDeadline?: () => boolean;
   /** The rows of the thread's virtual list. */
@@ -36,6 +38,7 @@ export const useThreadOpeningReveal = ({
   viewKey,
   opensAtLatest,
   waitsForUnread = false,
+  placingUnread,
   onDeadline,
   rows,
   foldedIds,
@@ -76,12 +79,13 @@ export const useThreadOpeningReveal = ({
       lastTileIndex >= 0 &&
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
-    if (atEnd || readerTookOver()) setRevealed(true);
+    if (atEnd || placingUnread === false || readerTookOver()) setRevealed(true);
     else if (expired.current.value) revealAfterDeadline.current();
   }, [
     viewKey,
     opensAtLatest,
     waitsForUnread,
+    placingUnread,
     revealed,
     rows.length,
     lastTileIndex,
