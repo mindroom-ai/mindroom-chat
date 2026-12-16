@@ -1,4 +1,3 @@
-import { createContext } from 'react';
 import { DISCLOSURE_KEY_PREFIX } from '../ui/manualExpansionState';
 
 export {
@@ -10,9 +9,6 @@ export {
   rememberManualExpansionState,
   usePersistedDisclosure,
 } from '../ui/manualExpansionState';
-
-/** Holds this reply unfolded for an active disclosure, only for the lifetime of this mount. */
-export const HoldFinishedWorkContext = createContext<(() => () => void) | undefined>(undefined);
 
 export const replyDisclosureScope = (
   roomId: string | undefined,

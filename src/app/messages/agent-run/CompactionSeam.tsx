@@ -31,7 +31,7 @@ import {
   type SeamPlace,
   type SeamState,
 } from './compactionCopy';
-import { HoldFinishedWorkContext } from '../manualExpansionState';
+import { RetainWholeReplyContext } from './finishedWorkLayout';
 import * as css from './CompactionSeam.css';
 
 const KEY = 'mindroomUi.messages.compactionSeam';
@@ -260,20 +260,17 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
   const [hour24Clock] = useHour24Clock();
   const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } =
     useAnchoredCard(HOVER_CLOSE_DELAY_MS);
-  const holdFinishedWork = useContext(HoldFinishedWorkContext);
-  const [triggerFocused, setTriggerFocused] = useState(false);
-  // Escape sends focus back to the trigger. Keep it mounted until focus leaves, not just until
-  // the card closes. A tap can pin a card without focusing anything.
-  const interacting = triggerFocused || open?.mode === 'pinned';
-  useLayoutEffect(
-    () => (interacting ? holdFinishedWork?.() : undefined),
-    [holdFinishedWork, interacting]
-  );
+  const isOpen = !!open;
+  const retainWhole = useContext(RetainWholeReplyContext);
+  useLayoutEffect(() => {
+    if (retainWhole && (isOpen || triggerRef.current === document.activeElement)) {
+      retainWhole.current = true;
+    }
+  }, [retainWhole, isOpen, triggerRef]);
   const cardId = useId();
   const seamRef = useRef<HTMLDivElement>(null);
   const state = seamState(compaction, interrupted);
   const place = seamPlace(compaction);
-  const isOpen = !!open;
   const running = state === 'running';
   usePauseAnimationWhenHidden(seamRef, running);
   const seamVisible = useActiveWhenVisible(seamRef, running);
@@ -317,7 +314,6 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
         aria-describedby={isOpen ? cardId : undefined}
         {...hover}
         onFocus={() => {
-          if (holdFinishedWork) setTriggerFocused(true);
           // Focus outlasts a hover opening, so a mouse leaving must not close the card under it.
           if (open?.mode !== 'pinned') show('focus');
         }}
@@ -326,10 +322,7 @@ export function CompactionSeam({ compaction, interrupted = false }: CompactionSe
           focusCard.current = evt.detail === 0;
           toggle();
         }}
-        onBlur={(evt) => {
-          if (holdFinishedWork) setTriggerFocused(false);
-          onFocusLeave(evt);
-        }}
+        onBlur={onFocusLeave}
       >
         <Icon className={css.Icon} size={ICON_SIZE} aria-hidden />
         <span>{rest.what}</span>

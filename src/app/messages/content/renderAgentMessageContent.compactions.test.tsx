@@ -575,48 +575,50 @@ describe('compaction seams in finished and live replies', () => {
     'io.mindroom.ai_run': { version: 1, status: 'completed' },
   };
 
-  it.each(['tap', 'keyboard'] as const)('keeps an active compaction card (%s)', (input) => {
-    const compactions = [entry('c1', 1), entry('c2', 2)];
-    const tree = (finished: boolean) => (
-      <>
-        {replyTree(
-          reply(
-            paragraphs(markerLines(1, 2), finished ? ANSWER : ''),
-            compactions,
-            finished ? completed : undefined
-          )
-        )}
-        <button type="button">Outside reply</button>
-      </>
-    );
-    const { container, rerender } = renderDom(tree(false));
-    const trigger = container.querySelector<HTMLButtonElement>('[data-compaction-seam] button')!;
-    if (input === 'keyboard') domAct(() => trigger.focus());
-    fireEvent.click(trigger, { detail: input === 'keyboard' ? 0 : 1 });
-    const card = screen.getByRole('tooltip');
-    expect(document.activeElement).toBe(input === 'keyboard' ? card : document.body);
+  it.each(['hover', 'tap', 'keyboard', 'Tab to answer'] as const)(
+    'keeps the live reply mounted if a seam card is active when it finishes (%s)',
+    (input) => {
+      const compactions = [entry('c1', 1), entry('c2', 2)];
+      const content = (finished: boolean) =>
+        reply(
+          paragraphs(markerLines(1, 2), finished ? '[The answer.](https://example.org)' : ''),
+          compactions,
+          finished ? completed : undefined
+        );
+      const { container, rerender } = renderDom(replyTree(content(false)));
+      const trigger = container
+        .querySelectorAll<HTMLButtonElement>('[data-compaction-seam] button')
+        .item(1);
+      const keyboard = input === 'keyboard' || input === 'Tab to answer';
+      if (keyboard) domAct(() => trigger.focus());
+      if (input === 'hover') fireEvent.pointerOver(trigger, { pointerType: 'mouse' });
+      else fireEvent.click(trigger, { detail: keyboard ? 0 : 1 });
+      const card = screen.getByRole('tooltip');
+      expect(document.activeElement).toBe(keyboard ? card : document.body);
 
-    rerender(tree(true));
-    expect(screen.queryByRole('tooltip')).toBe(card);
-    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
-    const outside = screen.getByRole('button', { name: 'Outside reply' });
-    if (input === 'keyboard') {
-      expect(document.activeElement).toBe(card);
-      fireEvent.keyDown(card, { key: 'Escape' });
+      rerender(replyTree(content(true)));
+      expect(screen.queryByRole('tooltip')).toBe(card);
+      if (keyboard) expect(document.activeElement).toBe(card);
+
+      const answer = screen.getByRole('link', { name: ANSWER });
+      if (input === 'Tab to answer') {
+        expect(fireEvent.keyDown(card, { key: 'Tab' })).toBe(true);
+        expect(document.activeElement).toBe(trigger);
+        // jsdom doesn't perform the default Tab action from the opener.
+        domAct(() => answer.focus());
+        expect(document.activeElement).toBe(answer);
+      } else if (input === 'keyboard') {
+        fireEvent.keyDown(card, { key: 'Escape' });
+        expect(document.activeElement).toBe(trigger);
+        domAct(() => trigger.blur());
+      } else {
+        fireEvent.pointerDown(document.body);
+      }
       expect(screen.queryByRole('tooltip')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
+      expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
       expect(container.querySelector('[data-work-fold]')).toBeNull();
-      domAct(() => outside.focus());
-      expect(document.activeElement).toBe(outside);
-    } else {
-      fireEvent.pointerDown(outside);
-      expect(screen.queryByRole('tooltip')).toBeNull();
     }
-    expect(container.querySelector('[data-work-fold]')?.getAttribute('aria-expanded')).toBe(
-      'false'
-    );
-    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
-  });
+  );
 
   it.each([true, false])('folds repeated seams without narration (tools shown: %s)', (shown) => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
@@ -647,12 +649,15 @@ describe('compaction seams in finished and live replies', () => {
   });
 
   it('folds repeated seams above an answer without tools', () => {
-    render(
-      reply(ANSWER, [entry('c1', 0), entry('c2', 0)], {
-        ...completed,
+    const compactions = [entry('c1', 0), entry('c2', 0)];
+    const content = (finished: boolean) =>
+      reply(ANSWER, compactions, {
         'io.mindroom.tool_trace': undefined,
-      })
-    );
+        ...(finished ? completed : undefined),
+      });
+    render(content(false));
+    expect(seamStates()).toEqual(['success', 'success']);
+    render(content(true));
     expect(seams()).toHaveLength(0);
     expect(textOf(renderer!.root).split(ANSWER)).toHaveLength(2);
     act(() => {
