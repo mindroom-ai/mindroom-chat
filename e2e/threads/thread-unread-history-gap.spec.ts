@@ -102,7 +102,8 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
           const style = getComputedStyle(scroller);
           const top = band.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
           const bottom = band.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
-          const bounds = (selector: string) => rows.querySelector(selector)?.getBoundingClientRect();
+          const bounds = (selector: string) =>
+            rows.querySelector(selector)?.getBoundingClientRect();
           const firstRow = bounds(`[data-message-id=${JSON.stringify(first)}]`);
           const lastRow = bounds(`[data-message-id=${JSON.stringify(last)}]`);
           const divider = bounds('[role="separator"][aria-label="New Messages"]');
@@ -113,7 +114,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
               atEdge: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 4,
               divider: startsInView(divider),
               first: startsInView(firstRow),
-              last: startsInView(lastRow) && lastRow!.bottom <= bottom + 2,
+              last: !!lastRow && startsInView(lastRow) && lastRow.bottom <= bottom + 2,
               firstBounds: firstRow?.toJSON() as unknown,
               top,
               bottom,
