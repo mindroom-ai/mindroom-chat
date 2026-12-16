@@ -1,7 +1,9 @@
-import { createClient, MatrixEvent, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, ReceiptType, RelationType, Room, RoomEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
+import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!first-receipt:example.org';
@@ -32,6 +34,8 @@ const setupRoom = async () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const room = new Room(ROOM_ID, mx, USER_ID);
   mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  onTestFinished(keepUnthreadedReceiptEvents(mx));
   const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({});
   const roots = [message('$older', 1000), message('$newer', 1100)];
   roots.forEach((root) =>
@@ -74,6 +78,7 @@ describe('the first thread receipt in a room', () => {
 
   afterEach(() => {
     Thread.hasServerSideSupport = previousThreadSupport;
+    clearThreadReceiptTargets(USER_ID);
     vi.restoreAllMocks();
   });
 

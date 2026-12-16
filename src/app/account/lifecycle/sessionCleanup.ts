@@ -33,6 +33,7 @@ import {
 } from '../../preferences/accountStorageKeys';
 import { listSessions } from '../../matrix/session/sessions';
 import { clearSeenThreadRoots } from '../../matrix/seenThreadRoots';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { clearNavScrollMemory } from '../../ui/nav/navScrollMemoryState';
 import { clearClosedNavCategoriesStore } from '../../ui/nav/closedNavCategories';
 import { clearSyncFilterIds } from '../../matrix/client/clientSyncPolicy';
@@ -127,6 +128,7 @@ export const clearUserUiState = async (userId: string): Promise<void> => {
   clearCallWindowStore(userId);
   clearThreadSidebarPreferencesStore(userId);
   clearSeenThreadRoots(userId);
+  clearThreadReceiptTargets(userId);
   const sessions = listSessions();
   clearClosedNavCategoriesStore(
     userId,

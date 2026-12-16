@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { captureReceiptTargets } from '../../matrix/receiptReadTs';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
@@ -29,6 +30,7 @@ export const adoptCachedThreadRoot = (room: Room, rootEvent: MatrixEvent): void 
   if (!thread || thread.rootEvent) return;
   hydrateCachedEvents({ room, events: [rootEvent] });
   adoptedRoots.add(rootEvent);
+  captureReceiptTargets(room, rootEvent);
   thread.adoptCachedRoot(rootEvent);
 };
 

@@ -1,5 +1,5 @@
 import { ClientEvent, Direction, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { type CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import { scanStandaloneThreadEntries } from './standaloneThreadEntries';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -10,6 +10,7 @@ import { ORIGINAL_SENDER_KEY } from '../../matrix/protocol/originalSender';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { clearThreadReceiptTargets } from '../../matrix/threadReceiptTargets';
 import { createThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import {
@@ -23,6 +24,8 @@ import {
   liveEntry,
   captureLive,
 } from './test-utils/checkpointFixtures';
+
+afterEach(() => clearThreadReceiptTargets(ME));
 
 it('keeps known People and For Me when the server only rediscovers the latest reply', () => {
   const room = setup();
@@ -190,14 +193,15 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
 
 const ownRoot = () => new MatrixEvent({ ...root().event, sender: ME });
 const text = () => reply('$text', 200, 'Water the lavender');
-const captureApproval = async (earlier: boolean, event = ownRoot()) => {
-  const warm = setup();
-  const approval = new MatrixEvent({
+const approval = () =>
+  new MatrixEvent({
     ...reply('$approval', 300, '').event,
     type: MINDROOM_TOOL_APPROVAL_EVENT,
     content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
   });
-  await warm.addLiveEvents([event, ...(earlier ? [text()] : []), approval], {
+const captureApproval = async (earlier: boolean, event = ownRoot()) => {
+  const warm = setup();
+  await warm.addLiveEvents([event, ...(earlier ? [text()] : []), approval()], {
     addToState: false,
     fromCache: true,
   });
@@ -263,6 +267,10 @@ it.each([
     expect(thread?.findEventById('$text')).toBeUndefined();
     expect(cold.findEventById('$text')).toBeUndefined();
     read('$approval', 600);
+    if (scope === 'threaded') {
+      expect(project().entry?.isUnread).toBe(true);
+      cold.addKnownEvent(approval());
+    }
     expect(project().entry?.isUnread).toBe(false);
   } finally {
     stop();

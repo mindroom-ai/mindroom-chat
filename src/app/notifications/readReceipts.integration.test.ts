@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
@@ -84,6 +85,7 @@ describe('thread receipt unread state with SDK models', () => {
   });
 
   afterEach(() => {
+    clearThreadReceiptTargets(USER_ID);
     Thread.hasServerSideSupport = previousThreadSupport;
     vi.restoreAllMocks();
   });

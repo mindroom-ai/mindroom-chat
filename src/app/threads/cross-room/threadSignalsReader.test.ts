@@ -32,7 +32,8 @@ vi.mock('../../matrix/client/syncedEdits', async (load) => ({
   },
 }));
 vi.mock('./threadSignals', () => ({ readThreadSignals: mocks.read }));
-vi.mock('../../matrix/receiptReadTs', () => ({
+vi.mock('../../matrix/receiptReadTs', async (load) => ({
+  ...(await load<typeof import('../../matrix/receiptReadTs')>()),
   receiptEventsVersion: () => mocks.receiptEvents.version,
 }));
 
