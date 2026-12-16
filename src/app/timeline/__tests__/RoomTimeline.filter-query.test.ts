@@ -31,16 +31,9 @@ import {
 import { useThreadWritersBackfill } from '../../threads/overview/useThreadWritersBackfill';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
-const { scheduledEventsByType } = vi.hoisted(() => ({
-  scheduledEventsByType: new Map<string, unknown[]>(),
-}));
-
-vi.mock('../../matrix/hooks/useStateEvents', () => ({
-  useStateEvents: (_room: unknown, eventType: string) => scheduledEventsByType.get(eventType) ?? [],
-}));
 // The shared harness mocks Matrix ID parsing, so the hook's sender check cannot run here.
 vi.mock('../../schedules/useScheduledTaskEvents', () => ({
-  useScheduledTaskEvents: () => scheduledEventsByType.get('com.mindroom.scheduled.task') ?? [],
+  useScheduledTaskEvents: () => stateEventsByTypeMock.get(MINDROOM_SCHEDULED_TASK_EVENT) ?? [],
 }));
 vi.mock('../../event-store/threads/useThreadLastActivityTs', () => ({
   getThreadLastActivityTs: () => 0,
@@ -64,8 +57,8 @@ vi.mock('../silentRunPresentation', async (importOriginal) => ({
     }),
 }));
 vi.mock('../SilentRunLiveCard', () => ({
-  SilentRunLiveCard: ({ fold }: { fold: { live: { id: string } } }) =>
-    React.createElement('div', { 'data-quiet-target': fold.live.id }),
+  SilentRunLiveCard: ({ run }: { run: { id: string } }) =>
+    React.createElement('div', { 'data-quiet-target': run.id }),
 }));
 
 const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: boolean) => {
@@ -73,7 +66,7 @@ const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: bo
   const scheduled = makeEvent('$scheduled-root', { isThreadRoot: true, ts: 2 });
   const plain = makeEvent('$plain-root', { isThreadRoot: true, ts: 3 });
   threadStreamingStateMock.set(streaming.getId(), true);
-  scheduledEventsByType.set(
+  stateEventsByTypeMock.set(
     MINDROOM_SCHEDULED_TASK_EVENT,
     noRoots
       ? []
@@ -89,10 +82,6 @@ const makeThreadRoom = (extraEvents: ReturnType<typeof makeEvent>[], noRoots: bo
             },
           }),
         ]
-  );
-  stateEventsByTypeMock.set(
-    MINDROOM_SCHEDULED_TASK_EVENT,
-    scheduledEventsByType.get(MINDROOM_SCHEDULED_TASK_EVENT)!
   );
   const roots = noRoots ? [] : [streaming, scheduled, plain];
   const room = makeRoom({
@@ -183,7 +172,6 @@ importBeforeTests(() => import('../RoomTimeline'));
 describe('RoomTimeline filter query wiring', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    scheduledEventsByType.clear();
     threadStreamingStateMock.clear();
     stateEventsByTypeMock.clear();
   });

@@ -219,7 +219,6 @@ function RoomWindow({
   const folds = useMembershipFolds({
     mx,
     roomId: ROOM_ID,
-    enabled: true,
     events: loaded,
     entries,
     isSkipped: NOT_SKIPPED,

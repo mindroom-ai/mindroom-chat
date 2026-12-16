@@ -1,11 +1,5 @@
-import {
-  EventType,
-  RoomStateEvent,
-  type MatrixEvent,
-  type Room,
-  type RoomStateEventHandlerMap,
-} from 'matrix-js-sdk';
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { useCallback, useMemo } from 'react';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
@@ -20,7 +14,7 @@ import {
   type RunningSilentRun,
 } from '../matrix/protocol/silentScheduleRun';
 import { getRoomStatePermissions } from '../matrix/room';
-import { useRecoveredRoomSilentRuns } from './useRecoveredRoomSilentRuns';
+import { liveLinkedRoomEvent, useRecoveredRoomSilentRuns } from './useRecoveredRoomSilentRuns';
 
 export const useRunningSilentRuns = (
   room: Room | undefined,
@@ -28,71 +22,44 @@ export const useRunningSilentRuns = (
   threadId: string | null,
   decryptions?: number
 ) => {
-  const { leases, fallbackPowerLevels } = useSilentRunLeases(room);
+  const { runs: leases } = useRoomActiveRuns(room ?? null);
+  const levels = useStateEvents(room, EventType.RoomPowerLevels).find(
+    (event) => event.getStateKey() === ''
+  );
+  const readiness = useClientSyncReadiness(room?.client);
+  const fallback = readiness === 'live' ? levels : undefined;
   const trustVersion = useAgentTrustVersion(room?.roomId, room?.client);
   const canRecover = useCallback(
     (sender: string) => {
       void trustVersion;
-      return !!room && isRunningSilentSender(room, sender, leases, null, fallbackPowerLevels);
+      void readiness;
+      return !!room && isRunningSilentSender(room, sender, leases, null, fallback);
     },
-    [fallbackPowerLevels, leases, room, trustVersion]
+    [fallback, leases, readiness, room, trustVersion]
   );
   const recovered = useRecoveredRoomSilentRuns(
-    threadId === null && (fallbackPowerLevels || leases.some((lease) => lease.threadId === null))
+    threadId === null && (fallback || leases.some((lease) => lease.threadId === null))
       ? room
       : undefined,
     canRecover
   );
-  const candidates = useMemo(() => {
-    if (!recovered.length) return events;
-    const loadedIds = new Set(events.map((event) => event.getId()));
-    return [...events, ...recovered.filter((event) => !loadedIds.has(event.getId()))];
-  }, [events, recovered]);
-  const [membershipVersion, refreshMembership] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => {
-    if (!room || !candidates.length) return undefined;
-    // Prefix trust and an empty lease can both stay unchanged when a fallback sender leaves.
-    const onMember: RoomStateEventHandlerMap[RoomStateEvent.Members] = (_event, state, member) => {
-      if (
-        state === room.currentState &&
-        candidates.some(
-          (event) =>
-            event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
-            event.getSender() === member.userId
-        )
-      ) {
-        refreshMembership();
-      }
-    };
-    room.on(RoomStateEvent.Members, onMember);
-    return () => void room.off(RoomStateEvent.Members, onMember);
-  }, [candidates, room]);
   return useMemo(() => {
     void decryptions;
-    void membershipVersion;
     void trustVersion;
-    return room
-      ? selectRunningSilentRuns(room, candidates, leases, threadId, fallbackPowerLevels)
-      : [];
-  }, [
-    candidates,
-    decryptions,
-    fallbackPowerLevels,
-    leases,
-    membershipVersion,
-    room,
-    threadId,
-    trustVersion,
-  ]);
-};
-
-const useSilentRunLeases = (room: Room | undefined) => {
-  const { runs: leases } = useRoomActiveRuns(room ?? null);
-  const powerLevels = useStateEvents(room, EventType.RoomPowerLevels).find(
-    (event) => event.getStateKey() === '' && !event.isRedacted()
-  );
-  const caughtUp = useClientSyncReadiness(room?.client) === 'live';
-  return { leases, fallbackPowerLevels: caughtUp ? powerLevels : undefined };
+    // Classic can keep displaying a disconnected segment after the SDK has replaced live.
+    const candidates =
+      threadId === null && room
+        ? [
+            ...events.filter((event) => {
+              if (event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE) return false;
+              const id = event.getId();
+              return !!id && liveLinkedRoomEvent(room, id) === event;
+            }),
+            ...recovered.map((event) => liveLinkedRoomEvent(room, event.getId()!) ?? event),
+          ]
+        : events;
+    return room ? selectRunningSilentRuns(room, candidates, leases, threadId, fallback) : [];
+  }, [decryptions, events, fallback, leases, recovered, room, threadId, trustVersion]);
 };
 
 const isRunningSilentSender = (

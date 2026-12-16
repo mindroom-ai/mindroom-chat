@@ -2,7 +2,7 @@ import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-
 import { isEventId } from '../../lib/matrixIds';
 import { isRecord } from '../../lib/isRecord';
 import { isEventOrderedAfter } from '../editEvent';
-import { readReplyPhase } from './aiRun';
+import { readReplyPhase, SUPPRESS_PUSH_KEY } from './aiRun';
 import { isTrustedMindroomAgent } from './agentTrustStore';
 import { MINDROOM_TOOL_TRACE_KEY } from './toolTrace';
 
@@ -111,21 +111,26 @@ const text = (value: unknown): string | undefined =>
 const timestamp = (value: unknown): value is number =>
   typeof value === 'number' && value >= 0 && value <= 8.64e15;
 
-export const readSilentRun = (event: MatrixEvent) => {
-  if (event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE || event.isRedacted()) return undefined;
+const readRunBase = (event: MatrixEvent, content: Record<string, unknown>) => {
   const id = event.getId();
   const sender = event.getSender();
-  const content = event.getContent<Record<string, unknown>>();
   const run = content[RUN_KEY];
   if (!id || !sender || !isRecord(run) || run.version !== 1) return undefined;
-  const { outcome, started_at_ms: startedAt, ended_at_ms: endedAt } = run;
   const taskId = text(run.task_id);
   const agent = text(run.agent_name);
+  const startedAt = run.started_at_ms;
+  if (!taskId || !agent || !text(run.trigger_event_id) || !timestamp(startedAt)) return undefined;
+  return { id, sender, taskId, agent, startedAt, run };
+};
+
+export const readSilentRun = (event: MatrixEvent) => {
+  if (event.getType() !== SILENT_SCHEDULE_RUN_EVENT_TYPE || event.isRedacted()) return undefined;
+  const content = event.getContent<Record<string, unknown>>();
+  const base = readRunBase(event, content);
+  if (!base) return undefined;
+  const { id, sender, taskId, agent, startedAt, run } = base;
+  const { outcome, ended_at_ms: endedAt } = run;
   if (
-    !taskId ||
-    !agent ||
-    !text(run.trigger_event_id) ||
-    !timestamp(startedAt) ||
     !timestamp(endedAt) ||
     endedAt < startedAt ||
     (outcome !== 'no_report' && outcome !== 'suppressed')
@@ -151,6 +156,9 @@ export const readSilentRun = (event: MatrixEvent) => {
 
 export type SilentRun = NonNullable<ReturnType<typeof readSilentRun>>;
 
+const hasQuietRunMarkers = (content: Record<string, unknown>): boolean =>
+  hasSilentMarker(content) && content[SUPPRESS_PUSH_KEY] === true;
+
 /** A provisional parent, not an audit or a replacement. Read routing from its original content. */
 export const readRunningSilentRun = (event: MatrixEvent) => {
   if (
@@ -160,28 +168,19 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     event.isRedacted()
   )
     return undefined;
-  const id = event.getId();
-  const sender = event.getSender();
   const content = event.getOriginalContent();
   const wire = event.getWireContent();
-  const run: unknown = content[RUN_KEY];
+  const base = readRunBase(event, content);
   if (
-    !isEventId(id) ||
-    !sender ||
-    !hasSilentMarker(content) ||
-    content['io.mindroom.suppress_push'] !== true ||
-    !hasSilentMarker(wire) ||
-    wire['io.mindroom.suppress_push'] !== true ||
-    !isRecord(run) ||
-    run.version !== 1 ||
-    run.outcome !== 'running' ||
-    !text(run.task_id) ||
-    !text(run.trigger_event_id) ||
-    !text(run.agent_name) ||
-    !timestamp(run.started_at_ms) ||
+    !base ||
+    !isEventId(base.id) ||
+    base.run.outcome !== 'running' ||
+    !hasQuietRunMarkers(content) ||
+    !hasQuietRunMarkers(wire) ||
     readReplyPhase(content) !== 'live'
   )
     return undefined;
+  const { id, sender, run, startedAt } = base;
   const threadId = run.thread_id;
   const envelopeRelation: unknown = wire['m.relates_to'];
   const clear: unknown = content['m.relates_to'];
@@ -198,7 +197,7 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     id,
     sender,
     threadId: threadId ?? null,
-    startedAt: run.started_at_ms,
+    startedAt,
   };
 };
 

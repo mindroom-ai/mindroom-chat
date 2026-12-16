@@ -6,6 +6,8 @@ import {
   MatrixEvent,
   MemoryStore,
   Room,
+  SyncState,
+  type EventTimeline,
   type IEvent,
 } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -18,7 +20,14 @@ import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentSchedul
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { bindLiveReplyFrames } from '../messages/live/bindLiveReplyFrames';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
-import { RoomLiveRuns } from './RoomLiveRuns';
+import { SilentRunLiveCard } from './SilentRunLiveCard';
+import { useRunningSilentRuns } from './silentRunPresentation';
+
+function RoomLiveRuns({ room, events }: { room: Room; events: MatrixEvent[] }) {
+  return useRunningSilentRuns(room, events, null).map((run) => (
+    <SilentRunLiveCard key={run.id} room={room} run={run} />
+  ));
+}
 
 const ROOM = '!room:example.org';
 const VIEWER = '@reader:example.org';
@@ -66,16 +75,8 @@ const fixture = () => {
     room.currentState.setStateEvents([new MatrixEvent({ ...state.event, state_key: AGENT })]);
   };
   working();
-  const renderCards = () => {
-    const events = getRenderableEvents(
-      [room.getLiveTimeline()],
-      room,
-      undefined,
-      new Set(),
-      false,
-      false,
-      false
-    );
+  const renderCards = (timeline: EventTimeline = room.getLiveTimeline()) => {
+    const events = getRenderableEvents([timeline], room, undefined, new Set(), false, false, false);
     return render(
       <MatrixClientProvider value={mx}>
         <ClientConfigProvider value={{}}>
@@ -116,8 +117,17 @@ it.each([false, true])(
     expect(room.getLiveTimeline().getEvents()).toContain(edit);
     expect(room.findTimelineEventById('$parent')).toBe(disconnected ? parent : undefined);
     fetchEvent.mockClear();
+    room.getUnfilteredTimelineSet().addLiveEvent(
+      new MatrixEvent({
+        ...edit.event,
+        event_id: '$untrusted-checkpoint',
+        sender: '@someone:example.org',
+        content: { 'm.relates_to': { rel_type: 'm.replace', event_id: '$untrusted-parent' } },
+      }),
+      { addToState: false }
+    );
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
-    renderCards();
+    renderCards(previous);
     const pill = await screen.findByRole('button', { name: /working/i });
     fireEvent.click(pill);
     expect(await screen.findByText('Recovered sample')).toBeTruthy();
@@ -137,6 +147,37 @@ it.each([false, true])(
     expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
   }
 );
+
+it('withholds a detached checkpoint when a redaction cannot be revalidated', async () => {
+  const { mx, room, event, parent, renderCards } = fixture();
+  await room.addLiveEvents([parent], { addToState: false });
+  const edit = event(
+    RUN,
+    '$checkpoint',
+    {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+      'm.new_content': { ...parent.getContent(), body: 'Detached sample' },
+    },
+    10
+  );
+  const repair = vi
+    .spyOn(mx, 'fetchRelations')
+    .mockResolvedValue({ chunk: [edit.event as IEvent] });
+  renderCards();
+  fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+  expect(await screen.findByText('Detached sample')).toBeTruthy();
+  repair.mockRejectedValueOnce(new Error('Unavailable'));
+  await act(async () => {
+    mx.emit(ClientEvent.Event, event('m.room.redaction', '$redaction', { redacts: '$checkpoint' }));
+  });
+  expect(screen.queryByText('Detached sample')).toBeNull();
+  expect(screen.getByText('Sample progress')).toBeTruthy();
+  expect(room.findEventById('$checkpoint')).toBeUndefined();
+  act(() => {
+    mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+  });
+  expect(await screen.findByText('Detached sample')).toBeTruthy();
+});
 
 it('ignores a stored snapshot and its deltas when first opened after a gap', async () => {
   const { mx, room, event, parent, working, renderCards } = fixture();

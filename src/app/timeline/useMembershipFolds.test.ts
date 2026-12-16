@@ -71,7 +71,6 @@ const decryptInPlace = async (
 const ids = (events: readonly MatrixEvent[]) => events.map((event) => event.getId());
 
 type ProbeProps = {
-  enabled?: boolean;
   events: MatrixEvent[];
   pinnedIds?: ReadonlySet<string>;
   isSkipped?: (event: MatrixEvent) => boolean;
@@ -92,12 +91,7 @@ describe('useMembershipFolds', () => {
     const mx = new EventEmitter();
     let latest!: ReturnType<typeof useMembershipFolds>;
     let renders = 0;
-    function Probe({
-      enabled = true,
-      events,
-      pinnedIds = NO_PINS,
-      isSkipped = NOT_SKIPPED,
-    }: ProbeProps) {
+    function Probe({ events, pinnedIds = NO_PINS, isSkipped = NOT_SKIPPED }: ProbeProps) {
       // The entries pair with the events, as the room's do.
       const entriesRef = useRef<{
         events: MatrixEvent[];
@@ -113,7 +107,6 @@ describe('useMembershipFolds', () => {
       latest = useMembershipFolds({
         mx: mx as unknown as MatrixClient,
         roomId: ROOM_ID,
-        enabled,
         events,
         entries: entriesRef.current.entries,
         isSkipped,
@@ -203,13 +196,6 @@ describe('useMembershipFolds', () => {
     hook.rerender({ events: [...run.slice(2), after] });
     expect(hook.current().view.breaks.get('$m3')?.open).toBe(false);
     expect(ids(hook.current().rows.rows)).toEqual(['$m3', '$after']);
-  });
-
-  it('produces an empty view and the loaded rows when disabled (thread timeline)', () => {
-    const events = [joinEvent('$m1', '@a:x'), joinEvent('$m2', '@b:x'), joinEvent('$m3', '@c:x')];
-    const hook = mountHook({ enabled: false, events });
-    expect(hook.current().view).toBe(EMPTY_MEMBERSHIP_FOLD_VIEW);
-    expect(hook.current().rows.rows).toBe(events);
   });
 
   it('unfolds the run of a jump target, which is then a row, and leaves other folds closed', () => {

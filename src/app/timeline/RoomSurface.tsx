@@ -91,6 +91,7 @@ import { useTimelineExpansionState } from './message-rendering/useTimelineMessag
 import { useThreadReturnPlace, type RoomRowsPlace } from './roomTimelineScroll';
 import type { TimelineLiveEndViewState } from './timelineLiveEnd';
 import { useWarmThreadForkIndex } from '../threads/fork/useThreadForks';
+import { ManualExpansionStateContext } from '../ui/manualExpansionState';
 import { CompactRoomSurface } from './CompactRoomSurface';
 import { RoomRowsTimeline } from './RoomRowsTimeline';
 import type { RoomTimelineProps } from './RoomTimeline';
@@ -858,7 +859,7 @@ function RoomSurfaceContent(
     );
   }
   return (
-    <>
+    <ManualExpansionStateContext value={state.expansionState.manualExpansionState}>
       {state.compactCards && state.threadIndex.showCompactRoomView ? (
         <CompactRoomSurface props={props} state={state} />
       ) : (
@@ -867,6 +868,6 @@ function RoomSurfaceContent(
         </ThreadActivityFilterBarHeightContext>
       )}
       {state.staleDialog}
-    </>
+    </ManualExpansionStateContext>
   );
 }

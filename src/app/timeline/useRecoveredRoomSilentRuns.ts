@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ClientEvent,
-  MatrixEvent,
   MatrixEventEvent,
   RelationType,
   RoomEvent,
-  SyncState,
+  type EventTimeline,
+  type MatrixEvent,
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { fetchDetachedRoomEvent } from '../event-store/cache/useRoomEvent';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isEventId } from '../lib/matrixIds';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
@@ -17,117 +18,112 @@ import {
   isSilentRunCheckpoint,
 } from '../matrix/protocol/silentScheduleRun';
 
-const EMPTY: MatrixEvent[] = [];
+const EMPTY: readonly MatrixEvent[] = [];
 type Lookup = { edit: MatrixEvent; parent?: MatrixEvent };
 
-/** A limited room sync can contain newer checkpoints but not the provisional parent. */
+export const liveLinkedRoomEvent = (room: Room, id: string): MatrixEvent | undefined => {
+  const set = room.getUnfilteredTimelineSet();
+  const timeline = set.getTimelineForEvent(id);
+  return timeline && set.isTimelineInLiveChain(timeline) ? set.findEventById(id) : undefined;
+};
+
+/** The raw live segment can have a checkpoint but not the parent. Never insert the read into history. */
 export function useRecoveredRoomSilentRuns(
   room: Room | undefined,
   canShow: (sender: string) => boolean
-): readonly MatrixEvent[] {
-  const [snapshot, setSnapshot] = useState<{ room: Room; events: MatrixEvent[] }>();
-  const canShowRef = useLatestRef(canShow);
+) {
+  const eligibility = useLatestRef(canShow);
   const rescan = useRef<() => void>(undefined);
-  useEffect(() => {
-    const mx = room?.client;
-    if (!room || typeof mx?.fetchRoomEvent !== 'function') return undefined;
-    const roomTimelineSet = room.getUnfilteredTimelineSet();
-    const isInLiveChain = (id: string) => {
-      // A limited sync can leave the old segment indexed but outside the current room history.
-      const timeline = roomTimelineSet.getTimelineForEvent(id);
-      return !!timeline && roomTimelineSet.isTimelineInLiveChain(timeline);
+  const [snapshot, setSnapshot] = useState<{ timeline: EventTimeline; events: MatrixEvent[] }>();
+  useLayoutEffect(() => {
+    if (!room) return;
+    const mx = room.client;
+    const set = room.getUnfilteredTimelineSet();
+    const byId = new Map<string, Lookup>();
+    const controller = new AbortController();
+    const publish = () =>
+      setSnapshot({
+        timeline: set.getLiveTimeline(),
+        events: [...byId.values()].flatMap(({ parent }) => (parent ? [parent] : [])),
+      });
+    const forget = (id: string) => {
+      byId.get(id)?.parent?.off(MatrixEventEvent.Decrypted, publish);
+      byId.delete(id);
     };
-    let controller = new AbortController();
-    const lookups = new Map<string, Lookup>();
-    const publish = () => {
-      const events = [...lookups.values()].flatMap(({ edit, parent }) =>
-        parent && isSilentRunCheckpoint(parent, edit) ? [parent] : []
-      );
-      setSnapshot((previous) =>
-        events.length || previous?.events.length ? { room, events } : undefined
-      );
-    };
-    const load = (id: string, edit: MatrixEvent) => {
-      const previous = lookups.get(id);
-      previous?.parent?.off(MatrixEventEvent.Decrypted, publish);
+    const observe = (event: MatrixEvent) => {
+      if (event.status || event.getRoomId() !== room.roomId) return;
+      const redaction = event.isRedaction();
+      const id: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
+      if (!isEventId(id)) return;
+      const previous = byId.get(id);
+      const edit = redaction ? previous?.edit : event;
+      if (
+        !edit ||
+        (!redaction &&
+          (!isSilentRunAuditCandidate(edit.event) || !edit.isRelation(RelationType.Replace)))
+      )
+        return;
+      if (redaction) {
+        forget(id);
+        publish();
+      } else if (
+        previous ||
+        liveLinkedRoomEvent(room, id) ||
+        !set.getLiveTimeline().getEvents().includes(edit)
+      )
+        return;
+      if (!eligibility.current(edit.getSender() ?? '')) return;
+      if (byId.size >= STARTUP_SYNC_TIMELINE_LIMIT) forget(byId.keys().next().value!);
       const lookup: Lookup = { edit };
-      lookups.set(id, lookup);
-      const { signal } = controller;
-      void mx.fetchRoomEvent(room.roomId, id, { abortSignal: signal }).then(
-        (raw) => {
-          if (signal.aborted || lookups.get(id) !== lookup) return;
+      byId.set(id, lookup);
+      // The server adjudicates an off-timeline redaction. Reuse neither the SDK's copy nor its edits.
+      void fetchDetachedRoomEvent(mx, room.roomId, id, controller.signal).then(
+        (parent) => {
           if (
-            raw.event_id === id &&
-            (raw.room_id === undefined || raw.room_id === room.roomId) &&
-            raw.sender === edit.getSender() &&
-            isSilentRunAuditCandidate(raw)
-          ) {
-            const parent = new MatrixEvent({ ...raw, room_id: room.roomId });
-            if (!parent.isRedacted()) {
-              lookup.parent = parent;
-              parent.on(MatrixEventEvent.Decrypted, publish);
-              void mx.decryptEventIfNeeded(parent).catch(() => undefined);
-            }
-          }
+            byId.get(id) !== lookup ||
+            parent.isRedacted() ||
+            (redaction
+              ? parent.getSender() !== edit.getSender() ||
+                parent.getWireType() !== edit.getWireType()
+              : !isSilentRunCheckpoint(parent, edit))
+          )
+            return;
+          lookup.parent = parent;
+          parent.on(MatrixEventEvent.Decrypted, publish);
+          void mx.decryptEventIfNeeded(parent).catch(() => undefined);
           publish();
         },
         () => {
-          if (signal.aborted || lookups.get(id) !== lookup) return;
-          lookups.delete(id);
-          publish();
+          if (byId.get(id) === lookup) forget(id);
         }
       );
     };
-    const onEvent = (event: MatrixEvent) => {
-      if (event.getRoomId() !== room.roomId || event.status || event.isRedacted()) return;
-      const id: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
-      if (!isEventId(id)) return;
-      if (event.isRedaction()) {
-        // The server can adjudicate a redaction of an off-timeline parent; don't tombstone it
-        // based on a redaction whose authority the room couldn't check locally.
-        const lookup = lookups.get(id);
-        if (lookup) load(id, lookup.edit);
-      } else if (
-        !lookups.has(id) &&
-        event.isRelation(RelationType.Replace) &&
-        isSilentRunAuditCandidate(event.event) &&
-        !isInLiveChain(id) &&
-        canShowRef.current(event.getSender() ?? '')
-      ) {
-        load(id, event);
-      }
-    };
-    const scan = () =>
-      room.getLiveTimeline().getEvents().slice(-STARTUP_SYNC_TIMELINE_LIMIT).forEach(onEvent);
-    const onSync = (state: SyncState, previous: SyncState | null) => {
-      if (state === SyncState.Syncing && previous !== SyncState.Syncing) scan();
-    };
     const clear = () => {
-      controller.abort();
-      lookups.forEach(({ parent }) => parent?.off(MatrixEventEvent.Decrypted, publish));
-      lookups.clear();
+      for (const id of byId.keys()) forget(id);
     };
     const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
-      if (timelineSet !== roomTimelineSet) return;
+      if (timelineSet !== set) return;
       clear();
-      controller = new AbortController();
       publish();
-      scan();
     };
-    mx.on(ClientEvent.Event, onEvent);
-    mx.on(ClientEvent.Sync, onSync);
-    room.on(RoomEvent.TimelineReset, onReset);
     publish();
-    rescan.current = scan;
+    rescan.current = () =>
+      set
+        .getLiveTimeline()
+        .getEvents()
+        .slice(-STARTUP_SYNC_TIMELINE_LIMIT)
+        .filter((event) => event.isRelation(RelationType.Replace))
+        .forEach(observe);
+    mx.on(ClientEvent.Event, observe);
+    room.on(RoomEvent.TimelineReset, onReset);
     return () => {
-      rescan.current = undefined;
+      controller.abort();
       clear();
-      mx.off(ClientEvent.Event, onEvent);
-      mx.off(ClientEvent.Sync, onSync);
+      rescan.current = undefined;
+      mx.off(ClientEvent.Event, observe);
       room.off(RoomEvent.TimelineReset, onReset);
     };
-  }, [canShowRef, room]);
-  // A new lease or late trust can make a checkpoint eligible without replacing loaded parents.
+  }, [eligibility, room]);
   useEffect(() => rescan.current?.(), [canShow, room]);
-  return room && snapshot?.room === room ? snapshot.events : EMPTY;
+  return snapshot?.timeline === room?.getLiveTimeline() ? (snapshot?.events ?? EMPTY) : EMPTY;
 }

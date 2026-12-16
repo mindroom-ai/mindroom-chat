@@ -11,7 +11,10 @@ import { isTranscribingPlaceholder } from '../../matrix/protocol/transcribingPla
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { voiceTranscriptHtml, voiceTranscriptText } from '../../messages/voiceTranscripts';
 import { getReplyTiming } from '../../messages/replyTiming';
-import { isRowlessTimelineEvent } from '../../event-store/timeline/timelineRowTypes';
+import {
+  isRowlessSilentRun,
+  isRowlessTimelineEvent,
+} from '../../event-store/timeline/timelineRowTypes';
 import { foldTimelineRowContexts } from '../timelineRowFold';
 import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 
@@ -61,7 +64,7 @@ export function timelineFindEntries({
   const contexts = foldTimelineRowContexts({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
-    isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    isSkipped: (event) => !isSilentFold(event) && (isSkipped(event) || isRowlessSilentRun(event)),
     hasContentAfter,
     breaksAuthorGroup: readHistoricalActivity
       ? (event) => readHistoricalActivity(event) !== undefined

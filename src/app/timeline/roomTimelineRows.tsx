@@ -60,7 +60,10 @@ import {
   type MessageRowEstimateOptions,
 } from './timelineRowEstimate';
 import { replyNeedingNoQuote } from './pluginHiddenRows';
-import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
+import {
+  isRowlessSilentRun,
+  isRowlessTimelineEvent,
+} from '../event-store/timeline/timelineRowTypes';
 import {
   foldMountedTimelineRowContexts,
   genuineReplyEventId,
@@ -82,10 +85,7 @@ import {
 import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { SilentRunBreak } from './SilentRunAuditCard';
 import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
-import {
-  isSilentScheduledEvent,
-  SILENT_SCHEDULE_RUN_EVENT_TYPE,
-} from '../matrix/protocol/silentScheduleRun';
+import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { MembershipBreak } from './MembershipBreak';
 
 /**
@@ -385,12 +385,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? SILENT_BREAK_ESTIMATE_PX + dayPx()
         : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
     }
-    if (
-      o.hiddenIds?.has(id) ||
-      (event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE && isRowlessTimelineEvent(event))
-    ) {
-      return 0;
-    }
+    if (o.hiddenIds?.has(id) || isRowlessSilentRun(event)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
@@ -722,7 +717,7 @@ function TimelineRowContent(p: TimelineRowContentProps) {
     <>
       {dayDivider}
       {'live' in p.silentRunFold ? (
-        <SilentRunLiveCard fold={p.silentRunFold} />
+        <SilentRunLiveCard room={p.silentRunFold.room} run={p.silentRunFold.live} />
       ) : (
         <SilentRunBreak runs={p.silentRunFold.runs} viewerId={p.silentRunViewerId} />
       )}
@@ -870,6 +865,7 @@ export const renderTimelineTiles = (p: {
   };
   const isRowHidden = (event: MatrixEvent): boolean => {
     if (isSilentRunFold(foldAt(event)?.fold)) return false;
+    if (isRowlessSilentRun(event)) return true;
     const id = event.getId() ?? '';
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||

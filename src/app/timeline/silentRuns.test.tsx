@@ -20,6 +20,7 @@ import {
   MemoryStore,
   RelationType,
   Room,
+  RoomStateEvent,
   RoomEvent,
   SyncState,
   type IEvent,
@@ -36,7 +37,7 @@ import {
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
-import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
+import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
@@ -409,6 +410,7 @@ describe('live silent replies', () => {
     delete parent.getOriginalContent()['m.relates_to'];
     const nested = liveRun('$nested', 'Nested checkpoint', 10);
     const events = [run('$audit', -10), parent, nested];
+    room.getUnfilteredTimelineSet().addLiveEvent(parent, { addToState: false });
     working(room, nested);
     const { result } = renderHook(() => useRunningSilentRuns(room, events, null));
     expect(result.current).toEqual([]);
@@ -495,10 +497,16 @@ describe('live silent replies', () => {
     vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
       chunk: id === ROOT ? [wire(parent)] : [],
     }));
-    render(<ThreadLiveHistory room={room} />);
-    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
-    act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
-    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    mx.reEmitter.reEmit(room, [RoomStateEvent.Members]);
+    const stopTrust = registerTrustClient(mx);
+    try {
+      render(<ThreadLiveHistory room={room} />);
+      expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+      act(() => room.currentState.setStateEvents([membership(KnownMembership.Leave, 10)]));
+      expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    } finally {
+      stopTrust();
+    }
   });
 
   it('does not show an unverified pre-gap parent when reference recovery fails', async () => {
@@ -638,6 +646,7 @@ describe('live silent replies', () => {
       const newEdit = checkpoint('$new-checkpoint', 20, 'Post-gap sample');
       act(() => {
         mx.emit(ClientEvent.Event, newEdit);
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
       });
       expect(screen.getByText('Post-gap sample')).toBeTruthy();
       await act(async () => refreshed.resolve({ chunk: [] }));
@@ -829,13 +838,13 @@ describe('live silent replies', () => {
     room.currentState.setStateEvents([state(50)]);
     const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: true });
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Prepared);
+    room.getUnfilteredTimelineSet().addLiveEvent(parent, { addToState: false });
     const events = [parent];
     const entries = [{ event: parent, absoluteIndex: 0 }];
     const { result } = renderHook(() =>
       useMembershipFolds({
         mx,
         roomId: ROOM,
-        enabled: true,
         events,
         entries,
         isSkipped: () => false,

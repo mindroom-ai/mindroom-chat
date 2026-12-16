@@ -10,7 +10,8 @@ import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
 import { takeCompactFocusRequest } from '../threads/overview/compactFocusRequest';
 import { useCompactHistoryAtEnd } from '../threads/overview/useCompactHistoryAtEnd';
-import { RoomLiveRuns } from './RoomLiveRuns';
+import { SilentRunLiveCard } from './SilentRunLiveCard';
+import { useRunningSilentRuns } from './silentRunPresentation';
 import type { RoomTimelineProps } from './RoomTimeline';
 import type { RoomSurfaceState } from './RoomSurface';
 
@@ -53,12 +54,17 @@ export function CompactRoomSurface({
   if (focusRequest) {
     takeCompactFocusRequest(compactRoomScrollStateRef.current, room.roomId, focusRequest);
   }
+  const runs = useRunningSilentRuns(room, state.renderableEvents, null);
   return (
     <Box ref={compactHostRef} tabIndex={-1} grow="Yes" direction="Column" style={state.roomStyle}>
       {state.filterBar}
       <CompactRoomView
         findListRef={state.findListRef}
-        leadingContent={<RoomLiveRuns room={room} events={state.renderableEvents} />}
+        leadingContent={
+          runs.length
+            ? runs.map((run) => <SilentRunLiveCard key={run.id} room={room} run={run} />)
+            : undefined
+        }
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}

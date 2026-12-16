@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import type { Room } from 'matrix-js-sdk';
+import type { RunningSilentRun } from '../matrix/protocol/silentScheduleRun';
 import { useTranslation } from 'react-i18next';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useLiveClock } from '../lib/hooks/useLiveClock';
@@ -10,15 +12,14 @@ import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../messages/html/react-c
 import { useLiveReplyContent } from '../messages/live/useLiveReplyContent';
 import { DISCLOSURE_KEY_PREFIX, usePersistedDisclosure } from '../ui/manualExpansionState';
 import { DashedTimelineDisclosure } from './MembershipBreak';
-import type { LiveSilentRunFold } from './membershipFolds';
 import * as css from './TurnBreak.css';
 import { useSilentRunCheckpoint } from './useSilentRunCheckpoint';
 
-export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRunFold }) {
+export function SilentRunLiveCard({ room, run }: { room: Room; run: RunningSilentRun }) {
   const { t } = useTranslation();
   const locale = useAppLanguageCode();
   const mx = room.client;
-  const { event, id, sender, threadId, startedAt } = live;
+  const { event, id, sender, threadId, startedAt } = run;
   const { content: durable, phase } = useSilentRunCheckpoint(room, event, id);
   const { content } = useLiveReplyContent(mx, event, durable, { timeline: room.getLiveTimeline() });
   const [open, setOpen] = usePersistedDisclosure(

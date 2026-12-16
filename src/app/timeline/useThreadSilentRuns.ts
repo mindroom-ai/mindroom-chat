@@ -375,7 +375,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   const events =
     snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;
   const live = useRunningSilentRuns(
-    typeof mx?.fetchRelations === 'function' ? room : undefined,
+    threadId && typeof mx?.fetchRelations === 'function' ? room : undefined,
     events,
     threadId ?? null
   );

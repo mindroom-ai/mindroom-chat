@@ -18,7 +18,8 @@ import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
-import { RoomLiveRunCards } from './RoomLiveRuns';
+import { isRowlessSilentRun } from '../event-store/timeline/timelineRowTypes';
+import { SilentRunLiveCard } from './SilentRunLiveCard';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
 import {
   hasThreadReplies,
@@ -274,7 +275,12 @@ export function RoomRowsTimeline({
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
   // A Compact room with no cards can still mount these ordinary room rows.
-  const readHistoricalActivity = useHistoricalActivity(room, rowTimelineSet, viewerId, pluginConfig);
+  const readHistoricalActivity = useHistoricalActivity(
+    room,
+    rowTimelineSet,
+    viewerId,
+    pluginConfig
+  );
   const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
@@ -506,7 +512,6 @@ export function RoomRowsTimeline({
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
-    enabled: true,
     events: loadedRoomRows,
     entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
@@ -784,12 +789,22 @@ export function RoomRowsTimeline({
     readerScrolledRef,
   });
   const { virtualizer, virtualizerRef, heldLayout } = list;
+  const measurementHiddenIds = useMemo(() => {
+    let hidden: Set<string> | undefined;
+    for (const event of roomWindowRows) {
+      const id = event.getId();
+      if (id && isRowlessSilentRun(event) && !membershipFolds.view.breaks.has(id)) {
+        (hidden ??= new Set(groupedTailIds)).add(id);
+      }
+    }
+    return hidden ?? groupedTailIds ?? EMPTY_IDS;
+  }, [groupedTailIds, membershipFolds.view.breaks, roomWindowRows]);
   useTimelineRowMeasurementResets({
     virtualizer,
     events: roomWindowRows,
     estimate: estimateSize,
     indexOffset: roomLeadingOffset,
-    hiddenIds: groupedTailIds ?? EMPTY_IDS,
+    hiddenIds: measurementHiddenIds,
     pluginAnchors: pluginGroups?.byAnchor,
   });
   useMembershipFoldRowSizes(
@@ -1116,7 +1131,9 @@ export function RoomRowsTimeline({
     },
   });
 
-  const orderedRoomRuns = <RoomLiveRunCards folds={membershipFolds.overviewLiveFolds} />;
+  const orderedRoomRuns = membershipFolds.overviewLiveRuns.map((run) => (
+    <SilentRunLiveCard key={run.id} room={room} run={run} />
+  ));
   return (
     <TimelineViewport
       find={find}

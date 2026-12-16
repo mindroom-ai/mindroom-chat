@@ -2,7 +2,10 @@ import type { MatrixEvent } from 'matrix-js-sdk';
 import { POLL_START_EVENT_TYPES, isPollRelationEventType } from '../polls/pollProtocol';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { isPinnedState } from './roomPinHistory';
-import { readSilentRun } from '../../matrix/protocol/silentScheduleRun';
+import {
+  readSilentRun,
+  SILENT_SCHEDULE_RUN_EVENT_TYPE,
+} from '../../matrix/protocol/silentScheduleRun';
 import { reactionOrEditEvent } from '../../matrix/room';
 
 /**
@@ -44,6 +47,10 @@ export const isRowlessTimelineEvent = (event: MatrixEvent): boolean =>
   (event.getStateKey() !== undefined
     ? !NOTICE_STATE_EVENT_TYPES.has(event.getType()) && !isPinnedState(event)
     : !getTimelineMessageKind(event.getType()) && !readSilentRun(event));
+
+/** A quiet run with no disclosure at this row is not a grouping or sizing boundary. */
+export const isRowlessSilentRun = (event: MatrixEvent): boolean =>
+  event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE && isRowlessTimelineEvent(event);
 
 /** Text message types; their body is only as wide as their text. */
 export const TEXT_MSGTYPES: ReadonlySet<string> = new Set(['m.text', 'm.notice', 'm.emote']);
