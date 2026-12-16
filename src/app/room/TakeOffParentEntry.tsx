@@ -10,7 +10,7 @@ import { ErrorDetail } from '../ui/ErrorDetail';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
-import type { RoomActionDialog } from './roomActions';
+import type { RoomActionDialog } from './useRoomActionDialog';
 
 export function TakeOffParentEntry({
   roomId,

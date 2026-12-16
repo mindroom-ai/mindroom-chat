@@ -1,14 +1,16 @@
 import { createPortal } from 'react-dom';
 import { atom, useAtom, useAtomValue } from 'jotai';
-import { Box, Text, config } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { AsyncStatus, useAsyncCallback } from '../lib/hooks/useAsyncCallback';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../ui/noticeSlots';
+import { noticeCard } from '../ui/noticeSlots.css';
 
 type ForgetIssue = { client: MatrixClient; roomId: string; error: unknown };
 export const forgetRoomIssueAtom = atom<ForgetIssue>();
@@ -28,12 +30,12 @@ export function ForgetRoomNotice() {
     setIssue((current) => (current === issue ? next : current));
   return createPortal(
     <Surface
-      variant="Surface"
+      variant="Critical"
       data-cover-notice=""
-      style={{ maxWidth: '24rem', padding: config.space.S300, pointerEvents: 'auto' }}
+      style={{ ...noticeCard, maxInlineSize: 'min(24rem, 100%)', flexShrink: 0 }}
     >
       <Box direction="Column" gap="200">
-        <Text size="T300">
+        <Text size="T300" role="alert" style={{ overflowWrap: 'anywhere' }}>
           {t('sharedUi.leaveRoomPrompt.partialFailure')}
           <ErrorDetail error={issue.error} />
         </Text>
@@ -42,6 +44,7 @@ export function ForgetRoomNotice() {
             size="sm"
             disabled={busy}
             onClick={() => {
+              if (isClientDeactivated(client)) return;
               void forget(issue.roomId).then(
                 () => update(),
                 (error: unknown) => update({ ...issue, error })

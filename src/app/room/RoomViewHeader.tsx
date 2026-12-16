@@ -72,7 +72,8 @@ import {
   type ThreadFilterState,
 } from '../event-store/threads/roomThreadOverviewModel';
 import { listedThreadFilterState } from '../event-store/timeline/roomTimelineViewState';
-import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
+import { RoomActionsMenu } from './RoomActionsMenu';
+import { useRoomActionDialog } from './useRoomActionDialog';
 import { sendCancelScheduledTask } from './roomScheduleActions';
 import { CompactViewIcon } from './CompactViewIcon';
 import {

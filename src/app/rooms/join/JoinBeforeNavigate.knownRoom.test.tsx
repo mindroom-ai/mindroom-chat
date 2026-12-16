@@ -175,12 +175,18 @@ describe('JoinBeforeNavigate names the room it knows', () => {
   const hasText = (renderer: ReturnType<typeof create>, text: string) =>
     renderer.root.findAll((node) => node.children.includes(text)).length > 0;
 
-  it('titles the page with the summary name, not the ID it was opened with', () => {
+  it('uses an explicit summary name even when it matches the SDK placeholder', () => {
     summaryLoaderMock.state = {
       status: AsyncStatus.Success,
-      data: { room_id: '!private:example.org', name: 'Private room', join_rule: JoinRule.Public },
+      data: { room_id: '!private:example.org', name: 'Empty room', join_rule: JoinRule.Public },
     };
-    expect(headerText(renderPage('!private:example.org', mx))).toBe('Private room');
+    const renderer = renderPage('!private:example.org', mx);
+    expect(headerText(renderer)).toBe('Empty room');
+    expect(
+      renderer.root
+        .findAll((node) => node.type === 'p' || node.type === 'span')
+        .some((node) => node.children.includes('Empty room'))
+    ).toBe(true);
   });
 
   it('shows an invite from its own state while the summary cannot be loaded', () => {
@@ -226,7 +232,7 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     const bannedRoom = {
       ...invitedRoom,
       roomId: '!banned:example.org',
-      name: 'Banned planning room',
+      name: 'Empty room',
       getMyMembership: () => 'ban',
       getMember: (userId: string) => members.find((member) => member.userId === userId) ?? null,
       getMembers: () => members,
@@ -242,6 +248,9 @@ describe('JoinBeforeNavigate names the room it knows', () => {
 
     expect(lines).toContain('Banned by: Morgan <i>Lee</i>');
     expect(lines).toContain('Reason: Posted a <U+202E>kcilc<U+202C> link');
+    expect(headerText(renderer)).toBe('Room unavailable');
+    expect(lines).toContain('You are banned from this room.');
+    expect(lines.some((line) => /try again|Retry room info/i.test(line))).toBe(false);
   });
 
   it('names who invited in one bold name, and shows a name that holds markup as text', () => {

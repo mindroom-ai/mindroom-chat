@@ -17,12 +17,13 @@ import { Page, PageHeader } from '../../ui/page/Page';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { RoomSummaryLoader, type RoomSummaryState } from '../RoomSummaryLoader';
-import { knownPreviewName, previewName } from '../roomPreviewName';
+import { knownPreviewName, previewAlias, previewName } from '../roomPreviewName';
 import { useLocalRoomSummary } from '../useLocalRoomSummary';
 import { RoomAccessControl } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
 import * as roomCardCss from '../RoomCard.css';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useSyncState } from '../../matrix/hooks/useSyncState';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -39,7 +40,6 @@ import { routeSegment } from '../../navigation/useRoomRouteParams';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { isRoomAlias } from '../../matrix/matrix';
 import { declineInvite } from '../../notifications/inbox/declineInvite';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { isRecord } from '../../lib/isRecord';
@@ -170,7 +170,10 @@ function KnownRoomActions({ roomId, address }: { roomId: string; address: string
     action = {
       label: t('sharedUi.roomCard.forget'),
       critical: false,
-      onClick: () => run(() => client.forget(roomId), startExit(roomId, address)),
+      onClick: () => {
+        if (isClientDeactivated(client)) return;
+        run(() => client.forget(roomId), startExit(roomId, address));
+      },
     };
   }
   if (!action) return null;
@@ -334,7 +337,8 @@ function UnreachableRoom({
       <Text size="B300">{t('sharedUi.roomCard.retryRoomInfo')}</Text>
     </Button>
   );
-  const left = membership === Membership.Leave || membership === Membership.Ban;
+  const banned = membership === Membership.Ban;
+  const left = membership === Membership.Leave || banned;
   const name = knownPreviewName(room);
   if (!room || !left) {
     return (
@@ -366,8 +370,12 @@ function UnreachableRoom({
         </Text>
       </Box>
       <RemovalNote room={room} />
-      {!name && <Text size="T300">{t('sharedUi.roomCard.unavailableDescription')}</Text>}
-      {!name && membership !== Membership.Ban && retryButton}
+      {(banned || !name) && (
+        <Text size="T300" style={banned ? { color: color.Critical.Main } : undefined}>
+          {t(banned ? 'sharedUi.roomCard.banned' : 'sharedUi.roomCard.unavailableDescription')}
+        </Text>
+      )}
+      {!name && !banned && retryButton}
       <KnownRoomActions roomId={room.roomId} address={address} />
     </Box>
   );
@@ -391,8 +399,9 @@ function SummaryCard({
   // Direction controls in the name and topic show as code points, so they cannot reorder them.
   const name = revealDirectionControls(
     previewName(summary.name) ??
-      (isRoomAlias(summary.canonical_alias) ? summary.canonical_alias : undefined) ??
-      (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : t('sharedUi.roomCard.unnamedRoom'))
+      previewAlias(summary.canonical_alias) ??
+      previewAlias(roomIdOrAlias) ??
+      t('sharedUi.roomCard.unnamedRoom')
   );
   let avatarUrl: string | undefined;
   try {
@@ -589,7 +598,7 @@ function LocalInviteCard({ room, ...props }: JoinBeforeNavigateProps & { room: R
   const local = useLocalRoomSummary(room);
   const summary: SummaryData = {
     room_id: room.roomId,
-    name: previewName(room.name),
+    name: knownPreviewName(room),
     topic: local.topic,
     avatar_url: local.avatarUrl,
     canonical_alias: local.canonicalAlias,
@@ -631,12 +640,11 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   const pending = usePendingRoomExit();
   const exiting = pending && (!pending.preview || !room);
   const unavailable = failed && membership !== Membership.Invite && !exiting;
-  const alias = summary?.canonical_alias;
   const target =
     previewName(summary?.name) ??
     knownPreviewName(room) ??
-    (isRoomAlias(alias) ? alias : undefined) ??
-    (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined) ??
+    previewAlias(summary?.canonical_alias) ??
+    previewAlias(roomIdOrAlias) ??
     t(unavailable ? 'sharedUi.roomCard.unavailableTitle' : 'sharedUi.roomCard.unnamedRoom');
 
   let body: ReactNode;

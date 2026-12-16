@@ -65,7 +65,7 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
       () => {
         finish?.(true);
         if (isMounted()) onLeft();
-        if (forget) {
+        if (forget && !isClientDeactivated(client)) {
           void client.forget(roomId).catch((error: unknown) => {
             if (!isClientDeactivated(client)) {
               store.set(forgetRoomIssueAtom, { client, roomId, error });

@@ -18,7 +18,8 @@ import type { RegisteredPlugin } from '../plugins/registry';
 import type { PluginRoomAction } from '../plugins/roomActions';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { ROOM_ACTIONS } from './roomActions';
-import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
+import { RoomActionsMenu } from './RoomActionsMenu';
+import { useRoomActionDialog } from './useRoomActionDialog';
 
 const SESSION = 'me-session';
 
@@ -585,6 +586,7 @@ describe('the shared room actions', () => {
     render(<Harness />);
     expect(rows()).toContain("Remove from Garden (You can't change the rooms listed under Garden)");
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Garden' }));
+    expect(screen.queryByRole('dialog', { name: 'Remove from Garden' })).toBeNull();
     expect(state.sendStateEvent).not.toHaveBeenCalled();
   });
 

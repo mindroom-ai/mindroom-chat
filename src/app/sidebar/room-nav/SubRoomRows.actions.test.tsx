@@ -9,9 +9,13 @@ import { makeSubRoomCategoryId, RoomBranch } from './SubRoomRows';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 
+let collapsed: boolean;
 vi.mock('../../rooms/RoomSummaryLoader', () => ({
   RoomSummaryLoader: ({ children }: { children: (state: object) => React.ReactNode }) =>
-    children({ status: AsyncStatus.Success, data: { name: 'Desk layouts' } }),
+    children({
+      status: AsyncStatus.Success,
+      data: { name: collapsed ? 'Empty room' : undefined, canonical_alias: 'not-an-alias' },
+    }),
 }));
 
 afterEach(() => {
@@ -20,12 +24,15 @@ afterEach(() => {
 });
 
 it.each([
-  ['manager', 100, false],
-  ['member', 0, false],
-  ['manager (multiple listings)', 100, true],
+  ['manager in a folded branch', 100, false, true],
+  ['member in a folded branch', 0, false, true],
+  ['manager with multiple folded listings', 100, true, true],
+  ['manager in an expanded branch', 100, false, false],
 ] as const)(
-  'a parent %s sees only the permitted actions on a folded branch preview',
-  async (_role, level, multiple) => {
+  'a %s sees only the permitted actions on a preview',
+  async (_role, level, multiple, closed) => {
+    collapsed = closed;
+    const name = closed ? 'Empty room' : 'Room';
     const rect = new DOMRect(0, 0, 36, 36);
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue(
       Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
@@ -72,7 +79,7 @@ it.each([
             tree={{ top: [top.roomId], children: new Map([[top.roomId, [parent.roomId]]]) }}
             parent={top}
             selectedRoomId={childId}
-            closedCategories={new Set([makeSubRoomCategoryId(top.roomId)])}
+            closedCategories={new Set(closed ? [makeSubRoomCategoryId(top.roomId)] : [])}
             onCategoryClick={() => undefined}
             renderRow={() => null}
             previewPath={(roomId) => `/home/${roomId}/`}
@@ -80,7 +87,7 @@ it.each([
         </MemoryRouter>
       </MatrixClientProvider>
     );
-    expect(screen.getByRole('link', { name: /Desk layouts/ })).toBeTruthy();
+    expect(screen.getByRole('link', { name: new RegExp(`^${name}`) })).toBeTruthy();
     const button = screen.queryByRole('button', { name: 'More Options' });
     if (!level || multiple) {
       expect(button).toBeNull();
@@ -93,7 +100,7 @@ it.each([
     open();
     expect(
       screen.getByRole('dialog', { name: 'Remove from Studio planning' }).textContent
-    ).toContain('Desk layouts');
+    ).toContain(name);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(send).not.toHaveBeenCalled();
     open();

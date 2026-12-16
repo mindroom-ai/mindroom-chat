@@ -1,4 +1,4 @@
-import { lazy, useEffect, useId, type ComponentType, type ReactNode } from 'react';
+import { lazy, useEffect, useId, type ComponentType } from 'react';
 import type { ParseKeys } from 'i18next';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -47,6 +47,7 @@ import { revealDirectionControls } from '../ui/directional';
 import { getHomeSearchPath, getSpaceSearchPath, withSearchParam } from '../routes/pathUtils';
 import { removeSpaceChild } from '../spaces/lobby/spaceChildren';
 import { TakeOffParentEntry } from './TakeOffParentEntry';
+import type { RoomActionDialog } from './useRoomActionDialog';
 
 // Each room row has a menu: its dialogs load the first time someone opens one.
 const InviteUserPrompt = lazy(() =>
@@ -67,8 +68,6 @@ const CreateSubRoomDialog = lazy(() =>
 );
 
 /** A dialog an entry opens; it outlives the menu, and `close` ends it. */
-export type RoomActionDialog = (close: () => void) => ReactNode;
-
 /** What every entry of a room menu gets: the room, where the menu opened, and its controls. */
 export type RoomActionProps = {
   room: Room;

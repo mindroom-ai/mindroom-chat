@@ -7,10 +7,7 @@ import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { updateSessionLastPath } from '../../matrix/session/sessions';
 
 // The notice places are tested in ui/noticeSlots.test.tsx.
-vi.mock('../../ui/noticeSlots', async (original) => ({
-  ...(await original<typeof import('../../ui/noticeSlots')>()),
-  NoticeSlot: () => null,
-}));
+vi.mock('../../ui/noticeSlots', () => ({ NoticeSlot: () => null }));
 vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   return {

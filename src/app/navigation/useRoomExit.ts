@@ -2,7 +2,9 @@ import { useContext } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
 import { UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { isClientDeactivated } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { isRoomAlias } from '../matrix/matrix';
 import { getActiveSession } from '../matrix/session/sessions';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
@@ -51,10 +53,33 @@ export function useRoomExit() {
   const location = useContext(UNSAFE_LocationContext)?.location;
   const router = useContext(UNSAFE_DataRouterContext)?.router;
   return (roomId: string, previewAddress?: string) => {
-    if (!location || !router) return undefined;
+    const session = getActiveSession()?.sessionId;
+    const room = client.getRoom(roomId);
+    // Read aliases at confirmation, before sync or Forget can drop the SDK room.
+    const addresses = new Set([
+      roomId,
+      previewAddress,
+      ...[room?.getCanonicalAlias?.(), ...(room?.getAltAliases?.() ?? [])].filter(isRoomAlias),
+    ]);
+    const complete = (success: boolean) => {
+      if (!success || isClientDeactivated(client) || session !== getActiveSession()?.sessionId) {
+        return false;
+      }
+      // The phone list remembers its last room even if the leave came from an inactive row.
+      if (rememberedPaths) {
+        for (const [navId, { pathname }] of store.get(rememberedPaths)) {
+          const address = routeSegment(pathname, 2);
+          if (address && addresses.has(address)) {
+            store.set(rememberedPaths, { type: 'DELETE', navId });
+          }
+        }
+      }
+      return true;
+    };
+    if (!location || !router) return complete;
     const isHere = () =>
       router.state.location.key === location.key && router.state.navigation.state === 'idle';
-    if (!isHere()) return undefined;
+    if (!isHere()) return complete;
     // The sidebar is rendered by an ancestor route, outside the active room outlet.
     const activeRoute = router.state.matches.at(-1);
     const params = activeRoute?.params ?? {};
@@ -69,11 +94,10 @@ export function useRoomExit() {
     const active = previewAddress
       ? targetAddress === previewAddress
       : resolveKnownRoomId(client, targetAddress) === roomId;
-    if (!targetAddress || !active) return undefined;
+    if (!targetAddress || !active) return complete;
 
     const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
     const section = `/${first?.toLowerCase() ?? ''}/`;
-    const session = getActiveSession()?.sessionId;
     const before = store.get(roomToParentsAtom).get(roomId);
     const pending = { client, key: location.key, preview: previewAddress !== undefined };
     const clear = () => {
@@ -85,9 +109,10 @@ export function useRoomExit() {
     store.set(pendingRoomExitAtom, pending);
     return (success: boolean) => {
       unsubscribe();
+      const exited = complete(success);
       // Navigation or account teardown may already have cleared this exit.
       if (store.get(pendingRoomExitAtom) !== pending) return;
-      if (!success || !isHere() || session !== getActiveSession()?.sessionId) {
+      if (!exited || !isHere()) {
         clear();
         return;
       }
@@ -109,15 +134,6 @@ export function useRoomExit() {
       });
       const parent =
         matches.length === 1 && activeRoute?.route.path !== ROOM_LINK_PATH ? matches[0] : undefined;
-      // A section list on a phone preserves its last room. Do not restore a room we just exited.
-      if (rememberedPaths) {
-        for (const [navId, { pathname }] of store.get(rememberedPaths)) {
-          const address = routeSegment(pathname, 2);
-          if (address === targetAddress || resolveKnownRoomId(client, address) === roomId) {
-            store.set(rememberedPaths, { type: 'DELETE', navId });
-          }
-        }
-      }
       void router
         .navigate(sectionPathOf(selectedSpace, section, parent), { replace: true })
         .finally(clear);

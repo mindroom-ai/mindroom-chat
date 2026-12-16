@@ -20,8 +20,7 @@ vi.mock('folds', async (importOriginal) => ({
 }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
 // The notice places are tested in ui/noticeSlots.test.tsx; here, where the layout puts them.
-vi.mock('../ui/noticeSlots', async (original) => ({
-  ...(await original<typeof import('../ui/noticeSlots')>()),
+vi.mock('../ui/noticeSlots', () => ({
   NoticeSlot: ({
     place,
     phone,

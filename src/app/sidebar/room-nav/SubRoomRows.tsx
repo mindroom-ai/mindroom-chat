@@ -18,10 +18,10 @@ import { RoomIcon } from '../../avatars/RoomAvatar';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { useListRoomsRefusal } from '../../rooms/create/useListRoomsRefusal';
-import { useRoomActionDialog } from '../../room/RoomActionsMenu';
+import { useRoomActionDialog } from '../../room/useRoomActionDialog';
 import { TakeOffParentEntry } from '../../room/TakeOffParentEntry';
-import { RoomRowOptions } from './RoomNavOptions';
-import { knownPreviewName, previewName } from '../../rooms/roomPreviewName';
+import { RoomRowOptions } from './RoomRowOptions';
+import { knownPreviewName, previewAlias, previewName } from '../../rooms/roomPreviewName';
 import { RoomSummaryLoader } from '../../rooms/RoomSummaryLoader';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -145,48 +145,46 @@ export const buildSubRoomList = (
   return { tree, orderedTop, shownRoomIds, listedRoomIds, ...visibility };
 };
 
-type PreviewChild = { roomId: string; viaServers: string[]; listingParent?: Room };
+type PreviewChild = { roomId: string; viaServers: string[] };
+type PreviewGroup = { rooms: PreviewChild[]; parent?: Room };
 
 const canPreview = (room: Room | null) =>
   room?.getMyMembership() !== KnownMembership.Join && !room?.isSpaceRoom();
 
-const previewChildOf = (
-  client: MatrixClient,
-  listingParent: Room,
-  event: MatrixEvent
-): PreviewChild | undefined => {
+const previewChildOf = (client: MatrixClient, event: MatrixEvent): PreviewChild | undefined => {
   const roomId = event.getStateKey() ?? '';
   const { via } = event.getContent<{ via?: unknown }>();
   const viaServers = Array.isArray(via)
     ? via.filter((server): server is string => typeof server === 'string')
     : [];
   if (isRoomId(roomId) && viaServers.length > 0 && canPreview(client.getRoom(roomId))) {
-    return { roomId, viaServers, listingParent };
+    return { roomId, viaServers };
   }
   return undefined;
 };
 
 // Folded listing rooms are not mounted: look up only the selected preview's state key.
-const findRetainedPreview = (
+const findRetainedPreviewGroup = (
   client: MatrixClient,
   descendants: string[],
   roomId: string,
+  parent: Room,
   direct?: PreviewChild
-) => {
-  if (!descendants.length || !isRoomId(roomId) || !canPreview(client.getRoom(roomId)))
-    return direct;
-  let found = direct;
+): PreviewGroup | undefined => {
+  if (!isRoomId(roomId) || !canPreview(client.getRoom(roomId))) return undefined;
+  let found: PreviewGroup | undefined = direct && { rooms: [direct], parent };
   for (const id of descendants) {
-    const parent = client.getRoom(id);
-    const event = parent
-      ?.getLiveTimeline()
+    const listing = client.getRoom(id);
+    if (!listing) continue;
+    const event = listing
+      .getLiveTimeline()
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(StateEvent.SpaceChild, roomId);
-    const preview = parent && event && previewChildOf(client, parent, event);
+    const preview = event && previewChildOf(client, event);
     if (!preview) continue;
     // The folded row doesn't say which of two equally hidden listings it represents.
-    if (found) return { roomId, viaServers: found.viaServers };
-    found = preview;
+    if (found) return { rooms: found.rooms };
+    found = { rooms: [preview], parent: listing };
   }
   return found;
 };
@@ -226,7 +224,7 @@ function PreviewOptions({
   );
 }
 
-type RoomToJoinRowProps = PreviewChild & { to: string; selected: boolean };
+type RoomToJoinRowProps = PreviewChild & { to: string; selected: boolean; listingParent?: Room };
 
 /**
  * A room listed under a room the user is in, but not joined: its name from the room's summary,
@@ -239,11 +237,11 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
     <RoomSummaryLoader roomIdOrAlias={roomId} viaServers={viaServers}>
       {(state) => {
         const summary = state.status === AsyncStatus.Success ? state.data : undefined;
-        const label =
+        const name =
           previewName(summary?.name) ??
           knownPreviewName(client.getRoom(roomId)) ??
-          previewName(summary?.canonical_alias);
-        const name = revealDirectionControls(label ?? t('sharedUi.roomCard.unnamedRoom'));
+          previewAlias(summary?.canonical_alias) ??
+          t('sharedUi.roomCard.unnamedRoom');
         const space = summary?.room_type === RoomType.Space;
         const glyph = space ? (
           <RoomIcon joinRule={summary?.join_rule} space />
@@ -272,7 +270,7 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
                 )}
                 <Box as="span" grow="Yes">
                   <Text as="span" size="Inherit" priority="300" truncate {...ownDirectionLine}>
-                    {name}
+                    {revealDirectionControls(name)}
                   </Text>
                 </Box>
                 <Text as="span" size="T200" priority="300">
@@ -281,7 +279,7 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
               </NavItemContent>
             </NavLink>
             {listingParent && (
-              <PreviewOptions parent={listingParent} roomId={roomId} roomLabel={label ?? roomId} />
+              <PreviewOptions parent={listingParent} roomId={roomId} roomLabel={name} />
             )}
           </NavItem>
         );
@@ -351,7 +349,7 @@ export function RoomBranch({
   const { tree, selectedRoomId, closedCategories, onCategoryClick, renderRow } = scope;
   const childIds = showBranch ? tree.children.get(parent.roomId) : undefined;
   const joined = (childIds ?? []).flatMap((roomId) => client.getRoom(roomId) ?? []);
-  const toJoin = listed.flatMap((event) => previewChildOf(client, parent, event) ?? []);
+  const toJoin = listed.flatMap((event) => previewChildOf(client, event) ?? []);
   const categoryId = makeSubRoomCategoryId(parent.roomId);
   const closed = closedCategories.has(categoryId);
   const { descendants, retainedId, hiddenDescendantRoomIds } = useMemo(() => {
@@ -368,10 +366,11 @@ export function RoomBranch({
   const retained = retainedId ? client.getRoom(retainedId) : undefined;
   const retainedPreview =
     closed && selectedRoomId && !retainedId
-      ? findRetainedPreview(
+      ? findRetainedPreviewGroup(
           client,
           descendants,
           selectedRoomId,
+          parent,
           toJoin.find(({ roomId }) => roomId === selectedRoomId)
         )
       : undefined;
@@ -395,7 +394,9 @@ export function RoomBranch({
           scope={scope}
           closed={closed}
           joined={closed ? (retained ? [retained] : []) : joined}
-          toJoin={closed ? (retainedPreview ? [retainedPreview] : []) : toJoin}
+          previews={
+            closed ? retainedPreview : toJoin.length ? { rooms: toJoin, parent } : undefined
+          }
         />
       )}
     </>
@@ -420,28 +421,27 @@ function SubRoomRows({
   scope,
   closed,
   joined,
-  toJoin,
+  previews,
 }: {
   parentId: string;
   scope: BranchScope;
   closed: boolean;
   joined: Room[];
-  toJoin: PreviewChild[];
+  previews?: PreviewGroup;
 }) {
-  if (joined.length === 0 && toJoin.length === 0) return null;
-  const previews = (allowed?: Room) =>
-    toJoin.map(({ roomId, viaServers, listingParent }) => (
+  if (joined.length === 0 && !previews) return null;
+  const renderPreviews = (listingParent?: Room) =>
+    previews?.rooms.map(({ roomId, viaServers }) => (
       <div key={roomId} className={SubRoomItem}>
         <RoomToJoinRow
           roomId={roomId}
           viaServers={viaServers}
-          listingParent={allowed === listingParent ? allowed : undefined}
+          listingParent={listingParent}
           to={withSearchParam(scope.previewPath(roomId), { viaServers: viaServers.join(',') })}
           selected={roomId === scope.selectedRoomId}
         />
       </div>
     ));
-  const listingParent = toJoin[0]?.listingParent;
   return (
     <div data-sub-rooms-of={parentId} className={SubRoomBranch}>
       {joined.map((room) => (
@@ -449,7 +449,11 @@ function SubRoomRows({
           <RoomBranch parent={room} inBranch showBranch={!closed} {...scope} />
         </div>
       ))}
-      {listingParent ? <ListingPreviews parent={listingParent} render={previews} /> : previews()}
+      {previews?.parent ? (
+        <ListingPreviews parent={previews.parent} render={renderPreviews} />
+      ) : (
+        renderPreviews()
+      )}
     </div>
   );
 }
