@@ -401,6 +401,45 @@ test.describe('phone tool header', () => {
     await expectCollapsedTouchTarget(toggle);
   });
 
+  test('taps the pinned tool header below the sticky prompt', async ({ page }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+    const { reader, roomId, rootId, replyId } = await seed(false);
+    await seedSettings(page, { stickyThreadPrompt: true });
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+      showToolCalls: false,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+    const reply = page.locator(`[data-message-id="${replyId}"]`);
+    await reply.locator('[data-tool-calls-fold] > button').tap();
+    const toggle = reply.getByRole('button', { name: /^Ran 10 tool calls\b/ });
+    await toggle.tap();
+    const lastResult = reply.getByRole('button', { name: 'Tile 10: key matched' });
+    await expect(lastResult).toBeAttached();
+    const header = '[data-thread-context-banner]';
+    const preview = page.getByRole('button', { name: /^Jump to your prompt:/ });
+    const normal = await readGeometry(toggle, { chromeSelectors: [header], next: 0 });
+    const target = Math.round(normal.y - normal.visibleTop + 200);
+    await readGeometry(toggle, { chromeSelectors: [header], next: target });
+    await expect(preview).toBeVisible();
+    const pinned = await readGeometry(toggle, { chromeSelectors: [header] });
+    const further = await readGeometry(toggle, { chromeSelectors: [header], next: target + 40 });
+    const promptBox = (await preview.boundingBox())!;
+    expect(further.top - pinned.top).toBeGreaterThan(30);
+    expect(Math.abs(further.y - pinned.y), 'toggle is pinned').toBeLessThanOrEqual(2);
+    await shot(page, 'phone-stuck-with-prompt');
+
+    const box = (await toggle.boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(lastResult).toHaveCount(0);
+    expect(further.y, 'pinned toggle clears the prompt').toBeGreaterThanOrEqual(
+      promptBox.y + promptBox.height
+    );
+  });
+
   test('keeps taps on the first live shell step separate from the collapsed header', async ({
     page,
   }) => {

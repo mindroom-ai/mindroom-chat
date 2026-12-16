@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { EventType, MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { getReplyPreviewText } from '../event-store/threads/threadMessagePreview';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
@@ -9,7 +9,12 @@ import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { trimReplyFromBody } from '../matrix/room';
 import { revealDirectionControls } from '../ui/directional';
-import { readableScrollBounds, readThreadHeaderBottomGap } from '../ui/styles/threadHeaderInset';
+import {
+  readableScrollBounds,
+  readThreadHeaderBottomGap,
+  THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BANNER_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
 import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
@@ -106,7 +111,6 @@ export const useStickyThreadPrompt = (
   indexOffset: number
 ) => {
   const [shown, setShown] = useState<Prompt>();
-  const previous = useRef<Prompt>(undefined);
   const refresh = () => {
     const inner = list.ledger.virtualInnerRef.current;
     let next: Prompt | undefined;
@@ -138,14 +142,17 @@ export const useStickyThreadPrompt = (
               readVirtualizerHoldOffset(list.virtualizer) +
               item.end
             : Infinity);
-        // The prompt is still visible while its tail is in the transparent gap under the title.
-        if (end <= top - readThreadHeaderBottomGap(scrollElement)) next = prompt;
+        // A collapsed banner can leave text visible beside it, not just in the gap below it.
+        const partialHeader = scrollElement.querySelector(
+          `:scope > [${THREAD_HEADER_ATTRIBUTE}]:has([${THREAD_HEADER_BANNER_ATTRIBUTE}="partial"])`
+        );
+        const coveredThrough =
+          partialHeader?.getBoundingClientRect().top ??
+          top - readThreadHeaderBottomGap(scrollElement);
+        if (end <= coveredThrough) next = prompt;
       }
     }
-    if (previous.current !== next) {
-      previous.current = next;
-      setShown(next);
-    }
+    if (shown?.id !== next?.id || shown?.text !== next?.text) setShown(next);
   };
   const refreshRef = useLatestRef(refresh);
   const watching = !!byAnswer?.size;

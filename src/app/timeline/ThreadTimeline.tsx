@@ -555,7 +555,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     canPaginateBack: threadState.canPaginateThreadBack,
     hasMoreCachedBack: threadHasMoreCachedBack,
   };
-  const { trustedAccountIds, trustedAccountIdsForRoom, viewerId, membershipRevision } =
+  const { trustedAccountIds, trustedAccountIdsForRoom, viewerId, membershipRevision, trustVersion } =
     useTrustedRoomAccounts(room, ignoredUsersSet);
   const costRows = useLatestRef(readThreadEvents);
   const threadConversationCost = useMemo(() => {
@@ -1244,7 +1244,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     !hideOpeningThreadRows &&
     !forkAt &&
     !findSearching;
-  const { trustVersion } = turnFolds;
   const prompts = useMemo(() => {
     void trustVersion;
     if (!showStickyPrompt) return undefined;
@@ -1598,6 +1597,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
 
+  const openRowAndFocus = (id: string) => {
+    void handleOpenEvent(id, true, (scrolled) => {
+      if (scrolled) focusReplyAboveTarget(scrollElement, id);
+    });
+  };
+
   return (
     <TimelineViewport
       find={find}
@@ -1616,9 +1621,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
                   text={stickyPrompt.text}
                   onView={() => {
                     scrollElement?.focus({ preventScroll: true });
-                    void handleOpenEvent(stickyPrompt.id, true, (scrolled) => {
-                      if (scrolled) focusReplyAboveTarget(scrollElement, stickyPrompt.id);
-                    });
+                    openRowAndFocus(stickyPrompt.id);
                   }}
                 />
               )
@@ -1657,9 +1660,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
               const replyId = replyAbove.shown?.replyId;
               if (!replyId) return;
               replyAbove.clear();
-              void handleOpenEvent(replyId, true, (scrolled) => {
-                if (scrolled) focusReplyAboveTarget(scrollElement, replyId);
-              });
+              openRowAndFocus(replyId);
             }}
             onDismiss={replyAbove.clear}
           />

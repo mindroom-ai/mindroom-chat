@@ -544,7 +544,7 @@ export function ThreadContextBanner({
           collapsed && css.Collapsed
         )}
         data-thread-context-banner="true"
-        {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }}
+        {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: collapsed ? 'partial' : '' }}
         data-banner-later={isLater ? 'true' : undefined}
         tabIndex={-1}
         onContextMenu={(event) => {

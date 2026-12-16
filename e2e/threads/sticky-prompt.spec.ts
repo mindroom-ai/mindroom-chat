@@ -204,6 +204,22 @@ for (const phone of [false, true]) {
         expect(rtlPill.x + rtlPill.width).toBeCloseTo(rtlBanner.x + rtlBanner.width, 0);
         await scroll.evaluate((el) => el.removeAttribute('dir'));
       }
+      await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Hide thread details' }).click();
+      const showDetails = banner.getByRole('button', { name: 'Show thread details' });
+      await expect(showDetails).toBeVisible();
+      const narrowBanner = (await banner.boundingBox())!;
+      const narrowHeader = (await header.boundingBox())!;
+      const gap = narrowHeader.y + narrowHeader.height - narrowBanner.y - narrowBanner.height;
+      await atReadableTop(promptRow, Math.round(gap) + 4, 'bottom');
+      const text = (await promptRow.getByText(SECOND, { exact: true }).boundingBox())!;
+      // The prompt isn't gone while its text still shows alongside the collapsed banner.
+      expect(text.x + text.width).toBeGreaterThan(narrowBanner.x + narrowBanner.width);
+      expect(text.y + text.height).toBeGreaterThan(narrowHeader.y);
+      await expect(preview).toHaveCount(0, { timeout: 1_000 });
+      await atReadableTop(midAnswer, 0);
+      await expect(preview).toHaveText(`You ${SECOND}`);
+      await showDetails.click();
       await atReadableTop(row(firstAnswer));
       await expect(preview).toHaveText(`You ${FIRST}`);
       await atReadableTop(row(secondAnswer));

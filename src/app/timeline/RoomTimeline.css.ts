@@ -3,7 +3,12 @@ import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
-import { THREAD_HEADER_BOTTOM_GAP_VAR } from '../ui/styles/threadHeaderInset';
+import {
+  THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_VAR,
+  THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_STICKY_PROMPT_HEIGHT,
+} from '../ui/styles/threadHeaderInset';
 import {
   THREAD_BANNER_BOTTOM_MARGIN,
   THREAD_HEADER_BOTTOM_GAP,
@@ -121,6 +126,12 @@ export const StickyPromptSlot = style({
   maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
 });
 
+// Sticky activity lines also use this gap. Clear the chip only while it occupies the gap.
+globalStyle(
+  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] > .${StickyPromptSlot})`,
+  { vars: { [THREAD_STICKY_PROMPT_HEIGHT]: toRem(20) } }
+);
+
 export const StickyPrompt = style([
   // Do not extend the touch layer onto the title or answer.
   touchTarget('4px', '', { blockReach: toRem(1) }),
@@ -131,7 +142,11 @@ export const StickyPrompt = style([
     maxInlineSize: '100%',
     pointerEvents: 'auto',
     selectors: {
-      '&&': { height: toRem(20), paddingBlock: 0, columnGap: toRem(6) },
+      '&&': {
+        height: `var(${THREAD_STICKY_PROMPT_HEIGHT})`,
+        paddingBlock: 0,
+        columnGap: toRem(6),
+      },
     },
   },
 ]);

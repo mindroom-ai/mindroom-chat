@@ -2,12 +2,13 @@ import { style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { glassFloating } from './styles/Glass.css';
 import { headerInset } from './styles/RoomOverlay.css';
+import { THREAD_HEADER_HEIGHT, THREAD_STICKY_PROMPT_HEIGHT } from './styles/threadHeaderInset';
 import {
   THREAD_BANNER_BOTTOM_MARGIN,
   THREAD_HEADER_BOTTOM_GAP,
 } from './styles/threadHeaderSpacing';
 
-const threadBannerInset = `max(${config.space.S100}, calc(var(--room-thread-header-height, 0px) - ${THREAD_HEADER_BOTTOM_GAP} - ${THREAD_BANNER_BOTTOM_MARGIN} + ${config.space.S100}))`;
+const threadBannerInset = `max(${config.space.S100}, calc(var(${THREAD_HEADER_HEIGHT}, 0px) - ${THREAD_HEADER_BOTTOM_GAP} - ${THREAD_BANNER_BOTTOM_MARGIN} + ${config.space.S100} + var(${THREAD_STICKY_PROMPT_HEIGHT}, 0px)))`;
 const activityInset = `var(--thread-activity-filter-bar-height, ${threadBannerInset})`;
 
 export const Activity = style([
