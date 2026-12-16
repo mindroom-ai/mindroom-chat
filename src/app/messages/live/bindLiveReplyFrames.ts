@@ -6,6 +6,7 @@ import {
   MatrixEventEvent,
   RelationType,
   RoomEvent,
+  type EventTimeline,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
@@ -43,7 +44,12 @@ export const bindLiveFrames = (
   mx: MatrixClient,
   eventType: string,
   idPrefix: string,
-  receive: (roomId: string, sender: string, content: unknown) => void
+  receive: (
+    roomId: string,
+    sender: string,
+    content: unknown,
+    timeline: EventTimeline | undefined
+  ) => void
 ): (() => void) => {
   let queue = Promise.resolve();
   let syntheticEvents = 0;
@@ -82,12 +88,15 @@ export const bindLiveFrames = (
     // An encrypted room accepts only encrypted frames.
     if (encrypted && !isRecord(content.encrypted)) return;
     const ts = event.getTs();
+    const timeline = room.getLiveTimeline?.();
     queue = queue
       .then(async () => {
         const frameContent = encrypted
           ? await decryptFrame(roomId, sender, content.encrypted, ts)
           : content;
-        if (bound && frameContent !== undefined && trusted()) receive(roomId, sender, frameContent);
+        if (bound && frameContent !== undefined && trusted()) {
+          receive(roomId, sender, frameContent, timeline);
+        }
       })
       // A frame that cannot be read is lost like any other; the queue must keep going.
       .catch(() => undefined);
@@ -173,7 +182,7 @@ export const bindLiveReplyFrames = (
     mx,
     LIVE_FRAME_EVENT_TYPE,
     SYNTHETIC_EVENT_ID_PREFIX,
-    (roomId, sender, content) => {
+    (roomId, sender, content, timeline) => {
       const frame = parseLiveFrame(content);
       if (!frame) return;
       const room = mx.getRoom(roomId);
@@ -182,7 +191,7 @@ export const bindLiveReplyFrames = (
         if (store.get(roomId, frame.reply)?.sender === sender) store.drop(roomId, frame.reply);
         return;
       }
-      store.ingest(roomId, sender, frame, Date.now());
+      store.ingest(roomId, sender, frame, Date.now(), timeline);
     }
   );
   const stopTrust = subscribeLiveFrameTrust(mx, (roomId, trusts) =>

@@ -278,8 +278,8 @@ export type LiveReplyContent = {
  * The reply's content with its live frames over the resolved durable `content`, while the
  * durable reply streams and no durable checkpoint covers them; otherwise `content` itself.
  * A covering checkpoint keeps the live reasoning and running calls' output and start time, which
- * progress edits never carry. A caller discarding checkpoints and stored frames on a timeline
- * reset passes its live timeline so this hook also discards its held copies.
+ * progress edits never carry. Quiet replies pass their live timeline so neither held copies
+ * nor a stored snapshot (including its deltas) can cross a timeline reset.
  */
 export const useLiveReplyContent = (
   mx: MatrixClient,
@@ -298,7 +298,7 @@ export const useLiveReplyContent = (
     [roomId, replyId, store, trusted]
   );
   const entry = useSyncExternalStore(subscribe, () =>
-    trusted && roomId && replyId ? store.get(roomId, replyId) : undefined
+    trusted && roomId && replyId ? store.get(roomId, replyId, timeline) : undefined
   );
   const now = Date.now();
   const verdict = event && entry ? getLiveVerdict(event, content, entry, now) : undefined;

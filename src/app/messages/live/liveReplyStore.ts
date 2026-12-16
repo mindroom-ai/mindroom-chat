@@ -1,4 +1,4 @@
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { EventTimeline, MatrixClient } from 'matrix-js-sdk';
 import {
   applyLiveDelta,
   compareLiveOrder,
@@ -90,6 +90,8 @@ export const nextLiveEntry = (
 export class LiveReplyStore {
   private readonly entries = new Map<string, LiveReplyEntry>();
 
+  private readonly snapshotTimelines = new WeakMap<LiveReplyEntry, EventTimeline>();
+
   private readonly expiries = new Map<string, ReturnType<typeof setTimeout>>();
 
   private readonly listeners: Listeners = new Map();
@@ -102,11 +104,21 @@ export class LiveReplyStore {
 
   private readonly replyFrames = new Map<string, number>();
 
-  public ingest(roomId: string, sender: string, frame: LiveFrame, receivedAt: number): void {
+  public ingest(
+    roomId: string,
+    sender: string,
+    frame: LiveFrame,
+    receivedAt: number,
+    timeline?: EventTimeline
+  ): void {
     const key = entryKey(roomId, frame.reply);
     const entry = this.entries.get(key);
     const next = nextLiveEntry(entry, sender, frame, receivedAt);
     if (!next) return;
+    // A delta still carries the snapshot's text, even if the delta arrived after a gap.
+    const base =
+      'snapshot' in frame && !next.stale ? timeline : entry && this.snapshotTimelines.get(entry);
+    if (base) this.snapshotTimelines.set(next, base);
     this.entries.set(key, next);
     if (!next.stale) {
       const frameNumber = this.frameCountFor(roomId) + 1;
@@ -157,8 +169,15 @@ export class LiveReplyStore {
     return false;
   }
 
-  public get(roomId: string, replyId: string): LiveReplyEntry | undefined {
-    return this.entries.get(entryKey(roomId, replyId));
+  public get(
+    roomId: string,
+    replyId: string,
+    timeline?: EventTimeline
+  ): LiveReplyEntry | undefined {
+    const entry = this.entries.get(entryKey(roomId, replyId));
+    return entry && (!timeline || this.snapshotTimelines.get(entry) === timeline)
+      ? entry
+      : undefined;
   }
 
   public drop(roomId: string, replyId: string): void {

@@ -15,7 +15,6 @@ import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { readReplyPhase } from '../matrix/protocol/aiRun';
 import { isSilentRunCheckpoint } from '../matrix/protocol/silentScheduleRun';
 import { getLatestEdit, getReleasableEdits, resolveMessageEdits } from '../matrix/room';
-import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 
 const isUsableCheckpoint = (room: Room, parent: MatrixEvent, edit: MatrixEvent) => {
   const id = edit.getId();
@@ -75,7 +74,6 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       // Redactions may have fallen in the gap. Drop all pre-gap copies, synced or fetched, and
       // never rehydrate them from the SDK's bundled/applied edits or the shared sync cache.
       checkpoints.current = [];
-      getLiveReplyStore(mx).drop(room.roomId, id);
       refresh();
       load();
     };

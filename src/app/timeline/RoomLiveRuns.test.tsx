@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  type IEvent,
+} from 'matrix-js-sdk';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { getRenderableEvents } from '../event-store/timeline/roomTimelineEvents';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../matrix/protocol/activeRunsContract';
+import { LIVE_FRAME_EVENT_TYPE } from '../matrix/protocol/liveFrame';
+import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../matrix/protocol/silentScheduleRun';
+import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import { bindLiveReplyFrames } from '../messages/live/bindLiveReplyFrames';
+import { getLiveReplyStore } from '../messages/live/liveReplyStore';
+import { RoomLiveRuns } from './RoomLiveRuns';
+
+const ROOM = '!room:example.org';
+const VIEWER = '@reader:example.org';
+const AGENT = '@mindroom_fixture:example.org';
+const RUN = SILENT_SCHEDULE_RUN_EVENT_TYPE;
+const fixture = () => {
+  trustAgentsOfViewer(VIEWER);
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: VIEWER,
+    store: new MemoryStore(),
+  });
+  const room = new Room(ROOM, mx, VIEWER);
+  mx.store.storeRoom(room);
+  const event = (type: string, id: string, content: object, offset = 0) =>
+    new MatrixEvent({
+      type,
+      event_id: id,
+      room_id: ROOM,
+      sender: AGENT,
+      origin_server_ts: Date.now() + offset,
+      content,
+    });
+  const parent = event(RUN, '$parent', {
+    'io.mindroom.silent_scheduled': true,
+    'io.mindroom.suppress_push': true,
+    'io.mindroom.scheduled_run': {
+      version: 1,
+      outcome: 'running',
+      task_id: 'sample',
+      trigger_event_id: '$trigger',
+      agent_name: 'fixture',
+      started_at_ms: Date.now(),
+    },
+    'io.mindroom.stream_status': 'streaming',
+    msgtype: 'm.text',
+    body: 'Sample progress',
+  });
+  const working = () => {
+    const state = event(MINDROOM_ACTIVE_RUNS_EVENT, '$working', {
+      version: 1,
+      updated_at: Date.now(),
+      threads: [{ thread_id: null }],
+    });
+    room.currentState.setStateEvents([new MatrixEvent({ ...state.event, state_key: AGENT })]);
+  };
+  working();
+  const renderCards = () => {
+    const events = getRenderableEvents(
+      [room.getLiveTimeline()],
+      room,
+      undefined,
+      new Set(),
+      false,
+      false,
+      false
+    );
+    return render(
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider value={{}}>
+          <RoomLiveRuns room={room} events={events} />
+        </ClientConfigProvider>
+      </MatrixClientProvider>
+    );
+  };
+  return { mx, room, event, parent, working, renderCards };
+};
+
+afterEach(cleanup);
+
+it('cold-opens the Compact Working card without placing its parent in history', async () => {
+  const { mx, room, event, parent, renderCards } = fixture();
+  const edit = event(
+    RUN,
+    '$checkpoint',
+    {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+      'm.new_content': { ...parent.getContent(), body: 'Recovered sample' },
+    },
+    10
+  );
+  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event as IEvent);
+  await room.addLiveEvents([edit], { addToState: false });
+  expect(room.getLiveTimeline().getEvents()).toContain(edit);
+  expect(room.findEventById('$parent')).toBeUndefined();
+  fetchEvent.mockClear();
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
+  renderCards();
+  fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+  expect(await screen.findByText('Recovered sample')).toBeTruthy();
+  expect(fetchEvent).toHaveBeenCalledTimes(1);
+  expect(room.findEventById('$parent')).toBeUndefined();
+
+  fetchEvent.mockResolvedValue({
+    ...parent.event,
+    content: {},
+    unsigned: { redacted_because: { type: 'm.room.redaction' } },
+  } as IEvent);
+  await act(async () => {
+    mx.emit(ClientEvent.Event, event('m.room.redaction', '$redaction', { redacts: '$parent' }));
+  });
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+});
+
+it('ignores a stored snapshot and its deltas when first opened after a gap', async () => {
+  const { mx, room, event, parent, working, renderCards } = fixture();
+  const stopFrames = bindLiveReplyFrames(mx);
+  const frame = (seq: number, docs: object) =>
+    mx.emit(
+      ClientEvent.Event,
+      event(LIVE_FRAME_EVENT_TYPE, `$frame-${seq}`, {
+        v: 1,
+        reply: '$parent',
+        sid: '1761858000123-0a1b2c3d',
+        seq,
+        ...docs,
+      })
+    );
+  const snapshot = (md: string) => ({
+    snapshot: { md, reasoning: '', tools: [], status: 'streaming', activity: '' },
+  });
+  try {
+    const preGap = 'Sample progress with pre-gap text';
+    frame(0, snapshot(preGap));
+    const store = getLiveReplyStore(mx);
+    await waitFor(() => expect(store.get(ROOM, '$parent')?.docs.md).toBe(preGap));
+    room.resetLiveTimeline('gap', null);
+    working();
+    await room.addLiveEvents([parent], { addToState: false });
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    renderCards();
+    fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+    expect(screen.getByText('Sample progress')).toBeTruthy();
+    await act(async () => {
+      frame(1, { delta: { md: { at: preGap.length, del: 0, ins: '!', len: preGap.length + 1 } } });
+    });
+    expect(store.get(ROOM, '$parent')?.docs.md).toBe(`${preGap}!`);
+    expect(screen.getByText('Sample progress')).toBeTruthy();
+    await act(async () => {
+      frame(2, snapshot('Post-gap live progress'));
+    });
+    expect(screen.getByText('Post-gap live progress')).toBeTruthy();
+  } finally {
+    cleanup();
+    stopFrames();
+  }
+});

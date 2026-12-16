@@ -600,7 +600,8 @@ describe('live silent replies', () => {
             segments: [],
           },
         },
-        Date.now()
+        Date.now(),
+        room.getLiveTimeline()
       );
     const refreshed = deferPage();
     let hasGap = false;
@@ -630,7 +631,7 @@ describe('live silent replies', () => {
       });
       expect(getSyncedEdit('$live', mx)).toBe(old);
       expect(screen.queryByText(oldFrame)).toBeNull();
-      expect(frames.get(ROOM, '$live')).toBeUndefined();
+      expect(frames.get(ROOM, '$live', room.getLiveTimeline())).toBeUndefined();
       expect(screen.queryByText(oldText)).toBeNull();
       expect(screen.getByText('Checking sample sensor')).toBeTruthy();
 

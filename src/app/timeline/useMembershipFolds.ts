@@ -102,7 +102,12 @@ export const useMembershipFolds = ({
         : [],
     [isSkipped, room, running, separateLive]
   );
-  const rowLive = separateLive ? NO_LIVE_FOLDS : live;
+  const inRows = useMemo(() => new Set(events.map((event) => event.getId())), [events]);
+  const rowLive = useMemo(
+    () => (separateLive ? NO_LIVE_FOLDS : live.filter(({ key }) => inRows.has(key))),
+    [inRows, live, separateLive]
+  );
+  const overviewLiveFolds = separateLive ? live : live.filter(({ key }) => !inRows.has(key));
   const breakIds = useMemo(() => new Set(rowLive.map(({ key }) => key)), [rowLive]);
   const folds = useMemo(() => {
     void decryptions;
@@ -144,7 +149,7 @@ export const useMembershipFolds = ({
     [setOpenAnchorIds]
   );
 
-  return { view, rows, toggle, overviewLiveFolds: separateLive ? live : NO_LIVE_FOLDS };
+  return { view, rows, toggle, overviewLiveFolds };
 };
 
 const NO_LIVE_FOLDS: readonly LiveSilentRunFold[] = [];
