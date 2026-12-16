@@ -255,12 +255,12 @@ A quiet reply uses a provisional `io.mindroom.scheduled.run` with version 1
 `io.mindroom.scheduled_run` metadata (`outcome: running`). A thread parent uses `m.reference`
 to its root, not `m.thread`; a room-mode parent has neither a relation nor a `thread_id`.
 Chat shows a separate, initially collapsed disclosure only for a trusted live parent under the
-agent's matching Working lease. If known room power levels prohibit publishing Working and no
-lease state exists for that agent, Chat relies on retirement of the parent. The disclosure reads
-same-type replacements and ordinary live frames, and sends the normal `🛑` annotation to that
-original event unless `show_stop_button` is false. Quiet progress does not change unread,
-notifications or activity. The writer retires the parent when the run settles, sending an ordinary
-message for a finding or a separate immutable audit for a no-report result.
+agent's matching Working lease. Without a matching lease, a caught-up client can rely on durable
+parent retirement if current room power levels prohibit that agent from publishing Working.
+The disclosure reads same-type replacements and ordinary live frames, and sends the normal `🛑`
+annotation to that original event unless `show_stop_button` is false. Quiet progress does not
+change unread, notifications or activity. The writer retires the parent when the run settles,
+sending an ordinary message for a finding or a separate immutable audit for a no-report result.
 
 Chat adds `io.mindroom.run_error_action: {action, source_event_id, run_id?}` to the original
 `m.room.message` sent by a run error card's Retry, Continue, or Compact button. `source_event_id`

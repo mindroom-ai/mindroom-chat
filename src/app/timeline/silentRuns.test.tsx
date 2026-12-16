@@ -47,6 +47,7 @@ import {
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { getThreadLastActivityTs } from '../event-store/threads/useThreadLastActivityTs';
+import { getSyncedEdit, keepSyncedEdits } from '../matrix/client/syncedEdits';
 import { roomHaveUnread } from '../matrix/room';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -474,6 +475,52 @@ describe('live silent replies', () => {
     expect(pill.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('Checking sample sensor')).toBeTruthy();
     expect(screen.queryByText('Detached sample')).toBeNull();
+  });
+
+  it('reconciles synced and applied checkpoints after a gap without losing new sync arrivals', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    const checkpoint = (id: string, offset: number, body: string) =>
+      event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+        'm.new_content': { ...parent.getContent(), body },
+      });
+    const old = checkpoint('$synced-checkpoint', 10, 'Pre-gap sample');
+    const refreshed = deferPage();
+    let hasGap = false;
+    working(room, parent);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => {
+      if (id === ROOT) return { chunk: [wire(parent)] };
+      return hasGap ? refreshed.promise : { chunk: [] };
+    });
+    const stopSync = keepSyncedEdits(mx);
+    try {
+      render(<ThreadLiveHistory room={room} />);
+      fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+      const known = room.getKnownEvent('$live');
+      act(() => {
+        known?.makeReplaced(old);
+        mx.emit(ClientEvent.Event, old);
+      });
+      expect(known?.replacingEvent()).toBe(old);
+      expect(screen.getByText('Pre-gap sample')).toBeTruthy();
+      act(() => {
+        hasGap = true;
+        room.resetLiveTimeline('gap', null);
+      });
+      expect(getSyncedEdit('$live', mx)).toBe(old);
+      expect(screen.queryByText('Pre-gap sample')).toBeNull();
+      expect(screen.getByText('Checking sample sensor')).toBeTruthy();
+
+      const newEdit = checkpoint('$new-checkpoint', 20, 'Post-gap sample');
+      act(() => mx.emit(ClientEvent.Event, newEdit));
+      expect(screen.getByText('Post-gap sample')).toBeTruthy();
+      await act(async () => refreshed.resolve({ chunk: [] }));
+      expect(screen.getByText('Post-gap sample')).toBeTruthy();
+      expect(screen.queryByText('Pre-gap sample')).toBeNull();
+    } finally {
+      stopSync();
+    }
   });
 
   it('shows an agent once trusted while an older reference page is still pending', async () => {
