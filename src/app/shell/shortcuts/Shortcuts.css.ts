@@ -21,26 +21,54 @@ export const KeyCap = style({
 
 // The caps of one shortcut, read in key order also in right-to-left languages.
 export const KeyCaps = style({
-  direction: 'ltr',
   unicodeBidi: 'isolate',
   display: 'inline-flex',
-  gap: 4,
-  flexShrink: 0,
+  flexWrap: 'wrap',
+  gap: config.space.S100,
 });
+
+export const HelpTitle = style({ flexGrow: 1, minInlineSize: 0, overflowWrap: 'anywhere' });
+
+export const HelpSearch = style({
+  flexShrink: 0,
+  paddingInline: config.space.S400,
+  paddingBlockEnd: config.space.S300,
+});
+
+export const HelpBody = style({
+  paddingInline: config.space.S400,
+  paddingBlockEnd: config.space.S400,
+  overflowWrap: 'anywhere',
+});
+
+export const HelpHeading = style({
+  color: color.Primary.OnContainer,
+  borderBlockEnd: `1px solid ${color.Surface.ContainerLine}`,
+  paddingBlockEnd: config.space.S100,
+  marginBlockEnd: config.space.S100,
+});
+
+export const HelpIcon = style({ color: color.SurfaceVariant.OnContainer, flexShrink: 0 });
+export const HelpRowIcon = style([HelpIcon, { marginBlockStart: toRem(4) }]);
 
 export const HelpRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  rowGap: config.space.S100,
-  columnGap: config.space.S300,
-  minHeight: 32,
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr)',
+  columnGap: config.space.S200,
+  paddingBlock: toRem(3),
 });
 
-export const HelpScrollFrame = style({
-  maxHeight: 'min(70vh, 640px)',
+export const HelpBinding = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  rowGap: config.space.S100,
+  columnGap: config.space.S200,
+  minBlockSize: toRem(24),
 });
+
+export const HelpLabel = style({ flex: `1 1 ${toRem(128)}`, minInlineSize: 0 });
+export const HelpKeys = style({ marginInlineStart: 'auto', maxInlineSize: '100%' });
 
 // The hints sit over the whole window and never take the pointer.
 export const HintLayer = style({

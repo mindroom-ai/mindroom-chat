@@ -2839,6 +2839,7 @@
   "shortcuts": {
     "help": {
       "title": "键盘快捷键",
+      "search": "搜索键盘快捷键",
       "close": "关闭",
       "hintsSwitch": "按住 {{key}} 时显示快捷键提示"
     },

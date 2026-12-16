@@ -3029,6 +3029,7 @@
   "shortcuts": {
     "help": {
       "title": "Scorciatoie da tastiera",
+      "search": "Cerca scorciatoie da tastiera",
       "close": "Chiudi",
       "hintsSwitch": "Mostra i suggerimenti delle scorciatoie tenendo premuto {{key}}"
     },

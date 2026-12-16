@@ -3029,6 +3029,7 @@
   "shortcuts": {
     "help": {
       "title": "Atalhos de teclado",
+      "search": "Pesquisar atalhos de teclado",
       "close": "Fechar",
       "hintsSwitch": "Mostrar dicas de atalhos ao manter {{key}} premido"
     },

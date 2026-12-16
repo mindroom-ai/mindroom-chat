@@ -2934,6 +2934,7 @@
   "shortcuts": {
     "help": {
       "title": "Sneltoetsen",
+      "search": "Sneltoetsen zoeken",
       "close": "Sluiten",
       "hintsSwitch": "Sneltoetshints tonen bij ingedrukt houden van {{key}}"
     },

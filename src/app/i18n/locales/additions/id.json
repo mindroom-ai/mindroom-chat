@@ -2839,6 +2839,7 @@
   "shortcuts": {
     "help": {
       "title": "Pintasan keyboard",
+      "search": "Cari pintasan keyboard",
       "close": "Tutup",
       "hintsSwitch": "Tampilkan petunjuk pintasan saat menahan {{key}}"
     },

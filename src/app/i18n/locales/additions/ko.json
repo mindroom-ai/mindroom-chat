@@ -2839,6 +2839,7 @@
   "shortcuts": {
     "help": {
       "title": "키보드 단축키",
+      "search": "키보드 단축키 검색",
       "close": "닫기",
       "hintsSwitch": "{{key}} 키를 누르고 있으면 단축키 힌트 표시"
     },
