@@ -10,10 +10,12 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
   THREAD_STICKY_PROMPT_ATTRIBUTE,
-  THREAD_STICKY_PROMPT_HEIGHT,
   TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
-import { THREAD_BANNER_BOTTOM_MARGIN } from '../ui/styles/threadHeaderSpacing';
+import {
+  THREAD_BANNER_BOTTOM_MARGIN,
+  THREAD_BANNER_PROMPT_EXTENSION,
+} from '../ui/styles/threadHeaderSpacing';
 import { toolbarButtonRestFill } from '../messages/styles.css';
 
 // Collapsed, the banner shrinks to a pill with back and Show details at the
@@ -59,7 +61,7 @@ const BannerLayout = style({
     },
     [`[${THREAD_HEADER_ATTRIBUTE}]:has(> [${THREAD_STICKY_PROMPT_ATTRIBUTE}]) &:not(${Collapsed})`]:
       {
-        vars: { [promptExtension]: `var(${THREAD_STICKY_PROMPT_HEIGHT}, 0px)` },
+        vars: { [promptExtension]: THREAD_BANNER_PROMPT_EXTENSION },
       },
   },
   '@media': {

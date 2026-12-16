@@ -182,7 +182,7 @@ for (const phone of [false, true]) {
       expect(prompt.x - bannerBox.x).toBeCloseTo(4, 0);
       expect(bannerBox.x + bannerBox.width - prompt.x - prompt.width).toBeCloseTo(4, 0);
       expect(prompt.y).toBeLessThan(originalBanner.y + originalBanner.height);
-      expect(prompt.height).toBeGreaterThanOrEqual(22);
+      expect(prompt.height).toBeGreaterThanOrEqual(25);
       expect(bannerBottom - bottom).toBeCloseTo(1, 0);
       expect(bannerBottom).toBeLessThan(headerBox.y + headerBox.height);
       expect
@@ -194,17 +194,20 @@ for (const phone of [false, true]) {
       expect(prompt.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
       // At the prompt's top edge, even under an action, no invisible touch target shares the hit.
       const options = (await banner.getByRole('button', { name: 'Thread options' }).boundingBox())!;
+      const back = (await banner.getByRole('button', { name: 'Back', exact: true }).boundingBox())!;
       expect(
         await preview.evaluate(
-          (el, x) => {
+          (el, points) => {
             const y = el.getBoundingClientRect().top + 1;
-            const hits = el.ownerDocument.elementsFromPoint(x, y);
-            return (
-              el.contains(hits[0] ?? null) &&
-              hits.every((hit) => !hit.closest('button') || el.contains(hit))
-            );
+            return points.every((x) => {
+              const hits = el.ownerDocument.elementsFromPoint(x, y);
+              return (
+                el.contains(hits[0] ?? null) &&
+                hits.every((hit) => !hit.closest('button') || el.contains(hit))
+              );
+            });
           },
-          options.x + options.width / 2
+          [back.x + back.width / 2, options.x + options.width / 2]
         )
       ).toBe(true);
       expect(headerBox.height).toBeCloseTo(headerHeight, 0);
@@ -250,6 +253,7 @@ for (const phone of [false, true]) {
       await expect(preview).toHaveCount(0, { timeout: 1_000 });
       await atReadableTop(midAnswer, 0);
       await expect(preview).toHaveText(`You ${SECOND}`);
+      await shot('collapsed-details');
       await showDetails.click();
       await atReadableTop(row(firstAnswer));
       await expect(preview).toHaveText(`You ${FIRST}`);

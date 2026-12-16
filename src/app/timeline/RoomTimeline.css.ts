@@ -13,6 +13,7 @@ import {
 } from '../ui/styles/threadHeaderInset';
 import {
   THREAD_BANNER_BOTTOM_MARGIN,
+  THREAD_BANNER_PROMPT_EXTENSION,
   THREAD_HEADER_BOTTOM_GAP,
 } from '../ui/styles/threadHeaderSpacing';
 import { touchTarget } from '../ui/styles/touchTarget';
@@ -22,6 +23,7 @@ import { rowSpacingScale } from '../messages/layout/layout.css';
 import { MessageBase } from '../messages/styles.css';
 import { BlockQuote, List, Paragraph } from '../rich-text/CustomHtml.css';
 import { TaskList } from '../rich-text/TaskList.css';
+import { NarrowPhoneTitleRow } from '../threads/ThreadContextBanner.css';
 
 export const ChronologicalRows = style({ vars: { [rowSpacingScale]: '0.5' } });
 globalStyle(`${ChronologicalRows} ${MessageBase}[data-message-id]`, { paddingBlock: toRem(2) });
@@ -153,7 +155,7 @@ export const StickyPrompt = style([
     selectors: {
       [`${expandedBanner} > &`]: {
         insetBlockStart: `calc(100% - ${threadHeaderGap} - ${reclaim})`,
-        insetBlockEnd: `calc(${threadHeaderGap} - ${stickyPromptHeight} + 1px)`,
+        insetBlockEnd: `calc(${threadHeaderGap} - ${THREAD_BANNER_PROMPT_EXTENSION} + 1px)`,
         insetInline: `calc(${config.space.S300} + ${config.space.S100})`,
         blockSize: 'auto',
         maxInlineSize: 'none',
@@ -162,6 +164,9 @@ export const StickyPrompt = style([
         backgroundColor: 'transparent',
       },
       [`[data-phone-stage] ${expandedBanner} > &`]: { paddingInlineStart: toRem(56) },
+      [`${expandedBanner}:has(> div ${NarrowPhoneTitleRow}) > &`]: {
+        paddingInlineStart: config.space.S200,
+      },
       '&&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
       '&&&&:active': { backgroundColor: promptTint(11) },
     },
@@ -171,10 +176,10 @@ export const StickyPrompt = style([
       },
       // Keep the banner actions' 44px touch targets clear, even with stacked actions or zoom.
       '(pointer: coarse)': {
-        vars: { [reclaim]: `min(${config.space.S100}, calc(${config.space.S300} + 1rem - 22px))` },
+        vars: { [reclaim]: `min(${toRem(6)}, calc(${config.space.S300} + 1rem - 22px))` },
       },
       [shortViewport]: {
-        vars: { [reclaim]: `min(0px, calc(${config.space.S200} + 1rem - 22px))` },
+        vars: { [reclaim]: `min(${toRem(2)}, calc(${config.space.S200} + 1rem - 22px))` },
       },
     },
   },
