@@ -2946,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Tastenkürzel",
+      "search": "Tastenkürzel suchen",
       "close": "Schließen",
       "hintsSwitch": "Tastenkürzel-Hinweise beim Halten von {{key}} anzeigen"
     },

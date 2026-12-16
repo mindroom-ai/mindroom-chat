@@ -2946,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Keyboard shortcuts",
+      "search": "Search shortcuts",
       "close": "Close",
       "hintsSwitch": "Show shortcut hints while holding {{key}}"
     },

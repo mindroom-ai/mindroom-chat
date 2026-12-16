@@ -2946,6 +2946,7 @@
   "shortcuts": {
     "help": {
       "title": "Klavye kısayolları",
+      "search": "Klavye kısayollarını ara",
       "close": "Kapat",
       "hintsSwitch": "{{key}} basılı tutulurken kısayol ipuçlarını göster"
     },

@@ -3041,6 +3041,7 @@
   "shortcuts": {
     "help": {
       "title": "Raccourcis clavier",
+      "search": "Rechercher des raccourcis clavier",
       "close": "Fermer",
       "hintsSwitch": "Afficher les indications de raccourcis en maintenant {{key}}"
     },
