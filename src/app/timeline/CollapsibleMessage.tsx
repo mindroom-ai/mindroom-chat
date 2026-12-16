@@ -364,22 +364,19 @@ export function CollapsibleMessage({
 
   // A click on the faded lines of a folded message unfolds it, unless it lands on a link or
   // button there or ends a text selection.
-  const handleFadeClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const content = contentRef.current;
-      // React passes on clicks from the message's portals too, such as an image viewer's.
-      if (!content || !event.currentTarget.contains(event.target as Node)) return;
-      const ownControl = (event.target as Element).closest(OWN_CLICK);
-      if (ownControl && event.currentTarget.contains(ownControl)) return;
-      if (globalThis.getSelection?.()?.isCollapsed === false) return;
-      const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
-      if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
-      event.preventDefault();
-      // Use the disclosure control's activation path without moving focus.
-      toggleRef.current?.click();
-    },
-    []
-  );
+  const handleFadeClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    const content = contentRef.current;
+    // React passes on clicks from the message's portals too, such as an image viewer's.
+    if (!content || !event.currentTarget.contains(event.target as Node)) return;
+    const ownControl = (event.target as Element).closest(OWN_CLICK);
+    if (ownControl && event.currentTarget.contains(ownControl)) return;
+    if (globalThis.getSelection?.()?.isCollapsed === false) return;
+    const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
+    if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
+    event.preventDefault();
+    // Use the disclosure control's activation path without moving focus.
+    toggleRef.current?.click();
+  }, []);
 
   const handleCollapseClick = useCallback(
     (e: React.MouseEvent) => {
