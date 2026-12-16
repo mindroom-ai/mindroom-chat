@@ -9,6 +9,7 @@ import {
   type MatrixEvent,
   type RoomState,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { desktopBridge } from '../../lib/nativeShell';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
@@ -71,7 +72,7 @@ export default function MeetingCaptureOwner() {
         if (room) queueMicrotask(() => controller.recheckRoom(room.roomId));
       };
       const encryption = (event: MatrixEvent, state: RoomState) => {
-        if (event.getType() === EventType.RoomEncryption && event.getStateKey() === '')
+        if (matchesEnum(event.getType(), EventType.RoomEncryption) && event.getStateKey() === '')
           controller.recheckRoom(state.roomId);
       };
       client.on(RoomEvent.MyMembership, roomChanged);

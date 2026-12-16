@@ -106,7 +106,7 @@ function rig(config?: ClientConfig, watch: boolean | 'chooser' | 'multiple' = fa
       };
     }),
     getStatus: vi.fn(async () => status()),
-    setWatcherConfig: vi.fn(async () => status()),
+    setWatcherConfig: vi.fn<MeetingCaptureHost['setWatcherConfig']>(async () => status()),
     requestManualPrompt: vi.fn(async () => undefined),
     stop: vi.fn(async (sessionId: string) =>
       emit({ type: 'session-ended', sessionId, reason: 'user-stop' })
