@@ -180,14 +180,30 @@ export const themeSettingsAtom = atom((get) => {
  */
 export const themePreviewAtom = atom<string | undefined>(undefined);
 
-type AppearanceSettings = ThemeSettings & Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
+type AppearanceSettings = ThemeSettings &
+  Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
 
 const appearanceSettingsAtom = selectAtom(
   settingsAtom,
-  ({ applyThemeToConversations, conversationAppearance, useSystemTheme, themeId, lightThemeId, darkThemeId }): AppearanceSettings => ({
-    applyThemeToConversations, conversationAppearance, useSystemTheme, themeId, lightThemeId, darkThemeId,
+  ({
+    applyThemeToConversations,
+    conversationAppearance,
+    useSystemTheme,
+    themeId,
+    lightThemeId,
+    darkThemeId,
+  }): AppearanceSettings => ({
+    applyThemeToConversations,
+    conversationAppearance,
+    useSystemTheme,
+    themeId,
+    lightThemeId,
+    darkThemeId,
   }),
-  (a, b) => Object.keys(a).every((key) => a[key as keyof AppearanceSettings] === b[key as keyof AppearanceSettings])
+  (a, b) =>
+    Object.keys(a).every(
+      (key) => a[key as keyof AppearanceSettings] === b[key as keyof AppearanceSettings]
+    )
 );
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
@@ -230,16 +246,6 @@ const useSystemThemeKind = (): ThemeKind => {
   return kind;
 };
 
-/**
- * The theme of the signed-out pages: the deployment's default theme, else the light or dark theme
- * for the system's current preference, following changes.
- */
-export const useSignedOutTheme = (): Theme => {
-  const systemKind = useSystemThemeKind();
-  const deploymentTheme = useAtomValue(deploymentThemeAtom);
-  return resolveSignedOutTheme(deploymentTheme, systemKind);
-};
-
 /** Resolve reading and shell together for startup, live settings and non-persistent previews. */
 export const resolveAppTheme = (
   settings: AppearanceSettings | undefined,
@@ -250,21 +256,28 @@ export const resolveAppTheme = (
   const preview = getThemeById(previewId, customTheme);
   if (!settings) return preview ?? resolveSignedOutTheme(deploymentTheme, systemKind);
 
-  const workspace = preview ?? resolveChosenTheme(
-    effectiveThemeSettings(settings, deploymentTheme, customTheme),
-    systemKind,
-    customTheme
-  );
+  const workspace =
+    preview ??
+    resolveChosenTheme(
+      effectiveThemeSettings(settings, deploymentTheme, customTheme),
+      systemKind,
+      customTheme
+    );
   if (settings.applyThemeToConversations) return workspace;
-  const reading = settings.conversationAppearance === 'system'
-    ? (systemKind ?? readSystemThemeKind())
-    : settings.conversationAppearance;
+  const reading =
+    settings.conversationAppearance === 'system'
+      ? (systemKind ?? readSystemThemeKind())
+      : settings.conversationAppearance;
   return withReadingAccent(reading === ThemeKind.Dark ? DarkTheme : LightTheme, workspace);
 };
 
 /** Which workspace palette is selected, not what is shown during a preview. */
 export const useChosenTheme = (): Theme =>
-  resolveChosenTheme(useAtomValue(themeSettingsAtom), useSystemThemeKind(), useAtomValue(customThemeAtom));
+  resolveChosenTheme(
+    useAtomValue(themeSettingsAtom),
+    useSystemThemeKind(),
+    useAtomValue(customThemeAtom)
+  );
 
 export const useAppTheme = (signedIn: boolean): Theme => {
   const systemKind = useSystemThemeKind();
@@ -293,7 +306,8 @@ export const useWorkspaceThemeProps = (className?: string) => {
   if (!workspace) return { className };
   return {
     className: [className, ...workspace.classNames.filter((name) => !name.startsWith('prism-'))]
-      .filter(Boolean).join(' '),
+      .filter(Boolean)
+      .join(' '),
     'data-workspace-theme': '',
     'data-theme-kind': workspace.kind,
     style: {

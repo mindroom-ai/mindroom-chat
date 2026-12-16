@@ -61,7 +61,9 @@ it.each(['primary', 'critical'] as const)(
     expect(solid.selectors?.['&:not(:disabled):hover']?.backgroundColor).toBe(MainHover);
     expect(solid.selectors?.['&:not(:disabled):active']?.backgroundColor).toBe(MainActive);
     expect(
-      Object.keys(solid.selectors ?? {}).some((selector) => selector.startsWith(`.${CUSTOM_THEME_ID}`))
+      Object.keys(solid.selectors ?? {}).some((selector) =>
+        selector.startsWith(`.${CUSTOM_THEME_ID}`)
+      )
     ).toBe(false);
   }
 );
@@ -124,25 +126,32 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
   }
 });
 
-
-it.each(['light', 'dark'] as const)('keeps any workspace accent readable in %s conversations', async (kind) => {
-  const { THEMES, resolveAppTheme, resolveDeploymentThemes } = await import('./useTheme');
-  const { readingSurfaces, themePalettes } = await import('./colors.css');
-  const deployment = resolveDeploymentThemes({
-    customTheme: { palette: { Primary: { Main: '#777' } } },
-  });
-  for (const workspace of [...THEMES, deployment.customTheme!]) {
-    const reading = resolveAppTheme({ ...DEFAULT_SETTINGS, conversationAppearance: kind }, deployment, kind, workspace.id);
-    expect(reading.kind).toBe(kind);
-    expect(reading.workspace ?? reading).toBe(workspace);
-    const palette = reading.themePalette ?? themePalettes[kind];
-    expect(palette.surface).toBe(themePalettes[kind].surface);
-    for (const group of readingSurfaces[kind]) {
-      for (const surface of [group.Container, group.ContainerHover, group.ContainerActive]) {
-        contrast(palette.primary, surface, workspace.name);
+it.each(['light', 'dark'] as const)(
+  'keeps any workspace accent readable in %s conversations',
+  async (kind) => {
+    const { THEMES, resolveAppTheme, resolveDeploymentThemes } = await import('./useTheme');
+    const { readingSurfaces, themePalettes } = await import('./colors.css');
+    const deployment = resolveDeploymentThemes({
+      customTheme: { palette: { Primary: { Main: '#777' } } },
+    });
+    for (const workspace of [...THEMES, deployment.customTheme!]) {
+      const reading = resolveAppTheme(
+        { ...DEFAULT_SETTINGS, conversationAppearance: kind },
+        deployment,
+        kind,
+        workspace.id
+      );
+      expect(reading.kind).toBe(kind);
+      expect(reading.workspace ?? reading).toBe(workspace);
+      const palette = reading.themePalette ?? themePalettes[kind];
+      expect(palette.surface).toBe(themePalettes[kind].surface);
+      for (const group of readingSurfaces[kind]) {
+        for (const surface of [group.Container, group.ContainerHover, group.ContainerActive]) {
+          contrast(palette.primary, surface, workspace.name);
+        }
       }
+      contrast(palette.onPrimary, palette.primary, workspace.name);
+      contrast(palette.onPrimary, palette.primaryHover, workspace.name);
     }
-    contrast(palette.onPrimary, palette.primary, workspace.name);
-    contrast(palette.onPrimary, palette.primaryHover, workspace.name);
   }
-});
+);

@@ -13,7 +13,11 @@ const luminance = (hex: string): number =>
 const mix = (from: string, to: string, amount: number) => {
   const target = rgb(to);
   return `#${rgb(from)
-    .map((byte, i) => Math.round(byte + ((target[i] ?? byte) - byte) * amount).toString(16).padStart(2, '0'))
+    .map((byte, i) =>
+      Math.round(byte + ((target[i] ?? byte) - byte) * amount)
+        .toString(16)
+        .padStart(2, '0')
+    )
     .join('')}`;
 };
 
@@ -33,18 +37,22 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   const cached = byKind[kind];
   if (cached) return cached;
   const palette = themePalettes[kind];
-  const source = workspace.themePalette?.primary ?? primaryColors[workspace.name === 'custom' ? kind : workspace.name];
+  const source =
+    workspace.themePalette?.primary ??
+    primaryColors[workspace.name === 'custom' ? kind : workspace.name];
   const target = palette.onSurface;
   const onPrimary = palette.surface;
   const limit = limits[kind];
   const contrasts = (candidate: string) => {
     const luma = luminance(candidate);
-    const ratio = kind === 'light' ? (limit + 0.05) / (luma + 0.05) : (luma + 0.05) / (limit + 0.05);
+    const ratio =
+      kind === 'light' ? (limit + 0.05) / (luma + 0.05) : (luma + 0.05) / (limit + 0.05);
     return ratio >= 4.5;
   };
-  const primary = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]
-    .map((amount) => mix(source, target, amount))
-    .find(contrasts) ?? target;
+  const primary =
+    [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]
+      .map((amount) => mix(source, target, amount))
+      .find(contrasts) ?? target;
   const primaryHover = mix(primary, target, 0.1);
   const overrides = {
     [color.Primary.Main]: primary,

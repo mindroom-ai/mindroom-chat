@@ -230,7 +230,8 @@ const readStoredSettings = (stored: unknown): Settings => {
   // mode signal intent; the deployment fallback is not a pick. Every new write stores the switch.
   if (!isRecord(stored) || typeof stored.applyThemeToConversations !== 'boolean') {
     settings.applyThemeToConversations =
-      !!(settings.themeId || settings.lightThemeId || settings.darkThemeId) || !settings.useSystemTheme;
+      !!(settings.themeId || settings.lightThemeId || settings.darkThemeId) ||
+      !settings.useSystemTheme;
   }
   return settings.hour24Clock === false ? { ...settings, hour24Clock: undefined } : settings;
 };

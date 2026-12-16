@@ -95,8 +95,14 @@ describe('themeBootstrap', () => {
       expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
         GreenTheme.pageColor
       );
-      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('dark', GreenTheme.pageColor);
-      expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty('content', 'light');
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(
+        'dark',
+        GreenTheme.pageColor
+      );
+      expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty(
+        'content',
+        'light'
+      );
 
       setMatchMedia(true);
       expectInitialTheme('dark-theme', '/');
@@ -523,6 +529,9 @@ describe('themeBootstrap', () => {
 
     expect([...document.documentElement.classList]).toEqual([expected.id]);
     expect([...document.body.classList]).toEqual([configClass, varsClass, ...expected.classNames]);
-    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(expected.kind, expected.pageColor);
+    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(
+      expected.kind,
+      expected.pageColor
+    );
   });
 });

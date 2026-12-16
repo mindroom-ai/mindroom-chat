@@ -88,7 +88,6 @@ it('lets the user turn off the system fallback after fixed Custom is removed', (
   expect(screen.getByRole('menuitemradio', { name: 'Dark' })).toBeTruthy();
 });
 
-
 it('stores a reading choice independently of the workspace and restores it after turning off full theming', () => {
   const store = createStore();
   store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));

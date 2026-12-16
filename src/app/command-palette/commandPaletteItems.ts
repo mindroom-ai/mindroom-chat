@@ -311,9 +311,12 @@ export const useCommandPaletteSource = ({
       'toggle-theme': () => {
         const settings = store.get(settingsAtom);
         const next = theme.kind === ThemeKind.Dark ? LightTheme : DarkTheme;
-        store.set(settingsAtom, settings.applyThemeToConversations
-          ? { ...settings, useSystemTheme: false, themeId: next.id }
-          : { ...settings, conversationAppearance: next.kind });
+        store.set(
+          settingsAtom,
+          settings.applyThemeToConversations
+            ? { ...settings, useSystemTheme: false, themeId: next.id }
+            : { ...settings, conversationAppearance: next.kind }
+        );
       },
       'go-direct': goTo(commandPaletteStaticActionPaths.goDirect),
       'go-home': goTo(commandPaletteStaticActionPaths.goHome),

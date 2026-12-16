@@ -670,8 +670,17 @@ describe('useThemePalette', () => {
     const { resolveAppTheme } = await import('../app/theme/useTheme');
     const { DEFAULT_SETTINGS } = await import('../app/preferences/settings');
     const { readCanvasTheme } = await import('../app/messages/canvas/canvasTheme');
-    const apply = (primary: string) => applyAppTheme(resolveAppTheme(DEFAULT_SETTINGS,
-      resolveDeploymentThemes({ defaultTheme: 'custom', customTheme: { palette: { Primary: { Main: primary } } } }), 'light'));
+    const apply = (primary: string) =>
+      applyAppTheme(
+        resolveAppTheme(
+          DEFAULT_SETTINGS,
+          resolveDeploymentThemes({
+            defaultTheme: 'custom',
+            customTheme: { palette: { Primary: { Main: primary } } },
+          }),
+          'light'
+        )
+      );
     apply('#006B00');
     const { result } = renderHook(() => ({ name: useThemeName(), palette: useThemePalette() }));
     expect(result.current.name).toBe('light');
@@ -681,7 +690,7 @@ describe('useThemePalette', () => {
     expect(result.current.name).toBe('light');
     expect(result.current.palette.primary).toBe('#800000');
     expect(readCanvasTheme('light').accent).toBe(result.current.palette.primary);
-    applyAppTheme(DarkTheme);
+    act(() => applyAppTheme(DarkTheme));
   });
 
   it('keeps the same palette across re-renders without a theme change', () => {
