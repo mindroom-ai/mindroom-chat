@@ -385,16 +385,35 @@ describe('CompactRoomEmptyState', () => {
         }),
       ],
     ]);
-    renderEmptyState({
+    const userId = '@alice:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    const room = new Room('!room:example.org', mx, userId);
+    room.addKnownEvent(
+      new MatrixEvent({
+        type: EventType.RoomMessage,
+        event_id: '$updating',
+        room_id: room.roomId,
+        sender: userId,
+        origin_server_ts: NOW - 20_000,
+        content: { msgtype: 'm.text', body: 'In flight' },
+      })
+    );
+    const updating = renderEmptyState({
+      room,
       threadRecordMap: unconfirmedAndUpdating,
       updatingThreadRootIds: new Set(['$updating']),
     });
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Reopen thread: Local draft' }).disabled
     ).toBe(true);
-    expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Reopen thread: In flight' }).disabled
-    ).toBe(true);
+    const reopen = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Reopen thread: In flight',
+    });
+    expect(reopen.disabled).toBe(true);
+    updating.rerender(
+      <CompactRoomEmptyState {...updating.props} updatingThreadRootIds={new Set()} />
+    );
+    expect(reopen.disabled).toBe(false);
   });
 
   it('gates only initial Inbox Zero on indexPending, offers Show all while loading, and keeps All caught up mounted on background refresh', () => {

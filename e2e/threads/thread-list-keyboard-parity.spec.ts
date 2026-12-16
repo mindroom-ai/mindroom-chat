@@ -225,6 +225,11 @@ for (const scope of SCOPES) {
       }, end);
     const expectClearOfComposer = async () => {
       const dock = (await composer.boundingBox())!;
+      const viewport = (await list.boundingBox())!;
+      expect(
+        viewport.y + viewport.height,
+        'the viewport extends behind the composer'
+      ).toBeGreaterThan(dock.y + dock.height - 1);
       await expectScrollbarBounds(list, bar, composer);
       await scrollTo(true);
       await expect(last).toBeVisible();
@@ -270,10 +275,25 @@ for (const scope of SCOPES) {
         'content clears the bar at rest'
       ).toBeGreaterThanOrEqual(y + height - 1);
       const dockY = (await composer.boundingBox())!.y;
-      const firstY = (await first.boundingBox())!.y;
-      await list.evaluate((el, delta) => (el.scrollTop = delta), height);
-      expect((await first.boundingBox())!.y).toBeLessThan(firstY);
+      const { y: cardTop } = (await first.boundingBox())!;
+      await list.evaluate((el, delta) => (el.scrollTop = delta), cardTop - y - height / 2);
+
+      // A card's rect can extend above a scrollport that clips it there. Its visible
+      // intersection, not its own rect, must reach behind the stationary filter bar.
+      const exposedTop = await first.evaluate(
+        (card) =>
+          new Promise<number>((resolve) => {
+            const observer = new IntersectionObserver(([entry]) => {
+              observer.disconnect();
+              resolve(entry?.isIntersecting ? entry.intersectionRect.top : Infinity);
+            });
+            observer.observe(card);
+          })
+      );
       expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
+      expect(exposedTop, `${layout}: card is not clipped below the bar`).toBeLessThan(
+        y + height - 8
+      );
       expect((await composer.boundingBox())!.y).toBeCloseTo(dockY, 0);
       await expectClearOfComposer();
     };
