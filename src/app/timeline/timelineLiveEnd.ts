@@ -922,13 +922,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         },
         capture
       );
-      scrollElement.addEventListener(
-        IN_MESSAGE_NAVIGATION_EVENT,
-        ({ target }) => {
-          if (latestRef.current.recordReaderChoice?.(target)) release(true);
-        },
-        capture
-      );
+      const onReaderDestination = ({ target, type }: Event) => {
+        // Native controls can consume clicks. Autoplay is not a reader choice.
+        const nativePlayer =
+          target instanceof Element && target.matches('video[controls]:not([autoplay])');
+        if (type !== IN_MESSAGE_NAVIGATION_EVENT && !(nativePlayer && isOpening())) return;
+        if (latestRef.current.recordReaderChoice?.(target)) release(true);
+      };
+      for (const type of [IN_MESSAGE_NAVIGATION_EVENT, 'play', 'seeking'])
+        scrollElement.addEventListener(type, onReaderDestination, capture);
       doc?.addEventListener('selectionchange', onSelection, capture);
       doc?.addEventListener(
         'click',

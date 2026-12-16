@@ -34,6 +34,7 @@ import { deferred } from '../threads/open/test-utils/deferred';
 import { useThreadEditBackfillController } from '../threads/open/threadEditBackfillController';
 import { TodoPokeMarker } from '../messages/TodoPokeMarker';
 import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
+import { Video } from '../ui/media/Media';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { RowInteractionScope, useRowInteraction } from '../ui/rowInteraction';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
@@ -936,6 +937,31 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(0);
     expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
   });
+
+  it.each(['play', 'seeking'] as const)(
+    'keeps the preloaded native player in view after %s',
+    async (action) => {
+      const { scrollElement, render, bottomFollow } = await mountThread(
+        undefined,
+        true,
+        'visible',
+        <>
+          <Video controls src="blob:preloaded" title="Preloaded video" />
+          <Video controls autoPlay src="blob:preview" title="Autoplay preview" />
+        </>
+      );
+      const video = scrollElement.querySelector('video:not([autoplay])')!;
+      fireEvent.loadedData(video);
+      fireEvent.play(scrollElement.querySelector('video[autoplay]')!);
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+      fireEvent[action](video);
+
+      render(['$root', '$latest', ...PAGE_ONE]);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(scrollElement.scrollTop).toBe(0);
+      expect(video.isConnected).toBe(true);
+    }
+  );
 
   it('keeps voice playback controls in view when the rest of the thread arrives', async () => {
     const client = createClient({ baseUrl: 'https://example.org' });
