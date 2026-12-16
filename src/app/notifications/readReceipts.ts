@@ -313,14 +313,16 @@ const threadReceiptReads = (
   const targetId = target.getId();
   if (!targetId) return true;
   if (!userId) return false;
+  const finish = getFinishingEdit(target, thread);
   const { readPositions } = exactThreadReceiptState(room, userId, thread.id, {
     thread,
-    knownEvents: [target, parent],
+    knownEvents: [target, parent, finish],
+    includeUnresolvedUnthreaded: false,
   });
   const events = thread.events ?? [];
   const position = (id: string | undefined) => events.findIndex((event) => event.getId() === id);
   const targetPosition = position(targetId);
-  const finishId = getFinishingEdit(target, thread)?.getId();
+  const finishId = finish?.getId();
   for (const [id, ts] of readPositions) {
     if (id && (id === targetId || id === finishId)) return true;
     const readPosition = position(id);

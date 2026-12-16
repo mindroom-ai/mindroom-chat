@@ -1,4 +1,4 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
 import { getFinishingEdit, getSyncedEdit } from './client/syncedEdits';
@@ -53,18 +53,44 @@ export function* receiptTargetEvents(
   }
 }
 
+/** A title notice can occupy the SDK tail while the edited reply exists only in the bundle. */
+const detachedReplyEdit = (thread: Thread, reply: Record<string, unknown>, id: string) => {
+  if (
+    typeof reply.event_id !== 'string' ||
+    receiptTargetThreadId(thread.roomId, reply, () => undefined) !== thread.id
+  )
+    return undefined;
+  const latest = getSyncedEdit(reply.event_id);
+  const edit =
+    latest?.getId() === id
+      ? latest
+      : getFinishingEdit(new MatrixEvent({ ...reply } as Partial<IEvent>));
+  if (
+    edit?.getId() === id &&
+    edit.getRoomId() === thread.roomId &&
+    edit.getSender() === reply.sender
+  )
+    return confirmedReceiptTarget(edit);
+  return undefined;
+};
+
 /** Search only the affected thread for detached bundles and retained edits, after held events. */
 export const threadTargetLookup =
   (thread: Thread | null | undefined, findHeld: TargetLookup): TargetLookup =>
   (id) => {
     const held = findHeld(id);
     if (held) return held;
-    for (const event of [thread?.rootEvent, thread?.replyToEvent, ...(thread?.events ?? [])]) {
+    if (!thread) return undefined;
+    for (const event of [thread.rootEvent, thread.replyToEvent, ...(thread.events ?? [])]) {
       const raw = confirmedReceiptTarget(event);
       if (!event || !raw) continue;
       if (event.getId() === id) return raw;
       for (const target of receiptTargetEvents(raw)) {
         if (target.event_id === id) return target;
+        if (target !== raw) {
+          const edit = detachedReplyEdit(thread, target, id);
+          if (edit) return edit;
+        }
       }
       const edit = [
         event.replacingEvent(),

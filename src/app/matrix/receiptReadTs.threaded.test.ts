@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   ReceiptType,
@@ -8,8 +9,9 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { keepSyncedEdits } from './client/syncedEdits';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from './receiptReadTs';
-import { clearThreadReceiptTargets } from './threadReceiptTargets';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from './threadReceiptTargets';
 import { getThreadUnread } from '../event-store/threads/roomThreadList';
 
 const ROOM_ID = '!read-up-to:example.org';
@@ -242,6 +244,42 @@ describe('exactThreadReceiptState', () => {
     // A real reply after the title still makes the thread unread.
     thread.addEvent(message('$later', 4000, '$root'), false);
     expect(getThreadUnread(thread, USER_ID)).toBe(true);
+  });
+
+  it('resolves and caches a synced finish of a bundled reply behind a later title notice', async () => {
+    const title = titleNotice('$title', 3000, '$root');
+    const { room, thread } = await setupThread([title]);
+    const reply = message('$preview', 2000, thread.id);
+    thread.rootEvent!.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 2, latest_event: title.event, 'io.mindroom.latest_reply': reply.event },
+      },
+    });
+    onTestFinished(keepSyncedEdits(room.client));
+    room.client.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        ...message('$preview-finish', 2500).event,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$preview' },
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: 'Done',
+            'io.mindroom.stream_status': 'completed',
+          },
+        },
+      })
+    );
+    expect(room.findEventById('$preview')).toBeUndefined();
+    expect(room.findEventById('$preview-finish')).toBeUndefined();
+    expect(thread.replyToEvent?.getId()).toBe('$title');
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+
+    room.addReceipt(receipt(USER_ID, '$preview-finish', 4000, thread.id));
+
+    expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, thread.id, '$preview-finish')).toBe(2500);
+    expect(boundary(thread).readPositions.get('$preview-finish')).toBe(2500);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
   });
 
   it('skips computing full thread read state when the user sent the latest reply', async () => {

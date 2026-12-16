@@ -195,6 +195,32 @@ describe('markThreadFinishAsRead', () => {
 });
 
 describe('markThreadAsRead', () => {
+  it('sends a receipt on a loaded reply despite a later unresolved room receipt time', async () => {
+    const reply = makeThreadReplyEvent('$reply', 2000);
+    const room = makeRoom([]);
+    const thread = { room, id: THREAD_ID, events: [reply], replyToEvent: reply };
+    room.getThread.mockReturnValue(thread as never);
+    const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room as never);
+    const sendReceipt = vi.spyOn(mx, 'sendReceipt').mockResolvedValue({});
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $unloaded: { [ReceiptType.Read]: { [USER_ID]: { ts: 3000 } } } },
+      }),
+      room as never
+    );
+    expect(exactThreadReceiptState(room as never, USER_ID, THREAD_ID).readUpToTs).toBe(3000);
+
+    await markThreadAsRead(mx, ROOM_ID, THREAD_ID, false);
+
+    expect(sendReceipt).toHaveBeenCalledExactlyOnceWith(reply, ReceiptType.Read, {
+      thread_id: THREAD_ID,
+    });
+  });
+
   it.each([false, true])(
     'acknowledges a distinct latest reply with an equal timestamp (older reply read: %s)',
     async (olderReplyRead) => {

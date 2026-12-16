@@ -256,6 +256,10 @@ const findRoomReceiptEvent = (room: Room, eventId: string, lookup?: RoomReceiptL
   return event;
 };
 
+const savedRoomReceiptTargetTs = (room: Room, eventId: string, userId?: string) =>
+  savedReceiptEventTs.get(room)?.get(eventId) ??
+  (userId ? getRoomReceiptTargetTs(userId, room.roomId, eventId) : undefined);
+
 /** Main and unthreaded receipts retain their time fallback when the target is unknown. */
 export const receiptReadTs = (
   room: Room,
@@ -269,12 +273,7 @@ export const receiptReadTs = (
   const named =
     (context === room ? undefined : context.findEventById?.(eventId)) ??
     findRoomReceiptEvent(room, eventId, lookup);
-  return (
-    named?.getTs() ??
-    savedReceiptEventTs.get(room)?.get(eventId) ??
-    (userId ? getRoomReceiptTargetTs(userId, room.roomId, eventId) : undefined) ??
-    takenTs
-  );
+  return named?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId) ?? takenTs;
 };
 
 const maxOf = (...values: Array<number | undefined>): number | undefined => {
@@ -348,11 +347,14 @@ export const exactThreadReceiptState = (
     lookup,
     knownEvents = [],
     knownTargets,
+    includeUnresolvedUnthreaded = true,
   }: {
     thread?: Thread | null | undefined;
     lookup?: RoomReceiptLookup | undefined;
     knownEvents?: readonly (MatrixEvent | undefined)[];
     knownTargets?: ReadonlyMap<string, MatrixEvent> | undefined;
+    /** Display can estimate with receipt time; sending must use actual event positions. */
+    includeUnresolvedUnthreaded?: boolean;
   } = {}
 ) => {
   const readPositions = new Map<string | undefined, number>();
@@ -364,11 +366,11 @@ export const exactThreadReceiptState = (
     knownEvents.find((event) => event?.getId() === id) ??
     knownTargets?.get(id);
   for (const { eventId, ts } of unthreadedReceipts(room, userId)) {
-    const held = eventId && findHeld(eventId);
-    advance(
-      eventId,
-      held ? held.getTs() : receiptReadTs(room, thread ?? room, eventId, ts, lookup, userId)
-    );
+    const resolved = eventId
+      ? (findHeld(eventId)?.getTs() ?? savedRoomReceiptTargetTs(room, eventId, userId))
+      : undefined;
+    if (resolved !== undefined) advance(eventId, resolved);
+    else if (includeUnresolvedUnthreaded) advance(eventId, ts);
   }
   const roomId = room?.roomId ?? thread?.roomId;
   const find = threadTargetLookup(thread, (id) => confirmedReceiptTarget(findHeld(id)));
