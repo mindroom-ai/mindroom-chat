@@ -9,7 +9,7 @@ import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { trimReplyFromBody } from '../matrix/room';
 import { revealDirectionControls } from '../ui/directional';
-import { readableScrollBounds } from '../ui/styles/threadHeaderInset';
+import { readableScrollBounds, readThreadHeaderBottomGap } from '../ui/styles/threadHeaderInset';
 import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
@@ -101,7 +101,7 @@ export const useStickyThreadPrompt = (
   const refresh = () => {
     const inner = list.ledger.virtualInnerRef.current;
     let next: Prompt | undefined;
-    if (scrollElement?.clientHeight && inner && byAnswer?.size) {
+    if (byAnswer?.size && scrollElement?.clientHeight && inner) {
       const { top, bottom } = readableScrollBounds(scrollElement);
       const { elementsCache, measurementsCache } = list.virtualizer;
       let first: { id: string; start: number } | undefined;
@@ -129,7 +129,8 @@ export const useStickyThreadPrompt = (
               readVirtualizerHoldOffset(list.virtualizer) +
               item.end
             : Infinity);
-        if (end <= top) next = prompt;
+        // The prompt is still visible while its tail is in the transparent gap under the title.
+        if (end <= top - readThreadHeaderBottomGap(scrollElement)) next = prompt;
       }
     }
     if (previous.current !== next) {

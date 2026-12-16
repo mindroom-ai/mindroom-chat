@@ -25,7 +25,7 @@ export const threadHeaderInsetOwner = (scroller: Element): HTMLElement | null =>
  */
 export const HEADER_OUT_OF_PADDING = '--thread-header-out-of-padding';
 
-const readBottomGap = (scroller: Element) => {
+export const readThreadHeaderBottomGap = (scroller: Element): number => {
   const gap = Number(scroller.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE));
   return Number.isFinite(gap) ? gap : 0;
 };
@@ -39,7 +39,7 @@ export const readTopInset = (scroller: Element): number => {
   if (typeof style.getPropertyValue !== 'function') return top;
   if (!style.getPropertyValue(HEADER_OUT_OF_PADDING).trim()) {
     return scroller.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
-      ? top + readBottomGap(scroller)
+      ? top + readThreadHeaderBottomGap(scroller)
       : top;
   }
   const banner = Number.parseFloat(
@@ -50,7 +50,7 @@ export const readTopInset = (scroller: Element): number => {
 
 /** The bottom of the painted header, excluding transparent thread spacing. */
 export const readVisibleTopInset = (scroller: Element): number => {
-  return Math.max(0, readTopInset(scroller) - readBottomGap(scroller));
+  return Math.max(0, readTopInset(scroller) - readThreadHeaderBottomGap(scroller));
 };
 
 /** The footer plus its floating upload stack, set only while the stack takes up space. */

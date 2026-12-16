@@ -5,6 +5,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { fingersOn } from '../helpers/fingers';
 import {
   createPrivateRoom,
   joinRoom,
@@ -26,19 +27,23 @@ const REPORT = [
   'On the last seven nights of traffic, neither plan came close to the gateway limit. The longer runs all share the same source table.',
   'I would deploy to one region first and compare export duration and dashboard age before moving the rest of the traffic.',
   'Roll back if the dashboard falls more than two batches behind. The existing batch can catch up without reprocessing the whole day.',
-].join('\n\n');
+];
 
 /** Put the row at the readable edge, without Playwright's generic viewport centering. */
-async function atReadableTop(row: Locator) {
-  const distance = await row.evaluate((el) => {
-    const scroller = el.closest<HTMLElement>('[data-thread-header-scroller]')!;
-    const top =
-      scroller.getBoundingClientRect().top +
-      parseFloat(getComputedStyle(scroller).scrollPaddingTop);
-    scroller.scrollBy({ top: el.getBoundingClientRect().top - top + 16, behavior: 'instant' });
-    return el.getBoundingClientRect().top - top;
-  });
-  expect(Math.abs(distance + 16)).toBeLessThan(2);
+async function atReadableTop(row: Locator, overlap = 16, edge: 'top' | 'bottom' = 'top') {
+  const distance = await row.evaluate(
+    (el, { overlap, edge }) => {
+      const scroller = el.closest('[data-thread-header-scroller]')!;
+      const bottom = scroller.querySelector('[data-thread-header]')!.getBoundingClientRect().bottom;
+      scroller.scrollBy({
+        top: el.getBoundingClientRect()[edge] - bottom + overlap,
+        behavior: 'instant',
+      });
+      return el.getBoundingClientRect()[edge] - bottom;
+    },
+    { overlap, edge }
+  );
+  expect(Math.abs(distance + overlap)).toBeLessThan(2);
 }
 
 for (const phone of [false, true]) {
@@ -66,10 +71,11 @@ for (const phone of [false, true]) {
       body: FIRST,
     });
     let previous = rootId;
-    const reply = async (accessToken: string, body: string) => {
+    const reply = async (accessToken: string, body: string, html?: string) => {
       previous = await sendRoomMessage(HOMESERVER, accessToken, roomId, {
         msgtype: 'm.text',
         body,
+        ...(html && { format: 'org.matrix.custom.html', formatted_body: html }),
         'm.relates_to': {
           rel_type: 'm.thread',
           event_id: rootId,
@@ -79,19 +85,26 @@ for (const phone of [false, true]) {
       });
       return previous;
     };
-    const firstAnswer = await reply(agent.accessToken, `Plan comparison\n\n${REPORT}`);
+    const answer = (heading: string) =>
+      reply(
+        agent.accessToken,
+        [heading, ...REPORT].join('\n\n'),
+        `<h2>${heading}</h2>${REPORT.map((part) => `<p>${part}</p>`).join('')}`
+      );
+    const firstAnswer = await answer('Plan comparison');
     const secondPrompt = await reply(
       reader.accessToken,
       `> <${other.userId}> Not the prompt\n\n${SECOND}`
     );
-    const secondAnswer = await reply(agent.accessToken, `Dashboard freshness\n\n${REPORT}`);
+    const secondAnswer = await answer('Dashboard freshness');
     await reply(other.accessToken, 'How long should we watch the canary?');
-    const otherAnswer = await reply(agent.accessToken, `Canary checks\n\n${REPORT}`);
+    const otherAnswer = await answer('Canary checks');
     await reply(other.accessToken, 'Can you summarize that in the rollout notes?');
-    await reply(agent.accessToken, `Rollout notes\n\n${REPORT}`);
+    await answer('Rollout notes');
 
     const context = await browser.newContext({
       baseURL,
+      colorScheme: 'light',
       serviceWorkers: 'block',
       hasTouch: phone,
       isMobile: phone,
@@ -112,10 +125,14 @@ for (const phone of [false, true]) {
       await page.goto(`${roomPath}?threadId=${encodeURIComponent(rootId)}`);
       const row = (id: string) => page.locator(`[data-message-id="${id}"]`);
       const scroll = page.locator('[data-thread-header-scroller]');
+      const banner = scroll.locator('[data-thread-header-banner]');
+      const header = scroll.locator('[data-thread-header]');
       const preview = page.getByRole('button', { name: /^Jump to your prompt:/ });
+      const midAnswer = row(secondAnswer).getByText(REPORT[2], { exact: true });
       await expect(row(otherAnswer)).toBeVisible({ timeout: 45_000 });
-      await atReadableTop(row(secondAnswer));
+      await atReadableTop(midAnswer, 0);
       await expect(preview).toHaveCount(0);
+      const initialHeaderHeight = (await header.boundingBox())!.height;
       await shot('before');
 
       await chooseFromAccountMenu(page, 'Settings');
@@ -140,9 +157,51 @@ for (const phone of [false, true]) {
       await expect(row(otherAnswer)).toBeVisible({ timeout: 45_000 });
       await atReadableTop(row(otherAnswer));
       await expect(preview).toHaveCount(0);
+      const headerHeight = (await header.boundingBox())!.height;
+      expect(headerHeight).toBeCloseTo(initialHeaderHeight, 0);
+      const promptRow = row(secondPrompt);
+      const bannerBox = (await banner.boundingBox())!;
       await atReadableTop(row(secondAnswer));
       await expect(preview).toHaveText(`You ${SECOND}`);
+      const pill = (await preview.boundingBox())!;
+      const headerBox = (await header.boundingBox())!;
+      const avatar = (await row(secondAnswer)
+        .locator('[data-avatar-fallback-id]')
+        .boundingBox())!;
+      const heading = (await row(secondAnswer).getByRole('heading').boundingBox())!;
+      const senderName = (await row(secondAnswer)
+        .locator('[data-find-searchable="sender"] span')
+        .first()
+        .boundingBox())!;
+      expect(pill.y - (bannerBox.y + bannerBox.height)).toBeGreaterThanOrEqual(0);
+      expect.soft(pill.y - (bannerBox.y + bannerBox.height)).toBeLessThanOrEqual(8);
+      expect.soft(pill.y + pill.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
+      expect
+        .soft(pill.y + pill.height)
+        .toBeLessThanOrEqual(Math.min(avatar.y, heading.y, senderName.y) + 1);
+      expect(headerBox.height).toBeCloseTo(headerHeight, 0);
+      await shot('edge');
+      await atReadableTop(promptRow, 16, 'bottom');
+      const promptBox = (await promptRow.boundingBox())!;
+      expect(promptBox.y + promptBox.height).toBeGreaterThan(bannerBox.y + bannerBox.height);
+      // Scrolling back exposes a strip of the prompt below the title, so the pill must go away.
+      await expect.soft(preview).toHaveCount(0, { timeout: 1_000 });
+      await atReadableTop(midAnswer, 0);
+      await expect(preview).toHaveText(`You ${SECOND}`);
       await shot('answer');
+      if (SHOTS) {
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await expect(page.locator('html')).toHaveAttribute('data-theme-kind', 'dark');
+        await shot('answer-dark');
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+      if (!phone) {
+        await scroll.evaluate((el) => el.setAttribute('dir', 'rtl'));
+        const rtlPill = (await preview.boundingBox())!;
+        const rtlBanner = (await banner.boundingBox())!;
+        expect(rtlPill.x + rtlPill.width).toBeCloseTo(rtlBanner.x + rtlBanner.width, 0);
+        await scroll.evaluate((el) => el.removeAttribute('dir'));
+      }
       await atReadableTop(row(firstAnswer));
       await expect(preview).toHaveText(`You ${FIRST}`);
       await atReadableTop(row(secondAnswer));
@@ -150,15 +209,29 @@ for (const phone of [false, true]) {
       await expect(page.getByRole('button', { name: 'Jump to Latest' })).toBeVisible();
 
       const offset = () => scroll.evaluate((el) => el.scrollTop);
+      if (phone) {
+        // A pan beginning on the pill scrolls the same timeline without activating the jump.
+        await atReadableTop(midAnswer, 0);
+        const { x, y, width, height } = (await preview.boundingBox())!;
+        const touch = await fingersOn(page);
+        const startX = x + width / 2;
+        const startY = y + height / 2;
+        const beforePan = await offset();
+        await touch('touchStart', [[0, startX, startY]]);
+        await touch('touchMove', [[0, startX, startY + 30]]);
+        await touch('touchMove', [[0, startX, startY + 60]]);
+        await expect.poll(offset).toBeLessThan(beforePan - 10);
+        await touch('touchEnd', []);
+        await expect(preview).toHaveText(`You ${SECOND}`);
+      }
       const beforeFocus = await offset();
-      const promptRow = row(secondPrompt);
       const fill = () => promptRow.evaluate((el) => getComputedStyle(el).backgroundColor);
       const normalFill = await fill();
       if (phone) await preview.tap();
       else {
         await preview.focus();
         expect(await offset()).toBeCloseTo(beforeFocus, 0);
-        await page.keyboard.press('Enter');
+        await preview.click();
       }
       await expect.poll(fill).not.toBe(normalFill);
       if (!phone) await expect(promptRow).toBeFocused();

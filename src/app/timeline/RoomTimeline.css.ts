@@ -3,6 +3,11 @@ import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { footerInset, jumpInset } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea } from '../ui/styles/roomArea.css';
+import { THREAD_HEADER_BOTTOM_GAP_VAR } from '../ui/styles/threadHeaderInset';
+import {
+  THREAD_BANNER_BOTTOM_MARGIN,
+  THREAD_HEADER_BOTTOM_GAP,
+} from '../ui/styles/threadHeaderSpacing';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { rowSpacingScale } from '../messages/layout/layout.css';
@@ -107,26 +112,42 @@ export const FloatingAction = style([
   },
 ]);
 
-// Outside the measured header, so showing the prompt neither moves rows nor changes its trigger.
+// Float in the transparent space just under the banner, without adding to the header height.
+const threadHeaderGap = `var(${THREAD_HEADER_BOTTOM_GAP_VAR}, calc(${THREAD_HEADER_BOTTOM_GAP} + ${THREAD_BANNER_BOTTOM_MARGIN}))`;
 export const StickyPromptSlot = style({
   position: 'absolute',
-  insetBlockStart: '100%',
+  insetBlockStart: `calc(100% - ${threadHeaderGap} + ${toRem(1)})`,
   insetInlineStart: config.space.S300,
   maxInlineSize: `min(42rem, calc(100% - 2 * ${config.space.S300}))`,
 });
 
 export const StickyPrompt = style([
-  FloatingAction,
+  // Do not extend the touch layer onto the title or answer.
+  touchTarget('4px', '', { blockReach: toRem(1) }),
   glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
   glassFloating,
   glassDenseOverBackdrop,
+  {
+    maxInlineSize: '100%',
+    pointerEvents: 'auto',
+    selectors: {
+      '&&': { height: toRem(20), paddingBlock: 0, columnGap: toRem(6) },
+    },
+  },
 ]);
+
+export const StickyPromptLabel = style({
+  flexShrink: 0,
+  color: `color-mix(in srgb, ${color.Primary.Main} 50%, ${color.SurfaceVariant.OnContainer})`,
+});
 
 export const StickyPromptText = style({
   display: 'block',
+  minWidth: 0,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
+  selectors: { '&&': { fontWeight: 400 } },
 });
 
 export const ReplyAboveFloat = style({

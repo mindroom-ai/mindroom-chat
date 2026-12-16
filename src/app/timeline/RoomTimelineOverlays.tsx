@@ -206,8 +206,11 @@ export function StickyPrompt({ text, onView }: { text: string; onView: () => voi
         radii="Pill"
         before={<Icon src={Icons.ArrowTop} size="50" aria-hidden />}
       >
+        <Text as="span" size="L400" className={css.StickyPromptLabel}>
+          {t('threadPreview.you')}
+        </Text>{' '}
         <Text as="span" size="L400" className={css.StickyPromptText}>
-          {t('threadPreview.you')} <bdi>{text}</bdi>
+          <bdi>{text}</bdi>
         </Text>
       </Chip>
     </div>
