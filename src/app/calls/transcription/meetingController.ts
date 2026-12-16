@@ -259,13 +259,15 @@ export function createMeetingController({
     item.check.abort();
     item.held = { self: [], remote: [] };
     update({ issue });
-    dirty = true;
+    // Replacing a healthy watcher would drop native suppression for this mic episode.
+    if (issue !== 'roomBusy' || !item.dispatch.authorize()) dirty = true;
     if (item.ended) {
       void end(item, item.ended);
       return;
     }
     void host.stop(item.native.sessionId).catch(async () => {
       if (active !== item) return;
+      dirty = true;
       const stopped = await turnOff().catch(() => undefined);
       if (active !== item) return;
       active = undefined;

@@ -8,6 +8,7 @@ import {
   type MeetingCaptureStatus,
   type MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
 import { createMeetingController } from './meetingController';
 
 const shared = { id: '!project:example.org', label: 'Project', isPersonalAssistant: false };
@@ -403,6 +404,48 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
     }
     expect(x.controller.get().result).toBeUndefined();
     expect(x.host.notifySaved).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
+  'handles a busy automatic meeting without replacing a healthy watcher (%s)',
+  async (scenario) => {
+    vi.useFakeTimers();
+    try {
+      const x = rig();
+      const options = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
+      x.controller.setWatcher(options);
+      await vi.advanceTimersByTimeAsync(0);
+      x.request
+        .mockResolvedValueOnce(shared)
+        .mockRejectedValueOnce(
+          new MindroomServerError('Room busy', 409, { code: 'call-in-progress' })
+        );
+      if (scenario === 'stop failed')
+        x.host.stop.mockRejectedValueOnce(new Error('Host unavailable'));
+      else x.host.stop.mockResolvedValueOnce(undefined);
+      x.consent();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(x.posts()).toHaveLength(1);
+      expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('native-1');
+      expect(x.controller.get().issue).toBe(scenario === 'stop failed' ? 'hostFailed' : 'roomBusy');
+
+      if (scenario === 'hints changed') {
+        x.controller.setWatcher({ ...options, ignored: ['example.test.ignored'] });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+      }
+      if (scenario !== 'stop failed')
+        x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(x.controller.get().recording).toBeUndefined();
+      expect(x.send).not.toHaveBeenCalled();
+      expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual(
+        scenario === 'unchanged' ? [true] : [true, false, true]
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   }
 );
 
