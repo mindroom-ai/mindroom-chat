@@ -73,12 +73,11 @@ type IconButtonProps = Pick<
 
 // Small controls share the material without an optical filter or observer per button.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ className, variant = 'SurfaceVariant', radii = '400', ...props }, ref) => (
+  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
     <FoldsIconButton
       {...props}
       ref={ref}
       variant={variant}
-      radii={radii}
       className={classNames(
         glassSurface({ level: 'control', variant }),
         iconButtonSurface,

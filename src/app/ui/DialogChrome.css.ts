@@ -100,7 +100,6 @@ const enabledAction = ':not([aria-disabled="true"]):not(:disabled)';
 export const SheetRowActionIdle = style({
   selectors: {
     '&&': {
-      borderRadius: corner.field,
       backgroundColor: idleActionBg,
       border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
       color: color.Surface.OnContainer,

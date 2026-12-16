@@ -333,7 +333,7 @@ export function MessageSearch({
               <IconButton
                 type="button"
                 size="300"
-                radii="400"
+                radii="300"
                 variant="SurfaceVariant"
                 aria-label={t('mindroomUi.message-search.searchInput.clear')}
                 onClick={clear}

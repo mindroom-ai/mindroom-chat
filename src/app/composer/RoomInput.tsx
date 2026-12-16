@@ -251,7 +251,7 @@ function LostNotice({
       <IconButton
         style={{ flexShrink: 0 }}
         size="300"
-        radii="400"
+        radii="300"
         variant="SurfaceVariant"
         aria-label={dismissLabel}
         onClick={onDismiss}
@@ -1382,7 +1382,7 @@ export function RoomInput({
               variant="Secondary"
               fill="Soft"
               size="300"
-              radii="400"
+              radii="300"
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;
