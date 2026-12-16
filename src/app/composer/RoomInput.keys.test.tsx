@@ -3,7 +3,20 @@ import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  Device,
+  EventStatus,
+  MatrixEvent,
+  RelationType,
+  Room,
+  createClient,
+  type MatrixClient,
+  type IContent,
+} from 'matrix-js-sdk';
+import type { CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { disposeModelController, getModelController } from '../models/modelController';
+import { MODEL_RESPONSE, MODEL_RESULT, MODEL_TIMEOUT } from '../models/modelProtocol';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { UploadStatus, type TUploadItem, type Upload } from '../matrix/state/upload';
 import { UserMentionAutocomplete } from '../editor/autocomplete/UserMentionAutocomplete';
@@ -35,6 +48,7 @@ type EditorProps = {
 
 const state = vi.hoisted(() => ({
   editorProps: undefined as EditorProps | undefined,
+  client: undefined as MatrixClient | undefined,
   mentionHasSuggestions: true,
   startSendSession: vi.fn(async (_options?: StartRoomInputSendSessionOptions) => undefined),
   commands: {},
@@ -47,6 +61,8 @@ const state = vi.hoisted(() => ({
   staged: [] as TUploadItem[],
   uploads: [] as Upload[],
   hasVoice: false,
+  dictating: false,
+  detachDictation: vi.fn(),
   isPreparing: false,
   sendAtPress: vi.fn(
     (
@@ -169,7 +185,7 @@ vi.mock('../matrix/hooks/useRoomMeta', async (importOriginal) => ({
 }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
-  useMatrixClient: () => ({ getUserId: () => '@alice:example.org' }),
+  useMatrixClient: () => state.client ?? { getUserId: () => '@alice:example.org' },
 }));
 vi.mock('./useTypingStatusUpdater', () => ({
   useTypingStatusUpdater: () => vi.fn(),
@@ -198,13 +214,22 @@ vi.mock('./RoomInputExtensions', () => ({
   isRoomInputAutocompleteQuery: () => false,
   RoomInputReplyContext: () => null,
 }));
-vi.mock('./useRoomInputSendSessionController', () => ({
-  skipsRootModel: () => false,
-  useRoomInputSendSessionController: () => ({
+vi.mock('./useRoomInputSendSessionController', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./useRoomInputSendSessionController')>();
+  const useMockSessions = () => ({
     startSendSession: state.startSendSession,
     restoreText: state.restoreSentText,
-  }),
-}));
+  });
+  return {
+    ...actual,
+    useRoomInputSendSessionController: (
+      ...args: Parameters<typeof actual.useRoomInputSendSessionController>
+    ) => {
+      const useSessions = state.client ? actual.useRoomInputSendSessionController : useMockSessions;
+      return useSessions(...args);
+    },
+  };
+});
 vi.mock('./RoomInputReplyPreview', () => ({ RoomInputReplyPreview: () => null }));
 vi.mock('../matrix/send/roomInputUploadPreparation', () => ({
   createRoomUploadItems: vi.fn(),
@@ -214,6 +239,9 @@ vi.mock('./useRoomInputAttachments', () => ({
     access: {
       snapshot: () => ({ staged: state.staged, enrolled: [], uploads: state.uploads }),
       protectPasteItems: () => () => {},
+      enroll: () => {},
+      clearEnrollment: () => {},
+      subscribe: () => () => {},
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
     hasSendableFiles: hasSendableStagedFiles({
@@ -260,8 +288,8 @@ vi.mock('./dictation/useRoomInputDictation', () => ({
     button: null,
     capsule: null,
     start: () => false,
-    getLiveStatus: () => 'idle',
-    detachForSend: () => undefined,
+    getLiveStatus: () => (state.dictating ? 'sendable' : 'idle'),
+    detachForSend: state.detachDictation,
   }),
 }));
 
@@ -270,6 +298,9 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  if (state.client) disposeModelController(state.client);
+  state.client = undefined;
+  vi.useRealTimers();
   state.editorProps = undefined;
   state.startSendSession.mockClear();
   state.resetEditor.mockClear();
@@ -281,6 +312,8 @@ afterEach(() => {
   state.staged = [];
   state.uploads = [];
   state.hasVoice = false;
+  state.dictating = false;
+  state.detachDictation.mockClear();
   state.isPreparing = false;
   state.sendAtPress.mockReset();
   state.sendAtPress.mockReturnValue(undefined);
@@ -348,7 +381,276 @@ const pressEnterAfterMention = async (document: unknown[] = []): Promise<boolean
   return state.startSendSession.mock.calls.length > 0;
 };
 
+const modelThread = '$model-thread';
+const modelRouter = '@mindroom_router:example.org';
+const modelFollowUp = 'Summarize the tradeoffs';
+const followUpDraft = [{ type: 'paragraph', children: [{ text: modelFollowUp }] }];
+const setupModelChange = async () => {
+  vi.useFakeTimers();
+  const userId = '@alice:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId, deviceId: 'LOCAL' });
+  state.client = mx;
+  const room = new Room('!models:example.org', mx, userId);
+  room.currentState.setStateEvents(
+    [userId, modelRouter].map(
+      (sender) =>
+        new MatrixEvent({
+          type: 'm.room.member',
+          room_id: room.roomId,
+          sender,
+          state_key: sender,
+          content: { membership: 'join' },
+        })
+    )
+  );
+  const device = new Device({
+    userId: modelRouter,
+    deviceId: 'ROUTER',
+    algorithms: [],
+    keys: new Map([['curve25519:ROUTER', 'curve']]),
+  });
+  const devices = new Map([[modelRouter, new Map([['ROUTER', device]])]]);
+  const getUserDeviceInfo = vi.fn(async () => devices);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({
+    getUserDeviceInfo,
+    getDeviceVerificationStatus: async () => ({ signedByOwner: true }),
+    encryptToDeviceMessages: async (_type: string, recipients: object[], content: unknown) => ({
+      eventType: 'm.room.encrypted',
+      batch: recipients.map((recipient) => ({ ...recipient, payload: { encrypted: content } })),
+    }),
+  } as unknown as CryptoApi);
+  vi.spyOn(mx, 'sendToDevice').mockImplementation(async (_type, messages) => {
+    const request = messages.get(modelRouter)?.get('ROUTER')?.encrypted as { request_id: string };
+    mx.emit(ClientEvent.ReceivedToDeviceMessage, {
+      message: {
+        sender: modelRouter,
+        type: MODEL_RESPONSE,
+        content: {
+          version: 1,
+          request_id: request.request_id,
+          room_id: room.roomId,
+          thread_id: modelThread,
+          capabilities: ['model_selection'],
+          catalog_revision: 'v1',
+          agent_user_ids: [modelRouter],
+          models: [
+            {
+              key: 'new',
+              provider: 'openai',
+              id: 'new',
+              reasoning_levels: ['high'],
+              reasoning_default: 'high',
+            },
+          ],
+          selection: { override: null, inherited: [] },
+        },
+      },
+      encryptionInfo: {
+        sender: modelRouter,
+        senderDevice: 'ROUTER',
+        senderVerified: true,
+        senderCurve25519KeyBase64: 'curve',
+      },
+    });
+    return {};
+  });
+  const send = vi.spyOn(mx, 'sendMessage').mockResolvedValue({ event_id: '$command' });
+  const controller = getModelController(mx);
+  controller.subscribe(room, modelThread, () => {});
+  await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+  expect(controller.getSnapshot(room, modelThread).canMutate).toBe(true);
+  const ack = (changes: object = {}) =>
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({
+        event_id: '$result',
+        room_id: room.roomId,
+        type: 'm.room.message',
+        sender: modelRouter,
+        content: {
+          body: 'Model changed',
+          msgtype: 'm.notice',
+          'm.relates_to': { rel_type: 'm.thread', event_id: modelThread },
+          [MODEL_RESULT]: {
+            version: 1,
+            command_event_id: '$command',
+            room_id: room.roomId,
+            thread_id: modelThread,
+            runtime_user_id: modelRouter,
+            runtime_device_id: 'ROUTER',
+            operation: 'set',
+            model: 'new@high',
+            status: 'applied',
+            override: 'new@high',
+            ...changes,
+          },
+        },
+      })
+    );
+  state.mentionHasSuggestions = false;
+  state.plainText = modelFollowUp;
+  return { room, controller, send, getUserDeviceInfo, devices, ack };
+};
+
 importBeforeTests(() => import('./RoomInput'));
+
+describe('sending after a thread model pick', () => {
+  it.each(['preflight', 'ack'])('holds one Enter through a delayed %s', async (delay) => {
+    const { room, controller, send, getUserDeviceInfo, devices, ack } = await setupModelChange();
+    await mountComposer(followUpDraft, { room, threadId: modelThread });
+    let finish!: () => void;
+    getUserDeviceInfo.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(devices);
+      })
+    );
+    controller.selectModel(room, modelThread, 'new', 'high');
+    const finishPreflight = async () => {
+      finish();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledWith(
+        room.roomId,
+        modelThread,
+        expect.objectContaining({ body: '!model new@high' })
+      );
+    };
+    if (delay === 'ack') await finishPreflight();
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(delay === 'ack' ? 1 : 0);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+    if (delay === 'preflight') await finishPreflight();
+    await act(async () => {
+      ack({ command_event_id: '$another-command' });
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      ack();
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        body: modelFollowUp,
+        'm.relates_to': expect.objectContaining({ event_id: modelThread, rel_type: 'm.thread' }),
+      }),
+      expect.any(String)
+    );
+  });
+
+  it.each(['rejection', 'timeout', 'disposal'])(
+    'keeps the held draft intact on %s',
+    async (failure) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await act(async () => {
+        void renderer!.root.findByType(ComposerSendButton).props.onSend();
+      });
+      await act(async () => {
+        if (failure === 'rejection') ack({ status: 'rejected', override: undefined });
+        else if (failure === 'disposal') disposeModelController(state.client!);
+        else await vi.advanceTimersByTimeAsync(MODEL_TIMEOUT);
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
+        'wasn’t confirmed'
+      );
+      await act(async () => {
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('keeps the room and other threads independent of a pending reset', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    controller.resetToRoomDefault(room, modelThread);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    for (const threadId of ['$other', undefined]) {
+      await mountComposer(followUpDraft, { room, threadId });
+      await pressEnter();
+      expect(send).toHaveBeenLastCalledWith(
+        room.roomId,
+        expect.objectContaining({
+          body: modelFollowUp,
+          ...(threadId && { 'm.relates_to': expect.objectContaining({ event_id: threadId }) }),
+        }),
+        expect.any(String)
+      );
+    }
+    expect(send).toHaveBeenCalledTimes(3);
+    // The same room composer now explicitly replies in the picked thread.
+    const store = createStore();
+    store.set(roomIdToReplyDraftAtomFamily(room.roomId), {
+      userId: modelRouter,
+      eventId: '$reply',
+      body: 'Earlier reply',
+      relation: { rel_type: RelationType.Thread, event_id: modelThread },
+    });
+    await mountComposer(followUpDraft, { room, store });
+    await pressEnter();
+    expect(send).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      ack({ operation: 'reset', model: undefined, override: null });
+    });
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        body: modelFollowUp,
+        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+      }),
+      expect.any(String)
+    );
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it('never sends an edited draft on confirmation of an earlier press', async () => {
+    const { room, controller, send, ack } = await setupModelChange();
+    const draft = structuredClone(followUpDraft);
+    await mountComposer(draft, { room, threadId: modelThread });
+    controller.selectModel(room, modelThread, 'new', 'high');
+    await pressEnter();
+    draft[0]!.children[0]!.text = 'A new draft';
+    await act(async () => {
+      ack();
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(state.resetEditor).not.toHaveBeenCalled();
+  });
+
+  it.each(['attachment', 'voice', 'dictation'])(
+    'leaves a pending %s send intact without replay',
+    async (media) => {
+      const { room, controller, send, ack } = await setupModelChange();
+      if (media === 'attachment') {
+        const file = new File(['chart'], 'chart.png', { type: 'image/png' });
+        state.staged = [
+          { file, originalFile: file, encInfo: undefined, metadata: { markedAsSpoiler: false } },
+        ];
+        state.uploads = [{ file, status: UploadStatus.Success, mxc: 'mxc://example.org/chart' }];
+      }
+      state.hasVoice = media === 'voice';
+      state.dictating = media === 'dictation';
+      await mountComposer(followUpDraft, { room, threadId: modelThread });
+      controller.selectModel(room, modelThread, 'new', 'high');
+      await pressEnter();
+      await act(async () => {
+        ack();
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(state.resetEditor).not.toHaveBeenCalled();
+      expect(state.sendAtPress).not.toHaveBeenCalled();
+      expect(state.detachDictation).not.toHaveBeenCalled();
+    }
+  );
+});
 
 const findPollButton = () =>
   renderer?.root

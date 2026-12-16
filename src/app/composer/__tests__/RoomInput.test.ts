@@ -562,6 +562,7 @@ vi.mock('../../models/ModelPicker', () => ({
 }));
 
 vi.mock('../../models/modelController', () => ({
+  getPendingThreadModelChange: () => undefined,
   getModelController: () => ({
     takeRootModelDraft: (...args: unknown[]) =>
       (modelPickerState.takeRootModelDraft as (...a: unknown[]) => ThreadModelContent | undefined)(

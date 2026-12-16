@@ -99,6 +99,7 @@ type Scope = {
    */
   confirming?: Query;
   command?: Command;
+  mutation?: symbol;
   /** The SDK send, held until it settles. Preflight owns only `command`. */
   send?: Command;
 };
@@ -126,6 +127,9 @@ type Command = {
   generation: number;
   early: ModelSelectionResult[];
   acknowledged?: boolean;
+  applied?: boolean;
+  confirmation: { settled: Promise<void>; isApplied: () => boolean };
+  settleConfirmation: () => void;
   timer: ReturnType<typeof setTimeout>;
 };
 const NO_MODELS: ModelCatalogEntry[] = [];
@@ -1030,6 +1034,11 @@ export class ModelController {
     }
     this.cancelQuery(scope);
     scope.generation += 1;
+    const mutation = (scope.mutation = Symbol());
+    let settleConfirmation!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      settleConfirmation = resolve;
+    });
     const command: Command = {
       scope,
       runtime,
@@ -1041,11 +1050,22 @@ export class ModelController {
       ...(level !== undefined ? { level } : {}),
       generation: scope.generation,
       early: [],
+      confirmation: {
+        settled,
+        isApplied: () => !!command.applied && scope.mutation === mutation && this.active(),
+      },
+      settleConfirmation,
       timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
     };
     scope.command = command;
     this.publish(scope, { pending: true, loading: false, error: undefined });
     void this.sendCommand(command);
+  }
+
+  /** Read only: captures the specific picker mutation, even while its preflight is running. */
+  pendingThreadChange(roomId: string, threadId: string): Command['confirmation'] | undefined {
+    const scope = this.scopes.get(JSON.stringify([roomId, threadId]));
+    return (scope?.command ?? scope?.send)?.confirmation;
   }
 
   private currentCommand(command: Command): boolean {
@@ -1257,6 +1277,7 @@ export class ModelController {
       const catalog = scope.catalogs.get(command.runtime.id);
       const matchesOffer =
         !command.offer || sameOfferScope(command.offer, this.currentRoomOffer(scope));
+      command.applied = matchesOffer;
       if (catalog && matchesOffer) {
         catalog.response = {
           ...catalog.response,
@@ -1283,9 +1304,11 @@ export class ModelController {
         error: result.error ?? 'Model selection rejected. Retry or use !model.',
       });
     }
+    command.settleConfirmation();
   }
 
   private uncertain(command: Command): void {
+    command.settleConfirmation();
     if (!this.currentCommand(command)) return;
     const { scope } = command;
     clearTimeout(command.timer);
@@ -1311,7 +1334,11 @@ export class ModelController {
     // or revalidate a thread selection we previously learned from discovery.
     if (scope.send || scope.command?.eventId) scope.needsRefresh = 'mutation';
     else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
-    if (scope.command) clearTimeout(scope.command.timer);
+    scope.mutation = undefined;
+    if (scope.command) {
+      clearTimeout(scope.command.timer);
+      scope.command.settleConfirmation();
+    }
     scope.command = undefined;
     scope.catalogs.clear();
     this.updateThreadOverrides(scope, [], true);
@@ -1481,6 +1508,10 @@ export const getModelController = (mx: MatrixClient): ModelController => {
   }
   return controller;
 };
+/** Does not create a controller, subscribe, or start discovery on ordinary sends. */
+export const getPendingThreadModelChange = (mx: MatrixClient, roomId: string, threadId?: string) =>
+  threadId ? controllers.get(mx)?.pendingThreadChange(roomId, threadId) : undefined;
+
 export const disposeModelController = (mx: MatrixClient): void => controllers.get(mx)?.dispose();
 
 /** Display-only consumers can also run with minimal Matrix clients (fixtures and test doubles). */
