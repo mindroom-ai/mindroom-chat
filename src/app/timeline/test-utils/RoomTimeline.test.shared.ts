@@ -1416,7 +1416,7 @@ const makeEvent = (
   const localTimestamp =
     typeof unsigned.age === 'number' ? Date.now() - unsigned.age : (opts.ts ?? 0);
   return {
-    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0 },
+    event: { event_id: eventId, origin_server_ts: opts.ts ?? 0, content: opts.content },
     isThreadRoot: opts.isThreadRoot ?? false,
     threadRootId: opts.threadRootId,
     getAssociatedId: () => opts.associatedId,

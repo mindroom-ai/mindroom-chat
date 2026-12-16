@@ -79,7 +79,8 @@ export const useHistoricalActivity = (
         event.isRedacted()
       )
         return undefined;
-      const content: unknown = event.getWireContent();
+      // The SDK content guard can drop a malformed relation; even that makes this row ineligible.
+      const content: unknown = event.event.content;
       if (
         !isRecord(content) ||
         content.msgtype !== 'm.text' ||

@@ -78,6 +78,7 @@ const mountMessage = async (
       MessageProps,
       | 'collapse'
       | 'embedded'
+      | 'historicalActivityBody'
       | 'groupedEventIds'
       | 'messageLayout'
       | 'canSendReaction'
@@ -91,7 +92,9 @@ const mountMessage = async (
   const Message = await loadMessage();
   const { mx, room } = makeUiRoom();
   const onReactionToggle = vi.fn();
-  const content = { msgtype: 'm.text', body: 'plain reply' };
+  const onReplyClick = vi.fn();
+  const body = appearance?.historicalActivityBody ?? 'plain reply';
+  const content = { msgtype: 'm.text', body };
   const mEvent = makeUiEvent({}, { event_id: '$event', sender: viewerId, content, ...eventFields });
   if (eventStatus) mEvent.setStatus(eventStatus);
   const message = (canvas: boolean, edit = false) => (
@@ -107,7 +110,7 @@ const mountMessage = async (
       canSendReaction={withCanvas}
       onReactionToggle={onReactionToggle}
       reactions={reactions}
-      onReplyClick={vi.fn()}
+      onReplyClick={onReplyClick}
       data-message-id="$event"
       {...appearance}
     >
@@ -129,7 +132,8 @@ const mountMessage = async (
   return {
     mx,
     onReactionToggle,
-    text: screen.getByText('plain reply'),
+    onReplyClick,
+    text: screen.getByText(body),
     removeCanvas: () => rerender(message(false)),
     startEdit: () => rerender(message(withCanvas, true)),
   };
@@ -230,6 +234,30 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('renders a historical notice without message chrome and opens its actions on touch', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const body = 'Archive opened <b>for review</b>';
+    const { text, onReplyClick } = await mountMessage(false, undefined, undefined, {
+      historicalActivityBody: body,
+      messageLayout: MessageLayout.Bubble,
+    });
+    const message = row();
+    expect(text.closest('[data-historical-activity]')?.textContent).toBe(
+      `Historical activity · ${body}`
+    );
+    expect(
+      message.querySelector(`.${AvatarColumn}, .${BubbleContent}, [data-message-sender-line]`)
+    ).toBeNull();
+    expect(toolbarShown()).toBe(false);
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    const more = screen.getByRole('button', { name: 'More Options' });
+    await press(more, 'touch', more);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reply' }));
+    expect(onReplyClick).toHaveBeenCalledWith('$event');
+  });
+
   it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     const { text } = await mountMessage(false, undefined, undefined, {

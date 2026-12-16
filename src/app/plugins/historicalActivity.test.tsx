@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { createClient, EventStatus, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientConfig } from '../config/useClientConfig';
+import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import { useHistoricalActivity } from './historicalActivity';
 
 const { match } = vi.hoisted(() => ({ match: vi.fn() }));
@@ -50,7 +51,7 @@ beforeEach(() => {
   match.mockReset();
 });
 
-it('passes immutable room creation and original event metadata to the opt-in matcher', () => {
+it('passes original room creation and event metadata to the opt-in matcher', () => {
   match.mockImplementation(
     ({ content, roomCreate }) =>
       roomCreate.content['org.example.archive_version'] === 1 &&
@@ -92,6 +93,7 @@ it('does not ask about forged live records, invalid timestamps or non-original p
     event({ type: 'm.room.member' }),
     event({ content: { ...archived, msgtype: 'm.notice' } }),
     event({ content: { ...archived, formatted_body: '<b>Example</b>' } }),
+    event({ content: { ...archived, 'm.new_content': [] } }),
     event({
       content: { ...archived, 'm.relates_to': { 'm.in_reply_to': { event_id: '$earlier' } } },
     }),
@@ -99,6 +101,16 @@ it('does not ask about forged live records, invalid timestamps or non-original p
     redacted,
   ])
     expect(read(row)).toBeUndefined();
+  expect(match).not.toHaveBeenCalled();
+});
+
+it('rejects a malformed original relation even when the content guard drops it', () => {
+  installEventContentGuard();
+  match.mockReturnValue(true);
+  const { read } = reader();
+  const row = event({ content: { ...archived, 'm.relates_to': null } });
+  expect(row.getWireContent()).toEqual(archived);
+  expect(read(row)).toBeUndefined();
   expect(match).not.toHaveBeenCalled();
 });
 

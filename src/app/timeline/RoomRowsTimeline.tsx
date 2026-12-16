@@ -272,12 +272,8 @@ export function RoomRowsTimeline({
     focusEventId
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
-  const readHistoricalActivity = useHistoricalActivity(
-    room,
-    rowTimelineSet,
-    compactViewRequested ? undefined : viewerId,
-    pluginConfig
-  );
+  // A Compact room with no cards can still mount these ordinary room rows.
+  const readHistoricalActivity = useHistoricalActivity(room, rowTimelineSet, viewerId, pluginConfig);
   const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(

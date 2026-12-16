@@ -457,11 +457,11 @@ export default {
 } satisfies ClientPlugin;
 ```
 
-Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Both content objects are read-only, including nested values. The timestamps come from the server events, not their message content or `unsigned` metadata.
+Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Plugins must not mutate either content object or its nested values; the host does not freeze them at runtime. The timestamps come from the server events, not their message content or `unsigned` metadata.
 
 The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown predicate, or a result other than `true` leaves the normal rendering unless another enabled plugin matches.
 
-A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms and Classic). The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
+A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Compact thread cards do not show notices. The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
 
 ## Message body formatters
 

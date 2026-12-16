@@ -1,5 +1,5 @@
 import React from 'react';
-import { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { act } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -16,6 +16,7 @@ import {
   ignoredUsersMock,
   makeEvent,
   makeRoom,
+  reactionOrEditEventMock,
   roomThreadOverviewType,
   stateEventsByTypeMock,
   threadLastActivityTsMapMock,
@@ -151,7 +152,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
   });
 
-  it.each(['threaded', 'classic'] as const)(
+  it.each(['threaded', 'classic', 'compact'] as const)(
     'renders a historical notice between two ordinary messages in %s',
     async (viewMode) => {
       const stored = (id: string, ts: number, body: string) =>
@@ -184,7 +185,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   );
 
   it.each(['renderer group', 'workflow shelf'] as const)(
-    'keeps a historical notice and its neighbors out of the same %s',
+    'keeps a historical notice out of a %s until a late edit arrives',
     async (kind) => {
       markImportedRoom();
       if (kind === 'renderer group') {
@@ -207,11 +208,23 @@ describe('RoomTimeline threaded view and the filter bar', () => {
             id === '$activity' ? { ...content, msgtype: 'm.text', body: 'Archive opened' } : content,
         });
       };
-      const room = makeRoom({
-        liveEvents: [row('$before', 1), row('$activity', 2), row('$after', 3)],
+      const target = row('$activity', 2);
+      const room = makeRoom({ liveEvents: [row('$before', 1), target, row('$after', 3)] });
+      const edit = makeEvent('$edit', {
+        ts: 11,
+        sender,
+        relation: { rel_type: 'm.replace', event_id: '$activity' },
+        content: { 'm.new_content': target.getContent() },
       });
+      let arrived = false;
+      reactionOrEditEventMock.mockImplementation((event) => event.getId() === '$edit');
       Object.assign(room.getUnfilteredTimelineSet(), {
-        relations: { getChildEventsForEvent: () => undefined },
+        relations: {
+          getChildEventsForEvent: (id: string, relation: string) =>
+            arrived && id === '$activity' && relation === 'm.replace'
+              ? { getRelations: () => [edit] }
+              : undefined,
+        },
       });
       const renderer = await renderThreadedView(false, undefined, { room });
       try {
@@ -220,6 +233,14 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
         expect(activity?.props.historicalActivityBody).toBe('Archive opened');
         expect(after?.props.collapse).toBe(false);
+
+        // The relation reaches sync without adding a visible row or replacing the target object.
+        await act(async () => {
+          arrived = true;
+          room.__listeners.get(RoomEvent.Timeline)?.(edit, room, false, false, { liveEvent: true });
+          await flushAsyncWork(2);
+        });
+        expect(getRenderedEventIds(renderer)).toEqual(['$before']);
       } finally {
         act(() => renderer.unmount());
       }
