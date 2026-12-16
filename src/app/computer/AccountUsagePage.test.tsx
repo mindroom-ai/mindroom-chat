@@ -228,13 +228,8 @@ it('remembers only the selected identity on page reentry and resets it for a new
     expect.objectContaining({ method: 'GET', targetKey: second.target })
   );
   expect(first.send).toHaveBeenCalledTimes(2);
-  await act(async () =>
-    finish({
-      ...fixture,
-      accounts: [{ ...fixture.accounts[0]!, connection: 'obsolete' }],
-    })
-  );
-  expect(screen.queryByRole('article', { name: 'obsolete' })).toBeNull();
+  await act(async () => finish(fixture));
+  expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
   expect(screen.getByRole('article', { name: 'selected' })).toBeTruthy();
 
   view.open({} as MatrixClient);
