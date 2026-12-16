@@ -126,8 +126,8 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   html.style.backgroundColor = theme.pageColor;
   body.style.backgroundColor = theme.pageColor;
 
-  // The mobile inset, full-screen dialogs and startup layers all paint the reading palette.
+  // The web inset, full-screen dialogs and startup layers all paint the reading palette.
   setMetaContent('theme-color', theme.pageColor);
   setMetaContent('color-scheme', theme.kind);
-  syncNativeStatusBarTheme(theme.kind, theme.pageColor);
+  syncNativeStatusBarTheme(theme.kind);
 };

@@ -539,7 +539,7 @@ describe('themeBootstrap', () => {
       const initial = resolveInitialTheme();
       expect(initial).toBe(theme);
       applyAppTheme(initial);
-      expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.pageColor);
+      expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind);
       expect(heard).toHaveBeenCalledAfter(nativeSync);
       expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);
     } finally {
@@ -551,7 +551,7 @@ describe('themeBootstrap', () => {
     { frame: GreenTheme, reading: LightTheme },
     { frame: SilverTheme, reading: DarkTheme },
   ])(
-    'uses $reading.name reading under the status bar with a $frame.name frame',
+    'uses the $reading.name reading scheme for status icons with a $frame.name frame',
     ({ frame, reading }) => {
       setCachedConfig({ defaultTheme: frame.name });
       setStoredSessionStore(ACTIVE_SESSION_STORE);
@@ -564,10 +564,7 @@ describe('themeBootstrap', () => {
         'content',
         reading.pageColor
       );
-      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(
-        reading.kind,
-        reading.pageColor
-      );
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(reading.kind);
     }
   );
 
@@ -616,9 +613,6 @@ describe('themeBootstrap', () => {
 
     expect([...document.documentElement.classList]).toEqual([expected.id]);
     expect([...document.body.classList]).toEqual([configClass, varsClass, ...expected.classNames]);
-    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(
-      expected.kind,
-      expected.pageColor
-    );
+    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(expected.kind);
   });
 });

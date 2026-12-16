@@ -34,15 +34,14 @@ describe('syncNativeStatusBarTheme', () => {
   });
 
   it.each([
-    ['light', '#FFFFFF', Style.Light],
-    ['dark', '#042018', Style.Dark],
-    ['dark', '#777777', Style.Dark],
+    ['light', Style.Light],
+    ['dark', Style.Dark],
   ] as const)(
-    'keeps the %s scheme with %s on iOS without changing webview geometry',
-    (scheme, color, style) => {
+    'uses %s theme status icons on iOS without changing native webview geometry',
+    (scheme, style) => {
       vi.mocked(isNativeIOS).mockReturnValue(true);
 
-      syncNativeStatusBarTheme(scheme, color);
+      syncNativeStatusBarTheme(scheme);
 
       expect(SystemBars.setStyle).not.toHaveBeenCalled();
       expect(StatusBar.setOverlaysWebView).not.toHaveBeenCalled();
@@ -52,17 +51,14 @@ describe('syncNativeStatusBarTheme', () => {
   );
 
   it.each([
-    ['light', '#FFFFFF', SystemBarsStyle.Light, Style.Light],
-    ['dark', '#042018', SystemBarsStyle.Dark, Style.Dark],
-    ['dark', '#FFFFFF', SystemBarsStyle.Light, Style.Light],
-    ['light', '#000000', SystemBarsStyle.Dark, Style.Dark],
-    ['dark', '#777777', SystemBarsStyle.Light, Style.Light],
+    ['light', SystemBarsStyle.Light, Style.Light, '#FFFFFF'],
+    ['dark', SystemBarsStyle.Dark, Style.Dark, '#1A1A1A'],
   ] as const)(
-    'syncs SystemBars and StatusBar for %s with %s on Android',
-    (scheme, color, systemBarsStyle, statusBarStyle) => {
+    'syncs SystemBars and StatusBar %s theme on Android',
+    (scheme, systemBarsStyle, statusBarStyle, color) => {
       vi.mocked(isNativeAndroid).mockReturnValue(true);
 
-      syncNativeStatusBarTheme(scheme, color);
+      syncNativeStatusBarTheme(scheme);
 
       expect(SystemBars.setStyle).toHaveBeenCalledWith({
         style: systemBarsStyle,
@@ -78,7 +74,7 @@ describe('syncNativeStatusBarTheme', () => {
     vi.mocked(isNativeAndroid).mockReturnValue(true);
     vi.mocked(StatusBar.setBackgroundColor).mockRejectedValueOnce(new Error('unsupported'));
 
-    expect(() => syncNativeStatusBarTheme('dark', '#042018')).not.toThrow();
+    expect(() => syncNativeStatusBarTheme('dark')).not.toThrow();
     await Promise.resolve();
     expect(SystemBars.setStyle).toHaveBeenCalledWith({
       style: SystemBarsStyle.Dark,
@@ -87,7 +83,7 @@ describe('syncNativeStatusBarTheme', () => {
   });
 
   it('does nothing outside the native iOS and Android wrappers', () => {
-    syncNativeStatusBarTheme('light', '#FFFFFF');
+    syncNativeStatusBarTheme('light');
 
     expect(SystemBars.setStyle).not.toHaveBeenCalled();
     expect(StatusBar.setOverlaysWebView).not.toHaveBeenCalled();

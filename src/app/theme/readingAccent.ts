@@ -1,11 +1,18 @@
 import { color } from 'folds';
 import { primaryColors, readingSurfaces, themePalettes } from './colors.css';
 import type { Theme } from './useTheme';
-import { hexRgb, relativeLuminance } from './hexColor';
+
+const rgb = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const luminance = (hex: string): number =>
+  rgb(hex).reduce((sum, byte, i) => {
+    const s = byte / 255;
+    const linear = s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    return sum + linear * ([0.2126, 0.7152, 0.0722][i] ?? 0);
+  }, 0);
 
 const mix = (from: string, to: string, amount: number) => {
-  const target = hexRgb(to);
-  return `#${hexRgb(from)
+  const target = rgb(to);
+  return `#${rgb(from)
     .map((byte, i) =>
       Math.round(byte + ((target[i] ?? byte) - byte) * amount)
         .toString(16)
@@ -16,7 +23,7 @@ const mix = (from: string, to: string, amount: number) => {
 
 const surfaceLimit = (kind: 'light' | 'dark') => {
   const values = readingSurfaces[kind].flatMap(({ Container, ContainerHover, ContainerActive }) =>
-    [Container, ContainerHover, ContainerActive].map(relativeLuminance)
+    [Container, ContainerHover, ContainerActive].map(luminance)
   );
   return kind === 'light' ? Math.min(...values) : Math.max(...values);
 };
@@ -37,7 +44,7 @@ export const withReadingAccent = (reading: Theme, workspace: Theme): Theme => {
   const onPrimary = palette.surface;
   const limit = limits[kind];
   const contrasts = (candidate: string) => {
-    const luma = relativeLuminance(candidate);
+    const luma = luminance(candidate);
     const ratio =
       kind === 'light' ? (limit + 0.05) / (luma + 0.05) : (luma + 0.05) / (limit + 0.05);
     return ratio >= 4.5;
