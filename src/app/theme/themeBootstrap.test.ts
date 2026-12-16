@@ -569,21 +569,21 @@ describe('themeBootstrap', () => {
   });
 
   it.each([
-    { frame: GreenTheme, reading: LightTheme },
-    { frame: SilverTheme, reading: DarkTheme },
+    { frame: GreenTheme, reading: LightTheme, background: '#F8F8F8' },
+    { frame: SilverTheme, reading: DarkTheme, background: '#1A1D21' },
   ])(
     'uses the $reading.name reading scheme for status icons with a $frame.name frame',
-    ({ frame, reading }) => {
+    ({ frame, reading, background }) => {
       setCachedConfig({ defaultTheme: frame.name });
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setMatchMedia(reading.kind === 'dark');
       expectInitialTheme(reading.id, '/');
       const { style } = document.documentElement;
       expect(style.getPropertyValue('--app-frame-bg-color')).toBe(frame.pageColor);
-      expect(style.getPropertyValue('--app-bg-color')).toBe(reading.pageColor);
+      expect(style.getPropertyValue('--app-bg-color')).toBe(background);
       expect(document.querySelector('meta[name="theme-color"]')).toHaveProperty(
         'content',
-        reading.pageColor
+        background
       );
       expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith(reading.kind);
     }

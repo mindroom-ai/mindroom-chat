@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ALL_THEME_NAMES, CUSTOM_THEME_ID, type ThemeName } from '../../preferences/themeNames';
+import {
+  ALL_THEME_NAMES,
+  CUSTOM_THEME_ID,
+  LIGHT_THEME_NAMES,
+  type ThemeName,
+} from '../../preferences/themeNames';
 import {
   PARTICLE_THEMES,
   buildParticleTheme,
@@ -25,9 +30,14 @@ export const resolveParticleThemeName = (): ThemeName => {
 
 const resolveParticleTheme = (): ParticleTheme => {
   const root = typeof document === 'undefined' ? undefined : document.documentElement;
-  if (!root?.classList.contains(CUSTOM_THEME_ID))
-    return PARTICLE_THEMES[resolveParticleThemeName()];
-  const bg = root.style.getPropertyValue('--app-bg-color');
+  const bg = root?.style.getPropertyValue('--app-bg-color') ?? '';
+  if (!root?.classList.contains(CUSTOM_THEME_ID)) {
+    const name = resolveParticleThemeName();
+    const fallback = PARTICLE_THEMES[name];
+    if (!isHexRgb(bg) || bg === fallback.backgroundColor) return fallback;
+    const isLight = LIGHT_THEME_NAMES.some((light) => light === name);
+    return buildParticleTheme(bg, fallback.particleColor, isLight);
+  }
   const primary = root.style.getPropertyValue('--app-primary-color');
   const isLight = root.dataset.themeKind !== 'dark';
   return isHexRgb(bg) && isHexRgb(primary)
