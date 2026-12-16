@@ -33,6 +33,7 @@ import { useOffersSubRooms, useParentRooms } from '../matrix/state/subRooms';
 import { useListRoomsRefusal } from '../rooms/create/useListRoomsRefusal';
 import { RoomSettingsPage } from '../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../navigation/useRoomSettingsState';
+import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import {
   invalidateRoomMindroomAgent,
   useRoomHasMindroomAgent,
@@ -370,12 +371,17 @@ function TranscribeMeetingEntry(props: RoomActionProps) {
 
 function DesktopMeetingEntry({ room, close }: RoomActionProps) {
   const { t } = useTranslation();
+  const selected = useSelectedRoom() === room.roomId;
   const { state, controller } = useMeetingCapture();
   const client = useMatrixClient();
   const deployment = useMindroomDeploymentRoute(client);
-  const members = useRoomMembers(client, controller && !deployment ? room.roomId : undefined);
+  const members = useRoomMembers(
+    client,
+    selected && controller && !deployment ? room.roomId : undefined
+  );
   const encrypted = useStateEvent(room, StateEvent.RoomEncryption);
   if (
+    !selected ||
     !controller ||
     !state?.status?.supported ||
     (!deployment && !hasJoinedRoutingAgent(members, client.getSafeUserId())) ||

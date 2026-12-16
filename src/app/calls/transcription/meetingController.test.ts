@@ -407,6 +407,67 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
   }
 );
 
+it.each(['resume', 'refresh preferences', 'opt out', 'dispose'] as const)(
+  'keeps automatic consent unavailable from admission through delivery (%s)',
+  async (afterDelivery) => {
+    vi.useFakeTimers();
+    try {
+      const x = rig();
+      const options = {
+        enabled: true,
+        preferred: personal.id,
+        ignored: ['example.ignored'],
+        roomIds: [personal.id],
+      };
+      x.controller.setWatcher(options);
+      await vi.advanceTimersByTimeAsync(0);
+      const armed = {
+        enabled: true,
+        destinations: [{ id: personal.id, label: personal.label, personal: true }],
+        defaultDestinationId: personal.id,
+        ignoredBundleIds: ['example.ignored'],
+      };
+      const configs = () => x.host.setWatcherConfig.mock.calls.map(([config]) => config);
+      let finishChoices: (() => void) | undefined;
+      if (afterDelivery === 'refresh preferences') {
+        x.request.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishChoices = () => resolve(personal);
+            })
+        );
+        x.controller.setWatcher({ ...options, ignored: ['example.changed'] });
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      x.consent(personal.id);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(x.controller.get().recording?.phase).toBe('live');
+      x.controller.control('stop');
+      if (afterDelivery === 'opt out') x.controller.setWatcher();
+      finishChoices?.();
+      await vi.advanceTimersByTimeAsync(85_000);
+      expect(x.controller.get().finishing).toBe(true);
+      expect(x.confirmDelivery).toHaveBeenCalledOnce();
+      expect(configs()).toEqual([armed, { ...armed, enabled: false }]);
+      expect(x.host.notifySaved).not.toHaveBeenCalled();
+      if (afterDelivery === 'dispose') await x.controller.dispose();
+      x.report('$row');
+      await vi.advanceTimersByTimeAsync(120_000);
+      const off = { enabled: false, destinations: [], defaultDestinationId: null };
+      expect(configs().slice(2)).toEqual(
+        afterDelivery === 'resume'
+          ? [armed]
+          : afterDelivery === 'refresh preferences'
+            ? [off, { ...armed, ignoredBundleIds: ['example.changed'] }]
+            : [off]
+      );
+      expect(x.host.notifySaved).toHaveBeenCalledTimes(afterDelivery === 'dispose' ? 0 : 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
 it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
   'handles a busy automatic meeting without replacing a healthy watcher (%s)',
   async (scenario) => {
@@ -433,16 +494,18 @@ it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
       if (scenario === 'hints changed') {
         x.controller.setWatcher({ ...options, ignored: ['example.test.ignored'] });
         await vi.advanceTimersByTimeAsync(0);
-        expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
+        expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(2);
       }
       if (scenario !== 'stop failed')
         x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(x.controller.get().recording).toBeUndefined();
       expect(x.send).not.toHaveBeenCalled();
-      expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual(
-        scenario === 'unchanged' ? [true] : [true, false, true]
-      );
+      expect(
+        x.host.setWatcherConfig.mock.calls.map(([{ enabled, destinations }]) =>
+          destinations.length ? enabled : 'release'
+        )
+      ).toEqual(scenario === 'unchanged' ? [true, false, true] : [true, false, 'release', true]);
     } finally {
       vi.useRealTimers();
     }

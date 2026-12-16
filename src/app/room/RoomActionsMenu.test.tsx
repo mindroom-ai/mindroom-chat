@@ -38,6 +38,7 @@ const state = vi.hoisted(() => {
     canListRooms: true,
     encrypted: false,
     meetingSupported: false,
+    selectedRoom: '!room:example.org',
     startMeeting: vi.fn(),
     notificationMode: 'unset',
     notificationChanging: false,
@@ -97,6 +98,7 @@ vi.mock('../matrix/matrix', async (importOriginal) => ({
 vi.mock('../navigation/useRoomSettingsState', () => ({
   useOpenRoomSettings: () => state.openSettings,
 }));
+vi.mock('../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => state.selectedRoom }));
 vi.mock('../matrix/hooks/useRoomsNotificationPreferences', () => ({
   getRoomNotificationMode: () => state.notificationMode,
   getRoomNotificationModeIcon: () => Icons.Bell,
@@ -224,6 +226,7 @@ afterEach(() => {
   state.canListRooms = true;
   state.encrypted = false;
   state.meetingSupported = false;
+  state.selectedRoom = room.roomId;
   state.notificationMode = 'unset';
   state.notificationChanging = false;
   state.members = [];
@@ -241,6 +244,19 @@ afterEach(() => {
 });
 
 describe('standalone meeting transcription', () => {
+  it('offers transcription for the open conversation, not another room in the sidebar', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
+    state.selectedRoom = '!other:example.org';
+    const { rerender } = render(<Harness />);
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+    state.selectedRoom = room.roomId;
+    rerender(<Harness />);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Transcribe a meeting' }));
+    expect(state.startMeeting).toHaveBeenCalledExactlyOnceWith(room.roomId);
+  });
+
   it.each([
     {},
     {

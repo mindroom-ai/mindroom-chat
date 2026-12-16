@@ -83,7 +83,7 @@ export function createMeetingController({
   let configured = new Map<string, Choice>();
   // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
-  let watching = false;
+  let automatic: MeetingWatcherConfig | undefined;
   let dirty = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let active: Session | undefined;
@@ -107,7 +107,7 @@ export function createMeetingController({
   }: Awaited<ReturnType<MeetingCaptureHost['getStatus']>>) => {
     update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
     if (watcherEnabled) cancelRetry();
-    else if (hints?.enabled) scheduleRetry();
+    else if (hints?.enabled && !(automatic && occupied())) scheduleRetry();
   };
   const check = async (
     id: string,
@@ -155,7 +155,7 @@ export function createMeetingController({
   };
   const turnOff = () => {
     configured.clear();
-    watching = false;
+    automatic = undefined;
     return host.setWatcherConfig(OFF);
   };
   const configure = async (
@@ -170,7 +170,7 @@ export function createMeetingController({
     );
     // Replace the prior helper/config together. An outstanding prompt in the old helper cannot
     // send a late start after we reinterpret a choice (even a reused room ID).
-    if (configured.size && (!enabled || watching || !verified.length)) await turnOff();
+    if (configured.size && (!enabled || automatic || !verified.length)) await turnOff();
     if (scope.signal.aborted || active || !verified.length) return false;
     const destinations = verified.map(({ destination }) => destination);
     const draft: MeetingWatcherConfig = {
@@ -186,12 +186,12 @@ export function createMeetingController({
     destinations.forEach(({ id, personal }) => {
       if (personal) privateIds.add(id);
     });
-    watching = enabled;
+    automatic = enabled ? draft : undefined;
     status(await host.setWatcherConfig(draft));
     return true;
   };
-  const busy = () =>
-    view.pending || !!active || view.finishing || view.prompting || scope.signal.aborted;
+  const occupied = () => !!active || view.finishing;
+  const busy = () => view.pending || occupied() || view.prompting || scope.signal.aborted;
   const scheduleRetry = () => {
     if (retry || scope.signal.aborted || view.status?.supported === false) return;
     retry = setTimeout(() => {
@@ -200,15 +200,30 @@ export function createMeetingController({
       void refreshWatcher();
     }, WATCHER_RETRY_MS);
   };
-  const refreshWatcher = async () => {
-    if (!dirty || busy()) return;
+  const refreshWatcher = async (afterSession = false) => {
+    const restore = afterSession && !dirty ? automatic : undefined;
+    if ((!dirty && !restore) || busy()) return;
     dirty = false;
     if (view.status?.supported === false || (!configured.size && !hints?.enabled)) return;
     update({ pending: true });
     try {
+      if (
+        restore &&
+        !scope.signal.aborted &&
+        [...configured.values()].every(
+          ({ destination, dispatch }) => eligible(destination.id) && dispatch.authorize()
+        )
+      ) {
+        status(await host.setWatcherConfig(restore));
+        return;
+      }
       const current = hints;
       const rooms = current?.enabled ? await choices(current.roomIds) : [];
-      if (!scope.signal.aborted && !active && current === hints) {
+      if (!scope.signal.aborted && current === hints) {
+        if (occupied()) {
+          dirty = true;
+          return;
+        }
         const ok = await configure(
           rooms,
           !!current?.enabled,
@@ -234,7 +249,7 @@ export function createMeetingController({
         roomId !== undefined
           ? [await check(roomId, scope.signal, undefined, true)]
           : await choices(current?.roomIds ?? []);
-      if (scope.signal.aborted || active || (roomId === undefined && current !== hints)) return;
+      if (scope.signal.aborted || occupied() || (roomId === undefined && current !== hints)) return;
       if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null, current?.ignored)))
         throw new Error('No verified destinations');
       if (scope.signal.aborted) return;
@@ -310,6 +325,18 @@ export function createMeetingController({
       gap: false,
       recording: recording(item, 'checking'),
     });
+    if (automatic && !scope.signal.aborted) {
+      // Keep the helper's mic suppression and saved-session IDs until delivery settles.
+      cancelRetry();
+      try {
+        const suspended = await host.setWatcherConfig({ ...automatic, enabled: false });
+        if (active !== item || item.check.signal.aborted) return;
+        status(suspended);
+      } catch {
+        fail(item, 'hostFailed');
+        return;
+      }
+    }
     let fresh: Destination;
     try {
       ({ destination: fresh } = await check(destination.id, item.check.signal, dispatch));
@@ -411,7 +438,7 @@ export function createMeetingController({
       update({ issue: 'deliveryUnconfirmed' });
     } finally {
       if (call && !error) update({ finishing: false });
-      void refreshWatcher();
+      void refreshWatcher(event.reason !== 'helper-crashed');
     }
   };
 
@@ -434,7 +461,7 @@ export function createMeetingController({
       return;
     }
     if (event.type === 'session-started') {
-      if (!view.prompting && !watching && !active) {
+      if (!view.prompting && !automatic && !active) {
         void host.stop(event.session.sessionId).catch(() => undefined);
         return;
       }
