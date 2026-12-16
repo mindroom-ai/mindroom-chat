@@ -95,7 +95,14 @@ test('agents publish their room state in a room made with Create Room', async ({
   // The helper tags its thread and starts a background job there; the tester opens an
   // auto-approve window in it, which the helper publishes as steward.
   await expect(composer(page)).toBeVisible({ timeout: 90_000 });
-  await mentionHelper(page, stack, 'tag this thread #tag');
+  const tagRequest = 'tag this thread #tag';
+  await mentionHelper(page, stack, tagRequest);
+  // A mid-visit invite leaves the room in Threads view, so open the thread from its chip.
+  await page
+    .locator('[data-message-item]')
+    .filter({ hasText: tagRequest })
+    .locator('button[data-thread-root-id]')
+    .click({ timeout: 90_000 });
   const banner = page.locator('[data-thread-context-banner]');
   await expect(banner).toBeVisible({ timeout: 90_000 });
   await mentionHelper(page, stack, 'run the export #job');
