@@ -374,10 +374,10 @@ test("the plugin's pages open from their links, with the rail and filling the wi
       );
     });
     const expectReadingColors = async (heading: string) => {
-      await expect(page.getByRole('main')).toHaveCSS('background-color', 'rgb(242, 242, 242)');
+      await expect(page.getByRole('main')).toHaveCSS('background-color', 'rgb(248, 248, 248)');
       await expect(page.getByRole('heading', { name: heading })).toHaveCSS(
         'color',
-        'rgb(31, 30, 38)'
+        'rgb(29, 28, 29)'
       );
     };
     await page.goto('/p/example/');

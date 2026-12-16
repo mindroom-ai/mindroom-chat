@@ -1312,6 +1312,13 @@ const lightReadingPalette: Palette = {
   Background: neutralSurface('#F8F8F8', '#EDEDEE', '#E1E1E1', '#E4E4E4', '#1D1C1D'),
   Surface: neutralSurface('#FFFFFF', '#F4F4F4', '#E7E7E7', '#EAEAEA', '#1D1C1D'),
   SurfaceVariant: neutralSurface('#EAEAEA', '#E0E0E0', '#D5D5D5', '#D8D8D8', '#1D1C1D'),
+  // Warning.Main also paints status text on hovered and selected workflow cards.
+  Warning: {
+    ...lightAccents.Warning,
+    Main: lightAccents.Warning.MainActive,
+    MainHover: lightAccents.Warning.MainLine,
+    MainActive: lightAccents.Warning.OnContainer,
+  },
 };
 const darkReadingBase = neutralSurface('#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8');
 const darkReadingPalette: Palette = {
@@ -1319,6 +1326,12 @@ const darkReadingPalette: Palette = {
   Background: darkReadingBase,
   Surface: darkReadingBase,
   SurfaceVariant: neutralSurface('#212428', '#323538', '#484A4E', '#3C3F43', '#F8F8F8'),
+  Warning: {
+    ...darkAccents.Warning,
+    Main: darkAccents.Warning.MainActive,
+    MainHover: darkAccents.Warning.MainLine,
+    MainActive: darkAccents.Warning.OnContainer,
+  },
 };
 
 const defineReadingPalette = (palette: Palette, name: string) => ({

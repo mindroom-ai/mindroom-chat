@@ -175,11 +175,12 @@ it.each([
         .map((selector) => (rules.get(selector) ?? rules.get(`.${selector}`))?.vars)
         .find(Boolean);
       if (!palette || !vars) throw new Error(`Missing ${kind} conversation palette`);
+      const resolve = (ref: string) => vars[ref] ?? vars[ref.slice(4, -1)] ?? '';
+      const warning = [color.Warning.Main, color.Warning.MainHover, color.Warning.MainActive];
 
       for (const [index, name] of groups.entries()) {
         const shades = tokens.map((token) => {
-          const ref = color[name][token];
-          const value = vars[ref] ?? vars[ref.slice(4, -1)] ?? '';
+          const value = resolve(color[name][token]);
           const field = themePaletteField(name, token);
           if (field) expect(palette[field]).toBe(value);
           return value;
@@ -187,6 +188,9 @@ it.each([
         expect(shades, name).toEqual(expected[index]);
         for (const surface of shades.slice(0, 3)) {
           contrast(palette.primary, surface, workspace.name);
+          for (const foreground of warning) {
+            contrast(resolve(foreground), surface, `Warning text on ${kind} ${name} ${surface}`);
+          }
         }
       }
       contrast(palette.onPrimary, palette.primary, workspace.name);
