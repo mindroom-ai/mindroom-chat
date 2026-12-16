@@ -346,6 +346,31 @@ for (const phone of [false, true]) {
           expect((await preview.boundingBox())!.height).toBeGreaterThanOrEqual(zoom / 5);
           await expectSeparateTargets(preview, back, options);
         });
+
+        const answer = row(secondAnswer);
+        const sender = answer.locator('[data-message-sender-line]');
+        const body = answer.getByRole('heading', { name: 'Dashboard freshness' });
+        const toolbar = answer.locator('[data-message-toolbar]');
+        await atReadableTop(sender, 0);
+        await body.tap();
+        await expect(toolbar).toBeVisible();
+        const barInset = (await toolbar.boundingBox())!.y - (await sender.boundingBox())!.y;
+        await body.tap();
+        await expect(toolbar).toHaveCount(0);
+
+        // The sender clears the original inset but the inline pill would sit under the preview.
+        await atReadableTop(sender, Number(originalGap) - 2);
+        await expect(preview).toHaveText(`You ${SECOND}`);
+        const clippedBarTop = (await sender.boundingBox())!.y + barInset;
+        const promptBox = (await preview.boundingBox())!;
+        expect(clippedBarTop).toBeLessThan(promptBox.y + promptBox.height);
+        await body.tap();
+        const copy = page.getByRole('menuitem', { name: 'Copy Text', exact: true });
+        await expect(copy).toBeVisible({ timeout: 3_000 });
+        await expect(toolbar).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await expect(copy).toBeHidden();
+
         // A pan beginning on the preview scrolls the same timeline without activating the jump.
         await atReadableTop(midAnswer, 0);
         const { x, y, width, height } = (await preview.boundingBox())!;
