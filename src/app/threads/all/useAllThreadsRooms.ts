@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import {
@@ -98,7 +106,9 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [cachedStandalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
+  const [cachedStandalone, setStandalone] = useState(
+    () => new Map<string, StandaloneRoomEntries>()
+  );
   const standaloneCache = useRef(cachedStandalone);
   const peekStandalone = useMemo(() => {
     if (indexOnly || !resolvePeekRoom || roomById.get(resolvePeekRoom.roomId) !== resolvePeekRoom)

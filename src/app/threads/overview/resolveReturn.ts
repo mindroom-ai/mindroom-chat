@@ -146,8 +146,7 @@ export function useResolveReturn(
     armed && (arrivedBack || paused) && getRoom(armed.room.roomId) === armed.room
       ? armed
       : undefined;
-  const back =
-    !addressOwnsPlacement && returning?.write?.stillResolved() ? returning : undefined;
+  const back = !addressOwnsPlacement && returning?.write?.stillResolved() ? returning : undefined;
   const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
   const prepared =
     preparedRef.current?.frame === back && preparedRef.current?.peek === paused

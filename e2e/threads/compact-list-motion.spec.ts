@@ -408,7 +408,9 @@ test.describe('the Compact cards in motion', () => {
           return;
         }
         const { top, max } = await view.evaluate(async (el) => {
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          );
           return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
         });
         expect(max).toBeGreaterThan(saved + 100); // No browser clamp is needed.
@@ -463,7 +465,9 @@ test.describe('the Compact cards in motion', () => {
       const body = 'This room has a newly synced message with no replies.';
       const synced = page.waitForResponse(
         async (response) =>
-          response.url().includes('/sync?') && response.ok() && (await response.text()).includes(body)
+          response.url().includes('/sync?') &&
+          response.ok() &&
+          (await response.text()).includes(body)
       );
       const fresh = await sendRoomMessage(HOMESERVER, agent.accessToken, otherId, {
         msgtype: 'm.text',
