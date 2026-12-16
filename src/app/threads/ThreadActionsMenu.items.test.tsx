@@ -177,12 +177,13 @@ const menuLayout = () => {
 describe('ThreadActionsMenu rows', () => {
   it('offers linking for an unknown root but not a known redacted root', () => {
     const writable = vi.spyOn(threadLinkActions, 'canWriteThreadLink').mockReturnValue(true);
+    const rootLookup = vi.spyOn(room, 'findEventById').mockReturnValue(undefined);
     onTestFinished(() => {
       writable.mockRestore();
+      rootLookup.mockRestore();
     });
-    const renderCardMenu = (event?: MatrixEvent) =>
-      renderMenu({ room: { ...room, findEventById: () => event }, onOpenThread: vi.fn() });
-    expect(rowOf(renderCardMenu(), 'threadLink')).toBeDefined();
+    const card = { onOpenThread: vi.fn() };
+    expect(rowOf(renderMenu(card), 'threadLink')).toBeDefined();
     const redaction = {
       event_id: '$redaction',
       sender: room.myUserId,
@@ -191,11 +192,10 @@ describe('ThreadActionsMenu rows', () => {
       content: {},
       unsigned: {},
     };
-    const redacted = new MatrixEvent({
-      ...rootEvent.event,
-      unsigned: { redacted_because: redaction },
-    });
-    expect(rowOf(renderCardMenu(redacted), 'threadLink')).toBeUndefined();
+    rootLookup.mockReturnValue(
+      new MatrixEvent({ ...rootEvent.event, unsigned: { redacted_because: redaction } })
+    );
+    expect(rowOf(renderMenu(card), 'threadLink')).toBeUndefined();
   });
 
   it('lists the banner menu as triage, details, fork & share, view, each with a leading icon', () => {

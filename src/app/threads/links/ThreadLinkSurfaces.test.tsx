@@ -8,11 +8,16 @@ import {
   KnownMembership,
   MatrixEvent,
   Room,
+  RoomEvent,
   SyncState,
+  type IEvent,
 } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  observeThreadLinks,
+  threadLinkIndex,
+} from '../../event-store/thread-links/threadLinkIndex';
 import {
   clearThreadSummarySharedState,
   storeThreadSummaryInState,
@@ -21,6 +26,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import '../../ui/__tests__/kitSetup';
+import { deferred } from '../open/test-utils/deferred';
 import { LinkedThreadsChip } from './LinkedThreadsChip';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 
@@ -28,8 +34,8 @@ const SESSION = 'thread-link-surfaces';
 const ME = '@me:example.org';
 const AUTHOR = '@author:example.org';
 const ROOM = '!room:example.org';
-const marker = (threadId: string) => ({
-  room_id: ROOM,
+const marker = (threadId: string, roomId = ROOM): IEvent => ({
+  room_id: roomId,
   sender: ME,
   event_id: `$link${threadId}`,
   origin_server_ts: 1,
@@ -170,5 +176,51 @@ it.each([false, true])(
     expect(screen.queryByText('Shared state title')).toBeNull();
     expect(screen.queryByText('Raw message excerpt')).toBeNull();
     expect(screen.getByRole('button', { name: 'Untitled thread' })).toBeTruthy();
+  }
+);
+
+it.each(['source', 'counterpart', 'source during initial discovery', 'source during reconnect'])(
+  'rediscovers a mounted link chip after a reset of the %s',
+  async (reset) => {
+    const { mx, room, show, unreadNetwork: relations } = setup();
+    const other = new Room('!other:example.org', mx, ME);
+    other.updateMyMembership(KnownMembership.Join);
+    mx.store.storeRoom(other);
+    const resetRoom = reset === 'counterpart' ? other : room;
+    mx.reEmitter.reEmit(resetRoom, [RoomEvent.TimelineReset]);
+    onTestFinished(observeThreadLinks(mx));
+
+    const local = marker('$source');
+    const remote = marker('$target', other.roomId);
+    const pending = deferred<{ chunk: IEvent[] }>();
+    const initialPending = reset === 'source during initial discovery';
+    relations.mockResolvedValue({ chunk: [local] });
+    if (initialPending) relations.mockReturnValueOnce(pending.promise);
+    else relations.mockResolvedValueOnce({ chunk: [local] }).mockReturnValueOnce(pending.promise);
+    vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
+      chunk: path.includes(encodeURIComponent(other.roomId)) ? [remote] : [],
+    }));
+
+    const label = { name: 'Linked threads (1)' };
+    show(<LinkedThreadsChip room={room} threadId="$source" />);
+    if (!initialPending) await screen.findByRole('button', label);
+    expect(relations).toHaveBeenCalledOnce();
+
+    const syncState = reset === 'source during reconnect' && vi.spyOn(mx, 'getSyncState');
+    if (syncState) syncState.mockReturnValue(SyncState.Reconnecting);
+    act(() => resetRoom.resetLiveTimeline('gap', null));
+    expect(screen.queryByRole('button', label)).toBeNull();
+    if (syncState) {
+      expect(relations).toHaveBeenCalledOnce();
+      syncState.mockReturnValue(SyncState.Syncing);
+      act(() => {
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+      });
+    }
+    await waitFor(() => expect(relations).toHaveBeenCalledTimes(2));
+    pending.resolve({ chunk: [local] });
+
+    expect(await screen.findByRole('button', label)).toBeTruthy();
+    expect(relations).toHaveBeenCalledTimes(2);
   }
 );

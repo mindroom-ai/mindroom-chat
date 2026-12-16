@@ -50,6 +50,7 @@ const member = (sender: string) => ({
 });
 
 const joined = (events: IEvent[] = [], members = [a.sender]) => ({
+  summary: { 'm.heroes': [] },
   timeline: { events, prev_batch: null, limited: false },
   state: { events: members.map(member) },
   ephemeral: { events: [] },
@@ -281,17 +282,21 @@ it('decrypts a quiet cached-sync marker even without its root or a timeline plac
       leave: {},
       join: {
         [a.room_id]: joined([a]),
-        [b.room_id]: joined([encrypted, { ...encrypted, event_id: '$ordinaryReference', content }]),
+        [b.room_id]: joined([{ ...encrypted, event_id: '$ordinaryReference', content }, encrypted]),
       },
     },
   });
+  // SDK poll aggregation awaits encrypted events in order. An earlier missing key can stall it.
+  const missingKey = deferred<void>();
+  onTestFinished(() => missingKey.resolve());
   const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() === '$ordinaryReference') return missingKey.promise;
     if (event.getId() !== b.event_id) return;
     event['setClearData']({ clearEvent: { type: b.type, content: b.content } });
     event.emit(MatrixEventEvent.Decrypted, event);
   });
 
-  await mx.startClient({ initialSyncLimit: 1 });
+  await mx.startClient({ initialSyncLimit: 1, threadSupport: true });
 
   const index = threadLinkIndex(mx);
   await vi.waitFor(() =>
@@ -300,7 +305,10 @@ it('decrypts a quiet cached-sync marker even without its root or a timeline plac
   const room = mx.getRoom(b.room_id)!;
   expect(room.findEventById(other.threadId)).toBeUndefined();
   expect(room.getLiveTimeline().getEvents()).toEqual([]);
-  expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([b.event_id]);
+  expect(decrypt.mock.calls.map(([event]) => event.getId())).toEqual([
+    '$ordinaryReference',
+    b.event_id,
+  ]);
 });
 
 it('rechecks the counterpart after a limited sync skips a one-sided unlink', async () => {

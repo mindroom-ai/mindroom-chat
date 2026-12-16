@@ -36,6 +36,7 @@ function createIndex(mx: MatrixClient) {
   const rooms = new Map<string, RoomMarkers>();
   const listeners = new Set<() => void>();
   let revision = 0;
+  let gapRevision = 0;
   const refresh = () => {
     revision += 1;
     listeners.forEach((listener) => listener());
@@ -159,9 +160,11 @@ function createIndex(mx: MatrixClient) {
       }
     },
     invalidate: (roomId: string) => {
-      const markers = rooms.get(roomId)?.markers;
-      if (!markers?.size) return;
-      markers.clear();
+      const data = rooms.get(roomId);
+      if (!data) return;
+      data.markers.clear();
+      // Even an empty room projection can have a discovery request in flight.
+      gapRevision += 1;
       refresh();
     },
     refresh,
@@ -171,6 +174,7 @@ function createIndex(mx: MatrixClient) {
     connections: (source: ThreadEndpoint) => [...project(source).connections.values()],
     unpairedIds: (source: ThreadEndpoint) => project(source).unpaired,
     getRevision: () => revision,
+    getGapRevision: () => gapRevision,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
