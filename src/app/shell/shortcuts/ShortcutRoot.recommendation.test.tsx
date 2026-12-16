@@ -342,38 +342,41 @@ it.each(['Linux', 'MacIntel'])(
   }
 );
 
-it('answers while reading a message row, but not from its nested controls', async () => {
-  const hit = mockReadingLayout();
-  const choose = vi.fn();
-  const { container } = await render(
-    <>
-      <ShortcutRoot />
-      <Pane
-        timelineChildren={
-          <div data-message-reading-row="" tabIndex={-1}>
-            <span>Which color?</span>
-            <button type="button">Message menu</button>
-            <Suggested name="Green" choose={choose} />
-          </div>
-        }
-      />
-    </>
-  );
-  const row = container.querySelector<HTMLElement>('[data-message-reading-row]')!;
-  const menu = screen.getByText('Message menu');
-  hit.mockReturnValue(screen.getByText('Green'));
-  row.focus();
-  expect(enter()).toBe(false);
-  row.blur();
-  // In WebKit the click can leave focus on body even though the pointer was in the row.
-  fireEvent.pointerDown(screen.getByText('Which color?'));
-  expect(enter()).toBe(false);
-  fireEvent.pointerDown(menu);
-  expect(enter()).toBe(true);
-  menu.focus();
-  expect(enter()).toBe(true);
-  expect(choose).toHaveBeenCalledTimes(2);
-});
+it.each(['data-message-reading-row', 'data-thread-context-banner'])(
+  'answers from %s but not from its nested controls',
+  async (marker) => {
+    const hit = mockReadingLayout();
+    const choose = vi.fn();
+    const { container } = await render(
+      <>
+        <ShortcutRoot />
+        <Pane
+          timelineChildren={
+            <div {...{ [marker]: '' }} tabIndex={-1}>
+              <span>Which color?</span>
+              <button type="button">Message menu</button>
+              <Suggested name="Green" choose={choose} />
+            </div>
+          }
+        />
+      </>
+    );
+    const surface = container.querySelector<HTMLElement>(`[${marker}]`)!;
+    const menu = screen.getByText('Message menu');
+    hit.mockReturnValue(screen.getByText('Green'));
+    surface.focus();
+    expect(enter()).toBe(false);
+    surface.blur();
+    // In WebKit the click can leave focus on body even though the pointer was on the reading surface.
+    fireEvent.pointerDown(screen.getByText('Which color?'));
+    expect(enter()).toBe(false);
+    fireEvent.pointerDown(menu);
+    expect(enter()).toBe(true);
+    menu.focus();
+    expect(enter()).toBe(true);
+    expect(choose).toHaveBeenCalledTimes(2);
+  }
+);
 
 it('uses the reading pane only, never another pane or a covered, ambiguous or offscreen question', async () => {
   const hit = mockReadingLayout();
