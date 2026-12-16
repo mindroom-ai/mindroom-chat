@@ -1,6 +1,13 @@
-import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { markClientClosed, onClientClose } from '../../matrix/client/closeClient';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import {
+  clearThreadReceiptTargets,
+  getThreadReceiptTargetTs,
+} from '../../matrix/threadReceiptTargets';
+import { deferred } from '../../threads/open/test-utils/deferred';
 import {
   adoptCachedThreadRoot,
   requestCachedThreadRoot,
@@ -281,6 +288,54 @@ describe('cached thread roots', () => {
     ]);
     expect(first.rootEvent).toBe(live);
     expect(first.adoptCachedRoot).not.toHaveBeenCalled();
+  });
+
+  it('does not capture receipt proof from a cached root read that outlives the client', async () => {
+    const userId = '@reader:example.org';
+    const client = createClient({ baseUrl: 'https://example.org', userId });
+    const thread = makeThread();
+    const room = Object.assign(makeRoom({ $root: thread }), { client, myUserId: userId });
+    onClientClose(client, keepUnthreadedReceiptEvents(client));
+    onTestFinished(() => {
+      markClientClosed(client);
+      clearThreadReceiptTargets(userId);
+    });
+    client.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $reply: { 'm.read': { [userId]: { thread_id: '$root', ts: 5000 } } } },
+      }),
+      room
+    );
+    const root = {
+      event_id: '$root',
+      room_id: room.roomId,
+      type: 'm.room.message',
+      content: { body: 'Thread' },
+      unsigned: {
+        'm.relations': {
+          'm.thread': {
+            latest_event: {
+              event_id: '$reply',
+              origin_server_ts: 2000,
+              content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } },
+            },
+          },
+        },
+      },
+    };
+    const read = deferred<{ rootEvent: typeof root }[]>();
+    cache.load.mockReturnValue(read.promise);
+    requestCachedThreadRoot(client, 'session', room, '$root');
+    await vi.waitFor(() => expect(cache.load).toHaveBeenCalledOnce());
+
+    markClientClosed(client);
+    clearThreadReceiptTargets(userId);
+    read.resolve([{ rootEvent: root }]);
+    await vi.waitFor(() => expect(thread.rootEvent?.getId()).toBe('$root'));
+
+    expect(getThreadReceiptTargetTs(userId, room.roomId, '$root', '$reply')).toBeUndefined();
   });
 
   it('saves a root once and never writes back a root it took from the cache', () => {

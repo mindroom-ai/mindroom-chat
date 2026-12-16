@@ -4,6 +4,7 @@ import {
   createClient,
   EventType,
   MatrixEvent,
+  ReceiptType,
   RelationType,
   SyncState,
   type IEvent,
@@ -14,6 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordSavedReplayFailure } from '../../diagnostics/deepTrace';
 import { writeCachedSpecVersions } from '../cachedSpecVersions';
 import { startClient } from './clientSyncPolicy';
+import { markClientClosed } from './closeClient';
+import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
+import { clearThreadReceiptTargets, getThreadReceiptTargetTs } from '../threadReceiptTargets';
 
 vi.mock('../../diagnostics/deepTrace', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../diagnostics/deepTrace')>()),
@@ -72,7 +76,11 @@ describe('cached Matrix startup', () => {
   });
 
   afterEach(async () => {
-    clients.splice(0).forEach((client) => client.stopClient());
+    clients.splice(0).forEach((client) => {
+      markClientClosed(client);
+      client.stopClient();
+    });
+    clearThreadReceiptTargets(USER_ID);
     await Promise.all(stores.splice(0).map((store) => store.destroy()));
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -94,7 +102,11 @@ describe('cached Matrix startup', () => {
     return client;
   };
 
-  const restoreCachedRoom = async (events: IEvent[], replayFailure?: Error) => {
+  const restoreCachedRoom = async (
+    events: IEvent[],
+    replayFailure?: Error,
+    ephemeral: object[] = []
+  ) => {
     const request = vi.fn<typeof fetch>(
       () =>
         new Promise(() => {
@@ -117,6 +129,7 @@ describe('cached Matrix startup', () => {
               ],
             },
             timeline: { events, prev_batch: 'older-position', limited: false },
+            ephemeral: { events: ephemeral },
           },
         },
       },
@@ -242,6 +255,28 @@ describe('cached Matrix startup', () => {
       ]);
     }
   );
+
+  it('learns receipt targets on cached startup without saving the sync again', async () => {
+    keepEveryReceiptInSavedSync();
+    const reply = {
+      ...event('$target', {
+        msgtype: 'm.text',
+        body: 'Thread reply',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      }),
+      sender: '@bob:example',
+    };
+    const { client } = await restoreCachedRoom([olderMessage, reply], undefined, [
+      {
+        type: EventType.Receipt,
+        content: { $target: { [ReceiptType.Read]: { [USER_ID]: { ts: 30, thread_id: '$root' } } } },
+      },
+    ]);
+    const save = vi.spyOn(client.store, 'save');
+    await vi.waitFor(() => expect(client.getSyncState()).toBe(SyncState.Prepared));
+    expect(getThreadReceiptTargetTs(USER_ID, ROOM_ID, '$root', '$target')).toBe(1);
+    expect(save).not.toHaveBeenCalled();
+  });
 
   it('still resolves missing relation parents for new live events', async () => {
     const { client } = await restoreCachedRoom([recentMessage]);

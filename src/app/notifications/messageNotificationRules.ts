@@ -23,7 +23,7 @@ import {
 } from '../matrix/protocol/aiRun';
 import { findPlacedEvent } from '../matrix/room';
 import { readSubmissionPart, SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
-import { threadReceiptNamesEvent } from '../event-store/threads/streamFinish';
+import { threadedReceiptEventIds } from '../matrix/receiptReadTs';
 
 /** Messages older than this when they arrive are a catch-up after time offline, not news. */
 export const MESSAGE_NOTIFY_MAX_AGE_MS = 2 * 60 * 1000;
@@ -153,7 +153,7 @@ const isReadAlready = (
   if (!eventId) return false;
   if (findPlacedEvent(room, eventId)) return room.hasUserReadEvent(userId, eventId);
   const thread = threadId ? room.getThread(threadId) : null;
-  return !!thread && threadReceiptNamesEvent(thread, userId, eventId);
+  return !!thread && threadedReceiptEventIds(thread.room, userId, thread.id, thread).has(eventId);
 };
 
 /**

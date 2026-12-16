@@ -20,6 +20,7 @@ import { RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
@@ -749,6 +750,11 @@ export const useCrossRoomThreadIndex = () => {
     };
     const unsubscribePendingPins = subscribePendingPins(handlePinChange);
     const unsubscribePendingTags = subscribePendingThreadTags(enqueueThread);
+    const unsubscribeReceiptProof = onReceiptProofHydrated(mx, (roomId) => {
+      if (!roomDisposers.has(roomId)) return;
+      const room = mx.getRoom(roomId);
+      if (room) enqueueRoomThreads(room);
+    });
 
     const refreshBackgroundJobs = (room: Room, reconcileEntries = true) => {
       const states = roomThreadBackgroundJobs(room);
@@ -884,6 +890,7 @@ export const useCrossRoomThreadIndex = () => {
       coalescer.clear();
       unsubscribePendingPins();
       unsubscribePendingTags();
+      unsubscribeReceiptProof();
       unsubscribeTrust();
       if (controllerRef.current?.syncJoinedRooms === syncJoinedRooms) {
         controllerRef.current = undefined;

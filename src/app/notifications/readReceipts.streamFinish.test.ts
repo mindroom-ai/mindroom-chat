@@ -1,5 +1,6 @@
 import { MatrixEvent, ReceiptType, RelationType } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearThreadReceiptTargets } from '../matrix/threadReceiptTargets';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 // A streamed reply ends with an edit the server counts as new, so the thread receipt has to reach
@@ -9,6 +10,8 @@ const ROOM_ID = '!stream:example.org';
 const USER_ID = '@reader:example.org';
 const HELPER = '@helper:example.org';
 const THREAD_ID = '$root';
+
+afterEach(() => clearThreadReceiptTargets(USER_ID));
 
 const message = (eventId: string, ts: number, content: Record<string, unknown>) =>
   new MatrixEvent({

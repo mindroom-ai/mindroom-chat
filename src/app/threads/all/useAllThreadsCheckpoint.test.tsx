@@ -26,6 +26,10 @@ import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
+import {
+  clearThreadReceiptTargets,
+  rememberThreadReceiptTargets,
+} from '../../matrix/threadReceiptTargets';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
@@ -344,6 +348,7 @@ const viewerMatches = (room: Room, entry: CrossRoomThreadIndexEntry) =>
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
+  clearThreadReceiptTargets(ME);
   cleanup();
   clearThreadSummarySharedState(SESSION);
   clearCompactRoomSectionsStore(ME);
@@ -1377,18 +1382,31 @@ it.each([false, true])(
     const capture = vi.spyOn(checkpointModel, 'createCheckpointRoomReader');
     const stop = keepUnthreadedReceiptEvents(mx);
     try {
+      rememberThreadReceiptTargets(ME, ORCHARD, [
+        {
+          threadId: '$root',
+          raw: reply('$reply', 200, 'Orchard reply').event,
+          find: () => undefined,
+        },
+      ]);
       const view = render(page(false));
       await screen.findByText('Orchard bench,Garden gate');
       expect(entry(ORCHARD)?.isUnread).toBe(true);
       const garden = entry(GARDEN);
       capture.mockClear();
       if (parked) view.rerender(page(true));
-      const receipt = new MatrixEvent({
+      const receipt = {
         type: 'm.receipt',
-        content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts: 300 } } } },
-      });
+        content: {
+          $reply: {
+            'm.read': {
+              [ME]: { thread_id: '$root', ts: 300 },
+            },
+          },
+        },
+      };
       act(() => {
-        mx.emit(RoomEvent.Receipt, receipt, roomById.get(ORCHARD)!);
+        mx.emit(RoomEvent.Receipt, new MatrixEvent(receipt), roomById.get(ORCHARD)!);
       });
       if (parked) view.rerender(page(false));
       expect(entry(ORCHARD)?.isUnread).toBe(false);

@@ -23,6 +23,7 @@ import {
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { RoomToUnread, Unread, UnreadInfo } from '../types/room';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
+import { onReceiptProofHydrated } from '../receiptReadTs';
 import {
   getSuppressedMainUnreadCounts,
   getUnreadInfo,
@@ -292,6 +293,7 @@ export const useBindRoomToUnreadAtom = (
       const room = mx.getRoom(roomId);
       if (room) updateAfterCounts(room);
     };
+    const stopReceiptProof = onReceiptProofHydrated(mx, scheduleRoom);
     const stopTrust = subscribeAgentTrust((roomId) => {
       if (roomId === undefined) mx.getRooms().forEach(updateAfterCounts);
       else scheduleRoom(roomId);
@@ -366,6 +368,7 @@ export const useBindRoomToUnreadAtom = (
       stopIgnored();
       stopTrust();
       stopSeenRoots();
+      stopReceiptProof();
       mx.removeListener(RoomEvent.Timeline, handleTimeline);
       mx.removeListener(RoomEvent.Receipt, handleReceipt);
       mx.removeListener(RoomEvent.MyMembership, update);
