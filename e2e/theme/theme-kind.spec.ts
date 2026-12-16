@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { AVATAR_SWATCHES, avatarSwatchProperty } from '../../src/app/avatars/avatarSwatches';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -104,10 +105,25 @@ test('the root element names the theme kind, and subscribers hear each theme onc
 
   // A fixed workspace pick affects the frame, even while reading still follows the system.
   if (await systemTheme.isChecked()) await systemTheme.click();
-  await dialog.locator('[data-setting-id="theme"]').getByRole('button').click();
-  await page.getByRole('menuitemradio', { name: 'Green', exact: true }).click();
-  await expect(page.locator('nav[data-workspace-theme]')).toHaveClass(/\bgreen-theme\b/);
+  const selectWorkspace = async (name: string) => {
+    await dialog.locator('[data-setting-id="theme"]').getByRole('button').click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  const frame = page.locator('nav[data-workspace-theme]');
+  await selectWorkspace('Light');
+  await expect(frame).toHaveAttribute('data-theme-kind', 'light');
   await expect(root).toHaveAttribute('data-theme-kind', 'dark');
+  // Fallback avatars take their swatches from the frame, not the dark reading palette.
+  const avatarSwatch = (locator: typeof frame) =>
+    locator.evaluate(
+      (element, property) => getComputedStyle(element).getPropertyValue(property).trim(),
+      avatarSwatchProperty(0)
+    );
+  await expect.poll(() => avatarSwatch(frame)).toBe(AVATAR_SWATCHES[0]?.light);
+  await expect.poll(() => avatarSwatch(root)).toBe(AVATAR_SWATCHES[0]?.dark);
+
+  await selectWorkspace('Green');
+  await expect(frame).toHaveClass(/\bgreen-theme\b/);
 
   // Subscribe here so the sequence below checks just the conversation controls.
   await subscribe(page);
@@ -124,7 +140,7 @@ test('the root element names the theme kind, and subscribers hear each theme onc
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT, DARK, LIGHT]);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(() => heardThemes(page)).toEqual([LIGHT, DARK, LIGHT, DARK]);
-  await expect(page.locator('nav[data-workspace-theme]')).toHaveClass(/\bgreen-theme\b/);
+  await expect(frame).toHaveClass(/\bgreen-theme\b/);
 
   // Full theming can be restored, and the choice survives a real reload.
   await dialog.getByRole('switch', { name: 'Apply theme to conversations' }).click();
