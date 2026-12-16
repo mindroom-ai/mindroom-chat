@@ -284,6 +284,8 @@ export class MeetingCaptureManager {
         const destination = this.config.destinations.find(({ id }) => id === started.destinationId);
         if (!destination) {
           this.write({ type: 'stop', sessionId: started.sessionId });
+          // Native consumed its prompt, but this rejected start never reaches the owner.
+          if (this.config.enabled) this.sendConfig();
           return;
         }
         this.active = started;

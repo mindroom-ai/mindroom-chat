@@ -107,7 +107,7 @@ export function createMeetingController({
   }: Awaited<ReturnType<MeetingCaptureHost['getStatus']>>) => {
     update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
     if (watcherEnabled) cancelRetry();
-    else if (hints?.enabled && !(automatic && occupied())) scheduleRetry();
+    else if (hints?.enabled && !occupied()) scheduleRetry();
   };
   const check = async (
     id: string,
@@ -201,6 +201,20 @@ export function createMeetingController({
     }, WATCHER_RETRY_MS);
   };
   const refreshWatcher = async (afterSession = false) => {
+    if (scope.signal.aborted) return;
+    if (automatic && !hints?.enabled) {
+      // Stop observing immediately, without dropping active consent or the saved-session IDs.
+      const offered = configured;
+      const disabled = { ...automatic, enabled: false };
+      automatic = undefined;
+      dirty = false;
+      try {
+        status(await host.setWatcherConfig(disabled));
+      } catch {
+        if (!scope.signal.aborted && configured === offered) await turnOff().catch(() => undefined);
+      }
+      return;
+    }
     const restore = afterSession && !dirty ? automatic : undefined;
     if ((!dirty && !restore) || busy()) return;
     dirty = false;
@@ -294,7 +308,7 @@ export function createMeetingController({
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
     const choice = configured.get(native.destinationId);
-    if (active || view.finishing || !choice) {
+    if (occupied() || !choice || (!view.prompting && !(automatic && hints?.enabled))) {
       const incumbent = active;
       const offered = configured;
       if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });
@@ -306,6 +320,8 @@ export function createMeetingController({
           await turnOff().catch(() => undefined);
         }
       }
+      // Native has consumed its prompt even if Chat rejects the session before admission.
+      if (hints?.enabled && !occupied()) dirty = true;
       void refreshWatcher();
       return;
     }
@@ -325,18 +341,6 @@ export function createMeetingController({
       gap: false,
       recording: recording(item, 'checking'),
     });
-    if (automatic && !scope.signal.aborted) {
-      // Keep the helper's mic suppression and saved-session IDs until delivery settles.
-      cancelRetry();
-      try {
-        const suspended = await host.setWatcherConfig({ ...automatic, enabled: false });
-        if (active !== item || item.check.signal.aborted) return;
-        status(suspended);
-      } catch {
-        fail(item, 'hostFailed');
-        return;
-      }
-    }
     let fresh: Destination;
     try {
       ({ destination: fresh } = await check(destination.id, item.check.signal, dispatch));
@@ -461,10 +465,6 @@ export function createMeetingController({
       return;
     }
     if (event.type === 'session-started') {
-      if (!view.prompting && !automatic && !active) {
-        void host.stop(event.session.sessionId).catch(() => undefined);
-        return;
-      }
       if (view.prompting && hints?.enabled) dirty = true;
       void admit(event.session);
       return;

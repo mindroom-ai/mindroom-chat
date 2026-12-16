@@ -40,27 +40,3 @@ final class MeetingSession {
         if !paused && recoverBy == nil { recoverBy = now + 3 }
     }
 }
-
-struct MeetingEpisodes {
-    private var tracked = [MeetingProcessID: MeetingEpisode]()
-
-    subscript(id: MeetingProcessID) -> MeetingEpisode { tracked[id] ?? MeetingEpisode() }
-
-    mutating func update(users: Set<MeetingProcessID>, now: TimeInterval) {
-        for id in Set(tracked.keys).union(users) {
-            var episode = self[id]
-            episode.update(input: users.contains(id), now: now)
-            tracked[id] = episode.ended(now: now) ? nil : episode
-        }
-    }
-
-    mutating func suppress(_ id: MeetingProcessID) { tracked[id, default: MeetingEpisode()].dismissed = true }
-
-    mutating func finish(_ id: MeetingProcessID, automatically: Bool) {
-        // Auto-end has already seen a sustained mic-off. Do not dismiss the next mic episode.
-        if automatically { tracked[id] = nil }
-        else { suppress(id) }
-    }
-
-    mutating func remove(pid: pid_t) { tracked = tracked.filter { $0.key.pid != pid } }
-}

@@ -59,7 +59,7 @@ private final class MeetingHelper {
     init(parent: pid_t) { process = MeetingProcesses(parent: parent) }
 
     private func updateActivity() {
-        if session != nil || (config.enabled && !config.destinations.isEmpty) {
+        if session != nil || episodes.tracking {
             if activity == nil {
                 activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                                 reason: "Watch or transcribe meetings")
@@ -96,6 +96,7 @@ private final class MeetingHelper {
     func command(_ command: MeetingCommand) {
         switch command {
         case .configure(let next):
+            episodes.configure(next, idle: session == nil)
             if next != config {
                 config = next
                 if let old = prompt {
@@ -193,6 +194,7 @@ private final class MeetingHelper {
             let next = MeetingSession(app: app, destination: destination, manual: prompt.manual,
                                       usingMic: snapshot.usingMic(app))
             try startAudio(next, scope: snapshot.scope(app) ?? [])
+            episodes.captureStarted()
             session = next
             emit("session-started", ["sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
                                      "pid": app.pid, "destinationId": destination.id, "startedAtMs": next.startedAt])
@@ -257,7 +259,7 @@ private final class MeetingHelper {
 
     func tick() {
         if micPermission() != microphone { status() }
-        guard (config.enabled && !config.destinations.isEmpty) || session != nil else { return }
+        guard episodes.tracking || session != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let snapshot = process.snapshot(ignoring: config.ignored)
         let users = snapshot.micUsers
@@ -278,8 +280,8 @@ private final class MeetingHelper {
             }
             return
         }
-        guard config.enabled, !config.destinations.isEmpty, !panel.showingToast,
-              let target = snapshot.apps.first(where: { users.contains($0.identity) && episodes[$0.identity].ready(now: now) }) else { return }
+        guard !panel.showingToast,
+              let target = snapshot.apps.first(where: { users.contains($0.identity) && episodes.ready($0.identity, now: now) }) else { return }
         showPrompt(target, manual: false, snapshot: snapshot)
     }
 

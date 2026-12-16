@@ -407,8 +407,8 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
   }
 );
 
-it.each(['resume', 'refresh preferences', 'opt out', 'dispose'] as const)(
-  'keeps automatic consent unavailable from admission through delivery (%s)',
+it.each(['resume', 'refresh preferences', 'opt out', 'opt out live', 'dispose'] as const)(
+  're-arms native consent only after delivery without suspending opted-in tracking (%s)',
   async (afterDelivery) => {
     vi.useFakeTimers();
     try {
@@ -436,31 +436,47 @@ it.each(['resume', 'refresh preferences', 'opt out', 'dispose'] as const)(
               finishChoices = () => resolve(personal);
             })
         );
+        x.controller.setWatcher(); // React cleanup must not become a native opt-out.
         x.controller.setWatcher({ ...options, ignored: ['example.changed'] });
         await vi.advanceTimersByTimeAsync(0);
       }
       x.consent(personal.id);
       await vi.advanceTimersByTimeAsync(0);
       expect(x.controller.get().recording?.phase).toBe('live');
+      const optedOut = afterDelivery === 'opt out' || afterDelivery === 'opt out live';
+      const disabled = { ...armed, enabled: false };
+      if (afterDelivery === 'opt out live') {
+        x.controller.setWatcher({ ...options, enabled: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(configs()).toEqual([armed, disabled]);
+        expect(x.controller.get().recording?.phase).toBe('live');
+        expect(x.host.stop).not.toHaveBeenCalled();
+      }
       x.controller.control('stop');
       if (afterDelivery === 'opt out') x.controller.setWatcher();
       finishChoices?.();
       await vi.advanceTimersByTimeAsync(85_000);
       expect(x.controller.get().finishing).toBe(true);
       expect(x.confirmDelivery).toHaveBeenCalledOnce();
-      expect(configs()).toEqual([armed, { ...armed, enabled: false }]);
+      expect(configs()).toEqual(optedOut ? [armed, disabled] : [armed]);
       expect(x.host.notifySaved).not.toHaveBeenCalled();
       if (afterDelivery === 'dispose') await x.controller.dispose();
       x.report('$row');
       await vi.advanceTimersByTimeAsync(120_000);
       const off = { enabled: false, destinations: [], defaultDestinationId: null };
-      expect(configs().slice(2)).toEqual(
-        afterDelivery === 'resume'
-          ? [armed]
-          : afterDelivery === 'refresh preferences'
-            ? [off, { ...armed, ignoredBundleIds: ['example.changed'] }]
-            : [off]
+      expect(configs().slice(1)).toEqual(
+        optedOut
+          ? [disabled]
+          : afterDelivery === 'resume'
+            ? [armed]
+            : afterDelivery === 'refresh preferences'
+              ? [off, { ...armed, ignoredBundleIds: ['example.changed'] }]
+              : [off]
       );
+      if (afterDelivery === 'resume')
+        expect(x.host.notifySaved.mock.invocationCallOrder[0]).toBeLessThan(
+          x.host.setWatcherConfig.mock.invocationCallOrder[1]!
+        );
       expect(x.host.notifySaved).toHaveBeenCalledTimes(afterDelivery === 'dispose' ? 0 : 1);
     } finally {
       vi.useRealTimers();
@@ -494,7 +510,7 @@ it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
       if (scenario === 'hints changed') {
         x.controller.setWatcher({ ...options, ignored: ['example.test.ignored'] });
         await vi.advanceTimersByTimeAsync(0);
-        expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(2);
+        expect(x.host.setWatcherConfig).toHaveBeenCalledOnce();
       }
       if (scenario !== 'stop failed')
         x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
@@ -505,7 +521,7 @@ it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
         x.host.setWatcherConfig.mock.calls.map(([{ enabled, destinations }]) =>
           destinations.length ? enabled : 'release'
         )
-      ).toEqual(scenario === 'unchanged' ? [true, false, true] : [true, false, 'release', true]);
+      ).toEqual(scenario === 'unchanged' ? [true, true] : [true, 'release', true]);
     } finally {
       vi.useRealTimers();
     }
@@ -627,21 +643,24 @@ it('restores the opted-in watcher immediately after a manual choice is rejected'
   ]);
 });
 
-it('rechecks the opted-in watcher after stopping an unoffered session fails', async () => {
-  const x = rig();
-  x.controller.setWatcher({ enabled: true, roomIds: [shared.id], preferred: null, ignored: [] });
-  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
-  x.host.stop.mockRejectedValueOnce(new Error('Host unavailable'));
-  x.consent(personal.id);
-  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(3));
-  expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
-    true,
-    false,
-    true,
-  ]);
-  expect(x.request).toHaveBeenCalledTimes(2);
-  expect(x.posts()).toEqual([]);
-});
+it.each([false, true])(
+  'rechecks the opted-in watcher after rejecting an unoffered session (stop failed: %s)',
+  async (stopFailed) => {
+    const x = rig();
+    x.controller.setWatcher({ enabled: true, roomIds: [shared.id], preferred: null, ignored: [] });
+    await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+    if (stopFailed) x.host.stop.mockRejectedValueOnce(new Error('Host unavailable'));
+    x.consent(personal.id);
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(3));
+    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(x.request).toHaveBeenCalledTimes(2);
+    expect(x.posts()).toEqual([]);
+  }
+);
 
 it('does not let a late OFF reply clear a subsequent recording', async () => {
   const x = rig();

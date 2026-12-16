@@ -344,6 +344,18 @@ describe('meeting capture host', () => {
     helper.emit('close');
   });
 
+  it('stops an unoffered native session before re-arming the verified watcher', () => {
+    const { helper, manager, events } = fixture();
+    manager.configure(config);
+    helper.emitMessage({ ...session, destinationId: '!unknown:example.test' });
+    expect(manager.status().activeSession).toBeNull();
+    expect(events.map(({ type }) => type)).not.toContain('session-started');
+    expect(helper.commands.slice(1)).toEqual([
+      { type: 'stop', sessionId: session.sessionId },
+      helper.commands[0],
+    ]);
+  });
+
   it('fails closed on an unexpected second native start instead of losing track of capture', () => {
     const { helper, manager, events } = fixture();
     manager.configure(config);

@@ -94,6 +94,7 @@ struct MeetingHelperTests {
         let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app))
         let start = max(watched.uptime, manual.uptime)
         var episodes = MeetingEpisodes()
+        episodes.configure(.init(enabled: true, destinations: [destination]), idle: true)
         episodes.update(users: speaking.micUsers, now: start - 3)
         precondition(episodes[id].ready(now: start))
         episodes.suppress(id)

@@ -124,3 +124,40 @@ struct MeetingEpisode {
     func ended(now: TimeInterval) -> Bool { off.map { now - $0 >= 8 } == true }
     var usingMic: Bool { since != nil }
 }
+
+struct MeetingEpisodes {
+    private var tracked: [MeetingProcessID: MeetingEpisode]?
+    private var armed = false
+
+    var tracking: Bool { tracked != nil }
+
+    mutating func configure(_ config: MeetingConfig, idle: Bool) {
+        tracked = config.enabled && !config.destinations.isEmpty ? (tracked ?? [:]) : nil
+        armed = idle && tracking
+    }
+
+    // Pause only passive consent until Chat finishes delivery, not mic episode observations.
+    mutating func captureStarted() { armed = false }
+    func ready(_ id: MeetingProcessID, now: TimeInterval) -> Bool { armed && self[id].ready(now: now) }
+
+    subscript(id: MeetingProcessID) -> MeetingEpisode { tracked?[id] ?? MeetingEpisode() }
+
+    mutating func update(users: Set<MeetingProcessID>, now: TimeInterval) {
+        guard let ids = tracked.map({ Set($0.keys).union(users) }) else { return }
+        for id in ids {
+            var episode = self[id]
+            episode.update(input: users.contains(id), now: now)
+            tracked?[id] = episode.ended(now: now) ? nil : episode
+        }
+    }
+
+    mutating func suppress(_ id: MeetingProcessID) { tracked?[id, default: MeetingEpisode()].dismissed = true }
+
+    mutating func finish(_ id: MeetingProcessID, automatically: Bool) {
+        // Auto-end has already seen a sustained mic-off. Do not dismiss the next mic episode.
+        if automatically { tracked?[id] = nil }
+        else { suppress(id) }
+    }
+
+    mutating func remove(pid: Int32) { tracked = tracked?.filter { $0.key.pid != pid } }
+}
