@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ClientEvent,
   MatrixEvent,
@@ -9,6 +9,7 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isEventId } from '../lib/matrixIds';
 import { STARTUP_SYNC_TIMELINE_LIMIT } from '../matrix/client/clientSyncPolicy';
 import {
@@ -25,6 +26,8 @@ export function useRecoveredRoomSilentRuns(
   canShow: (sender: string) => boolean
 ): readonly MatrixEvent[] {
   const [snapshot, setSnapshot] = useState<{ room: Room; events: MatrixEvent[] }>();
+  const canShowRef = useLatestRef(canShow);
+  const rescan = useRef<() => void>(undefined);
   useEffect(() => {
     const mx = room?.client;
     if (!room || typeof mx?.fetchRoomEvent !== 'function') return undefined;
@@ -83,7 +86,7 @@ export function useRecoveredRoomSilentRuns(
         event.isRelation(RelationType.Replace) &&
         isSilentRunAuditCandidate(event.event) &&
         !room.findTimelineEventById(id) &&
-        canShow(event.getSender() ?? '')
+        canShowRef.current(event.getSender() ?? '')
       ) {
         load(id, event);
       }
@@ -109,13 +112,16 @@ export function useRecoveredRoomSilentRuns(
     mx.on(ClientEvent.Sync, onSync);
     room.on(RoomEvent.TimelineReset, onReset);
     publish();
-    scan();
+    rescan.current = scan;
     return () => {
+      rescan.current = undefined;
       clear();
       mx.off(ClientEvent.Event, onEvent);
       mx.off(ClientEvent.Sync, onSync);
       room.off(RoomEvent.TimelineReset, onReset);
     };
-  }, [canShow, room]);
+  }, [canShowRef, room]);
+  // A new lease or late trust can make a checkpoint eligible without replacing loaded parents.
+  useEffect(() => rescan.current?.(), [canShow, room]);
   return room && snapshot?.room === room ? snapshot.events : EMPTY;
 }

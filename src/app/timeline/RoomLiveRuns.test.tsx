@@ -57,11 +57,11 @@ const fixture = () => {
     msgtype: 'm.text',
     body: 'Sample progress',
   });
-  const working = () => {
+  const working = (alsoThread?: string) => {
     const state = event(MINDROOM_ACTIVE_RUNS_EVENT, '$working', {
       version: 1,
       updated_at: Date.now(),
-      threads: [{ thread_id: null }],
+      threads: [{ thread_id: null }, ...(alsoThread ? [{ thread_id: alsoThread }] : [])],
     });
     room.currentState.setStateEvents([new MatrixEvent({ ...state.event, state_key: AGENT })]);
   };
@@ -90,7 +90,7 @@ const fixture = () => {
 afterEach(cleanup);
 
 it('cold-opens the Compact Working card without placing its parent in history', async () => {
-  const { mx, room, event, parent, renderCards } = fixture();
+  const { mx, room, event, parent, working, renderCards } = fixture();
   const edit = event(
     RUN,
     '$checkpoint',
@@ -100,15 +100,18 @@ it('cold-opens the Compact Working card without placing its parent in history', 
     },
     10
   );
-  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event as IEvent);
+  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
   await room.addLiveEvents([edit], { addToState: false });
   expect(room.getLiveTimeline().getEvents()).toContain(edit);
   expect(room.findEventById('$parent')).toBeUndefined();
   fetchEvent.mockClear();
   vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
   renderCards();
-  fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+  const pill = await screen.findByRole('button', { name: /working/i });
+  fireEvent.click(pill);
   expect(await screen.findByText('Recovered sample')).toBeTruthy();
+  act(() => working('$other-thread'));
+  expect(screen.getByRole('button', { name: /working/i })).toBe(pill);
   expect(fetchEvent).toHaveBeenCalledTimes(1);
   expect(room.findEventById('$parent')).toBeUndefined();
 

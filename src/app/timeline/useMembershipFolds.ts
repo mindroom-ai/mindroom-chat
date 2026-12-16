@@ -102,12 +102,12 @@ export const useMembershipFolds = ({
         : [],
     [isSkipped, room, running, separateLive]
   );
-  const inRows = useMemo(() => new Set(events.map((event) => event.getId())), [events]);
   const rowLive = useMemo(
-    () => (separateLive ? NO_LIVE_FOLDS : live.filter(({ key }) => inRows.has(key))),
-    [inRows, live, separateLive]
+    () =>
+      separateLive ? NO_LIVE_FOLDS : live.filter(({ live: run }) => events.includes(run.event)),
+    [events, live, separateLive]
   );
-  const overviewLiveFolds = separateLive ? live : live.filter(({ key }) => !inRows.has(key));
+  const overviewLiveFolds = separateLive ? live : live.filter((fold) => !rowLive.includes(fold));
   const breakIds = useMemo(() => new Set(rowLive.map(({ key }) => key)), [rowLive]);
   const folds = useMemo(() => {
     void decryptions;
