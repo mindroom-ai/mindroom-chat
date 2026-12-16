@@ -414,15 +414,36 @@ const markThreadRootAsRead = async (
 
 /**
  * What a view that renders the thread's `shown` events has read: the newest reply among them, or
- * the edit that finished it. A view that renders no reply has read none.
+ * a finishing edit of that reply or the render tail. A view that renders no reply has read none.
  */
 const reachedReply = (
   shown: readonly MatrixEvent[],
   thread: Thread | null,
   room: Room
 ): MatrixEvent | undefined => {
-  const reply = shown.findLast((event) => isConfirmedReply(event, room));
-  return reply && thread ? newer(reply, finishingEditOf(reply, thread)) : reply;
+  const last = shown.findLastIndex((event) => isConfirmedReply(event, room));
+  const renderTail = shown[last];
+  if (!renderTail || !thread) return renderTail;
+
+  let reply = renderTail;
+  // Advance only to a tied, shown reply the SDK orders later; otherwise keep render order.
+  for (let i = last - 1; i >= 0; i -= 1) {
+    const candidate = shown[i]!;
+    if (candidate.getTs() !== reply.getTs()) break;
+    const replyId = reply.getId();
+    const candidateId = candidate.getId();
+    if (
+      replyId &&
+      candidateId &&
+      isConfirmedReply(candidate, room) &&
+      (thread.timelineSet?.compareEventOrdering(replyId, candidateId) ?? 0) < 0
+    ) {
+      reply = candidate;
+    }
+  }
+  const target = newer(reply, finishingEditOf(reply, thread));
+  // Changing the reply on a tie must not skip a strictly newer finish on the render tail.
+  return reply === renderTail ? target : newer(finishingEditOf(renderTail, thread), target);
 };
 
 /**
