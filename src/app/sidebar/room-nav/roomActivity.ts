@@ -11,6 +11,7 @@ import {
   type RoomEventHandlerMap,
   type Thread,
 } from 'matrix-js-sdk';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
@@ -76,7 +77,7 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       } else if (
         reply
           ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
-          : thread.initialEventsFetched === false
+          : !hasLoadedFirstThreadPage(thread)
       ) {
         // A title can displace a detached reply, and redacting it erases its title marker.
         const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
