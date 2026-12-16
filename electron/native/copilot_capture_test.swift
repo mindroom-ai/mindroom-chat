@@ -29,7 +29,13 @@ private enum CopilotCaptureTests {
         let choices = scene.choices
         precondition(choices.count == 3 && choices.allSatisfy { scene.canStart($0) })
         let windows = choices.filter { $0.source == picked || $0.source == .window(other) }
-        precondition(windows.map(\.title) == ["TextEdit", "TextEdit"] && windows[0].detail != windows[1].detail)
+        precondition(windows.map(\.title) == ["TextEdit · Top left", "TextEdit · Top right"])
+        other.frame = editor.frame.offsetBy(dx: 0, dy: 500)
+        let tiled = ShareScene(windows: [other, editor], displays: [screen]).choices
+        precondition(tiled[0].title == "TextEdit · Bottom left" && tiled[1].title == "TextEdit · Top left")
+        other.frame = editor.frame.offsetBy(dx: 10, dy: 20)
+        let nearby = ShareScene(windows: [editor, other], displays: [screen]).choices
+        precondition(nearby[0].title != nearby[1].title)
         let display = choices.first { $0.source == .display(screen) }!
         precondition(ShareScene(windows: scene.windows, displays: [screen, empty]).canStart(display))
         precondition(!ShareScene(windows: [], displays: scene.displays).canStart(display))

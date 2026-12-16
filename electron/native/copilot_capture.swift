@@ -131,22 +131,38 @@ struct ShareScene {
         let screens = displays.sorted { ($0.frame.minX, $0.frame.minY, $0.id) < ($1.frame.minX, $1.frame.minY, $1.id) }
         let apps = Dictionary(grouping: windows, by: \.appId)
         let stacks = apps.mapValues { Dictionary(grouping: $0, by: { NSValue(rect: $0.frame) }).mapValues { $0.map(\.id) } }
+        let placed = windows.map { window in
+            var display = "", region = ""
+            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            if let index = screens.firstIndex(where: { $0.frame.contains(center) }) {
+                let screen = screens[index].frame
+                if screens.count > 1 { display = " · Display \(index + 1)" }
+                // ScreenCaptureKit coordinates run down from the top of the display.
+                if center.y < screen.midY - screen.height / 6 { region = "Top" }
+                if center.y > screen.midY + screen.height / 6 { region = "Bottom" }
+                if center.x < screen.midX - screen.width / 6 { region += region.isEmpty ? "Left" : " left" }
+                if center.x > screen.midX + screen.width / 6 { region += region.isEmpty ? "Right" : " right" }
+            }
+            let suffix = display + " · " + size(window.frame)
+            return (window: window, region: region, suffix: suffix, key: window.appId + " · " + region + suffix)
+        }
+        let counts = Dictionary(grouping: placed, by: \.key).mapValues(\.count)
         var seen: [String: Int] = [:]
-        var rows = windows.compactMap { window -> ShareChoice? in
-            let app = window.appId
+        var rows = placed.compactMap { item -> ShareChoice? in
+            let window = item.window, app = window.appId
             guard let name = supported[app], let count = apps[app]?.count,
                   let stack = stacks[app]?[NSValue(rect: window.frame)] else { return nil }
             let position = seen[app, default: 0] + 1
             seen[app] = position
+            var title = name
             var detail = count == 1 ? "Window" : "Window \(position) of \(count), front to back"
-            let center = CGPoint(x: window.frame.midX, y: window.frame.midY)
-            if let index = screens.firstIndex(where: { $0.frame.contains(center) }) {
-                let screen = screens[index].frame
-                if screens.count > 1 { detail += " · Display \(index + 1)" }
-                if window.frame.midX < screen.midX - screen.width / 6 { detail += " · Left" }
-                if window.frame.midX > screen.midX + screen.width / 6 { detail += " · Right" }
+            if !item.region.isEmpty {
+                if count > 1 { title += " · " + item.region } else { detail += " · " + item.region }
             }
-            return ShareChoice(source: .window(window), title: name, detail: detail + " · " + size(window.frame), stack: stack)
+            if counts[item.key, default: 0] > stack.count {
+                title += " at \(Int(window.frame.minX)), \(Int(window.frame.minY))"
+            }
+            return ShareChoice(source: .window(window), title: title, detail: detail + item.suffix, stack: stack)
         }
         for (index, display) in screens.enumerated() where windows.contains(where: { display.frame.intersects($0.frame) }) {
             let main = display.frame.origin == .zero && displays.count > 1 ? " · Main" : ""
