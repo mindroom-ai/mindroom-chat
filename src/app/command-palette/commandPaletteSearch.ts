@@ -1,5 +1,6 @@
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
+  MATCH_SCORE,
   foldText,
   matchWord,
   originalRanges,
@@ -16,6 +17,9 @@ import type {
 
 // Typed words a field holds together, in order, go above the same words found apart.
 const PHRASE_DETAIL = 2;
+
+/** A full scoped command scores below an exact ordinary name. */
+export const EXACT_SPACE_COMMAND_SCORE = MATCH_SCORE.exact * 0.95;
 
 type SearchableCommandPaletteItem = {
   id: string;
@@ -102,7 +106,6 @@ export const commandPaletteSearchConfig = {
       { key: 'keywords', get: (item) => item.keywords, weight: 0.7 },
       { key: 'spaceName', get: (item) => item.spaceName, weight: 1, name: true, context: true },
       // Exact command phrases beat a partial space name, without adding new fuzzy matches.
-      // Keep them below an exact ordinary name (in particular the global All threads action).
       {
         key: 'spaceCommand',
         get: ({ spaceName, title, keywords }) => {
@@ -118,7 +121,7 @@ export const commandPaletteSearchConfig = {
             ]),
           ];
         },
-        weight: 0.95,
+        weight: EXACT_SPACE_COMMAND_SCORE / MATCH_SCORE.exact,
         shortest: Number.POSITIVE_INFINITY,
       },
       // Words like "in" are useful in the full label, but never find a destination on their own.

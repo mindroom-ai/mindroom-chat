@@ -5,6 +5,7 @@ import {
 } from './commandPaletteQuery';
 import {
   commandPaletteSearchConfig,
+  EXACT_SPACE_COMMAND_SCORE,
   matchCommandPaletteSection,
   type CommandPaletteMarks,
   type CommandPaletteMatch,
@@ -102,16 +103,17 @@ const matchSection = (
 };
 
 /**
- * How well a section's first row matches: a name that is the typed text, then a name that holds
- * it at word starts or as initials, then a field that holds it or a typo of it, then one it only
- * abbreviates. A section without rows comes last.
+ * How well a section's first row matches: an exact name, then an exact scoped command, then a
+ * word-start or initials match, then a substring or typo, then an abbreviation. A section
+ * without rows comes last.
  */
 const gradeOf = (matches: readonly CommandPaletteMatch<ExecutableCommandPaletteItem>[]): number => {
   const first = matches[0];
   if (!first) return -1;
   const { item, score } = first;
   // The localized All threads command takes precedence over a room or thread of that name.
-  if (score >= MATCH_SCORE.exact) return item.id === 'go-threads' ? 4 : 3;
+  if (score >= MATCH_SCORE.exact) return item.id === 'go-threads' ? 5 : 4;
+  if (item.kind === 'action' && item.spaceName && score === EXACT_SPACE_COMMAND_SCORE) return 3;
   if (score >= MATCH_SCORE.strong) return 2;
   return score >= MATCH_SCORE.close ? 1 : 0;
 };
