@@ -194,7 +194,7 @@ export const useRoomActivityListener = (
       }
     };
 
-    const pendingHistory = new Set<string>();
+    const pendingHistory = new Map<string, number>();
     const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
       event,
       room,
@@ -208,10 +208,14 @@ export const useRoomActivityListener = (
       if (!toStartOfTimeline) {
         refreshTrackedSections(roomId);
       } else if (data.timeline && data.timeline === room.getLiveTimeline()) {
-        if (pendingHistory.has(roomId) || !isTrackedRoom(roomId)) return;
-        pendingHistory.add(roomId);
+        if (!isTrackedRoom(roomId)) return;
+        const previous = pendingHistory.get(roomId);
+        pendingHistory.set(roomId, Math.max(previous ?? 0, validTs(event.getTs())));
+        if (previous !== undefined) return;
         queueMicrotask(() => {
-          if (pendingHistory.delete(roomId)) refreshTrackedSections(roomId);
+          const latest = pendingHistory.get(roomId);
+          pendingHistory.delete(roomId);
+          if (latest && latest >= getRoomActivityTimestamp(room)) refreshTrackedSections(roomId);
         });
       }
     };
