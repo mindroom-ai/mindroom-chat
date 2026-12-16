@@ -120,7 +120,7 @@ export async function writeThreadTag(
   }
 }
 
-export const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
+const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const events =
     room
       .getLiveTimeline()
@@ -129,6 +129,9 @@ export const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
   return withPendingThreadTags(room.roomId, threadRootId, live);
 };
+
+export const hasEffectiveResolvedTag = (room: Room, threadRootId: string): boolean =>
+  isThreadResolved(getEffectiveThreadTags(room, threadRootId));
 
 const getUndoTitle = (mx: MatrixClient, room: Room, threadRootId: string): string | undefined => {
   const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
@@ -175,8 +178,10 @@ async function writeResolve(
   room: Room,
   threadRootId: string,
   resolved: boolean,
-  onClearError?: (error: unknown) => void,
-  onWritten?: ResolveWriteObserver
+  {
+    onClearError,
+    onWritten,
+  }: { onClearError?: (error: unknown) => void; onWritten?: ResolveWriteObserver | undefined } = {}
 ) {
   try {
     await writeThreadTag(mx, room, threadRootId, RESOLVED_TAG, resolved);
@@ -213,16 +218,8 @@ export async function setThreadResolved(
   onWritten?: ResolveWriteObserver
 ): Promise<void> {
   const sameAccount = store && threadResolveUndoAccountGuard(store);
-  const shouldPushUndo =
-    !!store && resolved && !isThreadResolved(getEffectiveThreadTags(room, threadRootId));
-  const { clearing, snooze } = await writeResolve(
-    mx,
-    room,
-    threadRootId,
-    resolved,
-    undefined,
-    onWritten
-  );
+  const shouldPushUndo = !!store && resolved && !hasEffectiveResolvedTag(room, threadRootId);
+  const { clearing, snooze } = await writeResolve(mx, room, threadRootId, resolved, { onWritten });
   // The resolve already succeeded even if clearing the snooze takes longer or fails.
   if (store && sameAccount?.() && (shouldPushUndo || !resolved)) {
     const { roomId } = room;
@@ -265,13 +262,15 @@ export async function resolveThreadsBatch(
   const results = await settleThreadWrites(
     ids,
     async (threadRootId): Promise<ThreadResolveUndoItem | undefined> => {
-      if (isThreadResolved(getEffectiveThreadTags(room, threadRootId))) return undefined;
+      if (hasEffectiveResolvedTag(room, threadRootId)) return undefined;
       const onClearError = (error: unknown) => {
         const message = '[resolveThreadsBatch] Resolved thread but failed to clear its snooze:';
         // eslint-disable-next-line no-console
         console.error(message, threadRootId, error);
       };
-      const { clearing, snooze } = await writeResolve(mx, room, threadRootId, true, onClearError);
+      const { clearing, snooze } = await writeResolve(mx, room, threadRootId, true, {
+        onClearError,
+      });
       if (clearing) await clearing.catch(onClearError);
       return { threadRootId, snooze };
     }

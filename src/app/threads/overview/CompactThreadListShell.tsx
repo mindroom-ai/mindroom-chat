@@ -346,6 +346,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       : JSON.stringify([scopeKey, filterScopeKey, !!sections, props.columnsMode ?? false, folded]),
     passive,
     (id) => {
+      if (pins.has(id)) return false;
       // Both overview owners keep records before applying Time and status filters.
       if (!props.getRecord(id)?.status.isResolved) return undefined;
       return (
@@ -396,7 +397,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       className={props.hostClassName ?? css.Host}
       data-compact-room-list={variant === 'room' ? '' : undefined}
       onClickCapture={(event) => {
-        if (event.metaKey || event.ctrlKey || !(event.target instanceof Element)) return;
+        if (!(event.target instanceof Element)) return;
         rememberCard(event.target.closest<HTMLElement>('button[data-thread-root-id]') ?? undefined);
       }}
     >

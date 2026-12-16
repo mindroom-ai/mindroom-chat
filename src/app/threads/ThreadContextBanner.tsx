@@ -42,12 +42,11 @@ import { isThreadCurrentlyIgnored } from '../event-store/threads/threadIgnoreWak
 import { useThreadRootEvent } from './useThreadRootEvent';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadTags } from './tags/useThreadTags';
-import { getEffectiveThreadTags, useMutateThreadTags } from './tags/useMutateThreadTags';
+import { hasEffectiveResolvedTag, useMutateThreadTags } from './tags/useMutateThreadTags';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { ThreadTagPicker } from './tags/ThreadTagPicker';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { prepareResolveReturn } from './overview/resolveReturnVisit';
-import { isThreadResolved } from '../event-store/threads/threadTags';
 import { getThreadResolverDisplayName } from './threadResolutionAttribution';
 import { LinkedThreadsChip } from './links/LinkedThreadsChip';
 import * as css from './ThreadContextBanner.css';
@@ -489,13 +488,13 @@ export function ThreadContextBanner({
   const prepareResolve = useCallback(() => {
     if (!mutableThreadRootId || onClose) return undefined;
     return prepareResolveReturn(location, room, mutableThreadRootId, fillsPage, () =>
-      isThreadResolved(getEffectiveThreadTags(room, mutableThreadRootId))
+      hasEffectiveResolvedTag(room, mutableThreadRootId)
     );
   }, [fillsPage, location, mutableThreadRootId, onClose, room]);
   const handleToggleResolve = useCallback(() => {
     if (!mutableThreadRootId || isPinned) return;
-    const written = !headerModel.isResolved && prepareResolve();
-    if (written) void setResolved(mutableThreadRootId, true, written);
+    const onWritten = headerModel.isResolved ? undefined : prepareResolve();
+    if (onWritten) void setResolved(mutableThreadRootId, true, onWritten);
     else void setResolved(mutableThreadRootId, !headerModel.isResolved);
   }, [headerModel.isResolved, isPinned, mutableThreadRootId, prepareResolve, setResolved]);
   const handleUnsnooze = useCallback(() => {

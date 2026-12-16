@@ -7,6 +7,7 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadActionsMenu } from './ThreadActionsMenu';
 import { ThreadContextBanner } from './ThreadContextBanner';
+import { deferred } from './open/test-utils/deferred';
 
 vi.mock('./useThreadRootEvent', () => ({ useThreadRootEvent: () => '$root' }));
 vi.mock('./useThreadHeaderInfo', () => ({
@@ -33,7 +34,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
-    tags: { tags: {} },
+    tags: { triage: {} },
     displayTags: ['triage'],
     availableTags: ['urgent'],
     canEdit: true,
@@ -174,12 +175,8 @@ describe('ThreadActionsMenu focus while saving', () => {
   });
 
   it('keeps the banner More menu open and its actions disabled while Resolve is pending', async () => {
-    let finish!: () => void;
-    state.resolve.mockReturnValue(
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      })
-    );
+    const { promise, resolve: finish } = deferred<void>();
+    state.resolve.mockReturnValue(promise);
     act(() =>
       root.render(<ThreadContextBanner room={room} threadId="$root" onExitThread={vi.fn()} />)
     );

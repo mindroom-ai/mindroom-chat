@@ -673,8 +673,8 @@ export function ThreadActionsMenu({
     onEditSummary: () => openDialog('editSummary'),
     onRegenerate: () => openDialog('regenerate'),
     onResolve: () => {
-      const written = !tags.isResolved && prepareResolve?.();
-      if (written) void mutations.setResolved(rootId, true, written);
+      const onWritten = tags.isResolved ? undefined : prepareResolve?.();
+      if (onWritten) void mutations.setResolved(rootId, true, onWritten);
       else void mutations.setResolved(rootId, !tags.isResolved);
     },
     onSnooze: () => {
