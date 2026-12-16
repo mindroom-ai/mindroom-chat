@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作区主题",
+        "conversations": "对话",
+        "applyThemeToConversations": "将主题应用到对话",
+        "applyThemeDescription": "在整个应用中使用工作区配色，包括对话。",
+        "conversationAppearance": "对话外观"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "个人包",
@@ -2517,6 +2524,33 @@
         "kept": "您的草稿保持原样。复制请求后自行添加。",
         "copied": "请求已复制。请粘贴到您的草稿中。"
       }
+    },
+    "personalCodex": {
+      "title": "我的 Codex 账户",
+      "organizationUsage": "组织用量",
+      "description": "按连接标记的最近七天 MindRoom 活动。按 API 定价的估算不等于账单。配额读数随 Codex 的使用更新，可能包含其他应用的用量。",
+      "server": "服务器",
+      "matrixServer": "{{agent}}（Matrix）",
+      "refresh": "刷新我的 Codex 账户",
+      "loading": "正在检查你的 Codex 账户…",
+      "pending": "活动报告仍在准备中，配额可能先显示。你可以再次刷新。",
+      "unavailable": "此服务器无法提供个人报告。",
+      "empty": "未报告个人 Codex 连接。",
+      "defaultConnection": "默认连接",
+      "notReported": "未报告",
+      "apiEstimate": "API 费用估算：{{cost}}",
+      "partial": "部分数据",
+      "asOf": "活动截至 {{time}} UTC",
+      "observed": "配额记录于 {{time}} UTC",
+      "expired": "一个配额周期已结束，正在等待新的读数。",
+      "details": "活动和配额详情",
+      "daily": "每日活动（UTC）",
+      "history": "配额读数（UTC）",
+      "primary": "主要周期",
+      "secondary": "次要周期",
+      "used": "已用 {{percent}}",
+      "pace": "按近期速度，重置时可能会使用约 {{percent}}。",
+      "paceExhausted": "按近期速度，配额可能在重置前用完。"
     },
     "usage": {
       "title": "用量与限制",

@@ -17,6 +17,8 @@ import ar from '../i18n/locales/ar.json';
 import de from '../i18n/locales/de.json';
 import { putSession, removeSession } from '../matrix/session/sessions';
 import { tourAtom } from '../navigation/tourState';
+import { settingsAtom } from '../preferences/settings';
+import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
 import {
   buildCrossRoomThreadIndexEntry,
   crossRoomThreadIndexAtom,
@@ -105,6 +107,44 @@ describe('useCommandPaletteSource tour actions', () => {
     expect(store.get(tourAtom)).toBeUndefined();
     act(() => action?.onSelect?.());
     expect(store.get(tourAtom)).toEqual({ level });
+  });
+});
+
+it('toggles the workspace through the quick action when the deployment uses full theming', () => {
+  const { store, actions } = renderSource();
+  act(() =>
+    store.set(
+      deploymentThemesAtom,
+      resolveDeploymentThemes({ defaultApplyThemeToConversations: true })
+    )
+  );
+  act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
+  const saved = store.get(settingsAtom);
+  localStorage.removeItem('settings');
+  expect(saved).toMatchObject({
+    themeId: 'dark-theme',
+    useSystemTheme: false,
+    applyThemeToConversations: undefined,
+    conversationAppearance: undefined,
+  });
+});
+
+it('toggles neutral reading, not its opposite-kind workspace or deployment defaults', () => {
+  const { store, actions } = renderSource();
+  act(() =>
+    store.set(
+      deploymentThemesAtom,
+      resolveDeploymentThemes({ defaultTheme: 'green', defaultConversationAppearance: 'light' })
+    )
+  );
+  act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
+  const saved = store.get(settingsAtom);
+  localStorage.removeItem('settings');
+  expect(saved).toMatchObject({
+    themeId: undefined,
+    useSystemTheme: true,
+    applyThemeToConversations: undefined,
+    conversationAppearance: 'dark',
   });
 });
 

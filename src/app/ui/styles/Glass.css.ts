@@ -1,7 +1,7 @@
 import { createVar, style, StyleRule } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { ContainerColor, color } from 'folds';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 
 // The surface's own opaque color, for an opaque surface (a phone's full-screen dialog).
 export const surfaceContainer = createVar();
@@ -86,7 +86,7 @@ const material = (
       backgroundColor: surfaceContainer,
       backgroundImage: 'none',
     },
-    [`${DARK_THEMES} &&`]: {
+    [inDarkTheme('&&')]: {
       vars: {
         [surfaceTint]: `${darkTint}%`,
         [rimTop]: 'rgb(255 255 255 / 26%)',
@@ -227,7 +227,7 @@ export const glassFlat = style({
       boxShadow: 'none',
       backgroundImage: 'none',
     },
-    [`${DARK_THEMES} &&&`]: {
+    [inDarkTheme('&&&')]: {
       vars: { [surfaceTint]: denseTint.dark },
     },
   },
@@ -262,7 +262,7 @@ export const glassFadeDown = style({
           WebkitMaskImage: fadeMask,
           maskImage: fadeMask,
         },
-        [`${DARK_THEMES} &::before`]: { vars: { [surfaceTint]: denseTint.dark } },
+        [`${inDarkTheme('&')}::before`]: { vars: { [surfaceTint]: denseTint.dark } },
       },
     },
   },
@@ -277,7 +277,7 @@ export const glassInheritTint = style({
   selectors: {
     '&&&&&': { vars: { [surfaceContainer]: 'inherit', [surfaceTint]: '0%' } },
     '&&&&&[data-scrolled-beneath]': { vars: { [surfaceTint]: denseTint.light } },
-    [`${DARK_THEMES} &&&&&[data-scrolled-beneath]`]: {
+    [inDarkTheme('&&&&&[data-scrolled-beneath]')]: {
       vars: { [surfaceTint]: denseTint.dark },
     },
   },
@@ -288,7 +288,7 @@ export const glassOverBackdrop = style({
   selectors: {
     '&&&': { vars: { [surfaceTint]: '60%' } },
     '.silver-theme &&&': { vars: { [surfaceTint]: '64%' } },
-    [`${DARK_THEMES} &&&`]: {
+    [inDarkTheme('&&&')]: {
       vars: { [surfaceTint]: '28%' },
     },
   },
@@ -299,7 +299,7 @@ export const glassOverBackdrop = style({
 export const glassDenseOverBackdrop = style({
   selectors: {
     '&&&': { vars: { [surfaceTint]: `${overlayTint.light}%` } },
-    [`${DARK_THEMES} &&&`]: {
+    [inDarkTheme('&&&')]: {
       vars: { [surfaceTint]: `${overlayTint.dark}%` },
     },
   },
@@ -313,7 +313,7 @@ export const glassOverFadingBackdrop = style([
       [fadeSupport]: {
         selectors: {
           [`${glassFadeDown} > &&&`]: { vars: { [surfaceTint]: '89%' } },
-          [`${DARK_THEMES} ${glassFadeDown} > &&&`]: { vars: { [surfaceTint]: '82%' } },
+          [inDarkTheme(`${glassFadeDown} > &&&`)]: { vars: { [surfaceTint]: '82%' } },
         },
       },
     },
