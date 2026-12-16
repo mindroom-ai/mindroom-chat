@@ -15,6 +15,7 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
+import { genuineReplyEventId } from './timelineRowFold';
 import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
@@ -28,14 +29,18 @@ export const stickyPromptBody = ({
 }: Record<string, unknown>) => {
   if (msgtype !== MsgType.Text || typeof body !== 'string') return undefined;
   const text = trimReplyFromBody(body.replace(/\r\n/g, '\n'));
+  // Drop a complete leading Markdown quote, but never treat a broken Matrix fallback as one.
+  const prose = text.replace(/^(?!>[ \t]*<)(?:>[^\n]*\n)+[ \t]*\n/, '');
   // The fallback can contain quoted, spoiled or disclosed text that the original row hides.
   if (
-    /^\s*>|\|\|/.test(text) ||
+    !prose.trim() ||
+    /^\s*>/.test(prose) ||
+    text.includes('||') ||
     disclosureTag.test(text) ||
     (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))
   )
     return undefined;
-  return text;
+  return prose;
 };
 
 type Prompt = { id: string; index: number; text: string };
@@ -63,6 +68,7 @@ export const indexStickyPrompts = ({
 }: TurnRows) => {
   const byAnswer = new Map<string, Prompt>();
   if (!viewerId) return byAnswer;
+  const promptsById = new Map<string, Prompt>();
   const wakes = wakeBreaksBefore();
   let prompt: Prompt | undefined;
   events.forEach((event, index) => {
@@ -84,7 +90,10 @@ export const indexStickyPrompts = ({
         return;
       const body = stickyPromptBody(getContent(event));
       const text = body && getReplyPreviewText(room, { body });
-      if (text) prompt = { id, index, text: revealDirectionControls(text) };
+      if (text) {
+        prompt = { id, index, text: revealDirectionControls(text) };
+        promptsById.set(id, prompt);
+      }
     } else if (
       matchesEnum(event.getType(), EventType.RoomMessageEncrypted) ||
       event.isDecryptionFailure()
@@ -92,13 +101,15 @@ export const indexStickyPrompts = ({
       // Until it decrypts, it might be another person's prompt.
       prompt = undefined;
     } else if (
-      prompt &&
       id &&
       !isRowlessTimelineEvent(event) &&
       !isHidden(event) &&
       isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor)
     ) {
-      byAnswer.set(id, prompt);
+      // An explicit reply to an unavailable or ineligible row isn't part of the latest turn.
+      const target = genuineReplyEventId(event);
+      const answered = target ? promptsById.get(target) : prompt;
+      if (answered) byAnswer.set(id, answered);
     }
   });
   return byAnswer;
@@ -143,13 +154,11 @@ export const useStickyThreadPrompt = (
               item.end
             : Infinity);
         // A collapsed banner can leave text visible beside it, not just in the gap below it.
-        const partialHeader = scrollElement.querySelector(
-          `:scope > [${THREAD_HEADER_ATTRIBUTE}]:has([${THREAD_HEADER_BANNER_ATTRIBUTE}="partial"])`
-        );
-        const coveredThrough =
-          partialHeader?.getBoundingClientRect().top ??
-          top - readThreadHeaderBottomGap(scrollElement);
-        if (end <= coveredThrough) next = prompt;
+        const header = scrollElement.querySelector(`:scope > [${THREAD_HEADER_ATTRIBUTE}]`);
+        const covered = header?.querySelector(`[${THREAD_HEADER_BANNER_ATTRIBUTE}="partial"]`)
+          ? header.getBoundingClientRect().top
+          : top - readThreadHeaderBottomGap(scrollElement);
+        if (end <= covered) next = prompt;
       }
     }
     if (shown?.id !== next?.id || shown?.text !== next?.text) setShown(next);

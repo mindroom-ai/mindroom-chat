@@ -127,9 +127,10 @@ export const StickyPromptSlot = style({
 });
 
 // Sticky activity lines also use this gap. Clear the chip only while it occupies the gap.
+const stickyPromptHeight = toRem(20);
 globalStyle(
   `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] > .${StickyPromptSlot})`,
-  { vars: { [THREAD_STICKY_PROMPT_HEIGHT]: toRem(20) } }
+  { vars: { [THREAD_STICKY_PROMPT_HEIGHT]: stickyPromptHeight } }
 );
 
 export const StickyPrompt = style([
@@ -143,7 +144,7 @@ export const StickyPrompt = style([
     pointerEvents: 'auto',
     selectors: {
       '&&': {
-        height: `var(${THREAD_STICKY_PROMPT_HEIGHT})`,
+        height: `var(${THREAD_STICKY_PROMPT_HEIGHT}, ${stickyPromptHeight})`,
         paddingBlock: 0,
         columnGap: toRem(6),
       },

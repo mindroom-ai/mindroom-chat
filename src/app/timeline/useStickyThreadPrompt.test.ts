@@ -67,6 +67,45 @@ it('does not pair past a different human, a removed prompt, or a wake, even if h
   ]);
 });
 
+it('uses genuine reply targets and never guesses when the target is ineligible', () => {
+  const reply = (id: string, target: string, fallback = false) =>
+    message(id, AGENT, {
+      'm.relates_to': {
+        rel_type: 'm.thread',
+        event_id: '$first',
+        is_falling_back: fallback,
+        'm.in_reply_to': { event_id: target },
+      },
+    });
+  const removed = message('$removed', VIEWER);
+  removed.setUnsigned({ redacted_because: { type: 'm.room.redaction' } } as never);
+  const pairs = indexStickyPrompts({
+    room: { roomId: ROOM } as Room,
+    viewerId: VIEWER,
+    events: [
+      message('$first', VIEWER),
+      message('$other', OTHER),
+      message('$hidden', VIEWER),
+      removed,
+      message('$second', VIEWER),
+      reply('$explicit', '$first'),
+      reply('$fallback', '$first', true),
+      reply('$to-other', '$other'),
+      reply('$to-hidden', '$hidden'),
+      reply('$to-removed', '$removed'),
+      reply('$to-missing', '$not-loaded'),
+    ],
+    getContent: (event) => event.getContent(),
+    isQuietMarker: () => false,
+    isHidden: (event) => event.getId() === '$hidden',
+    wakeBreaksBefore: () => undefined,
+  });
+  expect([...pairs]).toEqual([
+    ['$explicit', { id: '$first', index: 0, text: '$first' }],
+    ['$fallback', { id: '$second', index: 4, text: '$second' }],
+  ]);
+});
+
 it('does not pair a root prompt across a history gap but pairs prompts in the loaded tail', () => {
   const rows = {
     room: { roomId: ROOM } as Room,
@@ -99,10 +138,26 @@ it('reads the prompt rather than the Matrix reply fallback', () => {
   expect(
     stickyPromptBody({ msgtype: 'm.text', body: '> <@pat:example.org> Truncated fallback' })
   ).toBeUndefined();
+  expect(
+    stickyPromptBody({ msgtype: 'm.text', body: '> <@pat:example.org Broken fallback\n\nText' })
+  ).toBeUndefined();
+});
+
+it('reads the prose after a Markdown quote but does not preview the quote itself', () => {
+  expect(
+    stickyPromptBody({ msgtype: 'm.text', body: '> The nightly export failed\n\nWhat changed?' })
+  ).toBe('What changed?');
+  expect(
+    stickyPromptBody({ msgtype: 'm.text', body: '> The nightly export failed\n\n' })
+  ).toBeUndefined();
+  expect(
+    stickyPromptBody({ msgtype: 'm.text', body: '> The nightly export failed\nStill quoted' })
+  ).toBeUndefined();
 });
 
 it.each([
   { body: 'Hide ||secret||' },
+  { body: '> Reference\n\nHide ||secret||' },
   { body: 'Plaintext secret', formatted_body: '<span DATA-MX-SPOILER="reason">secret</span>' },
   { body: 'Plaintext secret', formatted_body: '<DETAILS class="note">secret</DETAILS>' },
   { body: 'Question\n\n<details><summary>More</summary>secret</details>' },
