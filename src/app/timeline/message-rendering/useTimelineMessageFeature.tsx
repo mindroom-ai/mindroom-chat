@@ -158,6 +158,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   threadId?: string;
   scrollRef: RefObject<HTMLDivElement | null>;
   showThreadRepliesInRoom: boolean;
+  onStartEdit?: () => void;
   getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
@@ -469,6 +470,7 @@ export const useTimelineMessageFeature = ({
   threadId,
   scrollRef,
   showThreadRepliesInRoom,
+  onStartEdit,
   getReaderScrollWait,
   hideActivity,
   messageLayout,
@@ -480,6 +482,13 @@ export const useTimelineMessageFeature = ({
   // Reaction pickers offer the emoji of the room, its spaces and the homeserver's emoji room.
   const imagePackRooms = useImagePackRooms(room.roomId, useAtomValue(roomToParentsAtom));
   const { editingEventId, setEditingEventId, editDraft } = useMessageEditDraft();
+  const onEditId = useCallback(
+    (eventId?: string) => {
+      if (eventId !== undefined) onStartEdit?.();
+      setEditingEventId(eventId);
+    },
+    [onStartEdit, setEditingEventId]
+  );
   const internalExpansionState = useTimelineExpansionState();
   const { liveExpansion, manualExpansionState, expandAll, toggleExpandAll } =
     expansionState ?? internalExpansionState;
@@ -526,9 +535,9 @@ export const useTimelineMessageFeature = ({
       const targetId = target?.getId();
       if (!targetId) return;
       evt.preventDefault();
-      setEditingEventId(targetId);
+      onEditId(targetId);
     },
-    [editor, findLatestEditableEvent, setEditingEventId]
+    [editor, findLatestEditableEvent, onEditId]
   );
   useKeyDown(window, editLatestOnArrowUp);
 
@@ -1017,7 +1026,7 @@ export const useTimelineMessageFeature = ({
             inlineCaption={attachmentContent?.caption}
             firstAttachmentName={attachmentContent?.firstAttachmentName}
             midTurnStatusEventIds={attachmentSend?.members.map((member) => member.getId()!)}
-            onEditId={editable ? setEditingEventId : undefined}
+            onEditId={editable ? onEditId : undefined}
             canDelete={canDelete}
             canSendReaction={canSendReaction}
             canPinEvent={!readOnly && canPinEvent}
@@ -1194,6 +1203,7 @@ export const useTimelineMessageFeature = ({
       messageSpacing,
       navigateRoom,
       navigateRoomThread,
+      onEditId,
       openTitleSettings,
       reactionFailedEventId,
       readRowQuietMarker,
@@ -1204,7 +1214,6 @@ export const useTimelineMessageFeature = ({
       roomStateModifiedAt,
       roomStateVersion,
       client,
-      setEditingEventId,
       showThreadRepliesInRoom,
       startFork,
       threadId,

@@ -378,10 +378,22 @@ for (const source of ['relations', 'cache'] as const) {
   });
 }
 
-for (const action of ['header action', 'held press', 'scroll away'] as const) {
+const clickVisibleControl = async (page: Page, button: Locator) => {
+  await expect(button).toBeInViewport();
+  const box = await button.boundingBox();
+  if (!box) throw new Error('Missing visible control');
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  // Use a trusted click without Playwright scrolling the control into view first.
+  expect(
+    await button.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point)
+  ).toBe(true);
+  await page.mouse.click(point.x, point.y);
+};
+
+for (const action of ['header action', 'held press', 'scroll away', 'edit reply'] as const) {
   test(`staged latest: ${action} during history hydration @webkit`, async ({ page }) => {
     if (action === 'held press') await page.setViewportSize({ width: 390, height: 740 });
-    const f = await seed(8, false, true);
+    const f = await seed(8, false, action !== 'edit reply');
     await hideOlderEvents(page, ...f.tail);
     const { promise: history, resolve: release } = deferred<void>();
     await page.route(
@@ -395,9 +407,10 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
     await page.goto(threadPath(f.room, f.root));
     const rows = page.locator('[data-thread-count]');
     const banner = page.locator('[data-thread-context-banner]');
-    const preview = row(page, f.readerReply);
+    const preview = row(page, action === 'edit reply' ? f.question : f.readerReply);
     const answer = row(page, f.answer);
     const newest = row(page, f.lastTail!);
+    const editor = preview.locator('[data-editable-name="MessageEditor"]');
     let held = false;
     try {
       await expect(preview).toBeInViewport();
@@ -405,18 +418,21 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
       await expectAtEdge(rows);
       const count = Number(await rows.getAttribute('data-thread-count'));
       if (action === 'header action') {
-        const button = banner.getByRole('button', { name: 'Thread options', exact: true });
-        await expect(button).toBeInViewport();
-        const box = await button.boundingBox();
-        if (!box) throw new Error('Missing thread options button');
-        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-        // Click the visible sticky control without Playwright scrolling it into view first.
-        expect(
-          await button.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point)
-        ).toBe(true);
-        await page.mouse.click(point.x, point.y);
+        await clickVisibleControl(
+          page,
+          banner.getByRole('button', { name: 'Thread options', exact: true })
+        );
         await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
         await page.keyboard.press('Escape');
+      } else if (action === 'edit reply') {
+        await preview.getByText('Placeholder question', { exact: true }).hover();
+        await expectAtEdge(rows);
+        await clickVisibleControl(
+          page,
+          preview.getByRole('button', { name: 'Edit Message', exact: true })
+        );
+        await expect(editor).toBeFocused();
+        await expect(editor).toBeInViewport({ ratio: 1 });
       } else if (action === 'held press') {
         const box = await preview.boundingBox();
         const scroller = await rows.evaluateHandle(findThreadScroller);
@@ -449,6 +465,10 @@ for (const action of ['header action', 'held press', 'scroll away'] as const) {
       if (action === 'scroll away') {
         await expect(answer).toBeInViewport({ ratio: 0.5 });
         await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(500);
+        await expect(newest).not.toBeInViewport();
+      } else if (action === 'edit reply') {
+        await expect(editor).toBeFocused();
+        await expect(editor).toBeInViewport({ ratio: 1 });
         await expect(newest).not.toBeInViewport();
       } else {
         if (held) {

@@ -373,6 +373,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
 
+  const onStartEdit = useCallback(() => {
+    if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+  }, [bottomFollow, visit]);
   const feature = useTimelineMessageFeature({
     room,
     forkTargetRoom: crossRoomForkTarget,
@@ -380,6 +383,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     scrollRef,
     showThreadRepliesInRoom: false,
+    onStartEdit,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
