@@ -146,7 +146,7 @@ it.each(['full', 'overview', 'beside', 'covered'] as const)(
       });
       expect(setResolved).toHaveBeenLastCalledWith('$root', true, expect.any(Function));
       expect(resolveReturnFrame()?.write).toBeUndefined();
-      const acknowledge = setResolved.mock.lastCall?.[2]?.();
+      const acknowledge = setResolved.mock.lastCall?.[2]?.(() => true);
       expect(resolveReturnFrame()?.write?.written).toBe(acknowledge ? false : undefined);
       acknowledge?.(true);
       expect(resolveReturnFrame()?.write?.written).toBe(

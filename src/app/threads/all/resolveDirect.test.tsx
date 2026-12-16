@@ -222,10 +222,12 @@ it('keeps the fold when a delayed Space projection clamps the bottom scroll offs
 
   page.project();
   expect(view.scrollTop).toBe(100);
-  expect(page.departure()?.textContent).toContain('Summary $c');
+  const held = page.departure();
+  expect(held?.textContent).toContain('Summary $c');
   fireEvent.scroll(view); // The browser reports its clamp after the list commit.
+  expect(page.departure()).toBe(held);
   await act(async () => result.resolve({ event_id: '$saved' }));
-  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $c'));
+  await waitFor(() => expect(page.playing()).toBe(held));
 
   requestedTop = 50;
   fireEvent.scroll(view);

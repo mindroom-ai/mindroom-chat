@@ -19,9 +19,17 @@ import {
   type ReturnFrame,
 } from './resolveReturnVisit';
 
-// Child layout effects have restored these positions. The browser can deliver the scroll
-// notification later, but only movement away from these offsets invalidates the first frame.
-const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
+const matchesClampedOffset = (before: number, after: number, range: number) => {
+  const limit = Math.max(0, range);
+  // Extents round to CSS pixels; offsets can be fractional, or negative on an RTL board.
+  return (
+    before === after || (Math.abs(before) > limit && Math.abs(after - Math.sign(before) * limit) < 1)
+  );
+};
+
+// Child layout effects have restored these positions. Direct resolves can still shrink the scroll
+// range after we start watching, so accept the browser's clamp, not movement within that range.
+const watchScrollMovement = (host: HTMLElement, stop: () => void, allowClamp: boolean) => {
   const viewports = host.querySelectorAll<HTMLElement>(
     '[data-compact-room-view], [data-space-threads-list], [data-compact-columns-board], [data-compact-column-body]'
   );
@@ -29,10 +37,18 @@ const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
     [host, ...viewports].map((view) => [view, { left: view.scrollLeft, top: view.scrollTop }])
   );
   const onScroll = ({ target }: Event) => {
-    if (target instanceof HTMLElement) {
-      const offset = offsets.get(target);
-      if (offset && (target.scrollLeft !== offset.left || target.scrollTop !== offset.top)) stop();
-    }
+    if (!(target instanceof HTMLElement)) return;
+    const offset = offsets.get(target);
+    if (!offset) return;
+    const { scrollLeft: left, scrollTop: top } = target;
+    if (left === offset.left && top === offset.top) return;
+    if (
+      allowClamp &&
+      matchesClampedOffset(offset.left, left, target.scrollWidth - target.clientWidth) &&
+      matchesClampedOffset(offset.top, top, target.scrollHeight - target.clientHeight)
+    ) {
+      offsets.set(target, { left, top });
+    } else stop();
   };
   host.addEventListener('scroll', onScroll, { capture: true, passive: true });
   return () => host.removeEventListener('scroll', onScroll, true);
@@ -57,7 +73,7 @@ export function useResolveReturn(
   const latest = useLatestRef({ projectedDeparture, pointerPressed });
   const refreshRef = useRef<() => void>(undefined);
   // The pending-tag store can commit at a higher priority than a trackpad callback's update.
-  const directRef = useRef<ReturnFrame>();
+  const directRef = useRef<ReturnFrame>(undefined);
   const [, refreshDirect] = useReducer((revision: number) => revision + 1, 0);
   const forgetDirect = useCallback((frame: ReturnFrame) => {
     if (directRef.current !== frame) return;
@@ -135,7 +151,7 @@ export function useResolveReturn(
       }
     };
     const view = arrived && !paused ? host.current : null;
-    const unwatchScroll = view && watchScrollMovement(view, stop);
+    const unwatchScroll = view && watchScrollMovement(view, stop, !!direct);
     const projectionDeadline = direct
       ? window.setTimeout(() => {
           if (!presentation) stop();
