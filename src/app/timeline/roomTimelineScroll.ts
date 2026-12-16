@@ -163,7 +163,7 @@ export const useThreadReadingPlace = (
   scrollElement: HTMLElement | null,
   suspended: boolean,
   atLiveEndRef: MutableRefObject<boolean>,
-  readProtection?: ThreadReadProtection
+  readProtection: () => ThreadReadProtection | undefined
 ) => {
   const protectionRef = useLatestRef(readProtection);
   useLayoutEffect(() => {
@@ -171,7 +171,7 @@ export const useThreadReadingPlace = (
     const capture = () => {
       const view = scrollElement.getBoundingClientRect();
       if (!view.height) return;
-      const protection = protectionRef.current;
+      const protection = protectionRef.current();
       if (!protection && atLiveEndRef.current && isAtLatestEdge(scrollElement)) {
         memory.place = undefined;
         return;

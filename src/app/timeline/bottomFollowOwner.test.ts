@@ -31,7 +31,7 @@ describe('bottom follow requests', () => {
     expect(owner.resolveThreadOpening('a', 'latest')).toBe(false);
     expect(owner.resolveThreadOpening('b', 'gap')).toBe(true);
     owner.arm();
-    expect(owner.allowsThreadGapRead()).toBe(true);
+    expect(owner.mayFollowThreadEdge()).toBe(true);
   });
 
   it('retires the gap warning without granting reads at an inherited edge', () => {
@@ -77,15 +77,39 @@ describe('bottom follow requests', () => {
     }
   );
 
+  it.each([false, true])(
+    'keeps receipt proof pending through a pane handoff (arrival before handoff: %s)',
+    (arrived) => {
+      const source = createBottomFollowOwner();
+      const side = createBottomFollowOwner();
+      const edge = { scrollTop: 10, scrollHeight: 110, clientHeight: 100 };
+      source.commitThreadVisit('main', 'pending');
+      source.disarm();
+      if (arrived) source.reachThreadEdge('main');
+      side.commitThreadVisit('side', 'restore', source.threadReadProtection('main'));
+
+      expect(side.isFollowing(edge)).toBe(false);
+      expect(side.resolveThreadOpening('side', { eventId: '$first', incomplete: false })).toBe(
+        true
+      );
+      expect(side.threadDestination('side')).toBe('restore');
+      expect(side.isOpeningThread('side')).toBe(false);
+      expect(side.isFollowing(edge)).toBe(arrived);
+      if (!arrived) expect(side.reachThreadEdge('side')).toBe(true);
+      expect(side.isFollowing(edge)).toBe(true);
+    }
+  );
+
   it('does not credit an arrival made before the visit discovers a real history gap', () => {
     const owner = createBottomFollowOwner();
     owner.commitThreadVisit('a', 'pending');
     owner.disarm();
     owner.reachThreadEdge('a');
-    expect(owner.resolveThreadOpening('a', 'gap')).toBe(true);
-    expect(owner.threadReadProtection('a')).toBe('gap');
-    expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
-    expect(owner.threadReadProtection('a')).toBe('unreached');
+    owner.commitThreadVisit('side', 'restore', owner.threadReadProtection('a'));
+    expect(owner.resolveThreadOpening('side', 'gap')).toBe(true);
+    expect(owner.threadReadProtection('side')).toBe('gap');
+    expect(owner.confirmThreadOpeningCoverage('side')).toBe(true);
+    expect(owner.threadReadProtection('side')).toBe('unreached');
   });
 
   it('continues an explicit Latest only into its intended permalink replacement', () => {
@@ -97,10 +121,10 @@ describe('bottom follow requests', () => {
     expect(owner.threadDestination('other', 'pending')).toBe('pending');
     owner.commitThreadVisit('bare', 'pending');
     expect(owner.isOpeningThreadAtLatest('bare')).toBe(true);
-    expect(owner.allowsThreadGapRead()).toBe(true);
+    expect(owner.mayFollowThreadEdge()).toBe(true);
     expect(owner.resolveThreadOpening('bare', 'gap')).toBe(false);
     owner.commitThreadVisit('other', 'pending');
-    expect(owner.allowsThreadGapRead()).toBe(false);
+    expect(owner.mayFollowThreadEdge()).toBe(false);
     owner.commitThreadVisit('bare', 'pending');
     expect(owner.threadDestination('bare')).toBe('pending');
   });

@@ -11,6 +11,7 @@ import {
 import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import {
   deferred,
+  filterWithheldEvents,
   settlePaint,
   threadPath,
   threadRelations,
@@ -50,7 +51,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
     // eslint-disable-next-line no-await-in-loop
     replies.push(await send(`Release note ${i + 1}`));
   }
-  const read = replies.at({ latest: -1, recent: -3, delayed: -40, older: 1 }[receipt])!;
+  const read = replies.at({ latest: -1, recent: -3, delayed: -110, older: 1 }[receipt])!;
   await matrixFetch(
     homeserver,
     `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`,
@@ -66,17 +67,29 @@ const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest' | 'delaye
   const { promise: boundaryPage, resolve: releaseBoundary } = deferred<void>();
   let boundaryRequested = false;
   let olderRequested = false;
-  const withoutBoundary = withholdEvents(new Set([read]));
   await page.route(threadRelations(root), async (route) => {
     const url = new URL(route.request().url());
-    if (receipt === 'delayed' && !boundaryRequested) {
-      if (url.searchParams.get('limit') !== '200') {
-        await withoutBoundary(route);
-        return;
+    const backward = url.searchParams.get('dir') !== 'f';
+    const continuation = backward && url.searchParams.has('from');
+    if (receipt === 'delayed' && backward) {
+      const response = await route.fetch();
+      const json = (await response.json()) as { chunk?: { event_id?: string }[] };
+      if (json.chunk?.some((event) => event.event_id === read)) {
+        // Bootstrap may reach the boundary on a continuation rather than an unanchored page.
+        if (continuation || url.searchParams.get('limit') === '200') {
+          boundaryRequested = true;
+          await boundaryPage;
+        } else {
+          json.chunk = filterWithheldEvents(json.chunk, new Set([read]));
+        }
+      } else if (continuation) {
+        olderRequested = true;
+        await olderPages;
       }
-      boundaryRequested = true;
-      await boundaryPage;
-    } else if (url.searchParams.has('from') && url.searchParams.get('dir') !== 'f') {
+      await route.fulfill({ response, json });
+      return;
+    }
+    if (continuation) {
       olderRequested = true;
       await olderPages;
     }
@@ -318,39 +331,91 @@ test('Jump to Latest replaces a reply permalink without returning to unread', as
   }
 });
 
-test('a reader who takes over before receipt proof can still acknowledge the live edge', async ({
-  page,
-}) => {
-  const thread = await seed(page, 'delayed');
-  try {
-    await thread.open();
-    const scroll = scrollBox(page);
-    const box = await scroll.boundingBox();
-    if (!box) throw new Error('Missing thread scroller');
-    const previous = await scroll.evaluate((node) => node.scrollTop);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.wheel(0, 210);
-    await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(previous);
-    // A short provisional window may clamp the first wheel to its end. Read away from it.
-    await page.mouse.wheel(0, -90);
-    await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
-    await expect(thread.warning).toHaveCount(0);
-    expect(thread.dispatched).toEqual([]);
+const keepReadingPlaceOnSide = async (page: Page) => {
+  const samplePlace = () =>
+    scrollBox(page).evaluate((node) => {
+      const view = node.getBoundingClientRect();
+      const top = view.top + (Number.parseFloat(getComputedStyle(node).scrollPaddingTop) || 0);
+      for (const row of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
+        const box = row.getBoundingClientRect();
+        if (box.bottom > top && box.top < view.bottom)
+          return { id: row.dataset.messageId, offset: Math.round(box.top - top) };
+      }
+      return undefined;
+    });
+  const place = await samplePlace();
+  if (!place) throw new Error('Missing visible reading place');
+  await page.getByRole('button', { name: 'Thread options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
+  const side = page.getByTestId('second-thread-panel');
+  const restored = side.locator(`[data-message-id=${JSON.stringify(place.id)}]`);
+  await expect(restored).toBeInViewport();
+  await expect
+    .poll(() =>
+      restored.evaluate((row, savedOffset) => {
+        const scroll = row.closest<HTMLElement>('[data-thread-header-scroller]');
+        if (!scroll) throw new Error('Missing thread scroller');
+        const top =
+          scroll.getBoundingClientRect().top +
+          (Number.parseFloat(getComputedStyle(scroll).scrollPaddingTop) || 0);
+        const offset = row.getBoundingClientRect().top - top;
+        const unclamped = scroll.scrollTop + offset - savedOffset;
+        const target = Math.min(unclamped, scroll.scrollHeight - scroll.clientHeight);
+        return Math.abs(scroll.scrollTop - target);
+      }, place.offset)
+    )
+    .toBeLessThanOrEqual(2);
+  return side;
+};
 
-    // The first page containing the receipt target may now arrive; older pages are still held.
-    thread.releaseBoundary();
-    await expect(thread.loadOlder).toBeVisible();
-    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
-    await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
-    expect(thread.dispatched).toEqual([]);
-    await page.mouse.wheel(0, 10_000);
-    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
-    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
-  } finally {
-    thread.releaseBoundary();
-    thread.releaseOlder();
-  }
-});
+for (const arrival of ['before the edge', 'at the edge'] as const) {
+  test(`moving while receipt proof is pending preserves protection ${arrival}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1920, height: 760 });
+    const thread = await seed(page, 'delayed');
+    try {
+      await thread.open();
+      const pointAtScroller = async () => {
+        const box = await scrollBox(page).boundingBox();
+        if (!box) throw new Error('Missing thread scroller');
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      };
+      const top = () => scrollBox(page).evaluate((node) => node.scrollTop);
+      const previous = await top();
+      await pointAtScroller();
+      await page.mouse.wheel(0, 210);
+      await expect.poll(top).toBeGreaterThan(previous);
+      // Take over from the opening, even if the first wheel only landed the preview.
+      await page.mouse.wheel(0, -90);
+      await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
+      if (arrival === 'at the edge') {
+        await page.mouse.wheel(0, 10_000);
+        await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      }
+      await expect(thread.warning).toHaveCount(0);
+      expect(thread.dispatched).toEqual([]);
+
+      const side = await keepReadingPlaceOnSide(page);
+      if (arrival === 'before the edge') {
+        await expect.poll(() => gapBelow(page)).toBeGreaterThan(4);
+        await pointAtScroller();
+        await page.mouse.wheel(0, 10_000);
+      }
+      await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+      await wait(600);
+      expect(thread.dispatched).toEqual([]);
+      // The receipt target may now arrive; any older pages remain held.
+      thread.releaseBoundary();
+      await expect(side.getByRole('button', { name: 'Load Older Messages' })).toBeVisible();
+      await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+      await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+    } finally {
+      thread.releaseBoundary();
+      thread.releaseOlder();
+    }
+  });
+}
 
 test('moving a passively recovered thread keeps its protected live-edge position', async ({
   page,
@@ -366,39 +431,7 @@ test('moving a passively recovered thread keeps its protected live-edge position
     await expect(thread.warning).toHaveCount(0);
     await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
 
-    const samplePlace = () =>
-      scrollBox(page).evaluate((node) => {
-        const view = node.getBoundingClientRect();
-        const top = view.top + (Number.parseFloat(getComputedStyle(node).scrollPaddingTop) || 0);
-        for (const row of node.querySelectorAll<HTMLElement>('[data-message-id]')) {
-          const box = row.getBoundingClientRect();
-          if (box.bottom > top && box.top < view.bottom)
-            return { id: row.dataset.messageId, offset: Math.round(box.top - top) };
-        }
-        return undefined;
-      });
-    const place = await samplePlace();
-    if (!place) throw new Error('Missing visible reading place');
-    await page.getByRole('button', { name: 'Thread options', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Keep on the side', exact: true }).click();
-    const side = page.getByTestId('second-thread-panel');
-    const restored = side.locator(`[data-message-id=${JSON.stringify(place.id)}]`);
-    await expect(restored).toBeInViewport();
-    await expect
-      .poll(() =>
-        restored.evaluate((row, savedOffset) => {
-          const scroll = row.closest<HTMLElement>('[data-thread-header-scroller]');
-          if (!scroll) throw new Error('Missing thread scroller');
-          const top =
-            scroll.getBoundingClientRect().top +
-            (Number.parseFloat(getComputedStyle(scroll).scrollPaddingTop) || 0);
-          const offset = row.getBoundingClientRect().top - top;
-          const unclamped = scroll.scrollTop + offset - savedOffset;
-          const target = Math.min(unclamped, scroll.scrollHeight - scroll.clientHeight);
-          return Math.abs(scroll.scrollTop - target);
-        }, place.offset)
-      )
-      .toBeLessThanOrEqual(2);
+    const side = await keepReadingPlaceOnSide(page);
     await expect(side.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
     await wait(600);
     expect(thread.dispatched).toEqual([]);

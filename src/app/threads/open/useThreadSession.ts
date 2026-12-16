@@ -405,6 +405,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const initialPlace = eventId ? undefined : runtime.readInitialPlace?.();
         const initialRequest = nextRequestId;
         const loadLatestHistory = !eventId && !initialPlace;
+        const resumeLatestHistory = !!initialPlace?.resumeLatestHistory;
         logTimelineDebug(debugTraceId, 'thread-open-start', { loadLatestHistory });
         const reset = (firstPaintHeld = false, openInFlight = false) => {
           const epoch = ++editResetEpoch;
@@ -622,13 +623,17 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
         const load = async (cacheWork: Promise<unknown>) => {
+          // Restore the shared rows before waiting for the previous pane's unfinished history.
+          const restoreEarly =
+            resumeLatestHistory && readRows().some((row) => row.getId() === initialPlace?.eventId);
           try {
+            if (restoreEarly) await restorePlace(cacheWork);
             const shouldContinue = await runThreadOpenSdkBootstrap({
               debugTraceId,
               room,
               mx,
               threadId,
-              loadLatestHistory,
+              loadLatestHistory: loadLatestHistory || resumeLatestHistory,
               isMounted: isCurrentThreadOpen,
               hasCompleteCache: cacheCompleteForWindow,
               missingKnownReplies,
@@ -721,7 +726,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               timelineRevision: current.timelineRevision + 1,
             }));
             if (cacheOnly) return;
-            if (loadLatestHistory) {
+            if (loadLatestHistory || resumeLatestHistory) {
               await refreshLatest(threadId, {
                 ...runtime,
                 render: { ...render, append: appendOpenRows },
@@ -746,7 +751,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (isCurrentThreadOpen()) {
               publish((current) => ({ ...current, openInFlight: false }));
               if (initialPlace) firstPaint.ready();
-              await restorePlace(cacheWork);
+              if (!restoreEarly) await restorePlace(cacheWork);
             }
           }
         };

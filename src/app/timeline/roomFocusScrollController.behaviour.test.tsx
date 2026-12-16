@@ -826,7 +826,9 @@ it('remembers a reading place at a history edge or a protected live edge', () =>
   const memory: ThreadReadingMemory = {};
   const atLiveEnd = { current: false };
   function ReadingPlace({ protectedEdge = false }: { protectedEdge?: boolean }) {
-    useThreadReadingPlace(memory, area, false, atLiveEnd, protectedEdge ? 'unreached' : undefined);
+    useThreadReadingPlace(memory, area, false, atLiveEnd, () =>
+      protectedEdge ? 'unreached' : undefined
+    );
     return null;
   }
   render(<ReadingPlace />);

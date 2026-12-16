@@ -39,6 +39,7 @@ import {
   type OpenRoomEventHandler,
 } from './roomEventOpenController';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { allowsThreadEdgeRead, isThreadReadProofPending } from './bottomFollowOwner';
 import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
@@ -186,7 +187,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     clearReadingPlace();
   }, [clearReadingPlace]);
   readingPlace.current = useMemo(
-    () => restore && { ...restore, finish: finishReadingPlace },
+    () =>
+      restore && {
+        ...restore,
+        finish: finishReadingPlace,
+        resumeLatestHistory: isThreadReadProofPending(restore.readProtection),
+      },
     [finishReadingPlace, restore]
   );
   const initialDestination = eventId
@@ -332,12 +338,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadOpening = typeof openingDestination === 'object' ? openingDestination : undefined;
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
+  const getReadProtection = () => bottomFollow.threadReadProtection(visit);
   const restoredProtection = restore?.readProtection;
-  const readProtection = bottomFollow.threadReadProtection(visit, restoredProtection);
+  const readProtection = bottomFollow.threadReadProtection(
+    visit,
+    initialDestination,
+    restoredProtection
+  );
   const incompleteOpening = readProtection === 'gap';
-  const blocksOpeningRead =
-    openingDestination === 'pending' || incompleteOpening || readProtection === 'unreached';
-  const mayHaveOpeningUnread = !!readProtection || openingDestination === 'pending';
+  const needsOpeningEvidence = incompleteOpening || isThreadReadProofPending(readProtection);
+  const edgeReadAllowed = allowsThreadEdgeRead(readProtection);
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
     bottomFollow.commitThreadVisit(visit, initialDestination, restoredProtection);
@@ -897,12 +907,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const { open, history } = session.snapshot;
   const openingHistory = useMemo(() => {
-    if (
-      !viewerId ||
-      !threadEvents.length ||
-      (openingDestination !== 'pending' && !incompleteOpening)
-    )
-      return undefined;
+    if (!viewerId || !threadEvents.length || !needsOpeningEvidence) return undefined;
     const tailComplete = timelineAtLiveEnd && !open.firstPaintHeld;
     const complete = history.backwardBoundaryConfirmed && tailComplete;
     return {
@@ -920,9 +925,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     };
   }, [
     history.backwardBoundaryConfirmed,
-    incompleteOpening,
+    needsOpeningEvidence,
     open.firstPaintHeld,
-    openingDestination,
     ownThreadEvents,
     room,
     threadEvents.length,
@@ -935,9 +939,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ]);
   const serverSyncApplied = useServerSyncApplied(mx);
   const decideOpening = (deadline = false) => {
-    if (bottomFollow.threadDestination(visit) !== 'pending') return false;
-    // A replayed sync can be missing a receipt this device just sent before a reload.
     if (!openingHistory || (!deadline && !serverSyncApplied)) return false;
+    if (!isThreadReadProofPending(getReadProtection())) return false;
     const choice = resolveThreadOpening({
       ...openingHistory,
       requireReceiptInTail: !deadline && !open.settled,
@@ -1101,7 +1104,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollElement,
     restoring,
     atLiveEndRef,
-    bottomFollow.allowsThreadGapRead() ? undefined : readProtection
+    getReadProtection
   );
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
@@ -1357,10 +1360,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     atLiveEndRef,
   });
   const openingInactive = useCallback(
-    () =>
-      !bottomFollow.isOpeningThread(visit) ||
-      (typeof openingDestination === 'object' && unreadIndex === undefined),
-    [bottomFollow, openingDestination, unreadIndex, visit]
+    () => !bottomFollow.isOpeningThread(visit) || (!!unreadOpening && unreadIndex === undefined),
+    [bottomFollow, unreadOpening, unreadIndex, visit]
   );
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey: visit,
@@ -1387,11 +1388,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rangeEnd: heldLayout.virtualItems.at(-1)?.index,
   });
   useLayoutEffect(() => {
-    if (!hideOpeningThreadRows && openingDestination === 'gap')
-      bottomFollow.completeUnreadPlacement(visit);
-  }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
-  useLayoutEffect(() => {
-    if (hideOpeningThreadRows || !incompleteOpening || !openingHistory?.tailComplete) return;
+    if (hideOpeningThreadRows) return;
+    if (openingDestination === 'gap') bottomFollow.completeUnreadPlacement(visit);
+    if (!incompleteOpening || !openingHistory?.tailComplete) return;
     // Retire the warning without selecting a new anchor. Coverage is not evidence that
     // the reader reached the end of the now-connected history.
     if (
@@ -1399,28 +1398,27 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       bottomFollow.confirmThreadOpeningCoverage(visit)
     )
       forceLayoutRender();
-  }, [bottomFollow, hideOpeningThreadRows, incompleteOpening, openingHistory, visit]);
-  const hasProvisionalTextInView = useCallback(() => {
-    if (!mayHaveOpeningUnread) return false;
-    if (coldUnread && bottomFollow.isOpeningThread(visit)) return true;
-    const scroller = scrollRef.current;
-    return !!scroller && hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex);
   }, [
     bottomFollow,
-    coldUnread,
-    mayHaveOpeningUnread,
-    scrollRef,
-    threadEventIndexMap,
-    unreadIndex,
+    hideOpeningThreadRows,
+    incompleteOpening,
+    openingDestination,
+    openingHistory,
     visit,
   ]);
-  const canReadOpening = useCallback(
-    () =>
-      !hideOpeningThreadRows &&
-      !hasProvisionalTextInView() &&
-      (bottomFollow.allowsThreadGapRead() || !blocksOpeningRead),
-    [bottomFollow, hasProvisionalTextInView, hideOpeningThreadRows, blocksOpeningRead]
-  );
+  const showsReadableRows = edgeReadAllowed && !hideOpeningThreadRows;
+  const checksPreview = !!readProtection || !!unreadOpening;
+  const canReadOpening = useCallback(() => {
+    const scroller = scrollRef.current;
+    return (
+      showsReadableRows &&
+      !(
+        checksPreview &&
+        scroller &&
+        hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex)
+      )
+    );
+  }, [checksPreview, scrollRef, showsReadableRows, threadEventIndexMap, unreadIndex]);
   const isReplyAboveRowHidden = useCallback(
     (event: MatrixEvent) =>
       isHiddenBeforeTurnFolds(event) ||
@@ -1449,7 +1447,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     displayOnlyEvent,
     canReadFinish: canReadOpening,
-    requiresUnreadEnd: () => mayHaveOpeningUnread && !bottomFollow.allowsThreadGapRead(),
+    requiresUnreadEnd: () => !!getReadProtection(),
     onVisibleFinish: (finish) => {
       if (thread) {
         void markThreadFinishAsRead(
@@ -1763,7 +1761,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
-      atBottom={atBottom && (!blocksOpeningRead || bottomFollow.allowsThreadGapRead())}
+      atBottom={atBottom && edgeReadAllowed}
       replyAbove={
         replyAbove.shown && (
           <ReplyAboveAction

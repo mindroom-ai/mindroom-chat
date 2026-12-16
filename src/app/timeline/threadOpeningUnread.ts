@@ -41,15 +41,13 @@ export const readThreadOpeningEvidence = ({
       },
     ];
   });
-  let unresolvedThreaded = false;
-  let unresolvedUnthreaded = false;
+  let unresolved = false;
   const evidence = exactThreadReceiptState(room, viewerId, threadId, {
     thread,
     knownTargets: collectThreadReceiptEvents(replies),
     includeUnresolvedUnthreaded: false,
-    onUnresolved: (scope) => {
-      if (scope === 'threaded') unresolvedThreaded = true;
-      else unresolvedUnthreaded = true;
+    onUnresolved: () => {
+      unresolved = true;
     },
   });
   // A verified reply/receipt target in the connected live window proves the rest of the
@@ -64,10 +62,9 @@ export const readThreadOpeningEvidence = ({
     ({ event, finish }) =>
       event.getSender() !== viewerId && isAfterThreadReceipt(evidence, event, finish)
   );
-  // Auxiliary room receipts could move the boundary later, but cannot undo positive proof
-  // that the connected backlog is read. Check all replies, including earlier late finishes.
-  const unresolved =
-    unresolvedThreaded || (unresolvedUnthreaded && !(receiptInTail && !unreadReplies.length));
+  // Unknown targets cannot undo positive proof that the connected backlog, including
+  // late finishes on older replies, is already read.
+  unresolved &&= !(receiptInTail && !unreadReplies.length);
   const tail = replies.at(-1);
   const tailAlreadyRead =
     tailComplete &&
