@@ -1,4 +1,4 @@
-import type { MatrixClient } from 'matrix-js-sdk';
+import { RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { readCallRow } from '../../matrix/protocol/callRow';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import type { ExternalCallReceipt } from './externalCall';
@@ -15,20 +15,24 @@ export function deliveredRow(
   const events = room.getLiveTimeline().getEvents();
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
+    const id = event?.getId();
     if (
+      !id?.startsWith('$') ||
+      (rowId !== null && id !== rowId) ||
       !event ||
+      event.getType() !== 'm.room.message' ||
       event.isRedacted() ||
+      event.isRelation(RelationType.Replace) ||
       !isTrustedMindroomAgent(event.getSender(), room.myUserId, room)
     )
       continue;
-    const relation = event.getRelation();
-    const isEdit = relation?.rel_type === 'm.replace';
-    const id = isEdit ? relation.event_id : event.getId();
-    if (!id?.startsWith('$') || (rowId !== null && id !== rowId)) continue;
-    const content = event.getContent();
-    const row = readCallRow(
-      isEdit ? ((content['m.new_content'] as Record<string, unknown> | undefined) ?? {}) : content
-    );
+    const root = readCallRow(event.getOriginalContent());
+    if (root?.callId !== callId || root.source !== 'external') continue;
+    // Like the timeline, use only the replacement the SDK applied to this sender's root.
+    const replacement = event.replacingEvent();
+    if (replacement && (replacement.isRedacted() || replacement.getSender() !== event.getSender()))
+      continue;
+    const row = readCallRow(event.getContent());
     if (row?.callId === callId && row.source === 'external' && row.ended?.transcriptEventId)
       return id;
   }
