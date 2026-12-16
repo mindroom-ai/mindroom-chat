@@ -44,6 +44,14 @@ const matchesClampedOffset = (before: number, after: number, range: number) => {
   );
 };
 
+const stagedRowIn = (view: HTMLElement, id: string) =>
+  [...view.querySelectorAll<HTMLElement>('[data-motion-row]')].find(
+    (row) => row.dataset.motionRow === id
+  );
+
+const canShowDeparture = (list: HTMLElement) =>
+  document.visibilityState !== 'hidden' && !list.contains(document.activeElement);
+
 // Child layout effects have restored these positions. Direct resolves can still shrink the scroll
 // range after we start watching, so accept the browser's clamp, not movement within that range.
 const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
@@ -162,6 +170,36 @@ export function useResolveReturn(
       ? beforeResolve
       : undefined;
 
+  const settle = (frame: ReturnFrame, show?: Captured) => {
+    preparedRef.current = { frame, peek: paused, show };
+    render();
+  };
+  const showInViewport =
+    stage && back
+      ? (view: HTMLElement, row = stagedRowIn(view, stage.id)) => {
+          // The viewport is a direct child; the shell's ref may not be attached yet.
+          const list = view.parentElement;
+          if (!list?.getBoundingClientRect().width) return undefined;
+          if (
+            !row ||
+            !canShowDeparture(list) ||
+            resolveReturnFrame() !== back ||
+            !back.write?.stillResolved() ||
+            !isCompactCardInViewport(row, view)
+          ) {
+            settle(back);
+            return undefined;
+          }
+          // The phone underlay uses the live card, not a copy of the opening card.
+          row.setAttribute(SOURCE, '');
+          if (paused) return () => row.removeAttribute(SOURCE);
+          const show = captureResolveDeparture(list, row, view);
+          row.removeAttribute(SOURCE);
+          settle(back, show);
+          return undefined;
+        }
+      : undefined;
+
   useLayoutEffect(() => {
     if (!armed || !route) return undefined;
     const forget = () => {
@@ -182,66 +220,30 @@ export function useResolveReturn(
     }
     const list = host.current;
     if (!list?.getBoundingClientRect().width) return undefined;
-    const settle = (show?: Captured) => {
-      preparedRef.current = { frame: back, peek: paused, show };
-      render();
-    };
-    const source = () =>
-      [...list.querySelectorAll<HTMLElement>('[data-motion-row]')].find(
-        (row) => row.dataset.motionRow === stage?.id
-      );
-    const read = (row: HTMLElement | undefined) => {
-      const view = compactViewOf(row);
-      return row &&
-        view &&
-        !view.hasAttribute('data-resolve-restore-pending') &&
-        isCompactCardInViewport(row, view)
-        ? { row, view }
-        : undefined;
-    };
-    const capture = ({ row, view }: NonNullable<ReturnType<typeof read>>) => {
-      row.setAttribute(SOURCE, '');
-      const show = captureResolveDeparture(list, row, view);
-      row.removeAttribute(SOURCE);
-      return show;
-    };
-    if (stage && document.visibilityState !== 'hidden' && !list.contains(document.activeElement)) {
-      const row = source();
-      const visible = read(row);
-      if (visible) {
-        if (paused) {
-          // The phone underlay is this live presentation, not a copy of the opening card.
-          row?.setAttribute(SOURCE, '');
-          return () => row?.removeAttribute(SOURCE);
-        }
-        settle(capture(visible));
-        return undefined;
-      }
-      if (!row && list.querySelector('[data-compact-columns-board]')) {
-        // The column virtualizers mount their window after the first layout effect.
-        let marked: HTMLElement | undefined;
-        const raf = requestAnimationFrame(() => {
-          const visible =
-            resolveReturnFrame() === back && back.write?.stillResolved() && read(source());
-          if (paused && visible) {
-            marked = visible.row;
-            marked.setAttribute(SOURCE, '');
-          } else {
-            flushSync(() =>
-              settle(
-                visible && !list.contains(document.activeElement) ? capture(visible) : undefined
-              )
-            );
-          }
-        });
-        return () => {
-          cancelAnimationFrame(raf);
-          marked?.removeAttribute(SOURCE);
-        };
-      }
+    if (!showInViewport) {
+      settle(back);
+      return undefined;
     }
-    settle();
-    return undefined;
+    // List and Grouped report their own placement, including child-only virtualizer commits.
+    const view = compactViewOf(list.querySelector('[data-compact-columns-board]'));
+    if (!view) return undefined;
+    if (!canShowDeparture(list)) {
+      settle(back);
+      return undefined;
+    }
+    const row = stagedRowIn(view, back.id);
+    if (row) return showInViewport(view, row);
+    // The column virtualizers mount their window after the first layout effect.
+    let cleanup: (() => void) | undefined;
+    const raf = requestAnimationFrame(() => {
+      flushSync(() => {
+        cleanup = showInViewport(view);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      cleanup?.();
+    };
   });
 
   useLayoutEffect(() => {
@@ -442,5 +444,6 @@ export function useResolveReturn(
     acceptAnchorScroll,
     restoreOffset: !!back,
     stage,
+    showInViewport,
   };
 }

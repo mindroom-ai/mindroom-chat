@@ -263,15 +263,21 @@ const resolveAndBack = (page: ReturnType<typeof render>) => {
   click(page, 'Back');
 };
 
-it.each([true, false])(
-  'shows current order at the saved offset when the updated source is visible: %s',
-  async (visible) => {
+it.each([
+  ['list', 'warm', true, ['$c', '$a', '$b']],
+  ['list', 'warm', false, ['$c', '$b', '$e']],
+  ['list', 'new card', true, ['$new', '$c', '$a']],
+  ['group', 'new card', true, ['$new', '$c', '$a']],
+  ['list', 'new card', false, ['$d', '$c', '$b']],
+] as const)(
+  'shows current %s order at the saved offset (%s, source visible: %s)',
+  async (mode, arrival, visible, order) => {
     vi.useFakeTimers();
     // jsdom cannot interpolate CSS; the static motion alternative paints the same first frame.
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',
     }));
-    // A measured list with a virtualized window well below the top.
+    // Measure the opening list; a card that arrives during the visit has no cached height.
     const prefix = Array.from({ length: 24 }, (_, i) => `$prefix-${i}`);
     const suffix = Array.from({ length: 24 }, (_, i) => `$suffix-${i}`);
     state.working = [...prefix, '$b', '$a', '$c', '$d', '$e', ...suffix];
@@ -288,9 +294,10 @@ it.each([true, false])(
       '$e',
       ...suffix,
     ];
+    if (arrival === 'new card') activityOrder.splice(prefix.length + 1, 0, '$new');
     const page = render(
       <MemoryRouter initialEntries={[ROOM_PATH]}>
-        <ReturningList activityOrder={activityOrder} />
+        <ReturningList activityOrder={activityOrder} layout={mode} />
       </MemoryRouter>
     );
     tickFrames(16);
@@ -306,12 +313,14 @@ it.each([true, false])(
 
     const viewport = page.container.querySelector<HTMLElement>(view)!;
     const cue = page.container.querySelector<HTMLElement>(PLAYING);
-    const painted = [...viewport.querySelectorAll<HTMLElement>('[data-motion-row]')].map((row) => ({
-      id: row.dataset.motionRow,
-      top:
-        row.getBoundingClientRect().top +
-        (Number.parseFloat(row.style.translate.split(' ')[1] ?? '') || 0),
-    }));
+    const painted = [...viewport.querySelectorAll<HTMLElement>('[data-motion-row]')]
+      .filter((row) => row.getBoundingClientRect().height > 0)
+      .map((row) => ({
+        id: row.dataset.motionRow,
+        top:
+          row.getBoundingClientRect().top +
+          (Number.parseFloat(row.style.translate.split(' ')[1] ?? '') || 0),
+      }));
     if (cue)
       painted.push({
         id: cue.textContent?.includes('$a') ? '$a' : undefined,
@@ -323,7 +332,7 @@ it.each([true, false])(
         .filter(({ top }) => top >= 0 && top < 300)
         .sort((a, b) => a.top - b.top)
         .map(({ id }) => id)
-    ).toEqual(visible ? ['$c', '$a', '$b'] : ['$c', '$b', '$e']);
+    ).toEqual(order);
     expect(cue !== null).toBe(visible);
   }
 );

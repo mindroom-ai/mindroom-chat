@@ -246,6 +246,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     acceptAnchorScroll,
     restoreOffset,
     stage,
+    showInViewport,
   } = useResolveReturn(
     resolvedHostRef,
     props.animateResolveDeparture ?? false,
@@ -501,6 +502,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           pinError={props.pinError}
           passive={passive}
           resolveOwnsMotion={ownsMotion}
+          onResolveViewportReady={showInViewport}
           onAnchorScroll={departingId ? acceptAnchorScroll : undefined}
           indexPending={loading}
           deferRestore={deferArrivals === true}

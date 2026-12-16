@@ -285,6 +285,8 @@ export function useCompactBlocks(options: Options) {
       ? mounted.current
       : projectedIds;
   const liveIdSet = useMemo(() => new Set(liveIds), [liveIds]);
+  // Keep this commit's layout result: a placed offset can still intersect a spacer.
+  const placement = { hole: false };
   useEffect(() => {
     if (freezeDiscovery) return undefined;
     const [view, content] = [scrollRef.current, contentRef.current];
@@ -440,7 +442,6 @@ export function useCompactBlocks(options: Options) {
         for (const id of kept.keys()) if (!records.has(id) && !index.has(id)) kept.delete(id);
     // The view shows a spacer, or the saved place came into reach: the next render is before
     // the paint, not on a frame.
-    let hole = false;
     let measuredTop: number | undefined;
     let snapshot: LayoutSnapshot | undefined;
     let savedAnchorTop: number | undefined;
@@ -533,14 +534,19 @@ export function useCompactBlocks(options: Options) {
             ? view.scrollHeight - clientHeight + 1
             : -Infinity
           : firstUnknownTop - clientHeight;
-      hole = follows && !placeReady && state.reachable !== order && goal <= reach;
-      if (hole) state.reachable = order;
-      if (back && !state.placed) return changed || hole;
+      placement.hole = follows && !placeReady && state.reachable !== order && goal <= reach;
+      if (placement.hole) state.reachable = order;
+      if (back && !state.placed) return changed || placement.hole;
       if (visible.length) geometry.visible = visible;
       state.order = order;
-      hole = hole || visible.some((id) => !liveIdSet.has(id));
+      placement.hole ||= visible.some((id) => !liveIdSet.has(id));
       // A Back placed or retired since this render is dropped by the next one.
-      return changed || hole || back || (!!visible.length && `${slots(visible)}` !== `${reader}`);
+      return (
+        changed ||
+        placement.hole ||
+        back ||
+        (!!visible.length && `${slots(visible)}` !== `${reader}`)
+      );
     };
     let canMeasure = false;
     let pending = !small && probe >= 0;
@@ -577,13 +583,12 @@ export function useCompactBlocks(options: Options) {
     runLayout();
     const hasWork = () => canMeasure && (pending || (back && state.placed));
     state.onWrite = () => {
-      // Measure the first cold peek write even if clamping kept scrollTop unchanged, then freeze
-      // with the band that is actually visible.
+      // A cold peek or pixel restore must find the visible band even if the write kept scrollTop.
       const firstColdPeekWrite = awaitingPeekWrite && state.placed;
       if (
-        (firstColdPeekWrite || view.scrollTop !== measuredTop) &&
+        (firstColdPeekWrite || (back && restoreOffset) || view.scrollTop !== measuredTop) &&
         runLayout() &&
-        (firstColdPeekWrite || hole)
+        (firstColdPeekWrite || placement.hole)
       )
         render();
       else if (hasWork()) state.wake?.();
@@ -595,7 +600,7 @@ export function useCompactBlocks(options: Options) {
       if (reason === 'check') runLayout(reason);
       return hasWork();
     };
-    if (hole) render();
+    if (placement.hole) render();
     else if (hasWork() || (back && placeReady)) state.wake?.();
     return () => {
       state.onWrite = undefined;
@@ -626,6 +631,7 @@ export function useCompactBlocks(options: Options) {
     liveIds,
     extentComplete,
     placeReady,
+    isWindowReady: () => placeReady && !placement.hole,
     restoreOffset,
     targetReady,
     prepareEnd,

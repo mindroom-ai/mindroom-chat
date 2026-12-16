@@ -57,6 +57,7 @@ export type CompactListBodyProps = {
 export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   passive: boolean;
   resolveOwnsMotion: boolean;
+  onResolveViewportReady?: (view: HTMLElement) => (() => void) | undefined;
   onAnchorScroll?: (view: HTMLElement, previousTop: number) => void;
   groupDescriptors: readonly CompactBlockGroup[];
   departingId?: string;
@@ -81,6 +82,7 @@ export function CompactRoomVerticalBody({
   cards,
   passive,
   resolveOwnsMotion,
+  onResolveViewportReady,
   onAnchorScroll,
   quietStaleAction,
   groupDescriptors,
@@ -219,6 +221,12 @@ export function CompactRoomVerticalBody({
     ids: blocks.ids,
     idOf: blocks.idOf,
   });
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (onResolveViewportReady && view && blocks.isWindowReady())
+      return onResolveViewportReady(view);
+    return undefined;
+  });
 
   // Network discovery and local placement are separate: offline still measures the saved window.
   const placingCheckpoint =
@@ -242,7 +250,6 @@ export function CompactRoomVerticalBody({
       // For e2e: the cards the list has, which is more than it mounts.
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
-      data-resolve-restore-pending={(restoreOffset && !blocks.placeReady) || undefined}
       tabIndex={-1}
       style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
       inert={placingCheckpoint || undefined}
