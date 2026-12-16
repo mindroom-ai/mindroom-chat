@@ -154,7 +154,7 @@ describe('thread receipt unread state with SDK models', () => {
   });
 
   it.each([false, true])(
-    'keeps an unopened destination unread when a link echo enters the thread (encrypted: %s)',
+    'keeps an unopened destination unread on a link echo (encrypted: %s)',
     async (encrypted) => {
       const { room, thread } = await setupRoom(PendingEventOrdering.Detached);
       const unread = message('$unread', 3500);
@@ -163,6 +163,7 @@ describe('thread receipt unread state with SDK models', () => {
       expect(room.hasUserReadEvent(USER_ID, '$unread')).toBe(false);
       const receipt = vi.fn();
       room.on(RoomEvent.Receipt, receipt);
+      const threadEcho = vi.spyOn(thread.timelineSet, 'handleRemoteEcho');
 
       const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: thread.id });
       const local = new MatrixEvent({
@@ -187,7 +188,12 @@ describe('thread receipt unread state with SDK models', () => {
 
       await room.addLiveEvents([remote], { addToState: false });
 
-      expect(thread.findEventById('$linked')).toBe(local);
+      expect(threadEcho).toHaveBeenCalledWith(local, '~link', '$linked');
+      expect(local.status).toBeNull();
+      expect(receipt).not.toHaveBeenCalled();
+      // SDK placement rejects this reference from the thread after attaching thread metadata.
+      // The synthetic-receipt path shared by the thread and pagination must also skip it.
+      room.addLocalEchoReceipt(USER_ID, local, ReceiptType.Read);
       expect(receipt).not.toHaveBeenCalled();
       expect(getThreadUnread(thread, USER_ID)).toBe(true);
       expect(room.hasUserReadEvent(USER_ID, '$unread')).toBe(false);
