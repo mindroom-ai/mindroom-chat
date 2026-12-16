@@ -321,8 +321,8 @@ afterEach(() => {
   vi.useRealTimers();
   state.editorProps = undefined;
   state.startSendSession.mockClear();
-  state.resetEditor.mockReset();
-  state.restoreEditorContent.mockReset();
+  state.resetEditor.mockClear();
+  state.restoreEditorContent.mockClear();
   state.restoreSentText.mockClear();
   state.commands = {};
   state.commandThread = undefined;
@@ -667,7 +667,7 @@ describe('sending after a thread model pick', () => {
     expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
   });
 
-  it('keeps the retry notice after restoring a caption refused at upload completion', async () => {
+  it('finishes a captioned upload submitted before a model pick without waiting for confirmation', async () => {
     const { room, controller, send, ack } = await setupModelChange();
     const store = createStore();
     const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
@@ -682,17 +682,8 @@ describe('sending after a thread model pick', () => {
     ];
     state.uploads = [store.get(upload)];
 
-    const editor = createEditor();
-    editor.children = structuredClone(followUpDraft);
-    const editorChanged = vi.fn((value: Descendant[]) => state.editorProps?.onChange?.(value));
-    editor.onChange = () => editorChanged(editor.children);
-    const { resetEditor, restoreEditorContent } =
-      await vi.importActual<typeof import('../editor/utils')>('../editor/utils');
-    state.resetEditor.mockImplementationOnce(resetEditor);
-    state.restoreEditorContent.mockImplementationOnce(restoreEditorContent);
-    await mountComposer(undefined, { editor, store, room, threadId: modelThread });
+    await mountComposer(followUpDraft, { store, room, threadId: modelThread });
     await pressSend();
-    expect(editor.children).toEqual([{ type: 'paragraph', children: [{ text: '' }] }]);
     expect(send).not.toHaveBeenCalled();
 
     controller.selectModel(room, modelThread, 'new', 'high');
@@ -705,15 +696,27 @@ describe('sending after a thread model pick', () => {
       await uploading;
       state.uploads = [store.get(upload)];
     });
-    expect(editorChanged).toHaveBeenLastCalledWith(followUpDraft);
-    expect(state.staged.map((item) => item.file)).toEqual([file]);
-    expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
-      'Wait for the model change'
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenNthCalledWith(
+      2,
+      room.roomId,
+      expect.objectContaining({ msgtype: 'm.file', url: 'mxc://example.org/notes' }),
+      expect.any(String)
     );
+    expect(send).toHaveBeenLastCalledWith(
+      room.roomId,
+      expect.objectContaining({
+        body: modelFollowUp,
+        'm.relates_to': expect.objectContaining({ event_id: modelThread }),
+      }),
+      expect.any(String)
+    );
+    expect(state.staged).toHaveLength(0);
+    expect(renderer!.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
     await act(async () => {
       ack();
     });
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it('clears the model warning after retrying a sticker', async () => {

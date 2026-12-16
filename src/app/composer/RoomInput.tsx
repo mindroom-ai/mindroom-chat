@@ -868,7 +868,11 @@ export function RoomInput({
         const targetThread = live.threadingEnabled
           ? (getReplyThreadRootId(live.replyDraft?.relation) ?? live.threadId)
           : undefined;
-        if (getPendingThreadModelChange(mx, live.roomId, targetThread)) return refuseModelSend();
+        if (
+          (live.roomId !== roomId || targetThread !== sendThreadId) &&
+          getPendingThreadModelChange(mx, live.roomId, targetThread)
+        )
+          return refuseModelSend();
         const detached = dictation.detachForSend();
         if (!detached) return;
         clearModelSendBlocked();
@@ -949,7 +953,6 @@ export function RoomInput({
       if (settled !== true) {
         if (modelChange) return refuseModelSend();
         if (!(await settled)) return;
-        if (getPendingThreadModelChange(mx, roomId, sendThreadId)) return refuseModelSend();
       }
       if (
         approvedDraftChanged() ||
@@ -1043,19 +1046,11 @@ export function RoomInput({
             });
             if (aborted) return;
           }
-          let refusedForModel = false;
           await sessions.startSendSession({
             ...message,
             pending,
             composerContext,
-            beforeSend: (sentTo, actualThread) => {
-              if (!beforeSend(sentTo)) return false;
-              if (!getPendingThreadModelChange(mx, sentTo.roomId, actualThread)) return true;
-              refusedForModel = true;
-              if (!pendingFallback && stillHere())
-                showModelSendProblem(t('composer.modelChangePending'));
-              return false;
-            },
+            beforeSend,
             rootModel: pendingRootModel ?? null,
             batch: { fileItems: pending.items },
             completeWithinCall: deferredDraft,
@@ -1064,11 +1059,8 @@ export function RoomInput({
             onUploadSent: () => {
               pendingRootModel = undefined;
             },
-            onTextConsumed: (restored) => {
+            onTextConsumed: () => {
               pendingFallback = undefined;
-              // Bind the retry notice to the restored caption, not the cleared editor.
-              if (restored && refusedForModel && stillHere())
-                showModelSendProblem(t('composer.modelChangePending'));
             },
           });
         } catch (error) {
