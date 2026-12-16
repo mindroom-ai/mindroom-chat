@@ -207,6 +207,11 @@ export function createMeetingController({
       finishing: !!draining,
       ...(error && { issue: error }),
     });
+    const unconfirmed = () =>
+      update({
+        issue: 'deliveryUnconfirmed',
+        roomId: eligible(destination.id) ? destination.id : undefined,
+      });
     try {
       if (error || !call) {
         call?.dispose();
@@ -226,7 +231,7 @@ export function createMeetingController({
         : undefined;
       if (scope.signal.aborted) return;
       if (!eventId || !dispatch.authorize()) {
-        update({ issue: 'deliveryUnconfirmed' });
+        unconfirmed();
         return;
       }
       update({ result: { destination, eventId } });
@@ -234,7 +239,7 @@ export function createMeetingController({
         .notifySaved(event.sessionId, { roomId: id, destinationLabel: label, eventId })
         .catch(() => undefined);
     } catch {
-      update({ issue: 'deliveryUnconfirmed' });
+      unconfirmed();
     } finally {
       if (call && !error) update({ finishing: false });
       void offers.refresh(event.reason !== 'helper-crashed');
@@ -311,7 +316,12 @@ export function createMeetingController({
       };
     },
     setWatcher: offers.setWatcher,
-    recheckRoom: offers.recheckRoom,
+    recheckRoom: (id: string) => {
+      if (scope.signal.aborted) return;
+      if (view.issue === 'deliveryUnconfirmed' && view.roomId === id && !eligible(id))
+        update({ roomId: undefined });
+      offers.recheckRoom(id);
+    },
     start: offers.start,
     control: (action: 'pause' | 'resume' | 'stop') => {
       const item = active;

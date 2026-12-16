@@ -72,10 +72,12 @@ function rig() {
   });
   const send = vi.fn(async (_path: string, _init?: RequestInit) => Response.json({ line: null }));
   let report!: (id?: string) => void;
+  let rejectReceipt!: (error: Error) => void;
   const confirmDelivery = vi.fn(
     (_roomId: string, _receipt: object, signal: AbortSignal) =>
-      new Promise<string | undefined>((resolve) => {
+      new Promise<string | undefined>((resolve, reject) => {
         report = resolve;
+        rejectReceipt = reject;
         signal.addEventListener('abort', () => resolve(undefined), { once: true });
       })
   );
@@ -89,11 +91,13 @@ function rig() {
     };
   });
   const showLive = vi.fn();
+  const open = vi.fn();
+  const ineligible = new Set<string>();
   const controller = createMeetingController({
     host,
     resolveDispatch,
-    eligible: () => true,
-    open: vi.fn(),
+    eligible: (id) => !ineligible.has(id),
+    open,
     showLive,
     confirmDelivery,
   });
@@ -140,6 +144,9 @@ function rig() {
     send,
     confirmDelivery,
     showLive,
+    open,
+    loseAccess: (id: string) => ineligible.add(id),
+    rejectDelivery: () => rejectReceipt(new Error('Receipt check failed')),
     revoke: () => {
       authorized = false;
     },
@@ -418,6 +425,43 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
       x.report();
       await vi.waitFor(() => expect(x.controller.get().issue).toBe('deliveryUnconfirmed'));
     }
+    expect(x.controller.get().result).toBeUndefined();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['before timeout', 'before lookup error', 'after timeout'] as const)(
+  'keeps delivery unconfirmed but removes room recovery when access is lost %s',
+  async (when) => {
+    const x = rig();
+    await x.controller.start(shared.id);
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    x.controller.control('stop');
+    await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
+
+    if (when !== 'after timeout') {
+      x.loseAccess(shared.id);
+      x.controller.recheckRoom(shared.id);
+      expect(x.controller.get()).toMatchObject({ finishing: true, roomId: shared.id });
+    }
+    if (when === 'before lookup error') x.rejectDelivery();
+    else x.report(); // The receipt check returns no row after timing out.
+    await vi.waitFor(() => expect(x.controller.get().issue).toBe('deliveryUnconfirmed'));
+
+    if (when === 'after timeout') {
+      x.loseAccess(personal.id);
+      x.controller.recheckRoom(personal.id);
+      expect(x.controller.get().roomId).toBe(shared.id);
+      x.controller.open(shared.id);
+      expect(x.open).toHaveBeenCalledExactlyOnceWith(shared.id, undefined);
+      x.loseAccess(shared.id);
+      x.controller.open(shared.id); // Guard a click even before the room change is published.
+      expect(x.open).toHaveBeenCalledOnce();
+      x.controller.recheckRoom(shared.id);
+    }
+    expect(x.controller.get()).toMatchObject({ issue: 'deliveryUnconfirmed', finishing: false });
+    expect(x.controller.get().roomId).toBeUndefined();
     expect(x.controller.get().result).toBeUndefined();
     expect(x.host.notifySaved).not.toHaveBeenCalled();
   }
