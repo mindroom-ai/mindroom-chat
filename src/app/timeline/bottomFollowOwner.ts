@@ -35,6 +35,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let threadVisit: string | undefined;
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
+  let threadOpeningGap = false;
   let deliberateLatest = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
@@ -54,9 +55,8 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   const allowsThreadGapRead = () => deliberateLatest;
   const mayFollowThreadEdge = () =>
     deliberateLatest ||
-    (destination !== 'gap' &&
-      !(typeof destination === 'object' && (opening || destination.incomplete)) &&
-      !(destination === 'pending' && opening));
+    (!threadOpeningGap &&
+      !(opening && (typeof destination === 'object' || destination === 'pending')));
   return {
     commitThreadVisit: (visit: string, initialDestination: InitialDestination) => {
       if (threadVisit === visit) return;
@@ -64,6 +64,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
       cancelPins();
       destination = initialDestination;
       opening = automaticallyPlaced(initialDestination);
+      threadOpeningGap = false;
       deliberateLatest = false;
       contact = undefined;
       rowLayers.clear();
@@ -75,6 +76,13 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
       if (threadVisit !== visit || !opening || destination !== 'pending') return false;
       destination = choice;
+      threadOpeningGap = choice === 'gap' || (typeof choice === 'object' && choice.incomplete);
+      return true;
+    },
+    hasThreadOpeningGap: (visit: string) => threadVisit === visit && threadOpeningGap,
+    confirmThreadOpeningCoverage: (visit: string) => {
+      if (threadVisit !== visit || opening || !threadOpeningGap) return false;
+      threadOpeningGap = false;
       return true;
     },
     completeUnreadPlacement: (visit: string) => {

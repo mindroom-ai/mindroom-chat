@@ -33,6 +33,24 @@ describe('bottom follow requests', () => {
     expect(owner.allowsThreadGapRead()).toBe(true);
   });
 
+  it('retires a confirmed gap without re-opening or moving the visit anchor', () => {
+    const owner = createBottomFollowOwner();
+    const edge = { scrollTop: 10, scrollHeight: 110, clientHeight: 100 };
+    owner.commitThreadVisit('a', 'pending');
+    const choice = { eventId: '$first', incomplete: true };
+    expect(owner.resolveThreadOpening('a', choice)).toBe(true);
+    owner.disarm(); // Load Older takes over.
+    expect(owner.hasThreadOpeningGap('a')).toBe(true);
+    expect(owner.isFollowing(edge)).toBe(false);
+    expect(owner.confirmThreadOpeningCoverage('b')).toBe(false);
+    expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
+    expect(owner.hasThreadOpeningGap('a')).toBe(false);
+    expect(owner.threadDestination('a')).toBe(choice);
+    expect(owner.isOpeningThread('a')).toBe(false);
+    expect(owner.isFollowing({ ...edge, scrollTop: 0 })).toBe(false);
+    expect(owner.isFollowing(edge)).toBe(true);
+  });
+
   it.each(['target', 'restore'] as const)('does not upgrade a %s visit to Latest', (place) => {
     const owner = createBottomFollowOwner();
     owner.commitThreadVisit('a', place);

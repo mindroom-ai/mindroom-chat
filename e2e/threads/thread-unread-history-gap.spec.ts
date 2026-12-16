@@ -1,0 +1,161 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  CHROMIUM_WITH_SCROLLBARS,
+  DISPOSABLE_HOMESERVER as homeserver,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import {
+  deferred,
+  settlePaint,
+  threadPath,
+  threadRelations,
+  withheldEventPaths,
+  withholdEvents,
+} from '../helpers/threadHistory';
+
+test.use({
+  viewport: { width: 1200, height: 760 },
+  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  serviceWorkers: 'block',
+});
+
+const seed = async (page: Page, receipt: 'recent' | 'older') => {
+  const tag = `${receipt}_${Date.now().toString(36)}`;
+  const password = 'thread-gap-fixture-password';
+  const reader = await registerDisposableUser(`gap_reader_${tag}`, password);
+  const writer = await registerDisposableUser(`gap_writer_${tag}`, password);
+  const name = `Release notes ${tag}`;
+  const room = await createRoom(homeserver, reader.accessToken, { name, invite: [writer.userId] });
+  await joinRoom(homeserver, writer.accessToken, room);
+  const root = await sendRoomMessage(homeserver, reader.accessToken, room, {
+    msgtype: 'm.text',
+    body: 'Notes for the release',
+  });
+  const send = (body: string) =>
+    sendRoomMessage(homeserver, writer.accessToken, room, {
+      msgtype: 'm.text',
+      body,
+      'm.relates_to': { rel_type: 'm.thread', event_id: root },
+    });
+  const replies: string[] = [];
+  for (let i = 0; i < 72; i += 1) {
+    // Keep the boundary replies in send order even on a fast local homeserver.
+    // eslint-disable-next-line no-await-in-loop
+    await wait(4);
+    // eslint-disable-next-line no-await-in-loop
+    replies.push(await send(`Release note ${i + 1}`));
+  }
+  const read = receipt === 'recent' ? replies.at(-3)! : replies[1]!;
+  await matrixFetch(homeserver, `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`, {
+    method: 'POST',
+    accessToken: reader.accessToken,
+    body: JSON.stringify({ thread_id: root }),
+  });
+  // Older history must come from the thread's relations pagination, not a room context fetch.
+  await page.route(withheldEventPaths, withholdEvents(new Set(replies.slice(0, -30))));
+  const { promise: olderPages, resolve: releaseOlder } = deferred<void>();
+  let olderRequested = false;
+  await page.route(threadRelations(root), async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('from') && url.searchParams.get('dir') !== 'f') {
+      olderRequested = true;
+      await olderPages;
+    }
+    await route.continue();
+  });
+  const acknowledged: string[] = [];
+  page.on('response', (response) => {
+    const request = response.request();
+    const id = /\/receipt\/[^/]+\/([^/?]+)/.exec(request.url())?.[1];
+    if (
+      id &&
+      request.method() === 'POST' &&
+      (request.postDataJSON() as { thread_id: string }).thread_id === root &&
+      response.ok()
+    )
+      acknowledged.push(decodeURIComponent(id));
+  });
+  const rows = page.locator('[data-thread-count]');
+  const row = (id: string) => rows.locator(`[data-message-id=${JSON.stringify(id)}]`);
+  return {
+    async open() {
+      await loginWithPassword(page, { homeserver, ...reader });
+      await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
+      await page.goto(threadPath(room, root));
+      await expect.poll(() => olderRequested).toBe(true);
+    },
+    send,
+    releaseOlder,
+    acknowledged,
+    rows,
+    row,
+    first: row(replies.at(-2)!),
+    newest: replies.at(-1)!,
+    loadOlder: rows.getByRole('button', { name: 'Load Older Messages', exact: true }),
+    warning: page.getByText('There may be earlier unread messages', { exact: true }),
+  };
+};
+
+const scrollBox = (page: Page) =>
+  page.locator('[data-thread-header-scroller]').filter({ has: page.locator('[data-thread-count]') });
+const gapBelow = (page: Page) =>
+  scrollBox(page).evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${homeserver}`);
+});
+
+test('a receipt in the live page lands two unread replies at the edge before older history arrives', async ({
+  page,
+}) => {
+  const thread = await seed(page, 'recent');
+  try {
+    await thread.open();
+    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toBeInViewport();
+    await expect(thread.first).toBeInViewport({ ratio: 1 });
+    await expect(thread.row(thread.newest)).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(4);
+    expect(await scrollBox(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await expect(thread.warning).toHaveCount(0);
+    // The cursor remains and the actual server accepts the receipt without our barrier released.
+    await expect(thread.loadOlder).toBeVisible();
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+  } finally {
+    thread.releaseOlder();
+  }
+});
+
+test('Load Older retires the gap warning and manual reading restores acknowledgements and following', async ({
+  page,
+}) => {
+  const thread = await seed(page, 'older');
+  try {
+    await thread.open();
+    await expect(thread.warning).toBeVisible();
+    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    await settlePaint(page);
+    expect(thread.acknowledged).toEqual([]);
+    await thread.loadOlder.click();
+    thread.releaseOlder();
+    await expect(thread.loadOlder).toHaveCount(0);
+    await expect(thread.warning).toHaveCount(0);
+    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
+    expect(thread.acknowledged).toEqual([]);
+    const box = await scrollBox(page).boundingBox();
+    if (!box) throw new Error('Missing thread scroller');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 10_000);
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(4);
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+    const next = await thread.send('One more note after catching up');
+    await expect(thread.row(next)).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest, next]);
+  } finally {
+    thread.releaseOlder();
+  }
+});

@@ -8,18 +8,7 @@ import { getEditedEvent } from '../matrix/room';
 
 export type ThreadOpeningChoice = 'latest' | 'gap' | { eventId: string; incomplete: boolean };
 
-/** Evaluate once, before the visit can send a receipt. These are connected/renderable history
- * candidates, not detached permalink previews or the latest reply used by list badges. */
-export const resolveThreadOpening = ({
-  room,
-  thread,
-  threadId,
-  viewerId,
-  events,
-  complete,
-  tailComplete,
-  visibleRow,
-}: {
+type OpeningHistory = {
   room: Room;
   thread: Thread | null;
   threadId: string;
@@ -27,8 +16,19 @@ export const resolveThreadOpening = ({
   events: readonly MatrixEvent[];
   complete: boolean;
   tailComplete: boolean;
-  visibleRow: (id: string, event: MatrixEvent) => string | undefined;
-}): ThreadOpeningChoice => {
+  connectedTail: readonly MatrixEvent[];
+};
+
+export const readThreadOpeningEvidence = ({
+  room,
+  thread,
+  threadId,
+  viewerId,
+  events,
+  complete,
+  tailComplete,
+  connectedTail,
+}: OpeningHistory) => {
   const replies = events.flatMap((event) => {
     const id = event.getId();
     if (!id || event.status || !isUnreadWorthyReply(event, room) || event.threadRootId !== threadId)
@@ -50,7 +50,24 @@ export const resolveThreadOpening = ({
       unresolved = true;
     },
   });
-  const incomplete = !complete || unresolved;
+  // A verified reply/receipt target in the connected live window proves the rest of the
+  // unread range is loaded, even if older pages (or a detached target) are still missing.
+  const coversUnreadRange =
+    complete ||
+    (tailComplete &&
+      connectedTail.some((event) => {
+        const id = event.getId();
+        return id !== undefined && id !== threadId && evidence.readPositions.has(id);
+      }));
+  return { replies, evidence, incomplete: unresolved || !coversUnreadRange, unresolved };
+};
+
+/** Choose the anchor once, from renderable history rather than detached permalink previews. */
+export const resolveThreadOpening = (
+  history: OpeningHistory & { visibleRow: (id: string, event: MatrixEvent) => string | undefined }
+): ThreadOpeningChoice => {
+  const { room, threadId, viewerId, events, tailComplete, visibleRow } = history;
+  const { replies, evidence, incomplete, unresolved } = readThreadOpeningEvidence(history);
   const root = events.find((event) => event.getId() === threadId);
   if (root && !isRowlessTimelineEvent(root) && isMainTimelineMessageUnread(room, root, viewerId)) {
     const eventId = visibleRow(threadId, root);

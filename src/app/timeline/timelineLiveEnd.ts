@@ -445,7 +445,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
         if (Math.abs(element.scrollTop - top) > 1) return false;
         if (opening.unread?.provisional && distanceBelowView(element) <= 1) return true;
         bottomFollow.completeUnreadPlacement(opening.visit);
-        opening.setAtBottom(distanceBelowView(element) <= 1 && !destination.incomplete);
+        opening.setAtBottom(distanceBelowView(element) <= 1);
         return true;
       }
       const previousTop = element.scrollTop;

@@ -36,6 +36,7 @@ type Props = {
   rows?: MatrixEvent[];
   geometry: Geometry;
   tookOver?: boolean;
+  onDeadline?: () => boolean;
 };
 
 const shown: { hidden?: boolean } = {};
@@ -46,11 +47,13 @@ function Harness({
   rows = messages(21),
   geometry,
   tookOver = false,
+  onDeadline,
 }: Props) {
   shown.hidden = useThreadOpeningReveal({
     viewKey,
     opensAtLatest,
     rows,
+    onDeadline,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
   });
@@ -136,6 +139,22 @@ describe('useThreadOpeningReveal', () => {
       geometry: { scrollHeight: 800, clientHeight: 800, scrollTop: 0, mounted: [0, 1] },
       rows: messages(2),
     });
+    expect(shown.hidden).toBe(false);
+  });
+
+  it('uses the expired reveal budget on the first usable rows, not the empty list', () => {
+    const onDeadline = vi.fn(() => true);
+    render({ geometry: AT_TOP, rows: [], onDeadline });
+    act(() => {
+      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
+    });
+    expect(onDeadline).not.toHaveBeenCalled();
+    expect(shown.hidden).toBe(true);
+
+    render({ geometry: AT_TOP, onDeadline });
+    expect(onDeadline).toHaveBeenCalledOnce();
+    expect(shown.hidden).toBe(true);
+    render({ geometry: AT_END, onDeadline });
     expect(shown.hidden).toBe(false);
   });
 

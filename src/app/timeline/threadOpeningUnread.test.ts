@@ -31,11 +31,13 @@ const open = (
     threadReceipt,
     rootRead = true,
     complete = true,
+    connectedTail = events,
     visibleRow = (id: string) => id,
   }: {
     threadReceipt?: string;
     rootRead?: boolean;
     complete?: boolean;
+    connectedTail?: MatrixEvent[];
     visibleRow?: (id: string) => string | undefined;
   } = {}
 ) => {
@@ -63,6 +65,7 @@ const open = (
     events,
     complete,
     tailComplete: true,
+    connectedTail,
     visibleRow,
   });
 };
@@ -115,6 +118,16 @@ describe('ordinary thread opening evidence', () => {
         visibleRow: (id) => (id === '$first' ? undefined : id === '$later' ? '$group' : id),
       })
     ).toEqual(unread('$group'));
+  });
+
+  it('knows the first unread after a receipt inside the connected live tail', () => {
+    const newest = message('$newest', 35);
+    const events = [root, first, later, newest];
+    expect(open(events, { complete: false, threadReceipt: '$first' })).toEqual(unread('$later'));
+    // The same verified target in detached/supplemental history doesn't join the tail.
+    expect(
+      open(events, { complete: false, threadReceipt: '$first', connectedTail: [later, newest] })
+    ).toEqual(unread('$later', true));
   });
 
   it('distinguishes a verified gap candidate, an unknown receipt, and no receipt', () => {

@@ -60,13 +60,17 @@ export const useThreadOpeningReveal = ({
     viewKey,
     () => !opensAtLatest && !waitsForUnread
   );
-  const deadlineRef = useLatestRef(onDeadline);
   const expired = useViewScopedFlag(viewKey);
 
   const lastTileIndex = useMemo(
     () => (revealed ? -1 : rows.findLastIndex((row) => !reactionOrEditEvent(row))),
     [revealed, rows]
   );
+  const revealAfterDeadline = useLatestRef(() => {
+    // With no usable rows, only the loading UI is visible. Keep placement available for the
+    // first useful history, using the already-expired budget rather than starting a new timer.
+    if (lastTileIndex >= 0 && !onDeadline?.()) setRevealed(true);
+  });
   useLayoutEffect(() => {
     if (revealed) return;
     const scrollArea = scrollRef.current;
@@ -77,7 +81,7 @@ export const useThreadOpeningReveal = ({
       scrollArea.scrollHeight - scrollArea.clientHeight - scrollArea.scrollTop <= 1 &&
       !!scrollArea.querySelector(`[data-index="${lastTileIndex + indexOffset}"]`);
     if (atEnd || readerTookOver()) setRevealed(true);
-    else if (expired.current.value && !deadlineRef.current?.()) setRevealed(true);
+    else if (expired.current.value) revealAfterDeadline.current();
   }, [
     viewKey,
     opensAtLatest,
@@ -94,7 +98,7 @@ export const useThreadOpeningReveal = ({
     readerScrolled,
     readerTookOver,
     setRevealed,
-    deadlineRef,
+    revealAfterDeadline,
     expired,
   ]);
 
@@ -102,10 +106,10 @@ export const useThreadOpeningReveal = ({
     if (revealed) return undefined;
     const timer = setTimeout(() => {
       expired.current.value = true;
-      if (!deadlineRef.current?.()) setRevealed(true);
+      revealAfterDeadline.current();
     }, THREAD_REVEAL_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [deadlineRef, expired, revealed, setRevealed]);
+  }, [expired, revealAfterDeadline, revealed, setRevealed]);
 
   return !revealed;
 };

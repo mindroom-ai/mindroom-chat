@@ -108,7 +108,7 @@ import {
   getLongTextSource,
   subscribeLongTextHydration,
 } from '../matrix/protocol/longText';
-import { resolveThreadOpening } from './threadOpeningUnread';
+import { readThreadOpeningEvidence, resolveThreadOpening } from './threadOpeningUnread';
 import { hasThreadOpeningPreviewInView } from './timelineOpeningGeometry';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
@@ -331,7 +331,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadOpening = typeof openingDestination === 'object' ? openingDestination : undefined;
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
-  const incompleteOpening = openingDestination === 'gap' || !!unreadOpening?.incomplete;
+  const incompleteOpening = bottomFollow.hasThreadOpeningGap(visit);
   const mayHaveOpeningUnread =
     !!unreadOpening || openingDestination === 'pending' || openingDestination === 'gap';
   const opensAtLatest = openingAtLatest && !forkAt;
@@ -884,35 +884,66 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenBeforeFolding(event),
     [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
+  const timelineAtLiveEnd = isTimelineAtLiveEnd({
+    threadId,
+    liveTimelineLinked: true,
+    rangeAtEnd: true,
+    canPaginateThreadFront: threadState.canPaginateThreadFront,
+    threadTailLoaded,
+  });
+  const { open, history } = session.snapshot;
+  const openingHistory = useMemo(() => {
+    if (
+      !viewerId ||
+      !threadEvents.length ||
+      (openingDestination !== 'pending' && !incompleteOpening)
+    )
+      return undefined;
+    const tailComplete = timelineAtLiveEnd && !open.firstPaintHeld;
+    const complete = history.backwardBoundaryConfirmed && tailComplete;
+    const { thread } = threadState;
+    return {
+      room,
+      thread,
+      threadId,
+      viewerId,
+      events: ownThreadEvents,
+      complete,
+      tailComplete,
+      connectedTail: thread && threadTailLoaded && !complete ? getThreadTimelineEvents(thread) : [],
+    };
+  }, [
+    history.backwardBoundaryConfirmed,
+    incompleteOpening,
+    open.firstPaintHeld,
+    openingDestination,
+    ownThreadEvents,
+    room,
+    threadEvents.length,
+    threadId,
+    threadState.thread,
+    threadTailLoaded,
+    timelineAtLiveEnd,
+    viewerId,
+  ]);
   const serverSyncApplied = useServerSyncApplied(mx);
   const decideOpening = (deadline = false) => {
     if (!bottomFollow.isOpeningThread(visit) || bottomFollow.threadDestination(visit) !== 'pending')
       return false;
-    const { open, history } = session.snapshot;
     // A replayed sync can be missing a receipt this device just sent before a reload.
-    if (!deadline && (!serverSyncApplied || !open.settled || open.firstPaintHeld)) return false;
-    const choice =
-      viewerId && threadEvents.length
-        ? resolveThreadOpening({
-            room,
-            thread: threadState.thread,
-            threadId,
-            viewerId,
-            events: ownThreadEvents,
-            complete:
-              history.backwardBoundaryConfirmed && timelineAtLiveEnd && !open.firstPaintHeld,
-            tailComplete: timelineAtLiveEnd && !open.firstPaintHeld,
-            visibleRow: (id, event) => {
-              const anchor = attachmentSends.anchorByTail.get(id);
-              if (anchor && threadEventIndexMap.has(anchor)) return anchor;
-              return threadEventIndexMap.has(id) &&
-                !isHiddenBeforeTurnFolds(event) &&
-                !secretRequestTimeline.hiddenEventIds.has(id)
-                ? id
-                : undefined;
-            },
-          })
-        : 'gap';
+    if (!openingHistory || (!deadline && (!serverSyncApplied || !open.settled))) return false;
+    const choice = resolveThreadOpening({
+      ...openingHistory,
+      visibleRow: (id, event) => {
+        const anchor = attachmentSends.anchorByTail.get(id);
+        if (anchor && threadEventIndexMap.has(anchor)) return anchor;
+        return threadEventIndexMap.has(id) &&
+          !isHiddenBeforeTurnFolds(event) &&
+          !secretRequestTimeline.hiddenEventIds.has(id)
+          ? id
+          : undefined;
+      },
+    });
     if (!bottomFollow.resolveThreadOpening(visit, choice)) return false;
     forceLayoutRender();
     return true;
@@ -1044,13 +1075,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => new Set([...turnFolds.view.breaks].flatMap(([key, { open }]) => (open ? [] : [key]))),
     [turnFolds.view.breaks]
   );
-  const timelineAtLiveEnd = isTimelineAtLiveEnd({
-    threadId,
-    liveTimelineLinked: true,
-    rangeAtEnd: true,
-    canPaginateThreadFront: threadState.canPaginateThreadFront,
-    threadTailLoaded,
-  });
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
   // A short preview isn't evidence that the full answer fits at the live edge.
   const coldUnread = useMemo(() => {
@@ -1327,8 +1351,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     onDeadline: forkAt
       ? undefined
       : () => {
-          if (decideOpening(true)) return true;
-          if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+          // A choice made in this commit still needs its own render to place the viewport.
+          if (openingDestination === 'pending')
+            return bottomFollow.threadDestination(visit) !== 'pending' || decideOpening(true);
+          if (!openingAtLatest && bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
           return false;
         },
     rows: threadEvents,
@@ -1345,6 +1371,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!hideOpeningThreadRows && openingDestination === 'gap')
       bottomFollow.completeUnreadPlacement(visit);
   }, [bottomFollow, hideOpeningThreadRows, openingDestination, visit]);
+  useLayoutEffect(() => {
+    if (hideOpeningThreadRows || !incompleteOpening || !openingHistory?.tailComplete) return;
+    // Rows can fill the gap after the opening. Retire the read lock without selecting a new
+    // anchor or relabelling the approximate boundary as the true first unread.
+    if (
+      !readThreadOpeningEvidence(openingHistory).incomplete &&
+      bottomFollow.confirmThreadOpeningCoverage(visit)
+    )
+      forceLayoutRender();
+  }, [bottomFollow, hideOpeningThreadRows, incompleteOpening, openingHistory, visit]);
   const hasProvisionalTextInView = useCallback(() => {
     if (!mayHaveOpeningUnread) return false;
     if (coldUnread && bottomFollow.isOpeningThread(visit)) return true;
@@ -1708,7 +1744,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         <ThreadLoadingLines
           loadError={session.snapshot.open.loadError}
           loading={threadEvents.length === 0 && threadInitialRenderMode === 'loading'}
-          incompleteUnread={openingDestination === 'gap' && !hideOpeningThreadRows}
+          incompleteUnread={incompleteOpening && !unreadOpening && !hideOpeningThreadRows}
         />
       }
       scroll={scroll}
@@ -1751,7 +1787,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       tiles={{
         threadId,
         threadEvents,
-        threadUnreadIndex: unreadIndex,
+        threadUnreadIndex:
+          unreadOpening?.incomplete && !incompleteOpening ? undefined : unreadIndex,
         incompleteUnread: unreadOpening?.incomplete,
         unreadMarkerRef,
         threadLoadOlderAt,
