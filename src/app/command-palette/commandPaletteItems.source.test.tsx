@@ -161,15 +161,15 @@ it.each([
   ['en', 'overview Product Design', getSpaceLobbyPath],
   ['ar', 'كل سلاسل الرسائل في Product Design', getSpaceThreadsPath],
   ['ar', 'نظرة عامة على Product Design', getSpaceLobbyPath],
-  ['ja', 'Product Design のすべてのスレッド', getSpaceThreadsPath],
-  ['ja', 'Product Design の概要', getSpaceLobbyPath],
-  ['zh', 'Product Design 中的所有话题', getSpaceThreadsPath],
-  ['zh', 'Product Design 的概览', getSpaceLobbyPath],
+  ['ja', '製品設計 のすべてのスレッド', getSpaceThreadsPath, '製品設計'],
+  ['ja', '製品設計 の概要', getSpaceLobbyPath, '製品設計'],
+  ['zh', '产品设计 中的所有话题', getSpaceThreadsPath, '产品设计'],
+  ['zh', '产品设计 的概览', getSpaceLobbyPath, '产品设计'],
   ['zh-TW', 'Product Design 中的所有討論串', getSpaceThreadsPath],
   ['zh-TW', 'Product Design 的概覽', getSpaceLobbyPath],
 ] as const)(
   'opens the exact named space in %s for "%s" ahead of the longer current name',
-  async (language, searchText, path) => {
+  async (language, label, path, spaceName?: string) => {
     const i18n = language === 'en' ? i18next : createInstance();
     if (language !== 'en') {
       const [base, additions] = scopedCommandLocales[language];
@@ -178,8 +178,9 @@ it.each([
         resources: { [language]: { translation: mergeLocaleTrees(base, additions) } },
       });
     }
-    const current = makeSpace('a-ops', 'Product Design Ops');
-    const exact = makeSpace('z-design', 'Product Design');
+    const name = spaceName ?? 'Product Design';
+    const current = makeSpace('a-ops', `${name} Ops`);
+    const exact = makeSpace('z-design', name);
     const roomIds = [current.roomId, exact.roomId];
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: roomIds });
@@ -190,6 +191,8 @@ it.each([
       });
       const firstMatch = (text: string) =>
         getCommandPaletteLocalSections({ source, tab: 'all', searchText: text })[0]?.items[0];
+      const searchText =
+        language === 'en' || language === 'ar' ? label : label.replace(`${name} `, name);
       const item = firstMatch(searchText);
       act(() => item?.onSelect?.());
       expect(source.getPath()).toBe(path(exact.roomId));
@@ -198,7 +201,8 @@ it.each([
         expect(item).toMatchObject({ kind: 'action', title });
         expect(firstMatch(title)).toBe(item);
       } else if (language !== 'en') {
-        expect(item).toMatchObject({ kind: 'action', title: searchText });
+        expect(item).toMatchObject({ kind: 'action', title: label });
+        expect(firstMatch(label)).toBe(item);
       }
     } finally {
       cleanup();

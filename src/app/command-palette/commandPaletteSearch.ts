@@ -5,6 +5,7 @@ import {
   matchWord,
   originalRanges,
   prepareText,
+  startsWithUnspacedScript,
   type PreparedText,
   type TextRange,
 } from '../lib/fuzzyMatch';
@@ -112,9 +113,13 @@ export const commandPaletteSearchConfig = {
           if (!spaceName) return undefined;
           // Translations can isolate the name. Match both the typed and the copied label.
           const visibleTitle = title.replace(/[\u2066-\u2069]/g, '');
+          const suffix = visibleTitle.startsWith(`${spaceName} `)
+            ? visibleTitle.slice(spaceName.length + 1)
+            : '';
           return [
             title,
             ...(visibleTitle === title ? [] : [visibleTitle]),
+            ...(startsWithUnspacedScript(suffix) ? [spaceName + suffix] : []),
             ...(keywords ?? []).flatMap((keyword) => [
               `${keyword} ${spaceName}`,
               `${spaceName} ${keyword}`,
