@@ -1536,6 +1536,11 @@ const makeRoom = ({
     ).getTimelineSet = () => timelineSet;
   });
   const listeners = new Map<string | symbol, Set<(...args: unknown[]) => void>>();
+  const removeListener = vi.fn((event: string | symbol, handler: (...args: unknown[]) => void) => {
+    const handlers = listeners.get(event);
+    handlers?.delete(handler);
+    if (!handlers?.size) listeners.delete(event);
+  });
   const createThread = vi.fn(
     (
       threadId: string,
@@ -1638,11 +1643,8 @@ const makeRoom = ({
       handlers.add(handler);
       listeners.set(event, handlers);
     }),
-    removeListener: vi.fn((event, handler) => {
-      const handlers = listeners.get(event);
-      handlers?.delete(handler);
-      if (!handlers?.size) listeners.delete(event);
-    }),
+    off: removeListener,
+    removeListener,
   };
 };
 
