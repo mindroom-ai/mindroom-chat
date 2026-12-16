@@ -5,7 +5,7 @@ import { artworkWidth, dividerInset } from '../../ui/FileIdentity.css';
 const thumbSize = toRem(36);
 const rowGap = toRem(10);
 const rowInset = toRem(6);
-const detailInset = `calc(var(${artworkWidth}) + ${rowGap})`;
+const detailInset = `calc(${artworkWidth} + ${rowGap})`;
 
 export const UploadCard = style({
   minInlineSize: 0,

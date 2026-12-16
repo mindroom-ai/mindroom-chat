@@ -58,6 +58,26 @@ test('a short filename fits in both sent and staged rows on desktop @webkit', as
   }
 });
 
+test('the staged file divider starts at the filename @webkit', async ({ page }) => {
+  await page.goto('/e2e/fixtures/glass-surfaces.html?controls');
+  const name = page.getByTestId('upload').getByTitle('a.xlsx', { exact: true });
+  await expect(name).toBeVisible();
+  const { border, delta } = await name.evaluate((el) => {
+    const row = el.parentElement?.parentElement?.parentElement;
+    if (!row) throw new Error('Expected a staged file row');
+    const divider = getComputedStyle(row, '::before');
+    return {
+      border: divider.borderBlockStartStyle,
+      delta:
+        row.getBoundingClientRect().left +
+        parseFloat(divider.insetInlineStart) -
+        el.getBoundingClientRect().left,
+    };
+  });
+  expect(border).toBe('solid');
+  expect(delta).toBeCloseTo(0, 0);
+});
+
 test('a long filename truncates its stem but keeps the compound suffix on phones @webkit', async ({
   page,
 }) => {
