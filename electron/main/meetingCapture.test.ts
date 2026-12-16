@@ -383,17 +383,25 @@ describe('meeting capture host', () => {
     helper.emit('close');
   });
 
-  it('stops an unoffered native session before re-arming the verified watcher', () => {
-    const { helper, manager, events } = fixture();
-    manager.configure(config);
-    helper.emitMessage({ ...session, destinationId: '!unknown:example.test' });
-    expect(manager.status().activeSession).toBeNull();
-    expect(events.map(({ type }) => type)).not.toContain('session-started');
-    expect(helper.commands.slice(1)).toEqual([
-      { type: 'stop', sessionId: session.sessionId },
-      helper.commands[0],
-    ]);
-  });
+  it.each(['unoffered destination', 'newly ignored app'] as const)(
+    'stops a native session with %s before re-arming the verified watcher',
+    (reason) => {
+      const { helper, manager, events } = fixture();
+      manager.configure(config);
+      manager.configure({ ...config, ignoredBundleIds: [session.bundleId] });
+      const rejected =
+        reason === 'unoffered destination'
+          ? { ...session, destinationId: '!unknown:example.test', bundleId: 'example.other' }
+          : session;
+      helper.emitMessage(rejected);
+      expect(manager.status().activeSession).toBeNull();
+      expect(events.map(({ type }) => type)).not.toContain('session-started');
+      expect(helper.commands.slice(2)).toEqual([
+        { type: 'stop', sessionId: session.sessionId },
+        helper.commands[1],
+      ]);
+    }
+  );
 
   it('fails closed on an unexpected second native start instead of losing track of capture', () => {
     const { helper, manager, events } = fixture();

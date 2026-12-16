@@ -144,10 +144,14 @@ export function createMeetingController({
       dispatch: route,
     };
   };
-  const choices = async (ids: readonly string[]) => {
+  const choices = async (ids: readonly string[], automatic = false) => {
     const offeredHints = hints;
+    const prior = automatic && nativeConfig?.enabled ? configured : undefined;
     const checks = await Promise.allSettled(
-      [...new Set(ids)].slice(0, 20).map((id) => check(id, scope.signal))
+      [...new Set(ids)].slice(0, 20).map(async (id) => {
+        const dispatch = prior?.get(id)?.dispatch;
+        return check(id, scope.signal, dispatch?.authorize() ? dispatch : undefined);
+      })
     );
     return checks.flatMap((result) =>
       result.status === 'fulfilled' ? [{ ...result.value, hints: offeredHints }] : []
@@ -168,11 +172,25 @@ export function createMeetingController({
       eligible(id) &&
       dispatch.authorize() &&
       (personal || !privateIds.has(id));
-    // Replace the prior helper/config together. An outstanding prompt in the old helper cannot
-    // send a late start after we reinterpret a choice (even a reused room ID).
-    if (configured.size && (!enabled || nativeConfig?.enabled || !rooms.some(usable)))
+    let verified = rooms.filter(usable);
+    // Keep native episodes only when every still-authorized automatic offer has the same consent identity.
+    const sameOffer =
+      verified.length === configured.size &&
+      verified.every(({ destination, dispatch }) => {
+        const old = configured.get(destination.id);
+        return (
+          old?.dispatch === dispatch &&
+          old.destination.label === destination.label &&
+          old.destination.personal === destination.personal
+        );
+      });
+    if (
+      configured.size &&
+      (!enabled || !verified.length || (nativeConfig?.enabled && !sameOffer))
+    ) {
       await turnOff();
-    const verified = rooms.filter(usable);
+      verified = rooms.filter(usable);
+    }
     if (scope.signal.aborted || occupied() || !verified.length) return false;
     const ignored = hints?.ignored ?? [];
     const observeOnly =
@@ -225,24 +243,13 @@ export function createMeetingController({
       }
       return;
     }
-    const restore = afterSession && !dirty && nativeConfig?.enabled ? nativeConfig : undefined;
-    if ((!dirty && !restore) || busy()) return;
+    if ((!dirty && !(afterSession && nativeConfig?.enabled)) || busy()) return;
     dirty = false;
     if (view.status?.supported === false || (!configured.size && !hints?.enabled)) return;
     update({ pending: true });
     try {
-      if (
-        restore &&
-        !scope.signal.aborted &&
-        [...configured.values()].every(
-          ({ destination, dispatch }) => eligible(destination.id) && dispatch.authorize()
-        )
-      ) {
-        status(await host.setWatcherConfig(restore));
-        return;
-      }
       const current = hints;
-      const rooms = current?.enabled ? await choices(current.roomIds) : [];
+      const rooms = current?.enabled ? await choices(current.roomIds, true) : [];
       if (!scope.signal.aborted && current === hints) {
         if (occupied()) {
           dirty = true;
@@ -313,7 +320,13 @@ export function createMeetingController({
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
     const choice = configured.get(native.destinationId);
-    if (occupied() || !choice || (!view.prompting && !(nativeConfig?.enabled && hints?.enabled))) {
+    if (
+      occupied() ||
+      !choice ||
+      (!view.prompting && !(nativeConfig?.enabled && hints?.enabled)) ||
+      hints?.ignored.includes(native.bundleId) ||
+      nativeConfig?.ignoredBundleIds?.includes(native.bundleId)
+    ) {
       const incumbent = active;
       const offered = configured;
       if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });

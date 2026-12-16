@@ -80,13 +80,18 @@ function rig() {
       })
   );
   let authorized = true;
+  let generation = 0;
+  const resolveDispatch = vi.fn(async (_id: string, _signal: AbortSignal, _explicit: boolean) => {
+    const elected = generation;
+    return {
+      http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
+      authorize: () => authorized && elected === generation,
+    };
+  });
   const showLive = vi.fn();
   const controller = createMeetingController({
     host,
-    resolveDispatch: async () => ({
-      http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
-      authorize: () => authorized,
-    }),
+    resolveDispatch,
     eligible: () => true,
     open: vi.fn(),
     showLive,
@@ -122,6 +127,10 @@ function rig() {
     speech,
     posts,
     request,
+    resolveDispatch,
+    changeAuthority: () => {
+      generation += 1;
+    },
     send,
     confirmDelivery,
     showLive,
@@ -470,7 +479,7 @@ it.each(['resume', 'refresh preferences', 'opt out', 'opt out live', 'dispose'] 
           : afterDelivery === 'resume'
             ? [armed]
             : afterDelivery === 'refresh preferences'
-              ? [off, { ...armed, ignoredBundleIds: ['example.changed'] }]
+              ? [{ ...armed, ignoredBundleIds: ['example.changed'] }]
               : [off]
       );
       if (afterDelivery === 'resume')
@@ -620,19 +629,108 @@ it.each(['unchanged', 'hints changed', 'stop failed'] as const)(
         x.host.setWatcherConfig.mock.calls.map(([{ enabled, destinations }]) =>
           destinations.length ? enabled : 'release'
         )
-      ).toEqual(scenario === 'unchanged' ? [true, true] : [true, 'release', true]);
+      ).toEqual(scenario === 'stop failed' ? [true, 'release', true] : [true, true]);
     } finally {
       vi.useRealTimers();
     }
   }
 );
 
+it('rechecks the whole automatic offer in place on a policy-only edit', async () => {
+  const x = rig();
+  const options = {
+    enabled: true,
+    preferred: personal.id,
+    ignored: [],
+    roomIds: [shared.id, personal.id],
+  };
+  x.controller.setWatcher(options);
+  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledOnce());
+  x.emit({ type: 'prompt-dismissed' });
+  x.controller.setWatcher({
+    ...options,
+    roomIds: [personal.id, shared.id],
+    ignored: ['example.unrelated'],
+  });
+  await vi.waitFor(() =>
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].ignoredBundleIds).toEqual([
+      'example.unrelated',
+    ])
+  );
+  expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+    true,
+    true,
+  ]);
+  expect(x.request.mock.calls.map(([path]) => path)).toHaveLength(4);
+  expect(x.resolveDispatch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['label', 'privacy', 'dispatch', 'missing', 'revoked'] as const)(
+  'releases an automatic offer if its verified identity changes (%s)',
+  async (change) => {
+    const x = rig();
+    const options = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
+    x.controller.setWatcher(options);
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledOnce());
+    if (change === 'label') x.setDestination({ ...shared, label: 'Changed' });
+    if (change === 'privacy') x.setDestination({ ...shared, isPersonalAssistant: true });
+    if (change === 'dispatch') x.changeAuthority();
+    if (change === 'missing') x.setDestination(undefined);
+    if (change === 'revoked') x.revoke();
+    x.controller.setWatcher({ ...options, ignored: ['example.unrelated'] });
+    const replace = change !== 'missing' && change !== 'revoked';
+    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(replace ? 3 : 2));
+    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual(
+      replace ? [true, false, true] : [true, false]
+    );
+    expect(x.resolveDispatch).toHaveBeenCalledTimes(
+      change === 'dispatch' || change === 'revoked' ? 2 : 1
+    );
+  }
+);
+
+it('does not reuse an explicit manual dispatch for the same automatic room', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.controller.setWatcher({ enabled: true, preferred: null, ignored: [], roomIds: [shared.id] });
+  x.emit({ type: 'prompt-dismissed' });
+  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+  expect(x.resolveDispatch.mock.calls.map(([id, , explicit]) => [id, explicit])).toEqual([
+    [shared.id, true],
+    [shared.id, false],
+  ]);
+});
+
+it('stops a start racing the live newly ignored policy before admitting a call', async () => {
+  const x = rig();
+  const options = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
+  x.controller.setWatcher(options);
+  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledOnce());
+  let verify!: (value: typeof shared) => void;
+  x.request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        verify = resolve;
+      })
+  );
+  x.controller.setWatcher({ ...options, ignored: ['org.example.app'] });
+  await vi.waitFor(() => expect(verify).toBeTypeOf('function'));
+  x.consent();
+  verify(shared);
+  await vi.waitFor(() =>
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0].ignoredBundleIds).toEqual(['org.example.app'])
+  );
+  expect(x.host.stop).toHaveBeenCalledExactlyOnceWith('native-1');
+  expect(x.posts()).toEqual([]);
+  expect(x.controller.get().recording).toBeUndefined();
+});
+
 it.each([false, true])(
   'keeps a healthy watcher after replacement (failed first: %s)',
   async (fails) => {
     vi.useFakeTimers();
     try {
-      const { controller, emit, host } = rig();
+      const { controller, emit, host, setDestination } = rig();
       const initial = await host.getStatus();
       let fail = false;
       host.setWatcherConfig.mockImplementation(async ({ enabled }) => {
@@ -647,16 +745,21 @@ it.each([false, true])(
       expect(controller.get().status?.watcherEnabled).toBe(true);
 
       fail = fails;
-      controller.setWatcher({ ...options, ignored: ['example.test.ignored'] });
+      setDestination({ ...shared, label: 'Renamed' });
+      controller.setWatcher({ ...options });
       await vi.advanceTimersByTimeAsync(0);
-      expect(host.setWatcherConfig).toHaveBeenCalledTimes(3);
+      expect(host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+        true,
+        false,
+        true,
+      ]);
       expect(controller.get().status?.watcherEnabled).toBe(!fails);
 
       fail = false;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(controller.get().status?.watcherEnabled).toBe(true);
       await vi.advanceTimersByTimeAsync(120_000);
-      expect(host.setWatcherConfig).toHaveBeenCalledTimes(fails ? 5 : 3);
+      expect(host.setWatcherConfig).toHaveBeenCalledTimes(fails ? 4 : 3);
     } finally {
       vi.useRealTimers();
     }
@@ -750,12 +853,12 @@ it.each([false, true])(
     await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
     if (stopFailed) x.host.stop.mockRejectedValueOnce(new Error('Host unavailable'));
     x.consent(personal.id);
-    await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(3));
-    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
-      true,
-      false,
-      true,
-    ]);
+    await vi.waitFor(() =>
+      expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(stopFailed ? 3 : 2)
+    );
+    expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual(
+      stopFailed ? [true, false, true] : [true, true]
+    );
     expect(x.request).toHaveBeenCalledTimes(2);
     expect(x.posts()).toEqual([]);
   }

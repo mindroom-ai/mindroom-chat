@@ -289,7 +289,7 @@ export class MeetingCaptureManager {
           return;
         }
         const destination = this.config.destinations.find(({ id }) => id === started.destinationId);
-        if (!destination) {
+        if (!destination || this.config.ignoredBundleIds?.includes(started.bundleId)) {
           this.write({ type: 'stop', sessionId: started.sessionId });
           // Native consumed its prompt, but this rejected start never reaches the owner.
           if (this.config.enabled) this.sendConfig();
