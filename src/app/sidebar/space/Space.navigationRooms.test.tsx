@@ -891,6 +891,7 @@ describe('Space navigation', () => {
     ) => {
       const event = {
         getType: () => opts.type ?? (opts.redaction ? 'm.room.redaction' : 'm.room.message'),
+        getContent: () => ({}),
         getStateKey: () => opts.stateKey,
         getRelation: () => (opts.replace ? { rel_type: RelationType.Replace } : null),
         isRedacted: () => false,

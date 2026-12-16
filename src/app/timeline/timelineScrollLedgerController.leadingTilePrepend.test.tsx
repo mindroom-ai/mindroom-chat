@@ -11,11 +11,7 @@ import {
   observeElementOffset,
   observeElementRect,
 } from '@tanstack/virtual-core';
-import {
-  EXPAND_ALL_LINE_ESTIMATE_PX,
-  ROOM_INTRO_KEY,
-  THREAD_LOAD_OLDER_KEY,
-} from './roomTimelineRows';
+import { ROOM_INTRO_KEY, THREAD_LOAD_OLDER_KEY } from './roomTimelineRows';
 import * as threadHistoryAnchorPlan from './threadHistoryAnchorPlan';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import {
@@ -27,6 +23,7 @@ import { useVirtualPaginator } from './useVirtualPaginator';
 import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 
 const ROW_HEIGHT = 100;
+const LEADING_PIN_PX = 48;
 const THREAD_LOAD_OLDER_PX = 40;
 const VIEWPORT_HEIGHT = 600;
 const estimateAnswer = (key: string, height: number) => (key === '$answer' ? ROW_HEIGHT : height);
@@ -174,7 +171,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     stableKeyExtractor?: boolean;
   }) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
-    const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : EXPAND_ALL_LINE_ESTIMATE_PX;
+    const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : LEADING_PIN_PX;
     const onAttach = vi.fn<(node: Element) => void>();
     const onResizeReport = vi.fn();
     const resizeReports = new Map<Element, ResizeObserverCallback>();
@@ -712,7 +709,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
 
   const expectItem0PrependHolds = async (initialScrollTop: number, thread: boolean) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
-    const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : EXPAND_ALL_LINE_ESTIMATE_PX;
+    const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : LEADING_PIN_PX;
     const prefix = thread ? '$reply-' : '$ev-';
     const rows = rangeKeys(prefix, 40);
     const { scrollElement, flushKeys, getTileY } = await mountTimeline({
@@ -733,7 +730,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
   };
 
   it.each([0, 12, 200])(
-    'holds the oldest visible room message when a backward page lands after [+all] at scrollTop=%i',
+    'holds the oldest visible room message when a backward page lands after leading pins at scrollTop=%i',
     (scrollTop) => expectItem0PrependHolds(scrollTop, false)
   );
 
@@ -812,13 +809,13 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     expect(getTileY('$thread-root')).toBe(rootYBefore);
   });
 
-  it('keeps the first message at y=22 when useVirtualPaginator widens backward at scrollTop=0', async () => {
+  it('keeps the first message at y=0 when useVirtualPaginator widens backward at scrollTop=0', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     setNavigator(SAFARI_MAC_UA, 'MacIntel', 0);
     vi.stubGlobal('ResizeObserver', NoopObserver);
     vi.stubGlobal('IntersectionObserver', NoopObserver);
     const allRows = rangeKeys('$ev-', 80);
-    let totalHeight = 41 * ROW_HEIGHT;
+    let totalHeight = 40 * ROW_HEIGHT;
     const scrollElement = createScrollElement(() => totalHeight, 1000);
     const root = mountRoot(scrollElement);
 
@@ -831,16 +828,14 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       const [range, setRange] = useState({ start: 40, end: 80 });
       mounted.range = range;
       const windowRows = allRows.slice(range.start, range.end);
-      const keys = [ROOM_INTRO_KEY, ...windowRows];
+      const keys = windowRows;
       const getScrollElement = useCallback(() => scrollElement, []);
       const controller = useTimelineScrollLedgerController({
-        estimateSize: (index = 0) =>
-          keys[index] === ROOM_INTRO_KEY ? EXPAND_ALL_LINE_ESTIMATE_PX + 0.5 : ROW_HEIGHT,
+        estimateSize: () => ROW_HEIGHT,
         getItemKey: (index) => keys[index] ?? index,
         getScrollElement,
         itemCount: keys.length,
         roomId: '!room:example.org',
-        anchorSkipLeading: 1,
         canLoadOlder: range.start > 0,
       });
       mounted.virtualizer = controller.virtualizer;
@@ -859,8 +854,6 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       });
 
       const holdOffset = readVirtualizerHoldOffset(controller.virtualizer);
-      const tileHeight = (key: string) =>
-        key === ROOM_INTRO_KEY ? EXPAND_ALL_LINE_ESTIMATE_PX : ROW_HEIGHT;
       return (
         <div ref={controller.virtualInnerRef} style={{ position: 'relative', height: totalHeight }}>
           {range.start > 0 && (
@@ -875,7 +868,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
               style={{ position: 'absolute', top: -holdOffset, height: 1 }}
             />
           )}
-          {renderTiles(controller.virtualizer.getVirtualItems(), measureTile, tileHeight)}
+          {renderTiles(controller.virtualizer.getVirtualItems(), measureTile, () => ROW_HEIGHT)}
         </div>
       );
     }
@@ -889,14 +882,14 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
       return el ? Number.parseFloat(el.style.top) - scrollElement.scrollTop : undefined;
     };
 
-    // Scrolling to 0 widens one page (40 -> 32) without cascading and keeps $ev-40 at y=22.
+    // Scrolling to 0 widens one page (40 -> 32) without cascading and keeps $ev-40 at y=0.
     flushSync(() => {
       scrollElement.scrollTop = 0;
       scrollElement.dispatchEvent(new Event('scroll'));
     });
     expect(mounted.range!.start).toBe(32);
     expect(scrollElement.scrollTop).toBe(800);
-    expect(yOf('$ev-40')).toBe(EXPAND_ALL_LINE_ESTIMATE_PX);
+    expect(yOf('$ev-40')).toBe(0);
 
     // Same at scrollTop=0 during a live desktop WebKit wheel: holds +800 then flushes cleanly.
     scrollElement.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
@@ -907,12 +900,12 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     expect(mounted.range!.start).toBe(24);
     expect(scrollElement.scrollTop).toBe(0);
     expect(readVirtualizerHoldOffset(mounted.virtualizer!)).toBe(800);
-    expect(yOf('$ev-32')).toBe(EXPAND_ALL_LINE_ESTIMATE_PX);
+    expect(yOf('$ev-32')).toBe(0);
 
     vi.advanceTimersByTime(300);
     expect(readVirtualizerHoldOffset(mounted.virtualizer!)).toBe(0);
     expect(scrollElement.scrollTop).toBe(800);
-    expect(yOf('$ev-32')).toBe(EXPAND_ALL_LINE_ESTIMATE_PX);
+    expect(yOf('$ev-32')).toBe(0);
   });
 
   const runDirectVirtualizerPrepend = (extra?: {
@@ -926,7 +919,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     const opts = () => ({
       count: keys.length,
       getScrollElement: () => scrollElement,
-      estimateSize: (index: number) => (keys[index] === ROOM_INTRO_KEY ? 22 : ROW_HEIGHT),
+      estimateSize: (index: number) =>
+        keys[index] === ROOM_INTRO_KEY ? LEADING_PIN_PX : ROW_HEIGHT,
       getItemKey: (index: number) => keys[index]!,
       anchorTo: 'end' as const,
       scrollEndThreshold: -1,
@@ -955,7 +949,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     expect(rawItem1).toBe('$ev-0');
     expect(scrollElement.scrollTop).toBe(300);
     const ev0 = virtualizer.getVirtualItems().find((item) => item.key === '$ev-0');
-    expect(ev0!.start - scrollElement.scrollTop).toBe(22);
+    expect(ev0!.start - scrollElement.scrollTop).toBe(LEADING_PIN_PX);
   });
 
   it('defaults anchorSkipLeading to 0 (upstream behaviour: anchors on item 0)', () => {

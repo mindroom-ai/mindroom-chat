@@ -2286,8 +2286,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> quitó el tema"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expandir todos los mensajes largos",
-        "collapseAllLong": "Contraer todos los mensajes largos",
         "showFullMessage": "Mostrar mensaje completo"
       },
       "compactRoomEmptyState": {
@@ -2701,6 +2699,33 @@
         "kept": "Tu borrador se mantiene tal cual. Copia la solicitud para añadirla tú.",
         "copied": "Solicitud copiada. Pégala en tu borrador."
       }
+    },
+    "personalCodex": {
+      "title": "Mis cuentas de Codex",
+      "organizationUsage": "Uso de la organización",
+      "description": "Actividad de MindRoom etiquetada para cada conexión durante los últimos siete días. Las estimaciones a precios de API no son facturas. Las lecturas de cuota se actualizan con el uso de Codex y pueden incluir otras aplicaciones.",
+      "server": "Servidor",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Actualizar mis cuentas de Codex",
+      "loading": "Comprobando tus cuentas de Codex…",
+      "pending": "El informe de actividad aún se está preparando. La cuota puede aparecer antes. Puedes actualizar de nuevo.",
+      "unavailable": "El informe personal no está disponible en este servidor.",
+      "empty": "No se han notificado conexiones personales de Codex.",
+      "defaultConnection": "Conexión predeterminada",
+      "notReported": "Sin datos",
+      "apiEstimate": "Estimación de API: {{cost}}",
+      "partial": "Datos parciales",
+      "asOf": "Actividad al {{time}} UTC",
+      "observed": "Cuota observada el {{time}} UTC",
+      "expired": "Ha vencido un período de cuota. A la espera de una nueva lectura.",
+      "details": "Detalles de actividad y cuota",
+      "daily": "Actividad diaria (UTC)",
+      "history": "Lecturas de cuota (UTC)",
+      "primary": "Período principal",
+      "secondary": "Período secundario",
+      "used": "{{percent}} usado",
+      "pace": "Al ritmo reciente, se podría usar un {{percent}} hasta el restablecimiento.",
+      "paceExhausted": "Al ritmo reciente, la cuota podría agotarse antes del restablecimiento."
     },
     "usage": {
       "title": "Uso y límites",

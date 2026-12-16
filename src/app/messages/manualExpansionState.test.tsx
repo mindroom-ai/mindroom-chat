@@ -2,9 +2,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DISCLOSURE_KEY_PREFIX,
   ManualExpansionStateContext,
-  clearBulkExpansionOverrides,
   hasOpenReplyDisclosure,
   replyDisclosureScope,
   usePersistedDisclosure,
@@ -132,23 +130,6 @@ describe('manualExpansionState disclosure helpers', () => {
     expect(isOpen()).toBe(false);
     expect(state.has(key1)).toBe(false);
     expect(state.has(key2)).toBe(false);
-  });
-
-  it('clearBulkExpansionOverrides clears outer keys while preserving disclosure keys', () => {
-    const scope = replyDisclosureScope('!room:example.org', '$reply')!;
-    const state = new Map<string, boolean>([
-      ['$msg1', true],
-      ['finished-work:$reply', false],
-      [`${scope}reasoning`, true],
-      [`${DISCLOSURE_KEY_PREFIX}custom`, true],
-    ]);
-
-    clearBulkExpansionOverrides(state);
-
-    expect([...state.entries()]).toEqual([
-      [`${scope}reasoning`, true],
-      [`${DISCLOSURE_KEY_PREFIX}custom`, true],
-    ]);
   });
 
   it('hasOpenReplyDisclosure ignores hidden cog children when tools are hidden and the cog is closed', () => {

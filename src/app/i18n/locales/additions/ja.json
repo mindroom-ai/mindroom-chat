@@ -2178,8 +2178,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> がトピックを削除しました"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "長いメッセージをすべて展開",
-        "collapseAllLong": "長いメッセージをすべて折りたたむ",
         "showFullMessage": "メッセージ全体を表示"
       },
       "compactRoomEmptyState": {
@@ -2519,6 +2517,33 @@
         "kept": "下書きはそのまま残しました。依頼文をコピーして自分で追加してください。",
         "copied": "依頼文をコピーしました。下書きに貼り付けてください。"
       }
+    },
+    "personalCodex": {
+      "title": "自分の Codex アカウント",
+      "organizationUsage": "組織の使用状況",
+      "description": "接続ごとにタグ付けされた過去 7 日間の MindRoom の利用状況です。API 料金の見積もりは請求額ではありません。クォータの測定値は Codex の使用時に更新され、他のアプリでの使用を含む場合があります。",
+      "server": "サーバー",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "自分の Codex アカウントを更新",
+      "loading": "Codex アカウントを確認中…",
+      "pending": "利用状況レポートを準備しています。クォータが先に表示されることがあります。もう一度更新できます。",
+      "unavailable": "このサーバーでは個人レポートを利用できません。",
+      "empty": "個人用の Codex 接続は報告されていません。",
+      "defaultConnection": "既定の接続",
+      "notReported": "報告なし",
+      "apiEstimate": "API 見積もり：{{cost}}",
+      "partial": "一部のデータのみ",
+      "asOf": "{{time}} UTC 時点の利用状況",
+      "observed": "クォータ測定：{{time}} UTC",
+      "expired": "クォータの期間が終了しました。次の測定を待っています。",
+      "details": "利用状況とクォータの詳細",
+      "daily": "日別の利用状況 (UTC)",
+      "history": "クォータの測定履歴 (UTC)",
+      "primary": "主クォータ期間",
+      "secondary": "副クォータ期間",
+      "used": "{{percent}} 使用済み",
+      "pace": "最近のペースでは、リセットまでに約 {{percent}} を使う見込みです。",
+      "paceExhausted": "最近のペースでは、リセット前にクォータを使い切る可能性があります。"
     },
     "usage": {
       "title": "使用量と上限",
