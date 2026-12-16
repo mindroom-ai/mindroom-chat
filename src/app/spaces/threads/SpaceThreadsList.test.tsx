@@ -110,7 +110,7 @@ const renderScenario = ({
 } & Partial<
   Pick<
     AllThreadsListProps,
-    'columns' | 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey'
+    'columns' | 'sections' | 'pinnedKeys' | 'scrollMemory' | 'scrollMemoryKey' | 'timeBands'
   >
 >) => {
   const needsYouKeys = new Set(props.sections?.find(({ id }) => id === 'needsYou')?.rootIds);
@@ -399,6 +399,39 @@ describe('AllThreadsList in a Space', () => {
     expect(screen.getByTestId('mock-thread-actions-menu')).toBeTruthy();
     rerenderProps({ roomsById: new Map([[ROOM_A, roomsById.get(ROOM_A)!]]) });
     expect(screen.queryByTestId('mock-thread-actions-menu')).toBeNull();
+  });
+
+  it('does not fold over This Week when resolving the last Today card', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 29, 12));
+    const layout = standInForListMotion();
+    const selector = '[data-time-band], [data-motion-row]';
+    layout.rects.mockImplementation(function rect(this: HTMLElement) {
+      const item = this.closest(selector);
+      const index = item ? [...document.querySelectorAll(selector)].indexOf(item) : -1;
+      return index < 0 ? new DOMRect(0, 0, 320, 500) : new DOMRect(0, index * 80, 320, 80);
+    });
+    const a = entry(ROOM_A, '$a', 'First today', { lastActivityTs: Date.now() });
+    const b = entry(ROOM_A, '$b', 'Last today', { lastActivityTs: Date.now() - 60_000 });
+    const c = entry(ROOM_A, '$c', 'This week', { lastActivityTs: Date.now() - 86_400_000 });
+    const { container, shellOf, rerenderProps } = renderScenario({
+      rooms: [makeRoom(ROOM_A, 'Engineering', { knownRootIds: ['$a', '$b', '$c'] })],
+      entries: [a, b, c],
+      timeBands: true,
+    });
+    const resolve = shellOf(ROOM_A, '$b').querySelector('[data-compact-thread-resolve]')!;
+    const band = container.querySelector('[data-time-band="thisWeek"]')!;
+    const oldTop = resolve.getBoundingClientRect().top;
+    expect(band.getBoundingClientRect().top).toBeGreaterThan(oldTop);
+    await act(async () => {
+      fireEvent.click(resolve);
+      expect(resolve.closest('[data-motion-row]')?.hasAttribute('data-motion-fold')).toBe(true);
+      rerenderProps({ entryKeys: [a.key, c.key] });
+    });
+
+    expect(band.getBoundingClientRect().top).toBe(oldTop);
+    expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
+    expect(layout.glided()).toContain(c.key);
   });
 
   it('does not hold a Grouped survivor under a newly appearing Done toggle', async () => {
