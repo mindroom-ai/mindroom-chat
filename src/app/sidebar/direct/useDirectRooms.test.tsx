@@ -271,11 +271,17 @@ describe('useDirectRooms', () => {
     }
   });
 
-  it('uses the bundled conversation reply, not the newer thread title or edit', async () => {
+  it.each(['standard', 'extended'])('counts only bundled replies (%s)', async (slot) => {
     const { mx, ada, bo } = sdkRooms();
-    const raw = { ...structuredClone(titleLastSummary), room_id: ada.roomId };
-    const summary = raw.unsigned['m.relations']['m.thread'];
-    const reply = summary['io.mindroom.latest_reply'];
+    const root = structuredClone(titleLastSummary);
+    const bundle = root.unsigned['m.relations']['m.thread'];
+    const { 'io.mindroom.latest_reply': reply, ...standard } = bundle;
+    const summary = slot === 'extended' ? bundle : standard;
+    const raw = {
+      ...root,
+      room_id: ada.roomId,
+      unsigned: { 'm.relations': { 'm.thread': summary } },
+    };
     const title = summary.latest_event;
     const earlier = new MatrixEvent({
       ...raw,
@@ -291,8 +297,6 @@ describe('useDirectRooms', () => {
       await add(bo, event(bo.roomId, raw.origin_server_ts));
       const subscriptions = ada.listenerCount(ThreadEvent.Update);
       const { order, snapshots } = mount(mx, [bo.roomId, ada.roomId]);
-      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
-      expect(order()).toEqual([ada.roomId, bo.roomId]);
       const renders = snapshots.length;
 
       const scans = vi.spyOn(ada, 'getThreads');
@@ -312,11 +316,15 @@ describe('useDirectRooms', () => {
         return act(() => add(ada, next));
       };
       expect(peekRetainedThreadSummaryReply(thread)?.getId()).toBe(reply.event_id);
-      expect(thread.findEventById(title.event_id)).toBeUndefined();
-      await redact(title);
-      expect(thread.replyToEvent?.isRedacted()).toBe(true);
-      expect(order()).toEqual([ada.roomId, bo.roomId]);
-      expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+      if (slot === 'extended') {
+        expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+        expect(order()).toEqual([ada.roomId, bo.roomId]);
+        expect(thread.findEventById(title.event_id)).toBeUndefined();
+        await redact(title);
+        expect(thread.replyToEvent?.isRedacted()).toBe(true);
+        expect(order()).toEqual([ada.roomId, bo.roomId]);
+        expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+      }
 
       await redact(reply);
       expect(order()).toEqual([bo.roomId, ada.roomId]);

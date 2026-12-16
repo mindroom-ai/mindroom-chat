@@ -14,8 +14,6 @@ import {
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
-import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isHiddenReferenceEvent, reactionOrEditEvent } from '../../matrix/room';
 import { subscribeAgentTrust } from '../../matrix/protocol/agentTrustStore';
@@ -79,19 +77,13 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
           ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
           : !hasLoadedFirstThreadPage(thread)
       ) {
-        // A title can displace a detached reply, and redacting it erases its title marker.
+        // Use the SDK bundle, not a watcher-only copy the SDK cannot redact.
+        const bundled = getBundledThreadPreviews(room, thread.rootEvent, {
+          bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
+        }).reply;
         const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
-        for (const previous of [
-          // With no SDK head, only use a bundle the SDK knows how to redact.
-          reply ? peekRetainedThreadSummaryReply(thread) : undefined,
-          getBundledThreadPreviews(room, thread.rootEvent, {
-            bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
-          }).reply,
-        ]) {
-          if (!previous || !isActivityMessageEvent(previous, room)) continue;
-          const id = previous.getId();
-          if (id && (id === redactedId || isKnownRedactedEventId(room, id))) continue;
-          maxTs = Math.max(maxTs, validTs(previous.getTs()));
+        if (bundled && bundled.getId() !== redactedId && isActivityMessageEvent(bundled, room)) {
+          maxTs = Math.max(maxTs, validTs(bundled.getTs()));
         }
       }
     }
