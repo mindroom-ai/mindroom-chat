@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
-import { DefaultReset, color, toRem } from 'folds';
+import { DefaultReset, color } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { motion } from '../ui/styles/Motion.css';
 
 // The navigation drawer's motion (`PhoneNavDrawer.css.ts`), from the other edge; reduced motion
@@ -30,7 +31,7 @@ export const Scrim = style([
 
 /**
  * The sheet, as wide as the drawer: off screen past the end edge until it is out. Like the drawer,
- * it rounds its one free lower corner to 28 px: the top meets the bar and the other edges meet the
+ * it rounds its one free lower corner: the top meets the bar and the other edges meet the
  * screen.
  */
 export const Panel = style([
@@ -47,7 +48,7 @@ export const Panel = style([
     boxShadow: `0 0 24px ${color.Other.Shadow}`,
     // Cast the shadow to the side only, never upward onto the top bar.
     clipPath: 'inset(0 -48px)',
-    borderEndStartRadius: toRem(28),
+    borderEndStartRadius: corner.dialog,
     // The last member rows stay inside the round corner.
     overflow: 'clip',
     // The last members clear the home indicator.

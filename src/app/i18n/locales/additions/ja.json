@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "コンパクト表示",
+        "useRoomDefault": "ルームの既定の表示を使用",
         "threadFiltersActive": "スレッドフィルター（有効）",
         "mindroomSettings": "MindRoom設定"
       },

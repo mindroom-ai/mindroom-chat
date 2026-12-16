@@ -1,5 +1,5 @@
-/** Corner radius, in px, of a phone's navigation drawer and members sheet over the page. */
-export const PHONE_SHEET_RADIUS = 28;
+/** Radius, in px, of the one corner exposed over the page on either phone sheet. */
+export const PHONE_SHEET_RADIUS = 20;
 
 /** An element's corner radii in px: top-left, top-right, bottom-right, bottom-left. */
 export const cornersOf = (element: Element): number[] => {

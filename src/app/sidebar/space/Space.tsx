@@ -359,7 +359,7 @@ export function Space() {
           </div>
         }
       >
-        <Box direction="Column" gap="300">
+        <Box direction="Column" gap="300" className={spaceSectionCss.RoomListRowSize}>
           <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (

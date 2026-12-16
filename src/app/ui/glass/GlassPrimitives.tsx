@@ -30,6 +30,7 @@ import {
 } from './SurfaceContext';
 import {
   chipSurface,
+  dialogSurface,
   iconButtonSurface,
   inheritSurface,
   menuDividerSurface,
@@ -192,6 +193,7 @@ export const Modal = as<'div', ModalProps>(
             className={classNames(
               surface.className,
               appearance === 'glass' && glassScrollPanel,
+              dialogSurface,
               className
             )}
           >
@@ -225,6 +227,7 @@ export const Dialog = as<'div', DialogProps>(
             className={classNames(
               surface.className,
               appearance === 'glass' && glassScrollPanel,
+              dialogSurface,
               className
             )}
           >

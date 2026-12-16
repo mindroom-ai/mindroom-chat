@@ -56,7 +56,7 @@ export function HelpTab({ inTopBar = false, className }: HelpTabProps) {
         <IconButton
           className={className}
           size="400"
-          radii="Pill"
+          radii="400"
           variant="Background"
           aria-label={label}
           aria-haspopup="menu"

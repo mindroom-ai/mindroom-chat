@@ -2420,6 +2420,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "عرض مدمج",
+        "useRoomDefault": "استخدام العرض الافتراضي للغرفة",
         "threadFiltersActive": "عوامل تصفية سلاسل المحادثات (مفعّلة)",
         "mindroomSettings": "إعدادات MindRoom"
       },

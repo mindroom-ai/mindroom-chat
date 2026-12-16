@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "紧凑视图",
+        "useRoomDefault": "使用房间默认视图",
         "threadFiltersActive": "讨论串过滤器（已启用）",
         "mindroomSettings": "MindRoom 设置"
       },

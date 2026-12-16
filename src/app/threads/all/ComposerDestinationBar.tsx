@@ -189,6 +189,9 @@ export function ComposerDestinationBar({
             <Text as="span" size="T200" priority="300" className={css.DestinationLabel}>
               {recentLabel}
             </Text>
+            <span className={css.RecentDestinationClock} aria-hidden="true">
+              <Icon size="50" src={Icons.RecentClock} />
+            </span>
             {recent.map((item) => (
               <KitButton
                 key={item.room.roomId}
@@ -203,8 +206,14 @@ export function ComposerDestinationBar({
                   onSelect(item.room.roomId);
                 }}
               >
-                <ThreadRoomAvatar item={item} size="control" />
-                <Text as="span" size="T200" truncate {...ownDirectionLine}>
+                <ThreadRoomAvatar item={item} size="recent" />
+                <Text
+                  as="span"
+                  size="T200"
+                  className={css.RecentDestinationName}
+                  truncate
+                  {...ownDirectionLine}
+                >
                   {item.badgeLabel}
                 </Text>
               </KitButton>

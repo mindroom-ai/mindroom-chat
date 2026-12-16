@@ -2204,6 +2204,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Compacte weergave",
+        "useRoomDefault": "Standaardweergave van de kamer gebruiken",
         "threadFiltersActive": "Threadfilters (actief)",
         "mindroomSettings": "MindRoom-instellingen"
       },

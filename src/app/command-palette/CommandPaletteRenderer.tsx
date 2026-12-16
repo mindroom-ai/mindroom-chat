@@ -20,12 +20,10 @@ import { useCommandPalettePeople } from './useCommandPalettePeople';
 const matchesPaletteShortcut = (event: KeyboardEvent) => matchesShortcut(event, 'palette');
 
 // A sheet at the bottom on phones: as tall as most of the small viewport, so the on-screen
-// keyboard and browser bars never push the search field out of reach. It keeps the rounded
-// corners of the desktop palette on every side.
+// keyboard and browser bars never push the search field out of reach.
 const MOBILE_SHEET_HEIGHT = 'min(85svh, 700px)';
 
 const mobileSheetStyle = {
-  borderRadius: config.radii.R400,
   height: MOBILE_SHEET_HEIGHT,
   maxHeight: MOBILE_SHEET_HEIGHT,
   maxWidth: '100vw',

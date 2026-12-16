@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
+import { controlsTopInset, headerInset } from '../../ui/styles/RoomOverlay.css';
 
 // Upload panels float above the composer. Their shared anchor takes no clicks, so the
 // timeline under the empty area stays usable; only the cards themselves take them.
@@ -12,8 +13,17 @@ export const UploadBoardBase = style([
 // In a room view the dock of the typing strip, background jobs and approvals floats between the
 // timeline and the composer; its height is the footer inset minus the composer's
 // (ConversationLayout). The panels rise above the dock without covering its controls.
-const dockHeight = 'calc(var(--room-footer-height, 0px) - var(--room-composer-height, 0px))';
+const physicalFooter = 'var(--room-footer-height, 0px)';
+const dockHeight = `calc(${physicalFooter} - var(--room-composer-height, 0px))`;
 const panelGutter = config.space.S200;
+export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
+const roomAboveDock = `calc(100cqh - ${headerInset} - ${physicalFooter})`;
+const expandedBoardMin = `calc(${boardHeaderHeight} + 3rem)`;
+// Give the timeline as much room as one expanded file panel, including stack gutters.
+const timelineBand = `max(calc(${expandedBoardMin} + 2 * ${panelGutter}), calc(44px + ${config.space.S400}))`;
+const stackWithTimeline = `calc(100cqh - ${controlsTopInset} - ${physicalFooter} - ${timelineBand})`;
+// Even when the chrome leaves very little room, keep a scrollport for the file controls.
+const stackControls = `calc(${boardHeaderHeight} + 2 * ${panelGutter})`;
 
 /** Stacks the panels at the inline end above the dock, clear of the room header. */
 export const UploadBoardContainer = style([
@@ -29,8 +39,10 @@ export const UploadBoardContainer = style([
     insetInline: `calc(-1 * ${panelGutter})`,
     padding: panelGutter,
     boxSizing: 'border-box',
+    // Keep the observer's target mounted without reserving space for an empty stack.
+    selectors: { '&:empty': { display: 'none' } },
     // The room's size container shrinks with the keyboard even when the layout viewport doesn't.
-    maxHeight: `min(calc(50dvh + 2 * ${panelGutter}), calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px)))`,
+    maxHeight: `min(calc(50dvh + 2 * ${panelGutter}), ${roomAboveDock}, max(${stackControls}, ${stackWithTimeline}))`,
     // The lists shrink first. Scroll the stack only when even the controls don't fit.
     overflowX: 'hidden',
     overflowY: 'auto',
@@ -60,7 +72,6 @@ export const UploadBoard = style([
 ]);
 
 const floatingBoard = `${UploadBoardContainer} > ${UploadBoard}`;
-export const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
 
 globalStyle(floatingBoard, { minBlockSize: boardHeaderHeight });
 
@@ -93,7 +104,7 @@ export const UploadBoardContent = style({
 // An expanded board must keep enough of its list scrollport for the file name and actions.
 // If that minimum won't fit, the floating stack scrolls instead of clipping the list.
 globalStyle(`${floatingBoard}:has(> ${UploadBoardContent})`, {
-  minBlockSize: `calc(${boardHeaderHeight} + 3rem)`,
+  minBlockSize: expandedBoardMin,
 });
 
 // Give any remaining shrinkage to the list viewport, not to the individual file cards.

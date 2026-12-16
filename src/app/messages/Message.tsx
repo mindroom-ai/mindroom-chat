@@ -1499,14 +1499,9 @@ export function Message({
         ) : (
           children
         )}
-        {midTurnEventIds.map((midTurnEventId) => (
-          <MidTurnLiveChip
-            key={midTurnEventId}
-            mx={client}
-            roomId={room.roomId}
-            eventId={midTurnEventId}
-          />
-        ))}
+        {midTurnEventIds.length > 0 && (
+          <MidTurnLiveChip mx={client} roomId={room.roomId} eventIds={midTurnEventIds} />
+        )}
         {reactions}
       </>
     );

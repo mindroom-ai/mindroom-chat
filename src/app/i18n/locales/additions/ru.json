@@ -2312,6 +2312,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Компактный вид",
+        "useRoomDefault": "Использовать вид комнаты по умолчанию",
         "threadFiltersActive": "Фильтры веток (активны)",
         "mindroomSettings": "Настройки MindRoom"
       },
