@@ -221,7 +221,14 @@ for (const phone of [false, true]) {
         await touch('touchMove', [[0, startX, startY + 30]]);
         await touch('touchMove', [[0, startX, startY + 60]]);
         await expect.poll(offset).toBeLessThan(beforePan - 10);
+        // A tap during momentum can stop the pan instead of activating the pill.
+        await scroll.evaluate((el) => {
+          el.addEventListener('scrollend', () => el.setAttribute('data-pan-ended', ''), {
+            once: true,
+          });
+        });
         await touch('touchEnd', []);
+        await expect(scroll).toHaveAttribute('data-pan-ended', '');
         await expect(preview).toHaveText(`You ${SECOND}`);
       }
       const beforeFocus = await offset();

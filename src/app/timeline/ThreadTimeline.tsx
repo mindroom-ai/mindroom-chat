@@ -1252,6 +1252,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       room,
       viewerId,
       events: threadEvents,
+      threadLoadOlderAt,
       getContent: getRowContent,
       isQuietMarker: isTurnQuietMarker,
       wakeBreaksBefore: collectBreakBeforeEventIds,
@@ -1273,6 +1274,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     room,
     viewerId,
     threadEvents,
+    threadLoadOlderAt,
     getRowContent,
     isTurnQuietMarker,
     collectBreakBeforeEventIds,
@@ -1608,20 +1610,22 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           <ThreadTimelineHeader
             gapAbove={props.threadHeaderGapAbove ?? false}
             onResize={ledger.holdThreadBannerResize}
+            overlay={
+              stickyPrompt && (
+                <StickyPrompt
+                  text={stickyPrompt.text}
+                  onView={() => {
+                    scrollElement?.focus({ preventScroll: true });
+                    void handleOpenEvent(stickyPrompt.id, true, (scrolled) => {
+                      if (scrolled) focusReplyAboveTarget(scrollElement, stickyPrompt.id);
+                    });
+                  }}
+                />
+              )
+            }
             scrollRef={scrollRef}
           >
             {props.threadHeader}
-            {stickyPrompt && (
-              <StickyPrompt
-                text={stickyPrompt.text}
-                onView={() => {
-                  scrollElement?.focus({ preventScroll: true });
-                  void handleOpenEvent(stickyPrompt.id, true, (scrolled) => {
-                    if (scrolled) focusReplyAboveTarget(scrollElement, stickyPrompt.id);
-                  });
-                }}
-              />
-            )}
           </ThreadTimelineHeader>
         )
       }

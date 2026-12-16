@@ -14,6 +14,8 @@ import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
 
+const disclosureTag = /<details(?=[\s/>]|$)/i;
+
 export const stickyPromptBody = ({
   msgtype,
   body,
@@ -21,8 +23,12 @@ export const stickyPromptBody = ({
 }: Record<string, unknown>) => {
   if (msgtype !== MsgType.Text || typeof body !== 'string') return undefined;
   const text = trimReplyFromBody(body.replace(/\r\n/g, '\n'));
-  // Fail closed on leftover quotes and on spoilers, whose plaintext fallback may expose them.
-  if (/^\s*>|\|\|/.test(text) || (typeof html === 'string' && /data-mx-spoiler/i.test(html)))
+  // The fallback can contain quoted, spoiled or disclosed text that the original row hides.
+  if (
+    /^\s*>|\|\|/.test(text) ||
+    disclosureTag.test(text) ||
+    (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))
+  )
     return undefined;
   return text;
 };
@@ -32,6 +38,7 @@ type TurnRows = {
   room: Room;
   viewerId?: string;
   events: readonly MatrixEvent[];
+  threadLoadOlderAt?: number;
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
   isQuietMarker: (event: MatrixEvent) => boolean;
@@ -43,6 +50,7 @@ export const indexStickyPrompts = ({
   room,
   viewerId,
   events,
+  threadLoadOlderAt,
   getContent,
   isHidden,
   isQuietMarker,
@@ -55,7 +63,8 @@ export const indexStickyPrompts = ({
   events.forEach((event, index) => {
     const id = event.getId();
     const roomFor = roomTrustContextFor(event.getRoomId(), room);
-    if (id && wakes?.has(id)) prompt = undefined;
+    // The load-older control marks a gap after the isolated root (or before row zero).
+    if (threadLoadOlderAt === index - 1 || (id && wakes?.has(id))) prompt = undefined;
     if (startsTurn(event, viewerId, roomFor)) {
       prompt = undefined;
       if (

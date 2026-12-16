@@ -67,6 +67,28 @@ it('does not pair past a different human, a removed prompt, or a wake, even if h
   ]);
 });
 
+it('does not pair a root prompt across a history gap but pairs prompts in the loaded tail', () => {
+  const rows = {
+    room: { roomId: ROOM } as Room,
+    viewerId: VIEWER,
+    events: [
+      message('$root', VIEWER),
+      message('$older-tail-answer'),
+      message('$tail-prompt', VIEWER),
+      message('$tail-answer'),
+    ],
+    getContent: (event: MatrixEvent) => event.getContent(),
+    isQuietMarker: () => false,
+    isHidden: () => false,
+    wakeBreaksBefore: () => undefined,
+  };
+  const partial = indexStickyPrompts({ ...rows, threadLoadOlderAt: 0 });
+  expect([...partial]).toEqual([
+    ['$tail-answer', { id: '$tail-prompt', index: 2, text: '$tail-prompt' }],
+  ]);
+  expect(indexStickyPrompts(rows).get('$older-tail-answer')?.id).toBe('$root');
+});
+
 it('reads the prompt rather than the Matrix reply fallback', () => {
   expect(
     stickyPromptBody({
@@ -82,7 +104,10 @@ it('reads the prompt rather than the Matrix reply fallback', () => {
 it.each([
   { body: 'Hide ||secret||' },
   { body: 'Plaintext secret', formatted_body: '<span DATA-MX-SPOILER="reason">secret</span>' },
+  { body: 'Plaintext secret', formatted_body: '<DETAILS class="note">secret</DETAILS>' },
+  { body: 'Question\n\n<details><summary>More</summary>secret</details>' },
+  { body: 'Question\n\n<Details\nclass="note">secret</Details>' },
   { body: 'A filename', msgtype: 'm.image' },
-])('does not expose spoilers or attachment bodies: %j', (content) => {
+])('does not expose spoilers, disclosures, or attachment bodies: %j', (content) => {
   expect(stickyPromptBody({ msgtype: 'm.text', ...content })).toBeUndefined();
 });

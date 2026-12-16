@@ -17,6 +17,7 @@ export function ThreadTimelineHeader({
   children,
   gapAbove = false,
   onResize,
+  overlay,
   scrollRef,
 }: {
   children: ReactNode;
@@ -24,6 +25,8 @@ export function ThreadTimelineHeader({
   gapAbove?: boolean;
   /** Gets each height change, and the offset before it, ahead of the layout that moves the rows. */
   onResize: (deltaPx: number, scrollTop: number) => void;
+  /** An absolutely positioned control outside the measured banner content. */
+  overlay?: ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const headerRef = useRef<HTMLDivElement>(null);
@@ -108,6 +111,7 @@ export function ThreadTimelineHeader({
       >
         {children}
       </div>
+      {overlay}
     </div>
   );
 }
