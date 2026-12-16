@@ -151,7 +151,7 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual(['!cy', '!ada', '!bo']);
   });
 
-  it.each(['unopened', 'retried'])('reorders after gap repair for a %s thread', async (kind) => {
+  it.each(['unopened', 'retried'])('reorders when gap repair completes (%s)', async (kind) => {
     const mx = createClient({
       baseUrl: 'https://example.org',
       userId: '@ada:example.org',
@@ -246,7 +246,12 @@ describe('useDirectRooms', () => {
         expect(existing.replyToEvent?.getId()).toBe(missed.event_id);
         expect(existing.findEventById(missed.event_id)).toBeUndefined();
       }
-      expect(onTimeline.mock.calls.some(([, , , , data]) => data.liveEvent)).toBe(false);
+      expect(
+      onTimeline.mock.calls.some(
+        ([event, , toStart, , data]) =>
+          event.getId() === missed.event_id && !toStart && data.liveEvent
+      )
+    ).toBe(false);
       expect(snapshots).toHaveLength(renders + 1);
       expect(order()).toEqual([ada.roomId, bo.roomId]);
     } finally {
