@@ -575,6 +575,7 @@ export type TimelineViewportProps = {
   runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
+  incompleteUnread?: boolean;
   replyAbove?: ReactNode;
   onJumpToLatest: () => void;
   tiles: Omit<
@@ -842,11 +843,12 @@ export function TimelineViewport(p: TimelineViewportProps) {
           />
         )}
       </Scroll>
-      {(!p.atBottom || p.replyAbove) && (
+      {(!p.atBottom || p.replyAbove || p.incompleteUnread) && (
         <JumpToLatestAction
           onSelect={p.onJumpToLatest}
           up={latestAtTop}
           showLatest={!p.atBottom}
+          incompleteUnread={p.incompleteUnread}
           replyAbove={p.replyAbove}
           mousePoint={mousePoint}
           scrollRef={scroll.scrollRef}

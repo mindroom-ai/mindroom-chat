@@ -190,7 +190,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       restore && {
         ...restore,
         finish: finishReadingPlace,
-        resumeLatestHistory: isThreadReadProofPending(restore.readProtection),
+        resumeLatestHistory:
+          restore.readProtection === 'gap' || isThreadReadProofPending(restore.readProtection),
       },
     [finishReadingPlace, restore]
   );
@@ -1748,7 +1749,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         <ThreadLoadingLines
           loadError={session.snapshot.open.loadError}
           loading={threadEvents.length === 0 && threadInitialRenderMode === 'loading'}
-          incompleteUnread={incompleteOpening && !unreadOpening && !hideOpeningThreadRows}
         />
       }
       scroll={scroll}
@@ -1761,6 +1761,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       secretRequestPlan={secretRequestPlan}
       minimap={minimap}
       atBottom={atBottom && edgeReadAllowed}
+      incompleteUnread={incompleteOpening && !unreadOpening && !hideOpeningThreadRows}
       replyAbove={
         replyAbove.shown && (
           <ReplyAboveAction

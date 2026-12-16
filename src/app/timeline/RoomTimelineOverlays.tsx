@@ -93,6 +93,7 @@ export function FloatingAction({
 export function JumpToLatestAction({
   onSelect,
   up = false,
+  incompleteUnread,
   replyAbove,
   showLatest = true,
   mousePoint,
@@ -100,6 +101,7 @@ export function JumpToLatestAction({
 }: {
   onSelect: () => void;
   up?: boolean;
+  incompleteUnread?: boolean;
   replyAbove?: ReactNode;
   showLatest?: boolean;
   mousePoint?: RefObject<{ x: number; y: number } | null>;
@@ -139,8 +141,8 @@ export function JumpToLatestAction({
         reveal();
         return;
       }
-      // With Reply Above the wrapper is already transparent to pointer events.
-      const footprint = float.classList.contains(css.ReplyAboveFloat) ? latest : float;
+      // A stacked float's wrapper is already transparent to pointer events.
+      const footprint = float.classList.contains(css.StackedLatestFloat) ? latest : float;
       const { left, right, top, bottom } = footprint.getBoundingClientRect();
       const { clientX: x, clientY: y } = event;
       if (x < left || x >= right || y < top || y >= bottom) reveal();
@@ -160,9 +162,14 @@ export function JumpToLatestAction({
       data-jump-to-latest={showLatest ? '' : undefined}
       className={classNames(
         css.TimelineFloat({ position: 'Bottom' }),
-        replyAbove ? css.ReplyAboveFloat : css.JumpToLatestFloat
+        replyAbove || incompleteUnread ? css.StackedLatestFloat : css.JumpToLatestFloat
       )}
     >
+      {incompleteUnread && (
+        <Text size="T300" className={css.EarlierUnreadNotice}>
+          {t('mindroomUi.threads.mindroomRoomTimeline.earlierUnread')}
+        </Text>
+      )}
       {replyAbove}
       {showLatest && (
         <Chip
@@ -291,11 +298,9 @@ export function ThreadLoadOlderLine({
 export function ThreadLoadingLines({
   loadError,
   loading,
-  incompleteUnread,
 }: {
   loadError: boolean;
   loading: boolean;
-  incompleteUnread?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -304,13 +309,6 @@ export function ThreadLoadingLines({
         <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
           <Text size="T300" priority="300">
             {t('mindroomUi.threads.mindroomRoomTimeline.failedToLoadThisThread')}
-          </Text>
-        </Box>
-      )}
-      {incompleteUnread && (
-        <Box justifyContent="Center" style={{ padding: config.space.S400 }}>
-          <Text size="T300" priority="300">
-            {t('mindroomUi.threads.mindroomRoomTimeline.earlierUnread')}
           </Text>
         </Box>
       )}

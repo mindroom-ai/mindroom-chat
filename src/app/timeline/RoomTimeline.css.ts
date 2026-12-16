@@ -116,12 +116,23 @@ export const FloatingAction = style([
   },
 ]);
 
-export const ReplyAboveFloat = style({
+export const StackedLatestFloat = style({
   bottom: `calc(${footerInset} + ${config.space.S400})`,
   flexDirection: 'column',
   alignItems: 'center',
   gap: config.space.S300,
   selectors: { '&&': { pointerEvents: 'none' } },
+});
+
+export const EarlierUnreadNotice = style({
+  background: color.SurfaceVariant.Container,
+  color: color.SurfaceVariant.OnContainer,
+  border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+  borderRadius: config.radii.Pill,
+  padding: `${config.space.S100} ${config.space.S300}`,
+  maxInlineSize: '100%',
+  textAlign: 'center',
+  overflowWrap: 'anywhere',
 });
 
 export const ReplyAboveActions = style({
