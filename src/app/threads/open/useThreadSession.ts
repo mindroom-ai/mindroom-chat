@@ -892,6 +892,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       open: {
         initialCacheHydrated,
         sdkReady,
+        settled: initialCacheHydrated && !openInFlight && (sdkReady || loadError),
         firstPaintHeld,
         editResetEpoch,
         loadError,
