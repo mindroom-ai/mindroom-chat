@@ -446,7 +446,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         return (
           !!o.hiddenIds?.has(candidateId) ||
           o.turnFolds?.breaks.get(candidateId)?.open === false ||
-          isRowlessTimelineEvent(candidate)
+          (!!silentFold && isRowlessTimelineEvent(candidate))
         );
       }
     );
