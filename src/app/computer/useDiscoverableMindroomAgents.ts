@@ -11,21 +11,22 @@ import { resolveComputerApiUrl } from './api';
 import { useComputerServicePreference } from './computerServiceSettings';
 import { directMindroomTransport, type MindroomTransport } from './mindroomTransport';
 import { useAgentServerDiscovery } from './useAgentServers';
-import { useRoomMindroomServer, useRoomMindroomServerMap } from './useRoomMindroomServer';
+import {
+  matrixInstallation,
+  useRoomMindroomServer,
+  useRoomMindroomServerMap,
+} from './useRoomMindroomServer';
 import { useClientConfig } from '../config/useClientConfig';
 import { isRecord } from '../lib/isRecord';
 import { readMindroomJson, readMindroomResponse, STATUS_READ_TIMEOUTS } from '../lib/mindroomHttp';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getMxIdServer, isUserId } from '../matrix/matrix';
-import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import {
   publishKnownMindroomAgents,
   getKnownMindroomAgents,
   subscribeKnownMindroomAgents,
 } from '../matrix/protocol/agentTrustStore';
-import { joinedModelCandidates } from '../matrix/runtimeDeviceTrust';
 
 const EMPTY: ReadonlySet<string> = new Set();
 const CACHE_MS = 30_000;
@@ -205,23 +206,6 @@ const useRosters = (
   });
 };
 
-const matrixInstallation = (
-  mx: MatrixClient,
-  viewerId: string,
-  roomId: string,
-  route: MindroomTransport
-) => {
-  const room = mx.getRoom(roomId);
-  // Distinct bound routers can share an origin, and one router can have different carriers.
-  const router = room && roomBoundRoster(room)?.boundUserId;
-  const peers = room ? joinedModelCandidates(mx, room) : [];
-  // A legacy room can elect any of its eligible peers. The HTTP fallback says nothing about them.
-  const key = peers.length ? peers.sort().join('\0') : route.key;
-  if (router && isMindroomAgentUserIdForViewer(router, viewerId))
-    return { key: `bound:${router}\0${key}`, anchored: true };
-  return { key, anchored: false };
-};
-
 /** The authenticated account's roster. The shell mounts it even when no room is selected. */
 export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> => {
   const roomId = room?.roomId;
@@ -265,11 +249,11 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
     const groups = new Map<string, MindroomTransport[]>();
     // Probe the open Invite room first, even if direct HTTP or an equivalent room answered.
     if (roomId && foreground) {
-      groups.set(matrixInstallation(mx, viewerId, roomId, foreground).key, [foreground]);
+      groups.set(matrixInstallation(mx, room, foreground.key).key, [foreground]);
     }
     for (const [id, route] of roomMap) {
       if (!route.hasMatrix || (id === roomId && foreground)) continue;
-      const { key, anchored } = matrixInstallation(mx, viewerId, id, route);
+      const { key, anchored } = matrixInstallation(mx, mx.getRoom(id), route.key);
       // A legacy route can still use the direct answer. Once direct fails, dedup only Matrix peers.
       if (!anchored && route.directOrigin && coveredOrigins.has(route.directOrigin)) {
         // Keep a roster discovered by Invite until this route replaces it or goes away.
@@ -288,7 +272,7 @@ export const useDiscoverableMindroomAgents = (room?: Room): ReadonlySet<string> 
           Number(b.hasMatrixPeer) - Number(a.hasMatrixPeer)
       )
     );
-  }, [mx, client, viewerId, roomId, foreground, roomMap, primary, primaryResults]);
+  }, [mx, client, viewerId, roomId, room, foreground, roomMap, primary, primaryResults]);
   const matrixResults = useRosters(mx, viewerId, matrixGroups, { matrix: true, foreground });
   useEffect(() => {
     if (!viewerId || !foreground) return;

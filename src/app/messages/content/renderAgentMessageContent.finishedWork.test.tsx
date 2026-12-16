@@ -6,11 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
-import {
-  ExpandAllInitContext,
-  ManualExpansionStateContext,
-  clearBulkExpansionOverrides,
-} from '../manualExpansionState';
+import { ManualExpansionStateContext } from '../manualExpansionState';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { getDefaultStore } from 'jotai';
@@ -187,34 +183,31 @@ const render = (
   content: Record<string, unknown>,
   fromMindroomAgent = true,
   highlightRegex?: RegExp,
-  secrets: InlineSecretRequestPlan = NO_INLINE_SECRET_REQUESTS,
-  expandAllInit?: boolean
+  secrets: InlineSecretRequestPlan = NO_INLINE_SECRET_REQUESTS
 ) =>
   act(() => {
     const msgType = typeof content.msgtype === 'string' ? content.msgtype : 'm.text';
     const tree = (
       <MatrixClientProvider value={mockMx}>
-        <ExpandAllInitContext.Provider value={expandAllInit}>
-          <ManualExpansionStateContext.Provider value={manualExpansionState}>
-            <ClientConfigProvider value={clientConfig}>
-              <InlineSecretRequestsContext value={secrets}>
-                <ToolCallMessageContext value={{ eventId: replyId, roomId: '!room:example.org' }}>
-                  {renderAgentMessageContent({
-                    mEvent,
-                    eventId: replyId,
-                    fromMindroomAgent,
-                    highlightRegex,
-                    displayName: 'Agent',
-                    msgType,
-                    content,
-                    htmlReactParserOptions,
-                    linkifyOpts,
-                  })}
-                </ToolCallMessageContext>
-              </InlineSecretRequestsContext>
-            </ClientConfigProvider>
-          </ManualExpansionStateContext.Provider>
-        </ExpandAllInitContext.Provider>
+        <ManualExpansionStateContext.Provider value={manualExpansionState}>
+          <ClientConfigProvider value={clientConfig}>
+            <InlineSecretRequestsContext value={secrets}>
+              <ToolCallMessageContext value={{ eventId: replyId, roomId: '!room:example.org' }}>
+                {renderAgentMessageContent({
+                  mEvent,
+                  eventId: replyId,
+                  fromMindroomAgent,
+                  highlightRegex,
+                  displayName: 'Agent',
+                  msgType,
+                  content,
+                  htmlReactParserOptions,
+                  linkifyOpts,
+                })}
+              </ToolCallMessageContext>
+            </InlineSecretRequestsContext>
+          </ClientConfigProvider>
+        </ManualExpansionStateContext.Provider>
       </MatrixClientProvider>
     );
     if (renderer) renderer.update(tree);
@@ -727,10 +720,7 @@ describe('finished agent work', () => {
   });
 
   it('mounts FinishedWorkFold open when a reply finishes offscreen after thinking was opened, and respects explicit collapse', () => {
-    const renderInThread = (content: Record<string, unknown>) =>
-      render(content, true, undefined, NO_INLINE_SECRET_REQUESTS, false);
-
-    renderInThread({
+    render({
       ...reply('streaming'),
       [LIVE_REASONING_KEY]: 'Checking the sources.',
     });
@@ -739,7 +729,7 @@ describe('finished agent work', () => {
     });
     expect(reasoningToggle().props['aria-expanded']).toBe(true);
 
-    // Unmount before completion (row scrolled offscreen in a virtualized thread with expandAllInit=false).
+    // Unmount before completion (row scrolled offscreen).
     act(() => renderer?.unmount());
     renderer = undefined;
 
@@ -752,7 +742,7 @@ describe('finished agent work', () => {
         segments: [{ start: 0, after_tool: 0, duration_ms: 4000 }],
       },
     };
-    renderInThread(completed);
+    render(completed);
     expect(workedRow().props['aria-expanded']).toBe(true);
     const thoughtToggle = () =>
       renderer!.root.find((node) => node.type === 'button' && textOf(node).startsWith('Thought'));
@@ -766,7 +756,7 @@ describe('finished agent work', () => {
 
     act(() => renderer?.unmount());
     renderer = undefined;
-    renderInThread(completed);
+    render(completed);
     expect(workedRow().props['aria-expanded']).toBe(false);
   });
 
@@ -833,7 +823,7 @@ describe('finished agent work', () => {
     expect(resultButton().props['aria-expanded']).toBe(true);
   });
 
-  it('keeps a finished reply closed across remount after Collapse All even with open thinking and tools, and restores them on reopen', () => {
+  it('keeps a finished reply closed across remount after folding its work even with open thinking and tools, and restores them on reopen', () => {
     const completed = {
       ...reply('completed'),
       'io.mindroom.reasoning': {
@@ -842,19 +832,17 @@ describe('finished agent work', () => {
         segments: [{ start: 0, after_tool: 0, duration_ms: 4000 }],
       },
     };
-    const renderWithExpandAll = (expandAllInit: boolean | undefined) =>
-      render(completed, true, undefined, NO_INLINE_SECRET_REQUESTS, expandAllInit);
     const thoughtToggle = () =>
       renderer!.root.find((node) => node.type === 'button' && textOf(node).startsWith('Thought'));
     const searchRunButton = () =>
       renderer!.root.find((node) => node.type === 'button' && textOf(node).includes('web_search'));
 
-    renderWithExpandAll(false);
+    render(completed);
     expect(workedRow().props['aria-expanded']).toBe(false);
 
-    // Room Expand All opens the finished work; the reader opens thinking and a tool inside it.
-    clearBulkExpansionOverrides(manualExpansionState);
-    renderWithExpandAll(true);
+    act(() => {
+      workedRow().props.onClick();
+    });
     expect(workedRow().props['aria-expanded']).toBe(true);
     act(() => {
       thoughtToggle().props.onClick();
@@ -863,15 +851,15 @@ describe('finished agent work', () => {
     expect(thoughtToggle().props['aria-expanded']).toBe(true);
     expect(searchRunButton().props['aria-expanded']).toBe(true);
 
-    // Room Collapse All clears outer overrides and collapses the finished work.
-    clearBulkExpansionOverrides(manualExpansionState);
-    renderWithExpandAll(false);
+    act(() => {
+      workedRow().props.onClick();
+    });
     expect(workedRow().props['aria-expanded']).toBe(false);
 
     // Scrolling offscreen and back must keep Worked for X closed.
     act(() => renderer?.unmount());
     renderer = undefined;
-    renderWithExpandAll(false);
+    render(completed);
     expect(workedRow().props['aria-expanded']).toBe(false);
 
     // Manually opening Worked for X restores the previously unfolded thinking and tool.
@@ -884,14 +872,12 @@ describe('finished agent work', () => {
   });
 
   it('folds finished work when the reader scrolled out and back while streaming and then closed thinking before completion', () => {
-    const renderInThread = (content: Record<string, unknown>) =>
-      render(content, true, undefined, NO_INLINE_SECRET_REQUESTS, false);
     const streaming = {
       ...reply('streaming'),
       [LIVE_REASONING_KEY]: 'Checking the sources.',
     };
 
-    renderInThread(streaming);
+    render(streaming);
     act(() => {
       reasoningToggle().props.onClick();
     });
@@ -900,7 +886,7 @@ describe('finished agent work', () => {
     // Scroll offscreen while streaming (snapshots open disclosure), then scroll back still streaming.
     act(() => renderer?.unmount());
     renderer = undefined;
-    renderInThread(streaming);
+    render(streaming);
     expect(reasoningToggle().props['aria-expanded']).toBe(true);
 
     // Reader closes thinking before the reply finishes.
@@ -909,7 +895,7 @@ describe('finished agent work', () => {
     });
     expect(reasoningToggle().props['aria-expanded']).toBe(false);
 
-    renderInThread(reply('completed'));
+    render(reply('completed'));
     expect(workedRow().props['aria-expanded']).toBe(false);
   });
 });

@@ -520,8 +520,8 @@ it('does not group in latest-first room order', async () => {
 it('does not hide a window-edge row under an anchor outside the room window', async () => {
   const filler = (length: number, prefix: string) =>
     Array.from({ length }, (_, index) => makeEvent(`$${prefix}-${index}`));
-  // The classic view keeps the newest 200 loaded rows, plus its leading tile.
-  roomTimelineVirtualizerState.virtualIndexes = [1, 2];
+  // The classic view keeps the newest 200 loaded rows, without a leading tile mid-history.
+  roomTimelineVirtualizerState.virtualIndexes = [0, 1];
   await mount([...filler(98, 'before'), row('$outside'), row('$edge'), ...filler(199, 'after')]);
   expect(groups()).toEqual([]);
   expect(drawn()).toEqual(['$edge', '$after-0']);

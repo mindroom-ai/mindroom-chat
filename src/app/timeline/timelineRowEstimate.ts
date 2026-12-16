@@ -248,7 +248,6 @@ type Layout = {
   wrapChars: number;
   coarse: boolean;
   showToolCalls: boolean;
-  expandAll: boolean;
   bodyExpanded: boolean;
   foldedBodyPx: number;
   hasInlinePastes: boolean;
@@ -258,9 +257,9 @@ const estimateToolWorkPx = (
   content: ContentRecord,
   html: string | undefined,
   body: string,
-  { wrapChars: wrap, coarse, showToolCalls, expandAll }: Layout
+  { wrapChars: wrap, coarse, showToolCalls }: Layout
 ): number | undefined => {
-  const foldsFinished = isFinishedAgentReply(content) && !expandAll;
+  const foldsFinished = isFinishedAgentReply(content);
   const r = hasReasoning(content);
   const controls = (runs: number) => {
     if (showToolCalls) return (r ? ROW.work : 0) + runs * ROW.toolRun;
@@ -322,7 +321,6 @@ export type MessageRowEstimateOptions = {
   wrapChars?: number;
   coarsePointer?: boolean;
   showToolCalls?: boolean;
-  expandAll?: boolean;
   manualExpanded?: boolean;
   foldedBodyPx?: number;
   hasInlinePastes?: boolean;
@@ -454,7 +452,7 @@ const priceMessageRow = ({
     return base + estimatePollPx(poll, wrap, pollState);
   }
   if (isSummaryMarker || matchesEnum(type, EventType.RoomMessageEncrypted)) return base + LINE_PX;
-  if (isCanvasReceipt) return base + LINE_PX; // Its native details stay closed under Expand All.
+  if (isCanvasReceipt) return base + LINE_PX;
   const alwaysExpanded = isAgent || hasSummary;
   const body = typeof content.body === 'string' ? trimReplyFromBody(content.body) : '';
   const mediaPx = estimateMediaPx(content, type);
@@ -537,9 +535,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   } = opts;
   const coarse = opts.coarsePointer ?? false;
   const showToolCalls = opts.showToolCalls ?? false;
-  const expandAll = opts.expandAll ?? false;
-  // A remembered outer fold overrides the bulk baseline, not the agent work controls.
-  const bodyExpanded = opts.manualExpanded ?? expandAll;
+  const bodyExpanded = opts.manualExpanded ?? false;
   const previewsInCaptionFold = !hasInlinePastes && opts.attachmentCaption?.event === event;
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
@@ -575,7 +571,6 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     wrapChars,
     coarse,
     showToolCalls,
-    expandAll,
     bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,
@@ -661,7 +656,6 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     wrapChars,
     coarse,
     showToolCalls,
-    expandAll,
     bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,

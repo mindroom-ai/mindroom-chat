@@ -1,4 +1,3 @@
-import { createRef } from 'react';
 import { getDefaultStore } from 'jotai';
 import { EventTimelineSet, MatrixEvent, type Room } from 'matrix-js-sdk';
 import { createEditor } from 'slate';
@@ -98,7 +97,6 @@ const mountTwoViews = async () => {
       room,
       editor: editors[name],
       threadId,
-      scrollRef: createRef<HTMLDivElement>(),
       showThreadRepliesInRoom: false,
       messageLayout: MessageLayout.Compact,
       messageSpacing: '400',

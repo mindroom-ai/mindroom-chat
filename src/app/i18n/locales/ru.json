@@ -2992,12 +2992,6 @@
         "jumpToMessage": "Перейти к сообщению",
         "message": "Сообщение"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-all]",
-          "all2": "[+all]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> изменил(а) название комнаты",
         "changedRoomTopic": "<sender>{{sender}}</sender> изменил(а) тему комнаты",

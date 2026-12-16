@@ -619,6 +619,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema do espaço de trabalho",
+        "conversations": "Conversas",
+        "applyThemeToConversations": "Aplicar tema às conversas",
+        "applyThemeDescription": "Usa as cores do espaço de trabalho em toda a aplicação, incluindo nas conversas.",
+        "conversationAppearance": "Aspeto das conversas"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Pacote pessoal",
@@ -2286,8 +2293,6 @@
         "removedRoomTopic": "<sender>{{sender}}</sender> removeu o tópico"
       },
       "mindroomRoomTimeline": {
-        "expandAllLong": "Expandir todas as mensagens longas",
-        "collapseAllLong": "Recolher todas as mensagens longas",
         "showFullMessage": "Mostrar mensagem completa"
       },
       "compactRoomEmptyState": {
@@ -2701,6 +2706,33 @@
         "kept": "Seu rascunho ficou como estava. Copie o pedido para adicioná-lo você mesmo.",
         "copied": "Pedido copiado. Cole-o no seu rascunho."
       }
+    },
+    "personalCodex": {
+      "title": "Minhas contas Codex",
+      "organizationUsage": "Uso da organização",
+      "description": "Atividade do MindRoom vinculada a cada conexão nos últimos sete dias. Estimativas com preços da API não são faturas. As leituras de cota são atualizadas com o uso do Codex e podem incluir outros aplicativos.",
+      "server": "Servidor",
+      "matrixServer": "{{agent}} (Matrix)",
+      "refresh": "Atualizar minhas contas Codex",
+      "loading": "Verificando suas contas Codex…",
+      "pending": "O relatório de atividade ainda está sendo preparado. A cota pode aparecer primeiro. Você pode atualizar novamente.",
+      "unavailable": "O relatório pessoal não está disponível neste servidor.",
+      "empty": "Nenhuma conexão pessoal do Codex foi informada.",
+      "defaultConnection": "Conexão padrão",
+      "notReported": "Não informado",
+      "apiEstimate": "Estimativa de API: {{cost}}",
+      "partial": "Dados parciais",
+      "asOf": "Atividade até {{time}} UTC",
+      "observed": "Cota observada em {{time}} UTC",
+      "expired": "Um período de cota expirou. Aguardando uma nova leitura.",
+      "details": "Detalhes de atividade e cota",
+      "daily": "Atividade diária (UTC)",
+      "history": "Leituras de cota (UTC)",
+      "primary": "Período principal",
+      "secondary": "Período secundário",
+      "used": "{{percent}} usado",
+      "pace": "No ritmo recente, cerca de {{percent}} podem ser usados até a redefinição.",
+      "paceExhausted": "No ritmo recente, a cota pode acabar antes da redefinição."
     },
     "usage": {
       "title": "Uso e limites",

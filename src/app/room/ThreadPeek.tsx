@@ -58,10 +58,7 @@ import {
   getReactCustomHtmlParser,
   LINKIFY_OPTS,
 } from '../messages/html/react-custom-html-parser';
-import {
-  ExpandAllInitContext,
-  ManualExpansionStateContext,
-} from '../messages/manualExpansionState';
+import { ManualExpansionStateContext } from '../messages/manualExpansionState';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { useHour24Clock } from '../preferences/useHour24Clock';
@@ -348,28 +345,24 @@ export function ThreadPeek({
               className={css.Reply}
               dir={textDirection(typeof content.body === 'string' ? content.body : '')}
             >
-              <ExpandAllInitContext value={undefined}>
-                <ManualExpansionStateContext value={disclosures}>
-                  <LiveReplyMessageContent
-                    key={bodyEvent.getId()}
-                    mEvent={bodyEvent}
-                    roomId={roomId}
-                    threadId={threadId}
-                    eventType={bodyEvent.getType()}
-                    displayName={name}
-                    ts={bodyEvent.getTs()}
-                    edited={edited}
-                    msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
-                    getContent={(() => content) as <T>() => T}
-                    htmlReactParserOptions={htmlReactParserOptions}
-                    linkifyOpts={LINKIFY_OPTS}
-                    passive
-                    passiveApprovals={
-                      passiveApprovals && { ...passiveApprovals, now: approvalsNow }
-                    }
-                  />
-                </ManualExpansionStateContext>
-              </ExpandAllInitContext>
+              <ManualExpansionStateContext value={disclosures}>
+                <LiveReplyMessageContent
+                  key={bodyEvent.getId()}
+                  mEvent={bodyEvent}
+                  roomId={roomId}
+                  threadId={threadId}
+                  eventType={bodyEvent.getType()}
+                  displayName={name}
+                  ts={bodyEvent.getTs()}
+                  edited={edited}
+                  msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
+                  getContent={(() => content) as <T>() => T}
+                  htmlReactParserOptions={htmlReactParserOptions}
+                  linkifyOpts={LINKIFY_OPTS}
+                  passive
+                  passiveApprovals={passiveApprovals && { ...passiveApprovals, now: approvalsNow }}
+                />
+              </ManualExpansionStateContext>
             </div>
           </>
         ) : (

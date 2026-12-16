@@ -7,7 +7,7 @@ import {
   cardRadius,
 } from '../../ui/page/floatingCards.css';
 import { PageNavContent, PageNavHeader, PageNavTrack } from '../../ui/page/style.css';
-import { Handle, Panel } from '../../ui/panels/ResizablePanel.css';
+import { Handle, Panel, panelPillAccent } from '../../ui/panels/ResizablePanel.css';
 import { MinimapContainer } from '../../timeline/TimelineMinimap.css';
 import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 
@@ -16,6 +16,8 @@ import { RecentlyOpenedPanel } from '../../sidebar/threads/threadNav.css';
 // inset by S200 from the window's edges, from the list and from each other. Dialogs render in a
 // portal outside the shell, so their pages stay as they are; phones, also held sideways, keep the
 // full-bleed layout. The markers these rules start from are in ui/page/floatingCards.css.ts.
+
+globalStyle(FloatingShell, { backgroundColor: 'var(--app-frame-bg-color)' });
 
 const CARD_GAP = config.space.S200;
 const cardTopGap = createVar();
@@ -94,6 +96,8 @@ globalStyle(
       '--mr-pill-base-height': 'min(82px, calc(100% - 40px))',
       '--mr-pill-target-height': 'calc(100% - 28px)',
       '--mr-pill-radius': config.radii.Pill,
+      // This pill is painted on the frame's gutter, not on the reading surface.
+      [panelPillAccent]: `var(--app-frame-accent-color, ${color.Primary.Main})`,
     },
   }
 );
@@ -103,7 +107,6 @@ globalStyle(
     inlineSize: 'var(--mr-pill-base-width)',
     blockSize: 'var(--mr-pill-base-height)',
     borderRadius: config.radii.Pill,
-    backgroundColor: color.Primary.Main,
     opacity: 0,
   }
 );

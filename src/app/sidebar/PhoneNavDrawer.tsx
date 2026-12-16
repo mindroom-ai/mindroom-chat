@@ -1,3 +1,4 @@
+import { useWorkspaceThemeProps } from '../theme/useTheme';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
@@ -86,6 +87,7 @@ const useDrawerFollowsNavigation = (setOpen: (update: (open: boolean) => boolean
  * the scrim, Escape, a swipe toward the start edge or following a link puts it away.
  */
 export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
+  const workspace = useWorkspaceThemeProps(css.Panel);
   const [open, setOpenNow] = useAtom(phoneNavDrawerOpenAtom);
   // Opening the drawer cancels any in-flight live page slide so its built-in 280 ms slide-in plays
   // immediately without racing a stale Back commit.
@@ -450,7 +452,7 @@ export function PhoneNavDrawer({ nav }: { nav: ReactNode }) {
       <div
         ref={panelRef}
         id={PHONE_NAV_DRAWER_ID}
-        className={css.Panel}
+        {...workspace}
         data-phone-overlay-layer=""
         data-open={open || undefined}
         data-animate={animate || undefined}

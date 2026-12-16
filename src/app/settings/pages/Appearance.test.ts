@@ -10,6 +10,8 @@ it('can describe the whole Appearance page with a single device scope', () => {
       'theme',
       'lightTheme',
       'darkTheme',
+      'applyThemeToConversations',
+      'conversationAppearance',
       'pageZoom',
       'messageLayout',
       'messageSpacing',

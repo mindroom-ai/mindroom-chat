@@ -39,16 +39,12 @@ export const CUSTOM_THEME_NAME = 'custom' as const;
 export const CUSTOM_THEME_ID = 'custom-theme' as const;
 export type AppThemeName = ThemeName | typeof CUSTOM_THEME_NAME;
 
-const carriesOneOf = (names: readonly ThemeName[], kind?: 'light' | 'dark'): string => {
-  const classes = names.map((name) => `.${name}-theme`);
-  if (kind) classes.push(`.${CUSTOM_THEME_ID}:where([data-theme-kind="${kind}"])`);
-  return `:is(${classes.join(', ')})`;
-};
+/** Theme marks shared by the document and the scoped workspace surfaces. */
+export const LIGHT_THEMES = '[data-theme-kind=light]';
+export const DARK_THEMES = '[data-theme-kind=dark]';
+/** Some built-in dark styles use fixed colors; Custom always takes its own palette. */
+export const BUILTIN_DARK_THEMES = `${DARK_THEMES}:where(:not(.${CUSTOM_THEME_ID}))`;
 
-/** Selects built-in dark themes, for styles that depend on their specific colors. */
-export const BUILTIN_DARK_THEMES = carriesOneOf(DARK_THEME_NAMES);
-
-/** Selects built-in light themes and a light Custom theme. */
-export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES, 'light');
-/** Selects built-in dark themes and a dark Custom theme. */
-export const DARK_THEMES = carriesOneOf(DARK_THEME_NAMES, 'dark');
+/** A dark document must not style controls inside a light (or Custom) workspace frame. */
+export const inDarkTheme = (selector: string, dark = DARK_THEMES): string =>
+  `${dark} ${selector}:not(:where([data-workspace-theme]:not(${dark}) *))`;

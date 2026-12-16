@@ -1551,12 +1551,6 @@
         "threadStarted": "थ्रेड शुरू हुआ",
         "waitingOnResponse": "प्रतिक्रिया की प्रतीक्षा है"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-सभी]",
-          "all2": "[+सभी]"
-        }
-      },
       "mindroomCallChatView": {
         "chat": "चैट",
         "close": "बंद करें"

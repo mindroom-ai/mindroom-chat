@@ -32,6 +32,7 @@ import { DesktopAccessModalRenderer } from '../desktop-access/DesktopAccessModal
 import { IncomingPairInviteModal } from '../desktop-access/IncomingPairInviteModal';
 import { MacAppOffer } from './MacAppOffer';
 import { SkipToContent } from './SkipToContent';
+import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 
 /**
  * The `/.well-known/matrix/client` document of the account's server name, for the MindRoom
@@ -70,7 +71,7 @@ export function ClientShell({ children }: { children: ReactNode }) {
         <RoomsNotificationPreferencesProvider value={notificationPreferences}>
           <ClientNonUIFeatures />
           <SkipToContent />
-          {children}
+          <PersonalCodexAvailability>{children}</PersonalCodexAvailability>
           <SettingsModalRenderer />
           <DesktopAccessModalRenderer />
           <IncomingPairInviteModal />
