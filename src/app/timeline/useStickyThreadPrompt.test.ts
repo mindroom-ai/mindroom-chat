@@ -8,6 +8,7 @@ import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { MEDIA_SPOILER_PROPERTY } from '../matrix/send/msgContent';
 import { buildCanvasResponseContent } from '../messages/canvas/canvasMessages';
+import { planVoiceTranscripts } from '../messages/voiceTranscripts';
 import { attachmentSendRows } from './attachmentSendRows';
 import { indexStickyPrompts, stickyPromptBody } from './useStickyThreadPrompt';
 
@@ -74,6 +75,93 @@ it('does not pair past a different human, a removed prompt, or a wake, even if h
     ['$answer2', { id: '$second', index: 4, text: 'Edited question' }],
   ]);
 });
+
+it('pairs the current live notice and finished answer, but not ordinary or hidden notices', () => {
+  const liveNotice = { msgtype: 'm.notice', 'io.mindroom.stream_status': 'streaming' };
+  const pairs = indexStickyPrompts({
+    room: { roomId: ROOM } as Room,
+    viewerId: VIEWER,
+    events: [
+      message('$question', VIEWER),
+      message('$notice', AGENT, { msgtype: 'm.notice' }),
+      message('$hidden', AGENT, liveNotice),
+      message('$quiet', AGENT, liveNotice),
+      message('$live', AGENT, { msgtype: 'm.notice' }),
+      message('$finished', AGENT, liveNotice),
+      message('$spoof', '@mindroom_ops:elsewhere.org', liveNotice),
+    ],
+    getContent: (event) => {
+      switch (event.getId()) {
+        case '$live':
+          return { ...event.getContent(), ...liveNotice };
+        case '$finished':
+          return { msgtype: 'm.text', body: 'Done', 'io.mindroom.stream_status': 'completed' };
+        default:
+          return event.getContent();
+      }
+    },
+    isQuietMarker: (event) => event.getId() === '$quiet',
+    isHidden: (event) => event.getId() === '$hidden',
+    wakeBreaksBefore: () => undefined,
+  });
+  const prompt = { id: '$question', index: 0, text: '$question' };
+  expect([...pairs]).toEqual([['$live', prompt], ['$finished', prompt]]);
+});
+
+it.each(['plain', 'formatted', 'pending', 'spoiler', 'removed', 'untrusted', 'hidden'])(
+  'pairs only a visible trusted transcript with the original voice row: %s',
+  (kind) => {
+    const question = 'Why did the export fail?';
+    const voice = message('$voice', VIEWER, {
+      msgtype: 'm.audio',
+      body: 'voice.ogg',
+      url: 'mxc://example.org/voice',
+      'org.matrix.msc3245.voice': {},
+    });
+    const echo = message('$echo', kind === 'untrusted' ? OTHER : AGENT, {
+      'com.mindroom.visible_router_voice_echo': true,
+      'com.mindroom.voice_source_event_id': '$voice',
+      body: kind === 'pending' ? 'Router agent is transcribing…' : `🎤 ${question}`,
+      ...(kind === 'formatted' && {
+        body: 'Fallback text',
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>🎤 ${question}</p>`,
+      }),
+      ...(kind === 'spoiler' && {
+        format: 'org.matrix.custom.html',
+        formatted_body: `<span data-mx-spoiler>${question}</span>`,
+      }),
+    });
+    if (kind === 'removed')
+      echo.setUnsigned({ redacted_because: { type: 'm.room.redaction' } } as never);
+    const input = {
+      room: { roomId: ROOM } as Room,
+      viewerId: VIEWER,
+      events: [voice, echo, message('$answer')],
+      getContent: (event: MatrixEvent) => event.getContent(),
+    };
+    const plan = planVoiceTranscripts({
+      ...input,
+      trustedAccountIds: new Set([AGENT]),
+      ignored: new Set(),
+      revealed: new Set(),
+      expectsAnswer: () => false,
+      hasThreadReplies: () => false,
+    });
+    const rows = {
+      ...input,
+      voiceEchoes: plan.byVoiceId,
+      isHidden: (event: MatrixEvent) =>
+        plan.hiddenEventIds.has(event.getId() ?? '') || (kind === 'hidden' && event === voice),
+      isQuietMarker: () => false,
+      wakeBreaksBefore: () => undefined,
+    };
+    const expected = kind === 'plain' || kind === 'formatted';
+    expect([...indexStickyPrompts(rows)]).toEqual(
+      expected ? [['$answer', { id: '$voice', index: 0, text: question }]] : []
+    );
+  }
+);
 
 it('uses genuine reply targets and never guesses when the target is ineligible', () => {
   const reply = (id: string, target: string, fallback = false) =>

@@ -19,6 +19,7 @@ import { trimReplyFromBody } from '../matrix/room';
 import { MEDIA_SPOILER_PROPERTY } from '../matrix/send/msgContent';
 import { readCanvasResponse } from '../messages/canvas/canvasMessages';
 import { getMediaCaption } from '../messages/content/bodyUrls';
+import { voiceTranscriptHtml, voiceTranscriptText } from '../messages/voiceTranscripts';
 import { renderComposerMarkdown } from '../rich-text/markdown/composerMarkdown';
 import { revealDirectionControls } from '../ui/directional';
 import {
@@ -28,6 +29,7 @@ import {
   THREAD_HEADER_BANNER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import type { AttachmentSendRows } from './attachmentSendRows';
+import { visibleHtmlText } from './find/timelineFindIndex';
 import { genuineReplyEventId } from './timelineRowFold';
 import type { TimelineListLedger } from './TimelineViewport';
 import { isTurnAnswer, isTurnWake, startsTurn } from './useThreadTurnFolds';
@@ -87,6 +89,7 @@ type TurnRows = {
   viewerId?: string;
   events: readonly MatrixEvent[];
   attachmentSends?: AttachmentSendRows;
+  voiceEchoes?: ReadonlyMap<string, MatrixEvent>;
   threadLoadOlderAt?: number;
   getContent: (event: MatrixEvent) => Record<string, unknown>;
   isHidden: (event: MatrixEvent) => boolean;
@@ -100,6 +103,7 @@ export const indexStickyPrompts = ({
   viewerId,
   events,
   attachmentSends,
+  voiceEchoes,
   threadLoadOlderAt,
   getContent,
   isHidden,
@@ -136,7 +140,20 @@ export const indexStickyPrompts = ({
         (caption.isRedacted() || isTurnWake(caption) || isQuietMarker(caption))
       )
         return;
-      const body = stickyPromptBody(getContent(caption ?? event));
+      const content = getContent(caption ?? event);
+      const echo = !caption && content[MEDIA_SPOILER_PROPERTY] !== true && voiceEchoes?.get(id);
+      const transcript = echo && !echo.isRedacted() ? getContent(echo) : undefined;
+      const html = transcript && voiceTranscriptHtml(transcript);
+      const body = stickyPromptBody(
+        transcript && !isTranscribingPlaceholder(transcript)
+          ? {
+              ...transcript,
+              msgtype: MsgType.Text,
+              body: html ? visibleHtmlText(html) : voiceTranscriptText(transcript),
+              formatted_body: html,
+            }
+          : content
+      );
       const text = body && getReplyPreviewText(room, { body });
       if (text) {
         prompt = { id, index, text: revealDirectionControls(text) };
@@ -152,7 +169,7 @@ export const indexStickyPrompts = ({
       id &&
       !isRowlessTimelineEvent(event) &&
       !isHidden(event) &&
-      isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor)
+      isTurnAnswer(event, getContent, isQuietMarker, viewerId, roomFor, { liveNotice: true })
     ) {
       // An explicit reply to an unavailable or ineligible row isn't part of the latest turn.
       const target = genuineReplyEventId(event);

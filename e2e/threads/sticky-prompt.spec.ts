@@ -73,10 +73,11 @@ for (const phone of [false, true]) {
       body: FIRST,
     });
     let previous = rootId;
-    const reply = async (accessToken: string, body: string, html?: string) => {
+    const reply = async (accessToken: string, body: string, html?: string, streaming = false) => {
       previous = await sendRoomMessage(HOMESERVER, accessToken, roomId, {
-        msgtype: 'm.text',
+        msgtype: streaming ? 'm.notice' : 'm.text',
         body,
+        ...(streaming && { 'io.mindroom.stream_status': 'streaming' }),
         ...(html && { format: 'org.matrix.custom.html', formatted_body: html }),
         'm.relates_to': {
           rel_type: 'm.thread',
@@ -87,13 +88,14 @@ for (const phone of [false, true]) {
       });
       return previous;
     };
-    const answer = (heading: string) =>
+    const answer = (heading: string, streaming = false) =>
       reply(
         agent.accessToken,
         [heading, ...REPORT].join('\n\n'),
-        `<h2>${heading}</h2>${REPORT.map((part) => `<p>${part}</p>`).join('')}`
+        `<h2>${heading}</h2>${REPORT.map((part) => `<p>${part}</p>`).join('')}`,
+        streaming
       );
-    const firstAnswer = await answer('Plan comparison');
+    const firstAnswer = await answer('Plan comparison', true);
     const secondPrompt = await reply(
       reader.accessToken,
       `> <${other.userId}> Not the prompt\n\n${SECOND}`
