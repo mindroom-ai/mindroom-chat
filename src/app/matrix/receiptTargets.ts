@@ -1,4 +1,4 @@
-import { MatrixEvent, type IEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
 import { getFinishingEdit, getSyncedEdit } from './client/syncedEdits';
@@ -62,9 +62,7 @@ const detachedReplyEdit = (thread: Thread, reply: Record<string, unknown>, id: s
     return undefined;
   const latest = getSyncedEdit(reply.event_id);
   const edit =
-    latest?.getId() === id
-      ? latest
-      : getFinishingEdit(new MatrixEvent({ ...reply } as Partial<IEvent>));
+    latest?.getId() === id ? latest : getFinishingEdit(new MatrixEvent({ ...reply }));
   if (
     edit?.getId() === id &&
     edit.getRoomId() === thread.roomId &&
