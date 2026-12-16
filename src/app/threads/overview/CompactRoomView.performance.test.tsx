@@ -57,7 +57,8 @@ vi.mock('../ThreadActionsMenu', () => ({
   ThreadActionsMenu: () => null,
 }));
 
-vi.mock('./CompactRoomView.css', () => ({
+vi.mock('./CompactRoomView.css', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./CompactRoomView.css')>()),
   Host: 'Host',
   View: 'View',
   ViewColumns: 'ViewColumns',
