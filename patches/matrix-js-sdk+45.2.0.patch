@@ -2957,8 +2957,8 @@ index 4dd18d1..d6453df 100644
  
          // if we know about this event, redact its contents now.
 -        const redactedEvent = redactId ? this.findEventById(redactId) : undefined;
-+        // Only sync batches may target state held outside the timelines.
-+        const redactedEvent = redactId ? this.findEventById(redactId) ?? this.findBufferedThreadRelation(redactId) ?? (batch.length ? this.currentState.getStateEventById(redactId) : undefined) : undefined;
++        // Only sync batches may target cached-only roots or current state held outside timelines.
++        const redactedEvent = redactId ? this.findEventById(redactId) ?? this.findBufferedThreadRelation(redactId) ?? (batch.length ? this.currentState.getStateEventById(redactId) ?? this.getThread(redactId)?.rootEvent : undefined) : undefined;
 +        // MindRoom: decided where the redaction is in its sync batch, also for an event earlier in the batch (a
 +        // thread reply). A page has no state of its own, so its redactions are not judged.
 +        const target = batch.length ? redactedEvent ?? batch.find(e => e.getId() === redactId) : undefined;
@@ -9573,11 +9573,11 @@ index f01b44c..e57870f 100644
  
              // if we know about this event, redact its contents now.
 -            const redactedEvent = redactId ? this.findEventById(redactId) : undefined;
-+            // Only sync batches may target state held outside the timelines.
++            // Only sync batches may target cached-only roots or current state held outside timelines.
 +            const redactedEvent = redactId
 +                ? (this.findEventById(redactId) ??
 +                    this.findBufferedThreadRelation(redactId) ??
-+                    (batch.length ? this.currentState.getStateEventById(redactId) : undefined))
++                    (batch.length ? this.currentState.getStateEventById(redactId) ?? this.getThread(redactId)?.rootEvent : undefined))
 +                : undefined;
 +            // MindRoom: decided where the redaction is in its sync batch, also for an event earlier in the batch (a
 +            // thread reply). A page has no state of its own, so its redactions are not judged.

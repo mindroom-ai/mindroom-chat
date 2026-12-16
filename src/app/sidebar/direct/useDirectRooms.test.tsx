@@ -355,8 +355,10 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual([ada.roomId, bo.roomId]);
     expect(snapshots).toHaveLength(renders + 1);
     if (source === 'cached root') {
-      ada.redactedBundledEdits.add('$300');
+      const redaction = wireEvent(ada.roomId, 450, 'm.room.redaction');
+      await act(() => add(ada, new MatrixEvent({ ...redaction, redacts: '$300' })));
       expect(getRoomActivityTimestamp(ada)).toBe(0);
+      expect(order()).toEqual([bo.roomId, ada.roomId]);
     }
   });
 
