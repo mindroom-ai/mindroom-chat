@@ -18,7 +18,7 @@ import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
-import { RoomLiveRuns } from './RoomLiveRuns';
+import { RoomLiveRunCards } from './RoomLiveRuns';
 import { CompactRoomWithoutThreads } from './CompactRoomWithoutThreads';
 import {
   hasThreadReplies,
@@ -498,6 +498,10 @@ export function RoomRowsTimeline({
     entries: loadedRoomEntries,
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
+    overviewLive:
+      viewMode === 'threaded' && threadIndex.roomOverviewOrderActive
+        ? { room, events: renderableEvents }
+        : undefined,
     openState: state.membershipOpenState,
   });
   const { loadedWindowRows } = state;
@@ -1113,9 +1117,7 @@ export function RoomRowsTimeline({
     },
   });
 
-  const orderedRoomRuns = viewMode === 'threaded' && threadIndex.roomOverviewOrderActive && (
-    <RoomLiveRuns room={room} events={renderableEvents} />
-  );
+  const orderedRoomRuns = <RoomLiveRunCards folds={membershipFolds.overviewLiveFolds} />;
   return (
     <TimelineViewport
       find={find}
