@@ -98,9 +98,10 @@ test.describe('image viewer touch gestures', () => {
     await expect.poll(async () => (await transform(image)).y).toBeCloseTo(before.y + 10);
     expect(await page.evaluate(() => window.visualViewport?.scale)).toBe(1);
 
-    await more(page).tap();
+    // Chromium can suppress a tap immediately after a synthetic fling.
+    await more(page).click();
     await expect(zoomFit(page)).toContainText('200%');
-    await zoomFit(page).tap();
+    await zoomFit(page).click();
     await expect.poll(() => transform(image)).toEqual({ scale: 1, x: 0, y: 0 });
   });
 });
@@ -133,8 +134,9 @@ test.describe('phone dismiss gesture', () => {
     await dragDown();
     await expect(page.locator('#viewer-state')).toHaveText('open 1');
     await expect(close(page)).toBeVisible();
-    await more(page).tap();
-    await zoomFit(page).tap();
+    // Chromium can suppress a tap immediately after a synthetic fling.
+    await more(page).click();
+    await zoomFit(page).click();
     await expect.poll(async () => (await transform(image)).scale).toBe(1);
     await page.keyboard.press('Escape');
     await dragDown();
