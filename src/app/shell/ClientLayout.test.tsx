@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { Provider, createStore } from 'jotai';
 import { act as domAct, render } from '@testing-library/react';
 import { act, create } from 'react-test-renderer';
