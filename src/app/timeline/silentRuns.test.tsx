@@ -417,65 +417,60 @@ describe('live silent replies', () => {
     expect(result.current).toEqual([]);
   });
 
-  it.each(['$trigger', 'job-follow-up:0123456789abcdef:fedcba9876543210:1'])(
-    'opens collapsed and Stops the exact original for trigger %s',
-    async (trigger) => {
-      const { mx, room } = fixture();
-      const parent = liveRun();
-      parent.getOriginalContent()[RUN].trigger_event_id = trigger;
-      const checkpoint = (id: string, offset: number, body: string) =>
-        event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
-          'm.new_content': { ...parent.getContent(), body },
-        });
-      let latest = checkpoint('$checkpoint', 10, 'Sample checkpoint');
-      working(room, parent);
-      const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
-        chunk: id === ROOT ? [wire(parent)] : [wire(latest)],
-      }));
-      vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
-      const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
-      render(<ThreadLiveHistory room={room} />);
-      const pill = await screen.findByRole('button', { name: /working/i });
-      expect(pill.getAttribute('aria-expanded')).toBe('false');
-      expect(screen.queryByText('Sample checkpoint')).toBeNull();
-      const stop = screen.getByRole('button', { name: 'Stop reply' });
-      fireEvent.click(pill);
-      expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
-      expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
-      latest = checkpoint('$reconnected', 20, 'Recovered progress');
-      act(() => {
-        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+  it('offers only the Working disclosure and keeps it open through checkpoint updates', async () => {
+    const { mx, room } = fixture();
+    const parent = liveRun();
+    parent.getOriginalContent()[RUN].trigger_event_id =
+      'job-follow-up:0123456789abcdef:fedcba9876543210:1';
+    const checkpoint = (id: string, offset: number, body: string, extra = {}) =>
+      event(id, offset, SILENT_SCHEDULE_RUN_EVENT_TYPE, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$live' },
+        'm.new_content': { ...parent.getContent(), body, ...extra },
       });
-      expect(await screen.findByText('Recovered progress')).toBeTruthy();
-      expect(pill.getAttribute('aria-expanded')).toBe('true');
-      fireEvent.click(stop);
-      await waitFor(() =>
-        expect(send).toHaveBeenCalledWith(
-          ROOM,
-          null,
-          'm.reaction',
-          {
-            'm.relates_to': { rel_type: 'm.annotation', event_id: '$live', key: '🛑' },
-          },
-          expect.any(String)
-        )
-      );
-      act(() => {
-        working(room, parent, false);
-        for (const offset of [30, 40]) {
-          mx.emit(
-            ClientEvent.Event,
-            run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference())
-          );
-        }
-      });
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull());
-      expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
-    }
-  );
+    let latest = checkpoint('$checkpoint', 10, 'Sample checkpoint');
+    working(room, parent);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(parent)] : [wire(latest)],
+    }));
+    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+    render(<ThreadLiveHistory room={room} />);
+    const pill = await screen.findByRole<HTMLButtonElement>('button', { name: /^working.*\d+s/i });
+    expect(
+      within(pill.closest<HTMLElement>('[data-silent-live-run]')!).getAllByRole('button')
+    ).toEqual([pill]);
+    expect(pill.getAttribute('aria-expanded')).toBe('false');
+    expect(pill.hasAttribute('data-message-disclosure-toggle')).toBe(true);
+    expect(screen.queryByText('Sample checkpoint')).toBeNull();
+    pill.focus();
+    expect(document.activeElement).toBe(pill);
+    // jsdom does not synthesize the button's zero-detail click on Enter.
+    if (fireEvent.keyDown(pill, { key: 'Enter' })) fireEvent.click(pill, { detail: 0 });
+    fireEvent.keyUp(pill, { key: 'Enter' });
+    expect(await screen.findByText('Sample checkpoint')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(ROOM, '$live', 'm.replace', null, expect.anything());
+    latest = checkpoint('$reconnected', 20, 'Recovered progress', {
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [{ type: 'tool_call_started', tool_name: 'sample_sensor' }],
+      },
+    });
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    });
+    expect(await screen.findByText('Recovered progress')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^working.*1 tool/i })).toBe(pill);
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+    act(() => {
+      working(room, parent, false);
+      for (const offset of [30, 40]) {
+        mx.emit(ClientEvent.Event, run(`$audit-${offset}`, offset, { thread_id: ROOT }, reference()));
+      }
+    });
+    expect(await screen.findByRole('button', { name: '2 silent runs' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  });
 
-  it('does not offer Stop on an unverified pre-gap parent when reference recovery fails', async () => {
+  it('does not show an unverified pre-gap parent when reference recovery fails', async () => {
     const { mx, room } = fixture();
     const retired = liveRun();
     const fresh = liveRun('$fresh-live', 'Checking a fresh sample', 20);
@@ -489,7 +484,6 @@ describe('live silent replies', () => {
       }),
     ]);
     vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
-    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
     let referenceRequests = 0;
     vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => {
       if (id !== ROOT) return { chunk: [] };
@@ -498,10 +492,8 @@ describe('live silent replies', () => {
       if (referenceRequests === 2) return unavailable.promise;
       return recovered.promise;
     });
-    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
     render(<ThreadLiveHistory room={room} />);
-    const stop = await screen.findByRole<HTMLButtonElement>('button', { name: 'Stop reply' });
-    expect(stop.disabled).toBe(false);
+    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
     act(() => {
       mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
       // The old parent was retired while offline; its redaction fell outside the new timeline.
@@ -509,17 +501,11 @@ describe('live silent replies', () => {
       mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
     });
     await act(async () => unavailable.reject(new Error('Reference history unavailable')));
-    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
     expect(screen.getByRole('button', { name: /^1 silent run\b/ })).toBeTruthy();
     await act(async () => recovered.resolve({ chunk: [wire(fresh), wire(audit)] }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
-    expect(send).toHaveBeenCalledWith(
-      ROOM,
-      null,
-      'm.reaction',
-      { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$fresh-live', key: '🛑' } },
-      expect.any(String)
-    );
+    fireEvent.click(await screen.findByRole('button', { name: /working/i }));
+    expect(await screen.findByText('Checking a fresh sample')).toBeTruthy();
   });
 
   it('drops detached checkpoint text across a room timeline gap even if reload fails', async () => {
@@ -728,19 +714,16 @@ describe('live silent replies', () => {
       chunk: id === ROOT ? [stale, parent, forged, wrongRoot, unreadable, redacted].map(wire) : [],
     }));
     render(<ThreadLiveHistory room={room} />);
-    const pill = await screen.findByRole('button', { name: /working/i });
-    const stops = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Stop reply' });
-    expect(stops).toHaveLength(1);
-    expect(stops[0]?.disabled).toBe(true);
-    fireEvent.click(pill);
+    const pills = await screen.findAllByRole('button', { name: /working/i });
+    expect(pills).toHaveLength(1);
+    fireEvent.click(pills[0]!);
     expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
     expect(screen.queryByText('Old progress')).toBeNull();
   });
 
-  it('recovers after a late key without exposing Stop when the backend disables it', async () => {
+  it('shows the Working disclosure after a late key', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
-    parent.getContent()[RUN].show_stop_button = false;
     delete parent.getContent()['m.relates_to'];
     working(room, parent);
     const unreadable = cipher('$live', 0, { ...reference(), ...quiet });
@@ -760,7 +743,6 @@ describe('live silent replies', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: /working/i }));
     expect(await screen.findByText('Checking sample sensor')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
   });
 
   it('falls back after Working permission is revoked only with caught-up power and retirement state', () => {

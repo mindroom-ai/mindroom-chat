@@ -179,8 +179,7 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     !text(run.trigger_event_id) ||
     !text(run.agent_name) ||
     !timestamp(run.started_at_ms) ||
-    readReplyPhase(content) !== 'live' ||
-    (run.show_stop_button !== undefined && typeof run.show_stop_button !== 'boolean')
+    readReplyPhase(content) !== 'live'
   )
     return undefined;
   const threadId = run.thread_id;
@@ -200,7 +199,6 @@ export const readRunningSilentRun = (event: MatrixEvent) => {
     sender,
     threadId: threadId ?? null,
     startedAt: run.started_at_ms,
-    canStop: run.show_stop_button !== false,
   };
 };
 

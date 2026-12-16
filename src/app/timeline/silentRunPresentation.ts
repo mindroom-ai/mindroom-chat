@@ -34,7 +34,7 @@ export const useSilentRunLeases = (room: Room | undefined) => {
   return { leases, fallbackPowerLevels: caughtUp ? powerLevels : undefined };
 };
 
-export const isRunningSilentRun = (
+const isRunningSilentRun = (
   room: Room,
   run: RunningSilentRun,
   leases: readonly ActiveRun[],

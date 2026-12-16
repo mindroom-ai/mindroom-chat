@@ -63,14 +63,12 @@ export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProp
 export function DashedTimelineDisclosure({
   label,
   suffix,
-  action,
   open,
   onToggle,
   variant = 'membership',
 }: {
   label: ReactNode;
   suffix?: ReactNode;
-  action?: ReactNode;
   open?: boolean;
   onToggle?: () => void;
   variant?: 'membership' | 'silent' | 'silent-live' | 'pins';
@@ -78,40 +76,6 @@ export function DashedTimelineDisclosure({
   const live = variant === 'silent-live';
   const silent = live || variant === 'silent';
   const Control = onToggle ? 'button' : 'span';
-  const pill = (
-    <Control
-      type={onToggle ? 'button' : undefined}
-      className={
-        silent
-          ? live
-            ? css.SilentLivePill
-            : css.SilentPill
-          : variant === 'pins'
-            ? css.PinBatchPill
-            : css.MembershipPill
-      }
-      data-message-disclosure-toggle={onToggle ? '' : undefined}
-      aria-expanded={onToggle ? open : undefined}
-      onClick={onToggle}
-    >
-      {silent ? (
-        <span className={css.PillLabelText}>
-          <span className={css.SilentLabel}>{label}</span>
-          {suffix}
-        </span>
-      ) : (
-        <span className={css.PillLabel}>{label}</span>
-      )}
-      {onToggle && (
-        <Icon
-          className={css.Chevron}
-          size="50"
-          src={open ? Icons.ChevronTop : Icons.ChevronBottom}
-          aria-hidden
-        />
-      )}
-    </Control>
-  );
   return (
     <div
       className={variant === 'silent' ? css.SilentBreak : css.MembershipBreak}
@@ -119,14 +83,38 @@ export function DashedTimelineDisclosure({
       data-silent-run-break={silent ? '' : undefined}
     >
       <span className={css.Line} />
-      {action ? (
-        <div className={css.SilentActions}>
-          {pill}
-          {action}
-        </div>
-      ) : (
-        pill
-      )}
+      <Control
+        type={onToggle ? 'button' : undefined}
+        className={
+          live
+            ? css.SilentLivePill
+            : silent
+              ? css.SilentPill
+            : variant === 'pins'
+              ? css.PinBatchPill
+              : css.MembershipPill
+        }
+        data-message-disclosure-toggle={onToggle ? '' : undefined}
+        aria-expanded={onToggle ? open : undefined}
+        onClick={onToggle}
+      >
+        {silent ? (
+          <span className={css.PillLabelText}>
+            <span className={css.SilentLabel}>{label}</span>
+            {suffix}
+          </span>
+        ) : (
+          <span className={css.PillLabel}>{label}</span>
+        )}
+        {onToggle && (
+          <Icon
+            className={css.Chevron}
+            size="50"
+            src={open ? Icons.ChevronTop : Icons.ChevronBottom}
+            aria-hidden
+          />
+        )}
+      </Control>
       <span className={css.Line} />
     </div>
   );

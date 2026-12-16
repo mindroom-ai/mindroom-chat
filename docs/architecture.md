@@ -259,9 +259,10 @@ to its root, not `m.thread`; a room-mode parent has neither a relation nor a `th
 Chat shows a separate, initially collapsed disclosure only for a trusted live parent under the
 agent's matching Working lease. Without a matching lease, a caught-up client can rely on durable
 parent retirement if current room power levels prohibit that agent from publishing Working.
-The disclosure reads same-type replacements and ordinary live frames, and sends the normal `🛑`
-annotation to that original event unless `show_stop_button` is false. Quiet progress does not
-change unread, notifications or activity. The writer retires the parent when the run settles,
+The disclosure shows elapsed time and tool count, and expands to show progress from same-type
+replacements and ordinary live frames. This is visibility only: there is no cancellation action
+on the disclosure. Stop on ordinary visible replies is unchanged. Quiet progress does not affect
+unread, notifications or activity ordering. The writer retires the parent when the run settles,
 sending an ordinary message for a finding or a separate immutable audit for a no-report result.
 
 **Room presentation default:** `io.mindroom.default_view_mode` is room state with an empty state key
