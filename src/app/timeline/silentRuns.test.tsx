@@ -334,7 +334,12 @@ const liveRun = (id = '$live', body = 'Checking sample sensor', offset = 0) =>
     }
   );
 
-const working = (room: Room, parent: MatrixEvent, active = true, threadId: string | null = ROOT) => {
+const working = (
+  room: Room,
+  parent: MatrixEvent,
+  active = true,
+  threadId: string | null = ROOT
+) => {
   const sender = parent.getSender()!;
   room.currentState.setStateEvents([
     new MatrixEvent({
