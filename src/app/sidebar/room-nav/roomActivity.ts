@@ -83,7 +83,9 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
         for (const previous of [
           // With no SDK head, only use a bundle the SDK knows how to redact.
           reply ? peekRetainedThreadSummaryReply(thread) : undefined,
-          getBundledThreadPreviews(room, thread.rootEvent).reply,
+          getBundledThreadPreviews(room, thread.rootEvent, {
+            bundle: thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name),
+          }).reply,
         ]) {
           if (!previous || !isActivityMessageEvent(previous, room)) continue;
           const id = previous.getId();

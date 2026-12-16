@@ -195,12 +195,7 @@ describe('useDirectRooms', () => {
       ...root,
       unsigned: {
         'm.relations': {
-          'm.thread': {
-            latest_event: latest,
-            'io.mindroom.latest_reply': latest,
-            count,
-            current_user_participated: false,
-          },
+          'm.thread': { latest_event: latest, count, current_user_participated: false },
         },
       },
     });
