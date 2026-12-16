@@ -4,17 +4,21 @@ import { createStore } from 'jotai';
 import {
   ClientEvent,
   EventStatus,
+  EventType,
   MatrixError,
   MatrixEvent,
   MatrixEventEvent,
+  RelationType,
   Room,
   RoomEvent,
   SyncState,
+  createClient,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SUPPRESS_PUSH_KEY } from '../../matrix/protocol/aiRun';
 import { ignoredThreadsPendingStorageKey } from '../../preferences/accountStorageKeys';
 import {
   IGNORED_THREADS_EVENT_TYPE as EVENT,
@@ -25,6 +29,8 @@ import {
   unignoreThread,
   type IgnoredThreadsByRoom,
 } from '../../preferences/roamingIgnoredThreads';
+import { computeThreadIgnoreWatermarkTs, isThreadCurrentlyIgnored } from './threadIgnoreWake';
+import { buildThreadRecord } from './threadRecord';
 import { bindIgnoredThreads } from './useBindIgnoredThreads';
 
 const userId = '@gardener:example.org';
@@ -348,6 +354,52 @@ it('persists a wake when the thread list refreshes an unopened root with a bundl
   } finally {
     Thread.hasServerSideSupport = support;
   }
+});
+
+it('keeps a loaded thread ignored on a link marker from another device but wakes on a reply', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId, deviceId: 'garden' });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  const room = new Room(roomId, mx, userId, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+  const earlier = new MatrixEvent({ ...reply('$earlier').event, origin_server_ts: 100 });
+  const root = gardenRoot(earlier);
+  await room.addLiveEvents([root], { addToState: false });
+  const thread = room.getThread(rootId) ?? room.createThread(rootId, root, [], false);
+  thread.initialEventsFetched = true;
+  await room.addLiveEvents([earlier], { addToState: false });
+  expect(thread.events).toContain(earlier);
+
+  mx.store.storeAccountDataEvents([
+    new MatrixEvent({ type: EVENT, content: content(ignoredGarden) }),
+  ]);
+  const store = createStore();
+  stops.push(bindIgnoredThreads(mx, store));
+  const ignored = () => store.get(effectiveIgnoredThreadsAtom)[roomId]?.[rootId];
+  expect(ignored()).toEqual(entry);
+
+  const map = mx.getEventMapper({ decrypt: false });
+  const arrive = async (id: string, rel_type: RelationType, extra = {}) => {
+    const event = map({
+      ...reply(id, userId).event,
+      type: EventType.RoomMessageEncrypted,
+      content: { ciphertext: 'opaque', 'm.relates_to': { rel_type, event_id: rootId }, ...extra },
+    });
+    expect(event.threadRootId).toBe(rootId);
+    await room.addLiveEvents([event], { addToState: false });
+  };
+  await arrive('$link', RelationType.Reference, { [SUPPRESS_PUSH_KEY]: true });
+  expect(ignored()).toEqual(entry);
+  const record = buildThreadRecord({ room, threadRootId: rootId, currentUserId: userId });
+  const scope = { room, threadRootId: rootId, userId, entry, record };
+  expect(isThreadCurrentlyIgnored(scope)).toBe(true);
+  expect(computeThreadIgnoreWatermarkTs({ ...scope, now: entry.ignored_at })).toEqual(entry);
+  expect(loadPendingIgnoredThreads(userId, 'garden')).toEqual({});
+
+  await arrive('$real-reply', RelationType.Thread);
+  expect(ignored()).toBeUndefined();
+  expect(loadPendingIgnoredThreads(userId, 'garden')).toEqual({ [roomId]: { [rootId]: null } });
 });
 
 it('discards backfilled events but immediately stores a live wake tombstone and syncs it', async () => {
