@@ -47,6 +47,7 @@ export type LiveCall = {
 };
 
 export type RefusalCode =
+  | 'call-in-progress'
   | 'forbidden'
   | 'not-found'
   | 'invalid'

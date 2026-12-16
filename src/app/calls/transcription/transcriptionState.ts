@@ -1,4 +1,4 @@
-import { atom } from 'jotai';
+import { atom, useAtomValue } from 'jotai';
 import type { LiveCall, TranscriptCall, TranscriptLine } from './api';
 
 /**
@@ -36,6 +36,11 @@ export type LiveUpdate =
   | { type: 'line'; line: TranscriptLine };
 
 export const liveTranscriptAtom = atom<LiveTranscript | undefined>(undefined);
+
+export const useHasCallTranscript = (roomId: string): boolean => {
+  const live = useAtomValue(liveTranscriptAtom);
+  return live?.roomId === roomId && !!live.call?.id && live.call.source !== 'external';
+};
 
 /**
  * `added` among `lines` in the order they were said, each in place of an earlier copy of it, and

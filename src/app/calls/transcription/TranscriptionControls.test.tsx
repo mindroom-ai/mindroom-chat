@@ -31,6 +31,16 @@ const room = {
   membersLoaded: () => true,
 } as unknown as Room;
 
+const CALL = {
+  id: 'call-1',
+  roomId: ROOM_ID,
+  rowEventId: null,
+  startedAt: '2026-11-07T09:29:00Z',
+  endedAt: null,
+  members: ['@ann:example.org', '@bob:example.org'],
+  pausedBy: null,
+};
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -98,15 +108,7 @@ describe('the call controls for transcripts', () => {
     act(() =>
       store.set(liveTranscriptAtom, {
         roomId: ROOM_ID,
-        call: {
-          id: 'call-1',
-          roomId: ROOM_ID,
-          rowEventId: null,
-          startedAt: '2026-11-07T09:29:00Z',
-          endedAt: null,
-          members: ['@ann:example.org', '@bob:example.org'],
-          pausedBy: '@bob:example.org',
-        },
+        call: { ...CALL, pausedBy: '@bob:example.org' },
         lines: [],
         names: {},
       })
@@ -190,7 +192,10 @@ describe('the call controls for transcripts', () => {
     act(() => transcript()?.click());
 
     // MindRoom went away: the window still shows what it read, and the switch still hides it.
-    act(() => store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' }));
+    act(() => {
+      store.set(liveTranscriptAtom, { roomId: ROOM_ID, call: CALL, lines: [], names: {} });
+      store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'unavailable' });
+    });
     expect(labels()).toEqual(['Transcript']);
     expect(transcript()?.getAttribute('aria-pressed')).toBe('true');
     act(() => transcript()?.click());

@@ -10,7 +10,7 @@ import { textDirection } from '../../ui/directional';
 import { blockSelection } from '../../ui/dragSelection';
 import type { TranscriptLine } from '../transcription/api';
 import { GAP_KEYS, LiveTranscriptBody } from '../transcription/LiveTranscriptBody';
-import { callTranscriptionAtom } from '../transcription/transcriptionState';
+import { callTranscriptionAtom, useHasCallTranscript } from '../transcription/transcriptionState';
 import {
   dismissCallTranscriptPanel,
   transcriptRoomId,
@@ -61,7 +61,11 @@ const useTranscriptLayout = (room: Room): TranscriptLayout | undefined => {
   const shown = useAtomValue(getCallWindowTranscriptAtom(userId));
   const transcription = useAtomValue(callTranscriptionAtom);
   const size = useCallWindowSize();
-  const answered = transcription?.roomId === room.roomId && transcription.status !== 'joining';
+  const hasCall = useHasCallTranscript(room.roomId);
+  const answered =
+    transcription?.roomId === room.roomId &&
+    (transcription.status === 'transcribing' ||
+      (transcription.status === 'unavailable' && hasCall));
   return shown && answered && size ? transcriptLayout(size) : undefined;
 };
 

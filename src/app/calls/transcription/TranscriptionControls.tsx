@@ -6,7 +6,7 @@ import { getSenderName } from '../../matrix/room';
 import { NameWithUserId } from '../../matrix/NameWithUserId';
 import { CallControl } from '../CallControls';
 import { useActiveCall } from '../callStore';
-import { callTranscriptionAtom } from './transcriptionState';
+import { callTranscriptionAtom, useHasCallTranscript } from './transcriptionState';
 import { PauseControl, usePausedBy } from './PauseControl';
 import { transcriptTitleKey, useCallTranscript } from './transcriptPanel';
 import * as css from '../CallPanel.css';
@@ -30,7 +30,8 @@ export function TranscriptionControls({ room }: { room: Room }) {
   const status = useRoomTranscription(room);
   const pausable = useActiveCall()?.kind !== 'agent';
   const transcribing = status === 'transcribing';
-  if (!transcribing && !(status === 'unavailable' && transcript.inWindow)) return null;
+  const hasCall = useHasCallTranscript(room.roomId);
+  if (!transcribing && !(status === 'unavailable' && transcript.inWindow && hasCall)) return null;
   return (
     <>
       {transcribing && pausable && <PauseControl room={room} />}
