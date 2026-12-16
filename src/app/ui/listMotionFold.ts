@@ -49,7 +49,8 @@ export const findListFold = (
   if (
     entering.some(
       ({ rect }) =>
-        overlapsOnScreen(rect, place.rect) || moving.some(({ from }) => overlapsOnScreen(rect, from))
+        overlapsOnScreen(rect, place.rect) ||
+        moving.some(({ from }) => overlapsOnScreen(rect, from))
     )
   )
     return undefined;
