@@ -1,6 +1,7 @@
 import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, motionAllowed } from '../../ui/listMotion';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
+import { compactCardClipBounds } from './compactCardKeys';
 import { Departure, LEAVE_DELAY_MS } from './resolveReturn.css';
 
 const ROW = 'data-motion-row';
@@ -44,28 +45,31 @@ const relativeRect = (element: HTMLElement, host: DOMRect) => {
   return new DOMRect(left - host.left, top - host.top, width, height);
 };
 
-const read = (host: HTMLElement, attribute: string) => {
-  const nodes = [...host.querySelectorAll<HTMLElement>(`[${attribute}]`)];
-  return nodes.length <= MOST_ROWS_IN_MOTION ? nodes : [];
-};
+const read = (host: HTMLElement, attribute: string) => [
+  ...host.querySelectorAll<HTMLElement>(`[${attribute}]`),
+];
+const measure = (nodes: HTMLElement[], viewport: DOMRect) =>
+  nodes.length <= MOST_ROWS_IN_MOTION
+    ? nodes.map((element) => ({ element, rect: relativeRect(element, viewport) }))
+    : [];
 
 /** Capture geometry, not membership: the live layout remains the source of scroll and focus. */
-export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => {
+export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement, view: HTMLElement) => {
   const id = row.getAttribute(ROW);
   const origin = host.getBoundingClientRect();
-  const source = relativeRect(row, origin);
-  const column = row.closest(`[${COLUMN}]`);
-  const neighbours = new Map(
-    read(host, ROW)
-      .filter((element) => element !== row && (!column || column.contains(element)))
-      .map((element) => [element.getAttribute(ROW), relativeRect(element, origin)])
-  );
-  const columns = new Map(
-    read(host, COLUMN).map((element) => [
-      element.getAttribute(COLUMN),
-      relativeRect(element, origin),
-    ])
-  );
+  const source = row.getBoundingClientRect();
+  const clip = compactCardClipBounds(row, view);
+  const x = source.left - origin.left;
+  const y = source.top - origin.top;
+  const positions = (attribute: string) =>
+    new Map(
+      measure(read(host, attribute), origin).map(({ element, rect }) => [
+        element.getAttribute(attribute),
+        rect,
+      ])
+    );
+  const rowsBefore = positions(ROW);
+  const columnsBefore = positions(COLUMN);
   const snapshot = row.cloneNode(true) as HTMLElement;
   snapshot.removeAttribute(ROW);
   snapshot.style.cssText = '';
@@ -81,27 +85,41 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
     position: 'absolute',
     margin: '0',
     pointerEvents: 'none',
-    top: `${source.top - host.clientTop}px`,
+    top: `${y - host.clientTop}px`,
     // eslint-disable-next-line no-restricted-syntax -- Bounding rectangles use physical left in RTL too.
-    left: `${source.left - host.clientLeft}px`,
+    left: `${x - host.clientLeft}px`,
     width: `${source.width}px`,
     height: `${source.height}px`,
   });
+  const insets = [
+    clip.top - source.top,
+    source.right - clip.right,
+    source.bottom - clip.bottom,
+    clip.left - source.left,
+  ];
+  // The outer clip restores the source viewport; the fold animates the copy's inner content.
+  if (insets.some((inset) => inset > 0)) {
+    snapshot.style.clipPath = `inset(${insets.map((inset) => `${Math.max(0, inset)}px`).join(' ')})`;
+  }
 
   return (next: HTMLElement) => {
     const viewport = next.getBoundingClientRect();
-    if (!viewport.width || Math.abs(viewport.width - origin.width) > 2) return undefined;
+    if (!viewport.width) return undefined;
+    if (Math.abs(viewport.width - origin.width) > 2) return null;
     const board = next.querySelector<HTMLElement>(BOARD);
+    const rows = read(next, ROW);
+    const live = !board && rows.find((element) => element.getAttribute(ROW) === id);
+    if (live) {
+      const { left, top } = relativeRect(live, viewport);
+      // Grouped can replace the Working header with Done without moving the card at all.
+      if (Math.abs(left - x) < 0.5 && Math.abs(top - y) < 0.5) return null;
+    }
     const rtl = board && getComputedStyle(board).direction === 'rtl';
-    const parts: ReturnType<typeof hold>[] = [];
-    const destinationColumns = read(next, COLUMN).map((element) => ({
-      element,
-      rect: relativeRect(element, viewport),
-    }));
-    for (const { element, rect } of destinationColumns) {
-      const was = columns.get(element.getAttribute(COLUMN));
+    const columnsHeld: ReturnType<typeof hold>[] = [];
+    for (const { element, rect } of measure(read(next, COLUMN), viewport)) {
+      const was = columnsBefore.get(element.getAttribute(COLUMN));
       if (!was) {
-        parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
+        columnsHeld.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
         continue;
       }
       // Let CSS keep the destination's flex footprint while the visible width interpolates.
@@ -109,7 +127,7 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
       const dx = rtl ? was.right - rect.right : was.left - rect.left;
       const dw = rect.width - was.width;
       if (Math.abs(dx) < 0.5 && Math.abs(dw) < 0.5) continue;
-      parts.push(
+      columnsHeld.push(
         hold(
           element,
           {
@@ -125,15 +143,11 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
         )
       );
     }
-    const rowsHeld = new Set<HTMLElement>();
-    const holdRows = () => {
-      const rows = read(next, ROW).filter((element) => !rowsHeld.has(element));
-      const rects = rows.map((element) => relativeRect(element, viewport));
-      rows.forEach((element, index) => {
-        rowsHeld.add(element);
+    const holdRows = (nodes: HTMLElement[], bounds: DOMRect) => {
+      const parts: ReturnType<typeof hold>[] = [];
+      for (const { element, rect } of measure(nodes, bounds)) {
         const key = element.getAttribute(ROW);
-        const was = neighbours.get(key);
-        const rect = rects[index]!;
+        const was = rowsBefore.get(key);
         if (key === id)
           parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
         else if (was) {
@@ -144,11 +158,18 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
               hold(element, { translate: `${dx}px ${dy}px` }, { translate: 'none' }, rowTransition)
             );
         }
-      });
+      }
+      return parts;
     };
-    holdRows();
+    let rowsHeld = holdRows(rows, viewport);
     const copy = snapshot.cloneNode(true) as HTMLElement;
     next.prepend(copy);
+    // Remounts settle toolbar insets and fill the first virtual window before this frame.
+    // Refresh the hold even when a slow write or a phone slide is still preventing playback.
+    const measureFrame = window.requestAnimationFrame(() => {
+      rowsHeld.forEach((part) => part.finish());
+      rowsHeld = holdRows(read(next, ROW), next.getBoundingClientRect());
+    });
     let timer: number | undefined;
     let raf = 0;
     let finished = false;
@@ -156,28 +177,26 @@ export const captureResolveDeparture = (host: HTMLElement, row: HTMLElement) => 
       if (finished) return;
       finished = true;
       window.clearTimeout(timer);
+      window.cancelAnimationFrame(measureFrame);
       window.cancelAnimationFrame(raf);
       copy.remove();
-      parts.forEach((part) => part.finish());
+      [...columnsHeld, ...rowsHeld].forEach((part) => part.finish());
     };
     return {
       finish,
       play: () => {
-        const animated = motionAllowed();
         const mark = () => copy.setAttribute('data-resolve-return-playing', '');
         // No intermediate paint or movement for reduced motion. The hold ends in one jump.
-        if (!animated) {
+        if (!motionAllowed()) {
           mark();
           timer = window.setTimeout(finish, STATIC_HOLD_MS);
+          return;
         }
         raf = window.requestAnimationFrame(() => {
-          // Freshly mounted column virtualizers fill their first window after the parent commit.
-          holdRows();
-          if (!animated) return;
           if (!motionAllowed()) return finish();
           void getComputedStyle(copy).opacity;
           mark();
-          parts.forEach((part) => part.play());
+          [...columnsHeld, ...rowsHeld].forEach((part) => part.play());
           timer = window.setTimeout(finish, LONGEST_PLAY_MS);
         });
       },

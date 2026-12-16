@@ -143,6 +143,21 @@ export const compactScrollBounds = (view: HTMLElement) => {
   };
 };
 
+/** The clipping edges shared by live cards and snapshots painted outside the scrollers. */
+export const compactCardClipBounds = (element: HTMLElement, view: HTMLElement) => {
+  const rects = [
+    compactScrollBounds(view),
+    element.closest('[data-compact-column-body]')?.getBoundingClientRect(),
+    element.closest('[data-compact-columns-board], [data-thread-board]')?.getBoundingClientRect(),
+  ].filter((rect) => rect !== undefined);
+  return {
+    top: Math.max(...rects.map(({ top }) => top)),
+    right: Math.min(...rects.map(({ right }) => right)),
+    bottom: Math.min(...rects.map(({ bottom }) => bottom)),
+    left: Math.max(...rects.map(({ left }) => left)),
+  };
+};
+
 /** Not a nested control, a parked card or one that remains mounted behind glass. */
 export const isVisibleCompactCard = (
   card: Element | null | undefined,
@@ -156,15 +171,11 @@ export const isVisibleCompactCard = (
     card.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false
   )
     return false;
-  const rects = [
-    compactScrollBounds(view),
-    card.getBoundingClientRect(),
-    card.closest('[data-compact-column-body]')?.getBoundingClientRect(),
-    card.closest('[data-compact-columns-board], [data-thread-board]')?.getBoundingClientRect(),
-  ].filter((rect) => rect !== undefined);
+  const { top, right, bottom, left } = compactCardClipBounds(card, view);
+  const rect = card.getBoundingClientRect();
   return (
-    Math.max(...rects.map(({ top }) => top)) < Math.min(...rects.map(({ bottom }) => bottom)) &&
-    Math.max(...rects.map(({ left }) => left)) < Math.min(...rects.map(({ right }) => right))
+    Math.max(top, rect.top) < Math.min(bottom, rect.bottom) &&
+    Math.max(left, rect.left) < Math.min(right, rect.right)
   );
 };
 

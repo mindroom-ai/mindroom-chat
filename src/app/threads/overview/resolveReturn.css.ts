@@ -17,7 +17,9 @@ const gleam = keyframes({
   to: { opacity: 0, scale: '0.7 1' },
 });
 
-export const LEAVE_DELAY_MS = 710;
+const FOLD_START_MS = 456;
+const FOLD_DURATION_MS = 254;
+export const LEAVE_DELAY_MS = FOLD_START_MS + FOLD_DURATION_MS;
 export const Departure = style({
   zIndex: 2,
   overflow: 'hidden',
@@ -52,7 +54,7 @@ globalStyle(`${Departure}::after, ${Departure} *, ${Departure} *::before, ${Depa
 });
 const playing = `${Departure}[data-resolve-return-playing]`;
 globalStyle(`${playing} > *`, {
-  animation: `${fold} 254ms ${motion.easing.Standard} 456ms forwards`,
+  animation: `${fold} ${FOLD_DURATION_MS}ms ${motion.easing.Standard} ${FOLD_START_MS}ms forwards`,
 });
 const surface = `${playing} .${Card}`;
 globalStyle(surface, {

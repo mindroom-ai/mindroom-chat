@@ -85,6 +85,7 @@ export function useResolveReturn(
       if (left === false) return stop();
       if (left === undefined) return;
       presentation ??= frame.show(list);
+      if (presentation === null && arrived && !paused) return stop();
       if (presentation && arrived && !paused && write.written) {
         played = true;
         rememberResolveReturn(undefined);
@@ -139,7 +140,7 @@ export function useResolveReturn(
       room,
       root,
       id,
-      show: captureResolveDeparture(list, row),
+      show: captureResolveDeparture(list, row, view),
     });
   };
   return { returning, remember };
