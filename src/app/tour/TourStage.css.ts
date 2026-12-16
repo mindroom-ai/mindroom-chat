@@ -332,6 +332,9 @@ export const Spotlight = style([
       `0 0 0 ${toRem(2)} ${color.Primary.Main}`,
       `0 0 0 200vmax color-mix(in srgb, ${color.Surface.Container} 48%, transparent)`,
     ].join(', '),
-    transition: transition(['transform', 'width', 'height'], motion.duration.Slower),
+    transition: transition(
+      ['transform', 'width', 'height', 'border-radius'],
+      motion.duration.Slower
+    ),
   },
 ]);
