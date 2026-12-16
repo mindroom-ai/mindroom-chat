@@ -30,7 +30,7 @@ import {
   isLinkableMessage,
   resolvePastedThread,
 } from './threadLinkActions';
-import { getThreadLinkTitle } from './threadLinkTitle';
+import { getThreadLinkDetail, getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
@@ -43,7 +43,7 @@ export function ThreadLinkPicker({
   threadId: string;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const sessionId = useActiveSession()?.sessionId;
   const joinedRooms = useAtomValue(allRoomsAtom);
@@ -97,16 +97,21 @@ export function ThreadLinkPicker({
         const value = endpointKey(endpoint);
         const sender = root.getSender();
         if (omit.has(value) || (sender && ignored.includes(sender))) return [];
-        const title =
-          getThreadLinkTitle(candidate, root, candidate.getThread(rootId), summaries.get(rootId)) ??
-          t('threadLinks.untitled');
+        const title = getThreadLinkTitle(
+          candidate,
+          root,
+          candidate.getThread(rootId),
+          summaries.get(rootId)
+        );
         return [
           {
             value,
             endpoint,
             ts: root.getTs(),
-            label: revealDirectionControls(title),
-            detail: revealDirectionControls(candidate.name),
+            label: revealDirectionControls(title ?? t('threadLinks.untitled')),
+            detail: revealDirectionControls(
+              getThreadLinkDetail(candidate, i18n.language, title ? undefined : root.getTs())
+            ),
             disabled: busy,
           },
         ];

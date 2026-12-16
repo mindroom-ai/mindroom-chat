@@ -11,14 +11,12 @@ import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
-import { SheetRow, SheetRowActionIdle } from '../../ui/DialogChrome.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { useObservedThreadRoot } from '../useObservedThreadRoot';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
-import { getThreadLinkTitle } from './threadLinkTitle';
+import { getThreadLinkDetail, getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
@@ -33,7 +31,7 @@ function ConnectionRow({
   room: Room;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
   const { navigateRoomThread } = useRoomNavigate();
   const sessionId = useActiveSession()?.sessionId;
@@ -41,10 +39,10 @@ function ConnectionRow({
   const ignored = useIgnoredUsers();
   const { thread, root } = useObservedThreadRoot(room, other.threadId);
   const sender = root?.getSender();
+  const visibleRoot = root && sender && !ignored.includes(sender) ? root : undefined;
   const title =
-    root && sender && !ignored.includes(sender)
-      ? getThreadLinkTitle(room, root, thread, summaries.get(other.threadId))
-      : undefined;
+    visibleRoot && getThreadLinkTitle(room, visibleRoot, thread, summaries.get(other.threadId));
+  const untitledTs = title ? undefined : visibleRoot?.getTs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const unlink = async () => {
@@ -60,7 +58,7 @@ function ConnectionRow({
   };
   return (
     <div>
-      <div className={SheetRow}>
+      <div className={css.Row}>
         <KitButton
           size="sm"
           fill="None"
@@ -76,25 +74,17 @@ function ConnectionRow({
             <Text as="span" size="T300" truncate {...ownDirectionLine}>
               {revealDirectionControls(title ?? t('threadLinks.untitled'))}
             </Text>
-            {other.roomId !== source.roomId && (
+            {(other.roomId !== source.roomId || untitledTs !== undefined) && (
               <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>
-                {revealDirectionControls(room.name)}
+                {revealDirectionControls(getThreadLinkDetail(room, i18n.language, untitledTs))}
               </Text>
             )}
           </span>
         </KitButton>
         {(canWriteThreadLink(mx, room) || canWriteThreadLink(mx, mx.getRoom(source.roomId))) && (
-          <IconButton
-            aria-label={t('threadLinks.unlink')}
-            title={t('threadLinks.unlink')}
-            size="300"
-            variant="SurfaceVariant"
-            className={SheetRowActionIdle}
-            disabled={busy}
-            onClick={() => void unlink()}
-          >
-            <Icon src={Icons.Cross} size="100" aria-hidden />
-          </IconButton>
+          <KitButton size="sm" className={css.Unlink} disabled={busy} onClick={() => void unlink()}>
+            {t('threadLinks.unlink')}
+          </KitButton>
         )}
       </div>
       {error && (

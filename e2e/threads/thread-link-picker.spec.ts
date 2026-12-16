@@ -7,7 +7,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { matrixFetch, sendStateEvent, sendThreadInRoom } from '../helpers/matrix';
-import { login, TIMEOUT } from './threadLinkTestHelpers';
+import { links, login, panel, threadPath, TIMEOUT } from './threadLinkTestHelpers';
 
 test(
   'links from a cold All Threads card by searching for the destination’s edited summary',
@@ -79,5 +79,16 @@ test(
       id: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(second.chunk[0]?.content).toMatchObject({ op: 'link', id: first.chunk[0]?.content.id });
+
+    // Reopen the source in a fresh document without ever opening the destination thread.
+    await page.goto(threadPath(source, sourceRoot));
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    await links(page).click();
+    await expect(
+      panel(page).getByRole('button', { name: `${summary} Garden workshop` })
+    ).toBeVisible({
+      timeout: TIMEOUT,
+    });
+    await expect(panel(page)).not.toContainText(opening);
   }
 );
