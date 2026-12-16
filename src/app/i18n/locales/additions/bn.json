@@ -2544,6 +2544,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "রুমের মডেল ব্যবহার করুন",
+        "currentChoiceUnknown": "এই থ্রেড এখন কোন মডেল ব্যবহার করছে, তা এখনও জানা যায়নি।",
         "effort": "প্রচেষ্টা",
         "effortFor": "{{model}}-এর প্রচেষ্টা",
         "effortLevel": "প্রচেষ্টা: {{level}}",

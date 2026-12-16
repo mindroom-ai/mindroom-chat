@@ -12,6 +12,8 @@ import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
+import { isRecord } from '../lib/isRecord';
+import { isUnreadableYet } from '../matrix/decryptionWaits';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -56,6 +58,8 @@ export type ModelPickerSnapshot = {
   loading: boolean;
   pending: boolean;
   canMutate: boolean;
+  /** The room offers these models, but this thread has not confirmed its choice. */
+  selectionUnknown?: true;
   error?: string;
 };
 type Catalog = { runtime: ModelRuntime; response: ModelCatalogResponse };
@@ -74,7 +78,8 @@ type Scope = {
   /** Verified selections from the current subscription only, never the picker's retained display. */
   threadOverrides?: ThreadModelOverride[];
   generation: number;
-  needsRefresh: boolean;
+  /** Catalog revalidation is evictable; an uncertain mutation needs a new thread answer. */
+  needsRefresh?: 'catalog' | 'mutation';
   chosenRuntimeId?: string;
   refreshScheduled?: boolean;
   /** Discovery attempts that ended without an answer since the last accepted one. */
@@ -94,6 +99,7 @@ type Scope = {
    */
   confirming?: Query;
   command?: Command;
+  /** The SDK send, held until it settles. Preflight owns only `command`. */
   send?: Command;
 };
 type Query = {
@@ -109,6 +115,8 @@ type Query = {
 type Command = {
   scope: Scope;
   runtime: ModelRuntime;
+  agentUserIds: string[];
+  offer?: RoomCatalog;
   operation: 'set' | 'reset';
   /** The catalog key, which the selection reports once the runtime applies it. */
   model?: string;
@@ -140,16 +148,47 @@ const scopeKey = (room: Room, threadId?: string, catalogOnly = false): string =>
   catalogOnly
     ? JSON.stringify([room.roomId, null, 'catalog'])
     : JSON.stringify([room.roomId, threadId]);
+// A local echo has no confirmed thread relation to discover or mutate.
+const validThreadId = (id?: string): boolean =>
+  id === undefined || (id.startsWith('$') && id.length <= 1024);
+const hasRelation = (relation: unknown): boolean =>
+  relation !== undefined && (!isRecord(relation) || Object.keys(relation).length > 0);
+const isModelThreadRoot = (event: MatrixEvent, roomId: string, threadId: string): boolean =>
+  event.getId() === threadId &&
+  event.getRoomId() === roomId &&
+  event.getType() === 'm.room.message' &&
+  !isUnreadableYet(event) &&
+  !event.isState() &&
+  !event.isRedacted() &&
+  (!event.threadRootId || event.threadRootId === threadId) &&
+  !hasRelation(event.getWireContent()['m.relates_to']) &&
+  !hasRelation(event.getOriginalContent()['m.relates_to']);
 /** Discovery asks again after these delays while a composer shows the scope, the last repeating. */
 const RETRY_DELAYS = [3000, 10000, 30000, 60000];
 /** Failed attempts after which a button shown without a confirmed catalog hides. */
 const STALE_ATTEMPTS = 5;
+const DISCOVERY_BUSY = 'Model discovery is busy. Try again.';
+const DISCOVERY_UNAVAILABLE = 'Model discovery unavailable. Retry or use !model.';
+const SELECTION_UNAVAILABLE = 'Model selection unavailable. Retry or use !model.';
+const SELECTION_UNCONFIRMED = 'Model selection unconfirmed. Try again once the models reload.';
+const isDiscoveryError = (error?: string): boolean =>
+  error === DISCOVERY_BUSY || error === DISCOVERY_UNAVAILABLE;
+const threadChoice = ({ runtime, response }: Catalog): [string, string | null] => [
+  runtime.id,
+  response.selection.override,
+];
 const supportsRootModel = ({ response }: Catalog): boolean =>
   response.capabilities.includes('thread_model_on_root');
+const offersChoice = (
+  { models }: Pick<RoomCatalog, 'models'>,
+  model?: string | null,
+  level?: ReasoningLevel | null
+): boolean =>
+  model === null ||
+  models.some((m) => m.key === model && (!level || m.reasoning_levels?.includes(level)));
 const draftMatches = (catalog: Catalog | undefined, draft: RootModelDraft): boolean => {
   if (catalog?.runtime.id !== draft.catalog.runtime.id || !supportsRootModel(catalog)) return false;
-  const entry = catalog.response.models.find(({ key }) => key === draft.key);
-  return !!entry && (draft.level === undefined || !!entry.reasoning_levels?.includes(draft.level));
+  return offersChoice(catalog.response, draft.key, draft.level);
 };
 const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   runtime: catalog.runtime,
@@ -158,8 +197,14 @@ const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   ...(supportsRootModel(catalog) && { supportsRootModel: true }),
   inherited: catalog.response.selection.inherited,
 });
-const roomCatalogsOf = (catalogs: Iterable<Catalog>): RoomCatalog[] =>
-  [...catalogs].map(roomCatalogOf);
+const offerScopeKey = ({ runtime, agentUserIds, inherited }: RoomCatalog): string =>
+  JSON.stringify([
+    runtime.id,
+    [...new Set(agentUserIds)].sort(),
+    [...new Set(inherited.map(({ entity, user_id }) => JSON.stringify([entity, user_id])))].sort(),
+  ]);
+const sameOfferScope = (a?: RoomCatalog, b?: RoomCatalog): boolean =>
+  !!a && !!b && (a === b || offerScopeKey(a) === offerScopeKey(b));
 const mergeRuntimeCatalogs = <T extends RoomCatalog>(
   previous: readonly T[],
   incoming: readonly T[]
@@ -206,6 +251,9 @@ export class ModelController {
   private readonly scopes = new Map<string, Scope>();
 
   private roomCatalogs: ReturnType<typeof loadRoomCatalogs>;
+
+  /** Only authenticated composer replies vouch for a room offer; disk never restores that trust. */
+  private readonly liveOffers = new WeakSet<RoomCatalog>();
 
   // Seed once from disk; verified replies from any scope update the same runtime entry.
   private badgeCatalogs: Map<string, RoomCatalog[]>;
@@ -277,40 +325,69 @@ export class ModelController {
     return this.started && !this.disposed && this.mx.getUserId() === this.userId;
   }
 
+  private liveOffer(kept: readonly RoomCatalog[] = []): RoomCatalog | undefined {
+    const single = kept.length === 1 ? kept[0] : undefined;
+    return single && this.liveOffers.has(single) ? single : undefined;
+  }
+
   private roomSeed(room: Room, threadId?: string, catalogOnly = false) {
-    if (catalogOnly) {
-      return { kept: [], eligible: false, runtimes: [], models: [], inherited: [] };
-    }
-    const cached = this.roomCatalogs.rooms.get(room.roomId);
+    const cached =
+      catalogOnly || !validThreadId(threadId)
+        ? undefined
+        : this.roomCatalogs.rooms.get(room.roomId);
     const kept = (cached ?? []).filter(
       ({ runtime, agentUserIds, supportsRootModel: supports }) =>
         (threadId || supports) && hasJoinedModelAgent(this.mx, room, runtime, agentUserIds)
     );
+    const offer = threadId ? this.liveOffer(kept) : undefined;
     const single = kept.length === 1 ? kept[0] : undefined;
     return {
       kept,
       eligible: kept.length > 0,
-      // A chooser needs the thread's own catalogs, not the room's display seed.
+      // A chooser still needs the thread's own catalogs.
+      runtime: offer?.runtime,
       runtimes: single ? [single.runtime] : [],
       models: single?.models ?? [],
-      inherited: single && everyAgentJoined(this.mx, room, single) ? single.inherited : [],
+      inherited:
+        !offer && single && everyAgentJoined(this.mx, room, single) ? single.inherited : [],
     };
   }
 
   private reseed(scope: Scope): void {
     const { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
+    const previous = scope.snapshot.runtime && this.liveOffer(scope.kept);
     scope.kept = kept;
-    if (seed.eligible || scope.snapshot.eligible) this.publish(scope, seed);
+    if (!seed.eligible && !scope.snapshot.eligible) return;
+    const { selectionUnknown, override, reasoning } = scope.snapshot;
+    const sameScope = sameOfferScope(previous, this.liveOffer(kept));
+    if (previous && !sameScope)
+      this.updateThreadOverrides(scope, [[previous.runtime.id, null]], false);
+    const knownSelection =
+      seed.runtime &&
+      sameScope &&
+      !(selectionUnknown || scope.needsRefresh) &&
+      offersChoice(seed, override, reasoning);
+    this.publish(scope, {
+      ...seed,
+      ...(scope.threadId && !knownSelection && { override: null, reasoning: null }),
+      selectionUnknown: seed.runtime && !knownSelection ? true : undefined,
+    });
   }
 
   private scope(room: Room, threadId?: string, catalogOnly = false): Scope {
     const key = scopeKey(room, threadId, catalogOnly);
     let scope = this.scopes.get(key);
     if (!scope) {
-      // Keep inactive scope caches bounded without evicting subscriptions or pending commands.
+      // Keep inactive catalogs bounded without losing subscriptions or unfinished mutations.
       if (this.scopes.size >= 64) {
         const stale = [...this.scopes.entries()].find(
-          ([, s]) => !s.listeners.size && !s.watchers.size && !s.command && !s.send && !s.draft
+          ([, s]) =>
+            !s.listeners.size &&
+            !s.watchers.size &&
+            !s.command &&
+            !s.send &&
+            !s.draft &&
+            s.needsRefresh !== 'mutation'
         );
         if (stale) {
           this.cancelQuery(stale[1]);
@@ -323,17 +400,17 @@ export class ModelController {
         room,
         threadId,
         catalogOnly,
-        snapshot: { ...emptySnapshot(), ...seed },
+        snapshot: { ...emptySnapshot(), ...seed, ...(seed.runtime && { selectionUnknown: true }) },
         listeners: new Set(),
         watchers: new Set(),
         typedCommands: new Set(),
         catalogs: new Map(),
         generation: 0,
-        needsRefresh: false,
         failures: 0,
         kept,
         seedDeferred: !room.membersLoaded(),
       };
+      scope.snapshot.canMutate = this.canMutate(scope);
       this.scopes.set(key, scope);
     }
     return scope;
@@ -379,15 +456,18 @@ export class ModelController {
       ? (this.scopes.get(JSON.stringify([roomId, threadId]))?.threadOverrides ?? [])
       : [];
 
-  private updateThreadOverrides(scope: Scope, catalogs: Iterable<Catalog>, replace: boolean): void {
+  private updateThreadOverrides(
+    scope: Scope,
+    choices: Iterable<[runtimeId: string, override: string | null]>,
+    replace: boolean
+  ): void {
     if (!scope.threadId) return;
     const previous = scope.threadOverrides ?? [];
     const current = new Map((replace ? [] : previous).map((entry) => [entry.runtimeId, entry]));
     if (scope.listeners.size) {
-      for (const { runtime, response } of catalogs) {
-        const { override } = response.selection;
-        if (override) current.set(runtime.id, { runtimeId: runtime.id, override });
-        else current.delete(runtime.id);
+      for (const [runtimeId, override] of choices) {
+        if (override) current.set(runtimeId, { runtimeId, override });
+        else current.delete(runtimeId);
       }
     }
     const next = [...current.values()];
@@ -424,6 +504,8 @@ export class ModelController {
   private publish(scope: Scope, patch: Partial<ModelPickerSnapshot>): void {
     scope.snapshot = { ...scope.snapshot, ...patch };
     scope.snapshot.canMutate = this.canMutate(scope);
+    if (!scope.catalogs.size && scope.snapshot.canMutate && isDiscoveryError(scope.snapshot.error))
+      scope.snapshot.error = undefined;
     this.notify(scope);
   }
 
@@ -509,15 +591,17 @@ export class ModelController {
     const { room, threadId } = scope;
     if (
       !this.active() ||
-      threadId === '' ||
-      (threadId !== undefined && threadId.length > 1024) ||
+      !validThreadId(threadId) ||
       room.roomId.length > 1024 ||
       scope.command ||
       scope.query
     )
       return;
     if (this.queries.size >= 8) {
-      this.publish(scope, { loading: false, error: 'Model discovery is busy. Try again.' });
+      this.publish(scope, {
+        loading: false,
+        error: scope.snapshot.error ?? DISCOVERY_BUSY,
+      });
       this.retryLater(scope, false);
       return;
     }
@@ -562,13 +646,17 @@ export class ModelController {
       const devices = await signedModelDevices(this.mx, candidates);
       if (!this.currentQuery(query)) return;
       query.devices = devices;
+      // Verified device membership, not which runtimes answer, determines which entries are stale.
+      const signedIds = new Set(devices.map(({ id }) => id));
+      this.pruneRoomCatalogs(
+        scope.room.roomId,
+        (catalog) =>
+          signedIds.has(catalog.runtime.id) || (!devices.length && !this.liveOffers.has(catalog))
+      );
       if (!devices.length) {
         this.finishQuery(query);
         return;
       }
-      // Verified device membership, not which runtimes answer, determines which entries are stale.
-      const signedIds = new Set(devices.map(({ id }) => id));
-      this.pruneRoomCatalogs(scope.room.roomId, ({ runtime }) => signedIds.has(runtime.id));
       await sendModelRequest(
         this.mx,
         devices,
@@ -598,9 +686,11 @@ export class ModelController {
       } else
         this.publish(scope, {
           loading: false,
-          ...(scope.snapshot.eligible || scope.needsRefresh
-            ? { error: 'Model discovery unavailable. Retry or use !model.' }
-            : {}),
+          ...((scope.snapshot.eligible || scope.needsRefresh) && {
+            error: isDiscoveryError(scope.snapshot.error)
+              ? DISCOVERY_UNAVAILABLE
+              : (scope.snapshot.error ?? DISCOVERY_UNAVAILABLE),
+          }),
         });
       this.retryLater(scope, true);
       return;
@@ -609,16 +699,19 @@ export class ModelController {
       scope.threadId || scope.catalogOnly
         ? query.replies
         : new Map([...query.replies].filter(([, catalog]) => supportsRootModel(catalog)));
-    if (!scope.catalogOnly) {
-      const cached = roomCatalogsOf(
-        [...query.replies.values()].filter(({ response }) =>
-          response.capabilities.includes('model_selection')
-        )
-      );
-      this.saveComposerCatalogs(scope.room.roomId, cached, true);
+    if (
+      !scope.catalogOnly &&
+      [...query.replies.values()].some(({ response }) =>
+        response.capabilities.includes('model_selection')
+      )
+    ) {
+      // Touch the room's LRU entry without replaying responses or forgetting nonresponders.
+      const { rooms, save } = this.roomCatalogs;
+      const cached = rooms.get(scope.room.roomId);
+      if (cached) save(scope.room.roomId, cached);
     }
-    this.updateThreadOverrides(scope, scope.catalogs.values(), true);
-    scope.needsRefresh = !!scope.send;
+    this.updateThreadOverrides(scope, [...scope.catalogs.values()].map(threadChoice), true);
+    scope.needsRefresh = scope.send ? 'mutation' : undefined;
     this.showCatalogs(scope, {
       loading: false,
       pending: !!scope.send,
@@ -626,10 +719,23 @@ export class ModelController {
     });
   }
 
-  private saveComposerCatalogs(roomId: string, incoming: RoomCatalog[], replace: boolean): void {
+  private saveComposerCatalog(source: Scope, catalog: RoomCatalog): void {
+    const { roomId } = source.room;
     const { rooms, save } = this.roomCatalogs;
-    const next = replace ? incoming : mergeRuntimeCatalogs(rooms.get(roomId) ?? [], incoming);
-    save(roomId, next, replace);
+    const oldest = rooms.keys().next().value;
+    this.liveOffers.add(catalog);
+    save(roomId, mergeRuntimeCatalogs(rooms.get(roomId) ?? [], [catalog]), false);
+    this.syncRoomSeeds(roomId, source);
+    if (oldest && oldest !== roomId && !rooms.has(oldest)) this.syncRoomSeeds(oldest);
+  }
+
+  private syncRoomSeeds(roomId: string, source?: Scope): void {
+    for (const scope of this.scopes.values()) {
+      if (scope === source || !scope.threadId || scope.room.roomId !== roomId) continue;
+      // Refresh the available choices even while a mutation blocks using them. Ordinary catalog
+      // revalidation still keeps its last selection until this thread answers.
+      if (!scope.catalogs.size && scope.needsRefresh !== 'catalog') this.reseed(scope);
+    }
   }
 
   private updateBadgeCatalog(roomId: string, catalog: RoomCatalog): void {
@@ -670,7 +776,8 @@ export class ModelController {
       failed &&
       scope.failures >= STALE_ATTEMPTS &&
       scope.snapshot.eligible &&
-      !scope.catalogs.size
+      !scope.catalogs.size &&
+      !this.currentRoomOffer(scope)
     ) {
       // This thread keeps no dead button; the retries bring it back. The room cache stays: only
       // answers and membership or device invalidation change it, as another thread may be fine.
@@ -694,8 +801,6 @@ export class ModelController {
     const parsed = parseOlmToDeviceResponse(payload, MODEL_RESPONSE, parseModelCatalogResponse);
     if (!parsed) return;
     const { response, matchRuntime } = parsed;
-    if (response.thread_id !== undefined && !response.capabilities.includes('model_selection'))
-      return;
     const query = this.queries.get(response.request_id);
     if (
       !query ||
@@ -717,19 +822,22 @@ export class ModelController {
     const catalog = { runtime, response };
     const rootSupported = !scope.threadId && supportsRootModel(catalog);
     const modelSelection = response.capabilities.includes('model_selection');
+    if (!modelSelection && !scope.catalogOnly) {
+      this.pruneRoomCatalogs(scope.room.roomId, (entry) => entry.runtime.id !== runtime.id);
+      if (scope.threadId) return;
+    }
     if (scope.threadId || rootSupported || modelSelection) {
       const displayCatalog = roomCatalogOf(catalog);
       // Update at receipt, not at query completion, which could replay an older reply.
       this.updateBadgeCatalog(scope.room.roomId, displayCatalog);
+      if (!scope.catalogOnly && modelSelection) this.saveComposerCatalog(scope, displayCatalog);
       query.replies.set(runtime.id, catalog);
       scope.failures = 0;
       if (query.devices.length > 0 && query.devices.every((d) => query.replies.has(d.id))) {
         this.finishQuery(query);
         return;
       }
-      if (!scope.catalogOnly && modelSelection)
-        this.saveComposerCatalogs(scope.room.roomId, [displayCatalog], false);
-      this.updateThreadOverrides(scope, [catalog], false);
+      this.updateThreadOverrides(scope, [threadChoice(catalog)], false);
     }
     if (scope.catalogOnly) {
       if (!query.replies.has(runtime.id)) return;
@@ -755,13 +863,16 @@ export class ModelController {
     } else if (
       !scope.catalogs.size &&
       !scope.send &&
-      (scope.chosenRuntimeId ?? runtime.id) === runtime.id
+      (scope.chosenRuntimeId ?? runtime.id) === runtime.id &&
+      (!scope.threadId || query.replies.size === 1)
     ) {
       // A first discovery shows its first answer now rather than when the window ends, so the chip
-      // is there before someone types `!model`, and a runtime that answers it can ask again.
+      // is there before someone types `!model`. The thread's own answer supersedes a room offer.
       scope.catalogs = new Map([[runtime.id, catalog]]);
-      scope.needsRefresh = false;
+      scope.needsRefresh = undefined;
       this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
+    } else if (scope.threadId && !scope.catalogs.size && !scope.needsRefresh) {
+      this.reseed(scope);
     }
   }
 
@@ -797,6 +908,7 @@ export class ModelController {
       override: scope.threadId ? (selection?.override ?? null) : (scope.draft?.key ?? null),
       reasoning: scope.threadId ? (selection?.reasoning ?? null) : (scope.draft?.level ?? null),
       inherited: catalog ? catalog.response.selection.inherited : [],
+      selectionUnknown: undefined,
     });
   }
 
@@ -862,20 +974,35 @@ export class ModelController {
     this.mutate(this.scope(room, threadId), 'reset');
   };
 
-  private canMutate(scope: Scope): boolean {
+  private currentRoomOffer(scope: Scope): RoomCatalog | undefined {
+    if (!scope.threadId || scope.catalogs.size) return undefined;
+    const offer = this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId));
+    return offer && scope.kept?.includes(offer) && offer.runtime.id === scope.snapshot.runtime?.id
+      ? offer
+      : undefined;
+  }
+
+  private mutationAgents(scope: Scope): string[] | undefined {
     const { runtime } = scope.snapshot;
-    const catalog = runtime && scope.catalogs.get(runtime.id);
-    return !!(
-      this.active() &&
+    if (!runtime || !validThreadId(scope.threadId)) return undefined;
+    const catalog = scope.catalogs.get(runtime.id);
+    const agents =
       catalog &&
-      runtime &&
       (scope.catalogOnly
         ? scope.confirming?.replies.has(runtime.id)
-        : scope.threadId || supportsRootModel(catalog)) &&
+        : scope.threadId || supportsRootModel(catalog))
+        ? catalog.response.agent_user_ids
+        : this.currentRoomOffer(scope)?.agentUserIds;
+    return agents && hasJoinedModelAgent(this.mx, scope.room, runtime, agents) ? agents : undefined;
+  }
+
+  private canMutate(scope: Scope): boolean {
+    return !!(
+      this.active() &&
       !scope.command &&
       !scope.send &&
       !scope.needsRefresh &&
-      hasJoinedModelAgent(this.mx, scope.room, runtime, catalog.response.agent_user_ids)
+      this.mutationAgents(scope)
     );
   }
 
@@ -885,13 +1012,8 @@ export class ModelController {
     model?: string,
     level?: ReasoningLevel
   ): void {
-    const entry = scope.snapshot.models.find((m) => m.key === model);
-    if (
-      !this.canMutate(scope) ||
-      (operation === 'set' && !entry) ||
-      (level !== undefined && !entry?.reasoning_levels?.includes(level))
-    )
-      return;
+    const key = operation === 'reset' ? null : model;
+    if (!this.canMutate(scope) || !offersChoice(scope.snapshot, key, level)) return;
     const runtime = scope.snapshot.runtime!;
     if (!scope.threadId) {
       const catalog = scope.catalogs.get(runtime.id);
@@ -911,6 +1033,8 @@ export class ModelController {
     const command: Command = {
       scope,
       runtime,
+      agentUserIds: this.mutationAgents(scope)!,
+      offer: this.currentRoomOffer(scope),
       operation,
       model,
       // A picked level is always named, the default too: the catalog's default may be stale.
@@ -920,7 +1044,6 @@ export class ModelController {
       timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
     };
     scope.command = command;
-    scope.send = command;
     this.publish(scope, { pending: true, loading: false, error: undefined });
     void this.sendCommand(command);
   }
@@ -935,19 +1058,45 @@ export class ModelController {
 
   private async sendCommand(command: Command): Promise<void> {
     const { scope, runtime, operation } = command;
+    const { room, threadId } = scope;
+    const { roomId } = room;
+    const localRoot = (id: string) => room.findEventById(id) ?? room.getThread(id)?.rootEvent;
     const model = commandModel(command);
     try {
+      if (!threadId || !this.currentCommand(command)) return;
+      let root: MatrixEvent | undefined;
+      // Only an offer-backed command lacks the runtime's own confirmation of the thread.
+      if (command.offer) {
+        root =
+          localRoot(threadId) ?? new MatrixEvent(await this.mx.fetchRoomEvent(roomId, threadId));
+        if (!this.currentCommand(command)) return;
+        if (root.getId() !== threadId || root.getRoomId() !== roomId)
+          return this.uncertain(command);
+        if (root.shouldAttemptDecryption()) await this.mx.decryptEventIfNeeded(root);
+        if (!isModelThreadRoot(root, roomId, threadId)) return this.uncertain(command);
+        if (!this.currentCommand(command)) return;
+      }
       if (!(await isCurrentModelRuntime(this.mx, runtime))) {
         if (!this.currentCommand(command)) return;
-        this.pruneRoomCatalogs(scope.room.roomId, (catalog) => catalog.runtime.id !== runtime.id);
+        this.pruneRoomCatalogs(roomId, (catalog) => catalog.runtime.id !== runtime.id);
         this.invalidate(scope);
+        if (scope.listeners.size) this.refreshScope(scope);
         return;
       }
       if (!this.currentCommand(command)) return;
+      if (
+        (root && !isModelThreadRoot(localRoot(threadId) ?? root, roomId, threadId)) ||
+        (command.offer && !sameOfferScope(command.offer, this.currentRoomOffer(scope))) ||
+        scope.snapshot.runtime?.id !== runtime.id ||
+        !this.mutationAgents(scope) ||
+        !hasJoinedModelAgent(this.mx, scope.room, runtime, command.agentUserIds) ||
+        !offersChoice(scope.snapshot, operation === 'reset' ? null : command.model, command.level)
+      )
+        return this.uncertain(command);
       const content = {
         msgtype: 'm.text',
         body: '!model ' + (operation === 'reset' ? 'reset' : model),
-        'm.relates_to': getMessageRelation(undefined, undefined, scope.threadId),
+        'm.relates_to': getMessageRelation(undefined, undefined, threadId),
         [MODEL_SELECTION]: {
           version: 1,
           runtime_user_id: runtime.userId,
@@ -958,7 +1107,8 @@ export class ModelController {
       } as RoomMessageEventContent;
       // The client scheduler already retries a dropped connection within its window; sending
       // the command again afterwards could change the model long after it was chosen.
-      const result = await this.mx.sendMessage(scope.room.roomId, scope.threadId!, content);
+      scope.send = command;
+      const result = await this.mx.sendMessage(roomId, threadId, content);
       if (!this.currentCommand(command)) return;
       command.eventId = result.event_id;
       command.early.forEach((ack) => this.applyResult(command, ack));
@@ -981,10 +1131,10 @@ export class ModelController {
     if (this.currentCommand(command)) return;
     // A query completed before settlement can precede the delayed server mutation.
     // Keep the barrier until a new query, started after settlement, confirms selection.
-    scope.needsRefresh = true;
+    scope.needsRefresh = 'mutation';
     this.cancelQuery(scope);
     scope.generation += 1;
-    this.publish(scope, { pending: this.active() });
+    this.publish(scope, { pending: false, error: SELECTION_UNCONFIRMED });
     if (this.active()) this.refresh(scope.room, scope.threadId);
   }
 
@@ -993,7 +1143,7 @@ export class ModelController {
     void this.receiveResult(event).catch(() => undefined);
   };
 
-  /** A joined agent's answer to a typed model command triggers discovery again. */
+  /** A joined agent's answer can invalidate a room-offer choice, even while the picker is away. */
   private receiveTypedCommand(event: MatrixEvent): void {
     const relation = event.getRelation();
     if (
@@ -1005,12 +1155,13 @@ export class ModelController {
     )
       return;
     const scope = this.scopes.get(JSON.stringify([event.getRoomId(), relation.event_id]));
-    if (!scope?.listeners.size || scope.command) return;
+    if (!scope || scope.command) return;
     const content = event.getContent<Record<string, unknown>>();
     const { body } = content;
     const eventId = event.getId();
     const { typedCommands } = scope;
     if (eventId && typeof body === 'string' && /^[!/]model(\s|$)/i.test(body.trim())) {
+      if (!scope.listeners.size && !this.currentRoomOffer(scope)) return;
       typedCommands.add(eventId);
       if (typedCommands.size > 4) {
         const [oldest] = typedCommands;
@@ -1021,9 +1172,9 @@ export class ModelController {
     if (!typedCommands.size) return;
     const sender = event.getSender();
     if (!sender || !joinedModelCandidates(this.mx, scope.room).includes(sender)) return;
+    const result = parseModelSelectionResult(content[MODEL_RESULT]);
     let commandId: string | undefined;
     if (MODEL_RESULT in content) {
-      const result = parseModelSelectionResult(content[MODEL_RESULT]);
       if (
         !result ||
         result.room_id !== scope.room.roomId ||
@@ -1037,7 +1188,13 @@ export class ModelController {
     }
     if (!commandId || !typedCommands.delete(commandId)) return;
     this.cancelQuery(scope);
-    this.refresh(scope.room, scope.threadId);
+    const offer = result?.status !== 'rejected' && this.currentRoomOffer(scope);
+    if (offer) {
+      // A typed reply can invalidate the old choice, but cannot confirm a new one.
+      this.updateThreadOverrides(scope, [[offer.runtime.id, null]], false);
+      this.publish(scope, { override: null, reasoning: null, selectionUnknown: true });
+    }
+    if (scope.listeners.size) this.refreshScope(scope);
   }
 
   private async receiveResult(event: MatrixEvent): Promise<void> {
@@ -1063,14 +1220,9 @@ export class ModelController {
       result.model !== commandModel(command)
     )
       return;
-    const catalog = scope?.catalogs.get(command.runtime.id);
-    if (
-      !scope ||
-      !catalog ||
-      !hasJoinedModelAgent(this.mx, scope.room, command.runtime, catalog.response.agent_user_ids)
-    )
+    if (!hasJoinedModelAgent(this.mx, command.scope.room, command.runtime, command.agentUserIds))
       return;
-    const encryptedRoom = !!scope.room.currentState.getStateEvents('m.room.encryption', '');
+    const encryptedRoom = !!command.scope.room.currentState.getStateEvents('m.room.encryption', '');
     if (encryptedRoom || event.isEncrypted()) {
       if (
         !event.isEncrypted() ||
@@ -1088,8 +1240,13 @@ export class ModelController {
   }
 
   private applyResult(command: Command, result: ModelSelectionResult): void {
-    if (!this.currentCommand(command) || command.eventId !== result.command_event_id) return;
     const { scope } = command;
+    if (
+      !this.currentCommand(command) ||
+      command.eventId !== result.command_event_id ||
+      !hasJoinedModelAgent(this.mx, scope.room, command.runtime, command.agentUserIds)
+    )
+      return;
     clearTimeout(command.timer);
     command.acknowledged = true;
     scope.command = undefined;
@@ -1098,7 +1255,9 @@ export class ModelController {
       const override = command.model ?? null;
       const reasoning = command.level ?? null;
       const catalog = scope.catalogs.get(command.runtime.id);
-      if (catalog) {
+      const matchesOffer =
+        !command.offer || sameOfferScope(command.offer, this.currentRoomOffer(scope));
+      if (catalog && matchesOffer) {
         catalog.response = {
           ...catalog.response,
           selection: {
@@ -1107,9 +1266,17 @@ export class ModelController {
             inherited: catalog.response.selection.inherited,
           },
         };
-        this.updateThreadOverrides(scope, [catalog], false);
       }
-      this.publish(scope, { pending: !!scope.send, override, reasoning, error: undefined });
+      if (matchesOffer) this.updateThreadOverrides(scope, [[command.runtime.id, override]], false);
+      this.publish(scope, {
+        pending: !!scope.send,
+        ...(scope.snapshot.runtime?.id === command.runtime.id &&
+          (matchesOffer && (catalog || offersChoice(scope.snapshot, override, reasoning))
+            ? { override, reasoning, selectionUnknown: undefined }
+            : { override: null, reasoning: null, selectionUnknown: true })),
+        error: undefined,
+      });
+      if (!catalog && scope.listeners.size) this.refreshScope(scope);
     } else {
       this.publish(scope, {
         pending: !!scope.send,
@@ -1123,10 +1290,14 @@ export class ModelController {
     const { scope } = command;
     clearTimeout(command.timer);
     scope.command = undefined;
-    scope.needsRefresh = true;
+    const mayHaveSent = scope.send === command || command.eventId !== undefined;
+    if (mayHaveSent) scope.needsRefresh = 'mutation';
+    const forgetOfferChoice = mayHaveSent && !scope.catalogs.size;
+    if (forgetOfferChoice) this.updateThreadOverrides(scope, [[command.runtime.id, null]], false);
     this.publish(scope, {
+      ...(forgetOfferChoice && { override: null, reasoning: null, selectionUnknown: true }),
       pending: !!scope.send,
-      error: 'Model selection unconfirmed. Try again once the models reload.',
+      error: mayHaveSent ? SELECTION_UNCONFIRMED : SELECTION_UNAVAILABLE,
     });
     this.refresh(scope.room, scope.threadId);
   }
@@ -1136,12 +1307,15 @@ export class ModelController {
     this.cancelQuery(scope);
     clearTimeout(scope.retry);
     scope.generation += 1;
+    // A fresh room offer can restore the available choices, but never settle a thread mutation
+    // or revalidate a thread selection we previously learned from discovery.
+    if (scope.send || scope.command?.eventId) scope.needsRefresh = 'mutation';
+    else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
     if (scope.command) clearTimeout(scope.command.timer);
     scope.command = undefined;
     scope.catalogs.clear();
     this.updateThreadOverrides(scope, [], true);
     scope.kept = undefined;
-    scope.needsRefresh = true;
     if (
       scope.draft &&
       (!keepDraft ||
@@ -1166,9 +1340,16 @@ export class ModelController {
     this.notify(scope);
   }
 
-  private pruneRoomCatalogs(roomId: string, keep: (catalog: RoomCatalog) => boolean): void {
+  private pruneRoomCatalogs(
+    roomId: string,
+    keep: (catalog: RoomCatalog) => boolean,
+    syncSeeds = true
+  ): void {
     const { rooms, persist } = this.roomCatalogs;
-    if (filterRoomCatalogs(rooms, roomId, keep)) persist(roomId);
+    if (filterRoomCatalogs(rooms, roomId, keep)) {
+      persist(roomId);
+      if (syncSeeds) this.syncRoomSeeds(roomId);
+    }
     if (filterRoomCatalogs(this.badgeCatalogs, roomId, keep)) this.notifyRoomModels(roomId);
   }
 
@@ -1179,11 +1360,11 @@ export class ModelController {
     if (membership !== 'join') {
       const keep = ({ runtime, agentUserIds }: RoomCatalog) =>
         userId !== this.userId && userId !== runtime.userId && !agentUserIds.includes(userId);
-      this.pruneRoomCatalogs(roomId, keep);
+      this.pruneRoomCatalogs(roomId, keep, false);
     }
     this.scopes.forEach((scope) => {
       if (scope.room.roomId !== member.roomId) return;
-      if (scope.query?.hydrating && !scope.catalogs.size) return;
+      if (scope.query?.hydrating && !scope.catalogs.size && !scope.snapshot.runtime) return;
       this.invalidateAndRefresh(scope, true);
     });
   };
@@ -1192,13 +1373,16 @@ export class ModelController {
     if (!this.active()) return;
     const keep = (catalog: RoomCatalog) => !users.includes(catalog.runtime.userId);
     const roomIds = new Set([...this.roomCatalogs.rooms.keys(), ...this.badgeCatalogs.keys()]);
-    roomIds.forEach((roomId) => this.pruneRoomCatalogs(roomId, keep));
+    roomIds.forEach((roomId) => this.pruneRoomCatalogs(roomId, keep, false));
     this.scopes.forEach((scope) => {
       const catalogs = scope.catalogs.size ? scope.catalogs.values() : (scope.kept ?? []);
       const known = [...catalogs]
         .map((c) => c.runtime)
         .concat(scope.query?.devices ?? [], scope.snapshot.runtimes);
-      if (known.some((d) => users.includes(d.userId))) {
+      if (
+        known.some((d) => users.includes(d.userId)) ||
+        (scope.command && users.includes(scope.command.runtime.userId))
+      ) {
         const draftUser = scope.draft?.catalog.runtime.userId;
         this.invalidateAndRefresh(scope, false, !!draftUser && !users.includes(draftUser));
       } else if (
@@ -1216,7 +1400,7 @@ export class ModelController {
     // behind a button no composer shows while each of its runtimes and all their agents do.
     const shown = scope.listeners.size > 0;
     const verified =
-      (scope.catalogs.size ? roomCatalogsOf(scope.catalogs.values()) : scope.kept) ?? [];
+      (scope.catalogs.size ? [...scope.catalogs.values()].map(roomCatalogOf) : scope.kept) ?? [];
     const kept = verified.filter((catalog) =>
       hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.agentUserIds)
     );
@@ -1229,6 +1413,12 @@ export class ModelController {
       keepDraft
     );
     if (keep) scope.kept = kept;
+    if (
+      scope.threadId &&
+      !scope.needsRefresh &&
+      this.liveOffer(this.roomCatalogs.rooms.get(scope.room.roomId))
+    )
+      this.reseed(scope);
     if (scope.refreshScheduled || !scope.listeners.size) return;
     scope.refreshScheduled = true;
     void Promise.resolve().then(() => {
@@ -1239,7 +1429,10 @@ export class ModelController {
 
   /** A shown scope with no confirmed button, or with an error, that a wake-up asks again for. */
   private waiting(scope: Scope): boolean {
-    return scope.listeners.size > 0 && (!scope.snapshot.eligible || !!scope.snapshot.error);
+    return (
+      scope.listeners.size > 0 &&
+      (!scope.snapshot.eligible || !!scope.snapshot.error || !!scope.snapshot.selectionUnknown)
+    );
   }
 
   private wake(): void {
@@ -1261,7 +1454,10 @@ export class ModelController {
   dispose = (): void => {
     if (this.disposed) return;
     this.disposed = true;
-    this.scopes.forEach((scope) => this.invalidate(scope));
+    this.scopes.forEach((scope) => {
+      this.invalidate(scope);
+      if (scope.needsRefresh === 'catalog') scope.needsRefresh = undefined;
+    });
     const badgeCatalogs = this.badgeCatalogs;
     this.roomCatalogs = loadRoomCatalogs(null);
     this.badgeCatalogs = new Map();

@@ -2544,6 +2544,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Raummodell verwenden",
+        "currentChoiceUnknown": "Das aktuelle Modell dieses Threads ist noch nicht bekannt.",
         "effort": "Aufwand",
         "effortFor": "Aufwand für {{model}}",
         "effortLevel": "Aufwand: {{level}}",
