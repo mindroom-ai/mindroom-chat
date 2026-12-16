@@ -54,9 +54,10 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
               : pending || recording
                 ? 'checking'
                 : undefined;
-  if (!message && !issue) return null;
+  if (!message && !issue && !gap) return null;
 
   const problem = issue && t(`${copy}.issue.${issueKind(issue)}`);
+  const gapNotice = gap && t(`${copy}.gap`);
   const destination = recording?.destination ?? result?.destination;
   const permission =
     issue === 'MICROPHONE_DENIED'
@@ -83,7 +84,7 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             <Icon src={message ? glyph[message] : Icons.Warning} size="100" />
           </span>
           <Text as="span" size="B300" role="status">
-            {message ? t(`${copy}.${message}`) : problem}
+            {message ? t(`${copy}.${message}`) : problem || gapNotice}
           </Text>
         </div>
         {destination && (
@@ -103,9 +104,9 @@ export function MeetingCaptureStatus({ roomId }: { roomId: string }) {
             {problem}
           </Text>
         )}
-        {gap && (
+        {gapNotice && (message || problem) && (
           <Text as="span" size="T200">
-            {t(`${copy}.gap`)}
+            {gapNotice}
           </Text>
         )}
       </div>

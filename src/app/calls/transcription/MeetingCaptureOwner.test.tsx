@@ -131,7 +131,9 @@ function rig(
         ? { id: roomId, label: 'Project', isPersonalAssistant: false }
         : request.path === startPath
           ? { call: { id: 'meeting-1', roomId, source: 'external', endedAt: null } }
-          : { line: null };
+          : request.path === `${API}/calls/meeting-1/speech`
+            ? { line: { kind: 'speech', text: 'Let’s get started.' } }
+            : {};
     t.reply(request, {
       ...P4_RESPONSE,
       body_b64: encodeBase64(new TextEncoder().encode(JSON.stringify(body))),
@@ -214,6 +216,7 @@ it.each(['while finishing', 'after confirmation fails'] as const)(
     await t.start();
     act(t.consent);
     await strip.findByText('Recording');
+    act(t.speech);
     fireEvent.click(strip.getByRole('button', { name: 'Stop transcription' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     const room = t.mx.getRoom(roomId)!;

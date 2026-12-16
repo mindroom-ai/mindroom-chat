@@ -215,6 +215,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
         update({ issue: 'callFailed' });
         return;
       }
+      if (receipt === 'empty') return;
       const { id, label } = destination;
       const eventId = dispatch.authorize()
         ? await confirmDelivery(id, receipt, scope.signal)
@@ -269,7 +270,11 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     if (item.ended || item.check.signal.aborted) return;
     if (event.type === 'session-paused') {
       item.native = { ...item.native, paused: event.paused };
-      if (event.paused) item.held = { self: [], remote: [] };
+      if (event.paused) {
+        const dropped = item.held.self.length || item.held.remote.length;
+        item.held = { self: [], remote: [] };
+        if (dropped) update({ gap: true });
+      }
       item.call?.pause(event.paused);
       if (view.recording) update({ recording: recording(item, view.recording.phase) });
     } else if (!item.native.paused) {

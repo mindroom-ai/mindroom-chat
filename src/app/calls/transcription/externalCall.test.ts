@@ -156,7 +156,7 @@ describe('external call transport', () => {
     expect(wav.type).toBe('audio/wav');
     expect(new Uint8Array(await wav.arrayBuffer())).toEqual(new Uint8Array([11]));
     firstSelf.resolve(Response.json({ line: null }));
-    await expect(finished).resolves.toEqual({ callId: 'call-1', rowEventId: null });
+    await expect(finished).resolves.toBe('empty');
     expect(ids(send)).toEqual([
       'self:0',
       'remote:11',
@@ -172,7 +172,7 @@ describe('external call transport', () => {
     const pausing = deferred<unknown>();
     const resuming = deferred<unknown>();
     let pauseCalls = 0;
-    const { call, request, send } = start({
+    const { call, request, send, onGap } = start({
       control: (path) =>
         path === `${callPath}/pause`
           ? ++pauseCalls === 1
@@ -188,6 +188,7 @@ describe('external call transport', () => {
     await flush();
     call.push(stretch(1));
     call.pause(true);
+    expect(onGap).toHaveBeenCalledOnce();
     call.push(stretch(2, 'remote'));
     call.pause(false);
     call.push(stretch(3, 'remote'));
@@ -202,13 +203,22 @@ describe('external call transport', () => {
     await flush();
     call.push(stretch(9, 'remote'));
     call.push(stretch(12, 'remote'));
-    await call.finish();
+    await expect(call.finish()).resolves.toEqual({ callId: 'call-1', rowEventId: null });
     expect(ids(send)).toEqual(['self:0', 'remote:12']);
+  });
+
+  it('reports a gap for queued audio discarded before admission, without treating it as an upload', async () => {
+    const { call, onGap, send } = start();
+    call.push(stretch(0));
+    call.pause(true);
+    expect(onGap).toHaveBeenCalledOnce();
+    await expect(call.finish()).resolves.toBe('empty');
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('keeps only the post-acknowledgment PCM tail when a stretch straddles resume', async () => {
     const resume = deferred<unknown>();
-    const { call, send } = start({
+    const { call, send, onGap } = start({
       control: (path, init) => {
         if (path === `${callPath}/pause`)
           return init?.body === '{"paused":false}'
@@ -237,6 +247,7 @@ describe('external call transport', () => {
     call.push(remote); // Received after the acknowledgment, but its first samples predate it.
     await call.finish();
     expect(ids(send)).toEqual(['self:700', 'remote:700']);
+    expect(onGap).not.toHaveBeenCalled();
     for (const [i, event] of [self, remote].entries()) {
       const form = send.mock.calls[i]?.[1]?.body as FormData;
       const bytes = await (form.get('audio') as File).arrayBuffer();
@@ -282,9 +293,23 @@ describe('external call transport', () => {
     call.pause(true);
     call.pause(false);
     await flush(2_000);
-    await call.finish();
+    await expect(call.finish()).resolves.toBe('empty');
     expect(ids(send)).toEqual(['remote:0']);
-    expect(onGap).not.toHaveBeenCalled();
+    expect(onGap).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a stored gap', Response.json({ line: { kind: 'gap', reason: 'not-transcribed' } })],
+    ['an ambiguous response', new Response(null, { status: 503 })],
+  ])('keeps a receipt for %s even when the other upload is silent', async (_, response) => {
+    const upload = vi
+      .fn<ExternalCallHttp['send']>()
+      .mockResolvedValueOnce(response)
+      .mockResolvedValueOnce(Response.json({ line: null }));
+    const { call } = start({ upload });
+    call.push(stretch(0));
+    call.push(stretch(1, 'remote'));
+    await expect(call.finish()).resolves.toEqual({ callId: 'call-1', rowEventId: null });
   });
 
   it('pins personal consent at admission only and stops without targeting a replacement ID', async () => {
@@ -349,7 +374,7 @@ describe('external call transport', () => {
     expect(onReady).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledOnce();
     expect(onReady.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]!);
-    await expect(call.finish()).resolves.toEqual({ callId: 'call-1', rowEventId: '$row' });
+    await expect(call.finish()).resolves.toBe('empty');
   });
 
   it.each([
@@ -396,7 +421,7 @@ describe('external call transport', () => {
     );
     expect(onReady).toHaveBeenCalledOnce();
     expect(ids(send)).toEqual(['self:0']);
-    await expect(call.finish()).resolves.toMatchObject({ callId: 'call-1' });
+    await expect(call.finish()).resolves.toBe('empty');
     expect(onFailure).not.toHaveBeenCalled();
   });
 

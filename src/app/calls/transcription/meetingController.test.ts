@@ -13,6 +13,7 @@ import { createMeetingController } from './meetingController';
 
 const shared = { id: '!project:example.org', label: 'Project', isPersonalAssistant: false };
 const personal = { id: '!dm:example.org', label: 'Assistant', isPersonalAssistant: true };
+const speechLine = { kind: 'speech', text: 'Let’s get started.' };
 const teardown: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
@@ -70,7 +71,9 @@ function rig() {
       },
     };
   });
-  const send = vi.fn(async (_path: string, _init?: RequestInit) => Response.json({ line: null }));
+  const send = vi.fn(async (_path: string, _init?: RequestInit) =>
+    Response.json({ line: speechLine })
+  );
   let report!: (id?: string) => void;
   const confirmDelivery = vi.fn(
     (_roomId: string, _receipt: object, signal: AbortSignal) =>
@@ -224,7 +227,7 @@ it('has one recorder for two observers and keeps the same room through upload dr
   expect(meetingCapturePending()).toBe(true);
   expect(x.controller.get().finishing).toBe(true);
   expect(x.posts()).toHaveLength(1);
-  uploaded(Response.json({ line: null }));
+  uploaded(Response.json({ line: speechLine }));
   await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
   expect(
     x.send.mock.calls.map(([, init]) => (init?.body as FormData).get('source')).sort()
@@ -238,6 +241,28 @@ it('has one recorder for two observers and keeps the same room through upload dr
   expect(x.host.notifySaved).toHaveBeenCalledOnce();
   second();
 });
+
+it.each([false, true])(
+  'allows another recording after a clean stop (silent upload: %s)',
+  async (upload) => {
+    const x = rig();
+    await x.controller.start(shared.id);
+    x.consent();
+    await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    if (upload) {
+      x.send.mockResolvedValueOnce(Response.json({ line: null }));
+      x.speech('self');
+    }
+    x.controller.control('stop');
+    await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+    expect(x.posts().at(-1)?.[0]).toBe('/api/call-transcripts/v1/calls/call-1/leave');
+    expect(x.controller.get()).toMatchObject({ issue: undefined, result: undefined, gap: false });
+    expect(x.confirmDelivery).not.toHaveBeenCalled();
+    expect(x.host.notifySaved).not.toHaveBeenCalled();
+    await x.controller.start(shared.id);
+    expect(x.host.requestManualPrompt).toHaveBeenCalledTimes(2);
+  }
+);
 
 const suggestedRooms = { enabled: true, preferred: null, ignored: [], roomIds: [shared.id] };
 
@@ -352,8 +377,10 @@ it.each([
   ];
   const x = await verifying(discoveryChanges.includes(condition));
   if (condition !== 'empty') x.speech('self');
-  if (condition === 'paused')
+  if (condition === 'paused') {
+    x.speech('remote');
     x.emit({ type: 'session-paused', sessionId: 'native-1', paused: true });
+  }
   if (condition === 'crash')
     x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'helper-crashed' });
   else x.controller.control('stop');
@@ -381,6 +408,8 @@ it.each([
   expect(x.confirmDelivery).not.toHaveBeenCalled();
   expect(x.showLive).not.toHaveBeenCalled();
   expect(x.host.stop).toHaveBeenCalledTimes(condition === 'crash' ? 0 : 1);
+  if (condition === 'paused')
+    expect(x.controller.get()).toMatchObject({ finishing: false, gap: true, issue: undefined });
 });
 
 it.each([
@@ -475,6 +504,7 @@ it.each(['auto-end', 'app-exited', 'helper-crashed'] as const)(
     await x.controller.start(shared.id);
     x.consent();
     await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    if (reason !== 'helper-crashed') x.speech('self');
     x.emit({
       type: 'session-ended',
       sessionId: 'native-1',
@@ -542,6 +572,7 @@ it.each(['resume', 'refresh preferences', 'opt out', 'opt out live', 'dispose'] 
         expect(x.controller.get().recording?.phase).toBe('live');
         expect(x.host.stop).not.toHaveBeenCalled();
       }
+      x.speech('self');
       x.controller.control('stop');
       if (afterDelivery === 'opt out') x.controller.setWatcher();
       finishChoices?.();
@@ -613,6 +644,7 @@ it.each(['restore', 'prompt', 'recording', 'delivery'] as const)(
     await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
     if (optOutAt === 'recording') await optOut();
     expect(x.host.stop).not.toHaveBeenCalled();
+    x.speech('self');
     x.controller.control('stop');
     await vi.waitFor(() => expect(x.confirmDelivery).toHaveBeenCalledOnce());
     if (optOutAt === 'delivery') await optOut();
@@ -987,6 +1019,7 @@ it('retries a failed optional watcher lookup only while opted in and idle', asyn
     await vi.advanceTimersByTimeAsync(120_000);
     expect(x.request.mock.calls.filter(([path]) => path.includes('/destination?'))).toHaveLength(3);
     x.controller.setWatcher();
+    x.speech('self');
     x.controller.control('stop');
     await vi.advanceTimersByTimeAsync(0);
     x.report('$row');

@@ -10,12 +10,13 @@ export type ExternalCallHttp = {
 
 type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
 export type ExternalCallReceipt = { callId: string; rowEventId: string | null };
+type FinishResult = ExternalCallReceipt | 'empty' | null;
 type Failure = 'backendOff' | 'roomBusy' | 'callFailed';
 
 export type ExternalCall = {
   push(event: Stretch): void;
   pause(paused: boolean): void;
-  finish(): Promise<ExternalCallReceipt | null>;
+  finish(): Promise<FinishResult>;
   dispose(): void;
 };
 
@@ -130,7 +131,9 @@ export function startExternalCall({
   let audio = new AbortController();
   let result: ExternalCallReceipt | undefined;
   let control: Promise<void> | undefined;
-  let ending: Promise<ExternalCallReceipt | null> | undefined;
+  let ending: Promise<FinishResult> | undefined;
+  // Keep speech, stored gaps and unknown outcomes eligible for delivery confirmation.
+  let possibleLines = 0;
   let checkingIn = false;
   let paused = false;
   let resumeAfter = startedAtMs;
@@ -209,6 +212,7 @@ export function startExternalCall({
       const init = { ...NO_REDIRECT, body: form, signal: deadline(signal, UPLOAD_MS) };
       for (let attempt = 0; ; attempt += 1) {
         init.signal.throwIfAborted();
+        possibleLines += 1;
         const response = await http.send(path(callId, 'speech'), init);
         if (signal.aborted) return;
         if (accessLost(response.status)) {
@@ -217,15 +221,16 @@ export function startExternalCall({
         }
         if (response.ok) {
           const line = (await json(response))?.line;
+          if (line === null) possibleLines -= 1;
           if (line === null || line?.kind === 'speech') return;
         } else if (
           response.status === 429 &&
-          attempt === 0 &&
           (await json(response))?.code === 'too-many-requests'
         ) {
           // The core refuses this before admission. A timeout/5xx could already have written a line.
+          possibleLines -= 1;
           const wait = readRetryAfterMs(response.headers.get('Retry-After')) ?? 1_000;
-          if (wait <= MAX_RETRY_MS && (await sleep(wait, init.signal))) {
+          if (attempt === 0 && wait <= MAX_RETRY_MS && (await sleep(wait, init.signal))) {
             while (control && !init.signal.aborted) await control;
             continue;
           }
@@ -314,6 +319,8 @@ export function startExternalCall({
   const pause = (next: boolean) => {
     if (ending || work.signal.aborted || next === paused) return;
     paused = next;
+    const dropped =
+      next && Object.values(lanes).some(({ queue, pending }) => queue.length > 0 || !!pending);
     if (next) {
       discard();
       audio = new AbortController();
@@ -326,6 +333,7 @@ export function startExternalCall({
       // Retain only samples at or after the server resume acknowledgment.
       if (!next) resumeAfter = Date.now();
     });
+    if (dropped) notify(onGap);
   };
   const drain = async () => {
     while (!work.signal.aborted) {
@@ -335,7 +343,7 @@ export function startExternalCall({
     }
     return false;
   };
-  const finish = async (): Promise<ExternalCallReceipt | null> => {
+  const finish = async (): Promise<FinishResult> => {
     stopStartRetry.abort();
     const timeout = new AbortController();
     // Keep renewing the admitted call while its already captured audio has one upload budget to drain.
@@ -359,7 +367,8 @@ export function startExternalCall({
         ...NO_REDIRECT,
         signal: deadline(leaving.signal),
       });
-      return leaving.signal.aborted ? null : result;
+      if (leaving.signal.aborted) return null;
+      return possibleLines ? result : 'empty';
     } catch {
       fail();
       return null;

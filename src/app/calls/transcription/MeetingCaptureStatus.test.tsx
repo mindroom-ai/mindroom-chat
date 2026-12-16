@@ -95,6 +95,19 @@ it('checks the original room without guessing a transcript link when confirmatio
   expect(ui.open).toHaveBeenCalledExactlyOnceWith(destination.id);
 });
 
+it('shows a gap after Stop only in the original room, without implying delivery', () => {
+  ui.state = { ...base, gap: true };
+  const view = render(<MeetingCaptureStatus roomId="!other:example.org" />);
+  expect(view.container.firstChild).toBeNull();
+  view.rerender(strip());
+  expect(screen.getByRole('status').textContent).toBe('Some audio could not be transcribed.');
+  expect(screen.queryByRole('button', openTranscript)).toBeNull();
+  ui.state = { ...base, pending: true };
+  view.rerender(strip());
+  expect(screen.getByRole('status').textContent).toBe('Checking this conversation…');
+  expect(screen.queryByText('Some audio could not be transcribed.')).toBeNull();
+});
+
 it.each([
   ['MICROPHONE_DENIED', 'microphone'],
   ['SYSTEM_AUDIO_DENIED', 'system-audio'],
