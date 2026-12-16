@@ -197,6 +197,11 @@ it('reads the prose after a Markdown quote but does not preview the quote itself
   ).toBeUndefined();
 });
 
+it('keeps a single literal || in a coding question', () => {
+  const body = 'Why does `a || b` return `b` here?';
+  expect(stickyPromptBody({ msgtype: 'm.text', body })).toBe(body);
+});
+
 it.each([
   { body: 'Hide ||secret||' },
   { body: '> Reference\n\nHide ||secret||' },

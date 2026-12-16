@@ -36,7 +36,7 @@ export const stickyPromptBody = ({
   if (
     !prose.trim() ||
     /^\s*>/.test(prose) ||
-    text.includes('||') ||
+    text.indexOf('||') !== text.lastIndexOf('||') ||
     disclosureTag.test(text) ||
     (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))
   )
