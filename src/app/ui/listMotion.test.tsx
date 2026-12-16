@@ -201,6 +201,21 @@ describe('useListMotion', () => {
     expect(row('row15').style.transition).toBe('');
   });
 
+  it('folds a resolved row even when a survivor crosses the offscreen measurement cutoff', () => {
+    vi.stubGlobal('innerHeight', 800);
+    const items = rows(18);
+    const { rerender } = render(<List order={items} />);
+    const clear = cueListFold(row('row0'), () => undefined);
+    try {
+      // row12 enters the measured range at y=1100, where row11 was, below the viewport.
+      rerender(<List order={items.slice(1)} />);
+      expect(motion.left()[0]?.hasAttribute('data-motion-fold-copy')).toBe(true);
+      expect(motion.glided()).toContain('row1');
+    } finally {
+      clear();
+    }
+  });
+
   it('does not measure an unchanged order or a list already over the row limit', () => {
     const { rerender } = render(<List order={['a', 'b']} />);
     motion.rects.mockClear();
