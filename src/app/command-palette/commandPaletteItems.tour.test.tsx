@@ -114,11 +114,12 @@ it('toggles the workspace through the quick action when the deployment uses full
   const { store, actions } = renderSource();
   act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultApplyThemeToConversations: true })));
   act(() => actions.find(({ id }) => id === 'toggle-theme')?.onSelect?.());
-  expect(store.get(settingsAtom)).toMatchObject({
+  const saved = store.get(settingsAtom);
+  localStorage.removeItem('settings');
+  expect(saved).toMatchObject({
     themeId: 'dark-theme', useSystemTheme: false,
     applyThemeToConversations: undefined, conversationAppearance: undefined,
   });
-  localStorage.removeItem('settings');
 });
 
 it('matches and marks the localized thread title in the palette', async () => {

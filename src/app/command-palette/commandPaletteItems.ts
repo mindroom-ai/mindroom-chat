@@ -15,7 +15,7 @@ import { useHomeSelected } from '../routes/useHomeSelected';
 import { revealHomeRoomOptions } from '../routes/roomNavigateState';
 import { useSelectedRoom } from '../navigation/useSelectedRoom';
 import { useSelectedSpace } from '../navigation/useSelectedSpace';
-import { DarkTheme, LightTheme, ThemeKind, useTheme } from '../theme/useTheme';
+import { DarkTheme, LightTheme, themeSettingsAtom, ThemeKind, useTheme } from '../theme/useTheme';
 import { getMatrixToRoom } from '../matrix/matrix-to';
 import { getViaServers } from '../matrix/via-servers';
 import { useOpenCreateRoomModal } from '../navigation/useCreateRoomModal';
@@ -313,7 +313,7 @@ export const useCommandPaletteSource = ({
         const next = theme.kind === ThemeKind.Dark ? LightTheme : DarkTheme;
         store.set(
           settingsAtom,
-          settings.applyThemeToConversations
+          store.get(themeSettingsAtom).applyThemeToConversations
             ? { ...settings, useSystemTheme: false, themeId: next.id }
             : { ...settings, conversationAppearance: next.kind }
         );

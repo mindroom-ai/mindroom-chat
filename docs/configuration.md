@@ -117,6 +117,23 @@ People keep their own valid picks. The deployment default fills an unpicked fixe
 
 Conversations start with neutral surfaces that follow the system and retain an accessible workspace accent. In **Settings > Appearance**, choose **Conversation appearance** (System, Light, or Dark), or turn on **Apply theme to conversations** to use the workspace palette throughout the app. Both choices are local to this device. Upgrades keep full theming on devices that already had theme picks or had turned off System Theme. A selected Custom theme's fonts still apply throughout.
 
+Two optional `config.json` keys control what signed-in conversations use before the device makes its own choices:
+
+- `defaultApplyThemeToConversations` (`true` or `false`, default `false`): whether to use the workspace palette throughout the app.
+- `defaultConversationAppearance` (`"system"`, `"light"`, or `"dark"`, default `"system"`): the neutral reading appearance when the workspace palette is not applied to conversations.
+
+The two defaults are independent. A device's explicit choice, including `false` or `"system"`, overrides only its matching default. Missing or invalid config values use the built-in defaults. Neither key changes signed-out branding.
+
+For example, use a Green workspace with neutral dark reading on devices that have not chosen their own appearance:
+
+```json
+{
+  "defaultTheme": "green",
+  "defaultApplyThemeToConversations": false,
+  "defaultConversationAppearance": "dark"
+}
+```
+
 A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Set `label` to non-empty text without control characters or line breaks to give it a different display name. The configuration and saved theme ID do not change.
 
 Set `base` to any built-in theme above to inherit its palette and light or dark UI chrome. A valid `base` takes precedence over `dark`. Without a valid `base`, `dark: true` uses Dark, and `dark: false` or an omitted flag uses Light. Set only the palette tokens you want to change:

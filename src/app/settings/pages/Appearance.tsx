@@ -177,8 +177,9 @@ const CONVERSATION_CHOICES = [
 
 function ConversationSection() {
   const { t } = useTranslation();
-  const [themed, setThemed] = useSetting(settingsAtom, 'applyThemeToConversations');
-  const [appearance, setAppearance] = useSetting(settingsAtom, 'conversationAppearance');
+  const { applyThemeToConversations: themed, conversationAppearance: appearance } = useAtomValue(themeSettingsAtom);
+  const [, setThemed] = useSetting(settingsAtom, 'applyThemeToConversations');
+  const [, setAppearance] = useSetting(settingsAtom, 'conversationAppearance');
   const label = t('featureUi.settings.appearance.applyThemeToConversations');
   return (
     <SettingsSection title={t('featureUi.settings.appearance.conversations')}>

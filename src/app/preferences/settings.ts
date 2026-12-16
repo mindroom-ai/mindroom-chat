@@ -60,7 +60,6 @@ export const stepPageZoom = (zoom: number, direction: 1 | -1): number =>
 /** The on/off settings, in the order of the settings pages that show them. */
 const BOOLEAN_SETTING_KEYS = [
   // Appearance
-  'applyThemeToConversations', // Use the workspace palette instead of neutral reading.
   'useSystemTheme', // Follow the operating system's light or dark preference.
   // Composer
   'isMarkdown', // Parse Markdown in sent messages.
@@ -97,6 +96,9 @@ export type BooleanSettingKey = (typeof BOOLEAN_SETTING_KEYS)[number];
 
 export type ConversationAppearance = 'system' | 'light' | 'dark';
 
+export const isConversationAppearance = (value: unknown): value is ConversationAppearance =>
+  value === 'system' || value === 'light' || value === 'dark';
+
 /** `themeId` applies while `useSystemTheme` is off; the other two are the system's light and dark picks. */
 type ThemePicks = Partial<Record<'themeId' | 'lightThemeId' | 'darkThemeId', string>>;
 
@@ -105,7 +107,9 @@ type MessageDisplay = { messageLayout: MessageLayout; messageSpacing: MessageSpa
 export type Settings = Record<BooleanSettingKey, boolean> &
   ThemePicks &
   MessageDisplay & {
-    conversationAppearance: ConversationAppearance;
+    /** When unset, each follows its deployment default independently. */
+    applyThemeToConversations?: boolean;
+    conversationAppearance?: ConversationAppearance;
     /** Unset uses the room view's default; explicit choices apply across room views. */
     hideThreadFilterBar?: boolean;
     /** Page zoom in percent, between `PAGE_ZOOM_MIN` and `PAGE_ZOOM_MAX`. */
@@ -146,7 +150,6 @@ const DEFAULT_BOOLEANS = Object.fromEntries(
 
 export const DEFAULT_SETTINGS: Settings = {
   ...DEFAULT_BOOLEANS,
-  conversationAppearance: 'system',
   pageZoom: PAGE_ZOOM_DEFAULT,
   messageLayout: MessageLayout.Modern,
   messageSpacing: '400',
@@ -182,10 +185,11 @@ const sanitizeSettings = (value: unknown): Settings => {
   const record = isRecord(value) ? value : {};
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
-    conversationAppearance:
-      record.conversationAppearance === 'light' || record.conversationAppearance === 'dark'
-        ? record.conversationAppearance
-        : 'system',
+    applyThemeToConversations:
+      typeof record.applyThemeToConversations === 'boolean' ? record.applyThemeToConversations : undefined,
+    conversationAppearance: isConversationAppearance(record.conversationAppearance)
+      ? record.conversationAppearance
+      : undefined,
     themeId: optionalString(record.themeId),
     lightThemeId: optionalString(record.lightThemeId),
     darkThemeId: optionalString(record.darkThemeId),
@@ -226,12 +230,14 @@ const sanitizeSettings = (value: unknown): Settings => {
  */
 const readStoredSettings = (stored: unknown): Settings => {
   const settings = sanitizeSettings(stored);
-  // Every old write stored useSystemTheme=true by default. Only raw picks or an explicit fixed
-  // mode signal intent; the deployment fallback is not a pick. Every new write stores the switch.
-  if (!isRecord(stored) || typeof stored.applyThemeToConversations !== 'boolean') {
-    settings.applyThemeToConversations =
-      !!(settings.themeId || settings.lightThemeId || settings.darkThemeId) ||
-      !settings.useSystemTheme;
+  // Missing switch + a stored pick or fixed mode signals legacy full theming. A new write
+  // stores null for "use the deployment default" so a later workspace pick is not legacy.
+  if (
+    isRecord(stored) &&
+    !Object.hasOwn(stored, 'applyThemeToConversations') &&
+    (settings.themeId || settings.lightThemeId || settings.darkThemeId || !settings.useSystemTheme)
+  ) {
+    settings.applyThemeToConversations = true;
   }
   return settings.hour24Clock === false ? { ...settings, hour24Clock: undefined } : settings;
 };
@@ -248,12 +254,14 @@ export const getSettings = (): Settings => {
 };
 
 /** Stores the settings; `false` when storage refused the write. */
-export const setSettings = (settings: Settings): boolean =>
-  setStorageItemSafe(
+export const setSettings = (settings: Settings): boolean => {
+  const clean = sanitizeSettings(settings);
+  return setStorageItemSafe(
     getSafeLocalStorage(),
     SETTINGS_STORAGE_KEY,
-    JSON.stringify(sanitizeSettings(settings))
+    JSON.stringify({ ...clean, applyThemeToConversations: clean.applyThemeToConversations ?? null })
   );
+};
 
 const NOT_LOADED = Symbol('not loaded');
 const storedSettingsAtom = atom<Settings | typeof NOT_LOADED>(NOT_LOADED);

@@ -3,7 +3,9 @@ import { Capacitor } from '@capacitor/core';
 import { Provider, createStore } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SettingsContext } from '../preferences/settingsRegistry';
+import { getShownSettings, type SettingsContext } from '../preferences/settingsRegistry';
+import { settingsAtom } from '../preferences/settings';
+import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
 import { useSettingsContext } from './useSettingsContext';
 
 const mocks = vi.hoisted(() => ({
@@ -31,9 +33,8 @@ describe('useSettingsContext', () => {
     return null;
   }
 
-  const read = (): SettingsContext => {
+  const read = (store = createStore()): SettingsContext => {
     captured = undefined;
-    const store = createStore();
     act(() => {
       renderer = create(
         <Provider store={store}>
@@ -57,6 +58,17 @@ describe('useSettingsContext', () => {
     renderer = undefined;
     Reflect.deleteProperty(window, 'mindroomDesktop');
     vi.restoreAllMocks();
+  });
+
+  it('hides the conversation appearance from search until the device turns full theming off', () => {
+    const store = createStore();
+    store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultApplyThemeToConversations: true }));
+    const showsReading = () => getShownSettings(captured!).some(({ id }) => id === 'conversationAppearance');
+    read(store);
+    expect(showsReading()).toBe(false);
+    act(() => store.set(settingsAtom, { ...store.get(settingsAtom), applyThemeToConversations: false }));
+    localStorage.removeItem('settings');
+    expect(showsReading()).toBe(true);
   });
 
   it('enables diagnostics in the Electron desktop app while keeping capacitor and nativeIOS false', () => {

@@ -8,7 +8,7 @@ import {
 } from '../settings/settingsSearchIndex';
 import type { CommandPaletteActionItem } from './commandPaletteTypes';
 
-type SettingSwitch = { key: BooleanSettingKey; inverted?: boolean };
+type SettingSwitch = { key: BooleanSettingKey | 'applyThemeToConversations'; inverted?: boolean };
 
 /**
  * The settings whose page shows a plain switch: the stored field, and whether the switch shows
@@ -60,7 +60,7 @@ export type CommandPaletteSettingRow = {
  */
 export const getCommandPaletteSettingRows = (
   settings: readonly SettingDefinition[],
-  stored: Pick<Settings, BooleanSettingKey>,
+  effective: Pick<Settings, SettingSwitch['key']>,
   t: SettingsTranslate,
   values?: SettingsSearchValues
 ): CommandPaletteSettingRow[] => {
@@ -81,7 +81,7 @@ export const getCommandPaletteSettingRows = (
       };
       const settingSwitch = COMMAND_PALETTE_SETTING_SWITCHES[setting.id];
       if (!settingSwitch) return { item, setting };
-      const on = stored[settingSwitch.key] !== !!settingSwitch.inverted;
+      const on = Boolean(effective[settingSwitch.key]) !== !!settingSwitch.inverted;
       return {
         item: { ...item, state: on ? 'on' : 'off', keepOpen: true },
         setting,

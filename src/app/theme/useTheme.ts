@@ -3,7 +3,7 @@ import { atom, useAtomValue } from 'jotai';
 import { color } from 'folds';
 import { selectAtom } from 'jotai/utils';
 import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
-import { type Settings, settingsAtom } from '../preferences/settings';
+import { isConversationAppearance, type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
@@ -80,7 +80,11 @@ export const getThemeById = (
 ): Theme | undefined =>
   customTheme?.id === themeId ? customTheme : THEMES.find((theme) => theme.id === themeId);
 
-type DeploymentThemes = { customTheme: Theme | undefined; deploymentTheme: Theme | undefined };
+type ConversationSettings = Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
+type DeploymentThemes = ConversationSettings & {
+  customTheme: Theme | undefined;
+  deploymentTheme: Theme | undefined;
+};
 const noDeploymentThemes: DeploymentThemes = { customTheme: undefined, deploymentTheme: undefined };
 const checked = new WeakMap<ClientConfig, DeploymentThemes>();
 
@@ -95,7 +99,14 @@ export const resolveDeploymentThemes = (config: ClientConfig | undefined): Deplo
   }
   const deploymentTheme =
     typeof name === 'string' ? getThemeById(`${name}-theme`, customTheme) : undefined;
-  const themes = { customTheme, deploymentTheme };
+  const themes = {
+    customTheme,
+    deploymentTheme,
+    applyThemeToConversations: typeof config.defaultApplyThemeToConversations === 'boolean'
+      ? config.defaultApplyThemeToConversations : undefined,
+    conversationAppearance: isConversationAppearance(config.defaultConversationAppearance)
+      ? config.defaultConversationAppearance : undefined,
+  };
   checked.set(config, themes);
   return themes;
 };
@@ -152,6 +163,15 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   };
 };
 
+/** Device choices override deployment defaults one field at a time. */
+const effectiveConversationSettings = (
+  device: ConversationSettings,
+  deployment: ConversationSettings
+): Required<ConversationSettings> => ({
+  applyThemeToConversations: device.applyThemeToConversations ?? deployment.applyThemeToConversations ?? false,
+  conversationAppearance: device.conversationAppearance ?? deployment.conversationAppearance ?? 'system',
+});
+
 // Start with a single cached snapshot until the app shell supplies the fresh one.
 const liveDeploymentThemesAtom = atom<DeploymentThemes | undefined>(undefined);
 export const deploymentThemesAtom = atom(
@@ -168,10 +188,14 @@ export const availableThemesAtom = atom((get) => {
   return [...THEMES.slice(0, end), customTheme, ...THEMES.slice(end)];
 });
 
-/** The settings with the theme settings in effect (`effectiveThemeSettings`). */
+/** Resolved settings for display; write only to the raw settings atom. */
 export const themeSettingsAtom = atom((get) => {
-  const { deploymentTheme, customTheme } = get(deploymentThemesAtom);
-  return effectiveThemeSettings(get(settingsAtom), deploymentTheme, customTheme);
+  const settings = get(settingsAtom);
+  const deployment = get(deploymentThemesAtom);
+  return {
+    ...effectiveThemeSettings(settings, deployment.deploymentTheme, deployment.customTheme),
+    ...effectiveConversationSettings(settings, deployment),
+  };
 });
 
 /**
@@ -180,8 +204,7 @@ export const themeSettingsAtom = atom((get) => {
  */
 export const themePreviewAtom = atom<string | undefined>(undefined);
 
-type AppearanceSettings = ThemeSettings &
-  Pick<Settings, 'applyThemeToConversations' | 'conversationAppearance'>;
+type AppearanceSettings = ThemeSettings & ConversationSettings;
 
 const appearanceSettingsAtom = selectAtom(
   settingsAtom,
@@ -246,10 +269,11 @@ const useSystemThemeKind = (): ThemeKind => {
 /** Resolve reading and shell together for startup, live settings and non-persistent previews. */
 export const resolveAppTheme = (
   settings: AppearanceSettings | undefined,
-  { customTheme, deploymentTheme }: DeploymentThemes,
+  deployment: DeploymentThemes,
   systemKind?: ThemeKind,
   previewId?: string
 ): Theme => {
+  const { customTheme, deploymentTheme } = deployment;
   if (!settings) return resolveSignedOutTheme(deploymentTheme, systemKind);
   const preview = getThemeById(previewId, customTheme);
 
@@ -260,11 +284,10 @@ export const resolveAppTheme = (
       systemKind,
       customTheme
     );
-  if (settings.applyThemeToConversations) return workspace;
+  const { applyThemeToConversations, conversationAppearance } = effectiveConversationSettings(settings, deployment);
+  if (applyThemeToConversations) return workspace;
   const reading =
-    settings.conversationAppearance === 'system'
-      ? (systemKind ?? readSystemThemeKind())
-      : settings.conversationAppearance;
+    conversationAppearance === 'system' ? (systemKind ?? readSystemThemeKind()) : conversationAppearance;
   return withReadingAccent(reading === ThemeKind.Dark ? DarkTheme : LightTheme, workspace);
 };
 
