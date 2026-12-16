@@ -212,7 +212,7 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
 });
 
 it.each(['bottom clamp', 'anchor correction'])(
-  'keeps the fold when the delayed Space projection causes a %s',
+  'keeps the fold when the delayed Space projection causes %s',
   async (adjustment) => {
     const clamp = adjustment === 'bottom clamp';
     const page = setup('space', {
@@ -238,7 +238,7 @@ it.each(['bottom clamp', 'anchor correction'])(
     page.motion.rects.mockImplementation(function (this: HTMLElement) {
       const box = rect.call(this);
       if (this === view) return new DOMRect(0, 0, box.width, view.clientHeight);
-      return this.closest('[data-motion-row]')
+      return this.closest('[data-motion-row], [data-scroll-anchor]')
         ? new DOMRect(box.x, box.y - view.scrollTop, box.width, box.height)
         : box;
     });
