@@ -221,13 +221,15 @@ it('does not preview the fallback of a canvas response receipt', () => {
   expect(stickyPromptBody(content)).toBeUndefined();
 });
 
-it('does not preview serialized paste attachment markers in captions', () => {
-  const marker = createPasteMarker({
-    id: 'paste-a3f19c',
-    chars: 42,
-    fileName: 'mindroom-paste-a3f19c.txt',
-  });
-  const body = `${marker}\n\nWhy did the export fail?`;
+const pasteMarker = createPasteMarker({
+  id: 'paste-a3f19c',
+  chars: 42,
+  fileName: 'mindroom-paste-a3f19c.txt',
+});
+
+it('previews the question after a pasted log without its serialized marker', () => {
+  const question = 'Why did the export fail?';
+  const body = `${pasteMarker}\n\n${question}`;
   expect(
     stickyPromptBody({
       msgtype: 'm.text',
@@ -235,8 +237,17 @@ it('does not preview serialized paste attachment markers in captions', () => {
       format: 'org.matrix.custom.html',
       formatted_body: formatPasteMarkerTextAsHtml(body),
     })
-  ).toBeUndefined();
+  ).toBe(question);
 });
+
+it.each(['', '[[mindroom-paste:{}]]\n\nQuestion', '> Quoted text', '||secret||'])(
+  'does not preview a paste caption with no safe question: %j',
+  (caption) => {
+    expect(
+      stickyPromptBody({ msgtype: 'm.text', body: `${pasteMarker}\n\n${caption}` })
+    ).toBeUndefined();
+  }
+);
 
 it.each([
   { body: 'Hide ||secret||' },

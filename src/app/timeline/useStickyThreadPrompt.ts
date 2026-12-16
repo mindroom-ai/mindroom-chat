@@ -8,7 +8,10 @@ import { matchesEnum } from '../lib/matchesEnum';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { getLongTextMxcUri } from '../matrix/protocol/longText';
-import { MINDROOM_PASTE_MARKER_START } from '../matrix/protocol/pasteAttachmentMarker';
+import {
+  findPasteMarkersInText,
+  MINDROOM_PASTE_MARKER_START,
+} from '../matrix/protocol/pasteAttachmentMarker';
 import { getThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isTranscribingPlaceholder } from '../matrix/protocol/transcribingPlaceholder';
 import { trimReplyFromBody } from '../matrix/room';
@@ -40,14 +43,21 @@ export const stickyPromptBody = (content: Record<string, unknown>) => {
     getLongTextMxcUri(content)
   )
     return undefined;
-  const text = trimReplyFromBody(body.replace(/\r\n/g, '\n'));
+  const source = trimReplyFromBody(body.replace(/\r\n/g, '\n'));
+  let visible = '';
+  let end = 0;
+  for (const { index, length } of findPasteMarkersInText(source)) {
+    visible += `${source.slice(end, index)} `;
+    end = index + length;
+  }
+  const text = end ? (visible + source.slice(end)).trim() : source;
   // Drop a complete leading Markdown quote, but never treat a broken Matrix fallback as one.
   const prose = text.replace(/^(?!>[ \t]*<)(?:>[^\n]*\n)+[ \t]*\n/, '');
   // The row hides quoted, spoiled or disclosed text and replaces serialized paste markers.
   if (
     !prose.trim() ||
     /^\s*>/.test(prose) ||
-    prose.includes(MINDROOM_PASTE_MARKER_START) ||
+    text.includes(MINDROOM_PASTE_MARKER_START) ||
     text.indexOf('||') !== text.lastIndexOf('||') ||
     disclosureTag.test(text) ||
     (typeof html === 'string' && (/data-mx-spoiler/i.test(html) || disclosureTag.test(html)))
