@@ -17,7 +17,7 @@ import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 export type PersonalCodexServer = { route: MindroomTransport; targetKey: string; label: string };
 const scopes = new WeakMap<MatrixClient, number>();
 let lastScope = 0;
-const UNSUPPORTED_CACHE_MS = 5 * 60_000;
+const CAPABILITY_RECHECK_MS = 5 * 60_000;
 const Availability = createContext<{
   servers: PersonalCodexServer[];
   pending?: boolean;
@@ -56,10 +56,9 @@ function probeOptions(
         },
         () => !isClientDeactivated(mx)
       ),
-    staleTime: ({ state }) => (state.data === null ? UNSUPPORTED_CACHE_MS : 60_000),
-    // Only negative or failed capability checks tick while the app is focused.
-    refetchInterval: ({ state }) =>
-      state.data === null || state.status === 'error' ? UNSUPPORTED_CACHE_MS : false,
+    staleTime: ({ state }) => (state.data === null ? CAPABILITY_RECHECK_MS : 60_000),
+    // The backend can add or remove support on reload. Only capabilities tick while focused.
+    refetchInterval: CAPABILITY_RECHECK_MS,
     gcTime: 0,
     retry: carrier === 'matrix' ? 1 : false,
   });

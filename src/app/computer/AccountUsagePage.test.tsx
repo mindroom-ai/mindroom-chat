@@ -239,21 +239,22 @@ it('covers a multi-minute pending scan, then bounds further retries and offers m
 
   pending = true;
   await act(async () => fireEvent.click(refresh));
-  const from = backend.send.mock.calls.length;
+  const reportReads = () => backend.send.mock.calls.filter(([url]) => url === path).length;
+  const from = reportReads();
   await act(async () => vi.advanceTimersByTimeAsync(360_000));
-  expect(backend.send.mock.calls.length - from).toBe(14);
+  expect(reportReads() - from).toBe(14);
   expect(refresh.disabled).toBe(false);
   expect(screen.getByText(/you can refresh again/i)).toBeTruthy();
   pending = false;
   await act(async () => fireEvent.click(refresh));
   expect(screen.getByText(/about 48% could be used by reset/)).toBeTruthy();
-  const reads = backend.send.mock.calls.length;
+  const reads = reportReads();
 
   vi.setSystemTime(new Date('2026-12-15T15:01:00Z'));
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.queryByText('76% left')).toBeNull();
   expect(screen.getByText(/quota window has expired/)).toBeTruthy();
-  expect(backend.send).toHaveBeenCalledTimes(reads);
+  expect(reportReads()).toBe(reads);
 });
 
 it.each(['reconnect', 'manual retry'] as const)(
@@ -314,13 +315,17 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   reachable = true;
   await act(async () => vi.advanceTimersByTimeAsync(300_100));
   expect(send).toHaveBeenCalledTimes(2);
-  expect(linked.send).toHaveBeenCalledTimes(2);
+  expect(linked.send.mock.calls.map(([url]) => url)).toEqual([
+    `${path}/available`,
+    path,
+    `${path}/available`,
+  ]);
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
 
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }))
   );
-  expect(linked.send).toHaveBeenCalledTimes(4);
+  expect(linked.send).toHaveBeenCalledTimes(5);
   expect(linked.send).toHaveBeenLastCalledWith(
     path,
     expect.objectContaining({ method: 'GET', targetKey: linked.target })
@@ -363,7 +368,7 @@ it('rechecks capabilities on Refresh without switching away from the pinned HTTP
   expect(screen.getByRole('button', { name: 'Server' })).toBeTruthy();
 });
 
-it('discovers newly enabled support while focused without reading the report off-page', async () => {
+it('updates support after five focused minutes without reading the report off-page', async () => {
   vi.useFakeTimers();
   let finish: (available: boolean) => void = () => undefined;
   const next = new Promise<boolean>((resolve) => {
@@ -387,6 +392,13 @@ it('discovers newly enabled support while focused without reading the report off
   });
   expect(screen.getAllByText('Personal usage offered')).toHaveLength(2);
   expect(backend.send).toHaveBeenCalledTimes(2);
+
+  available = false;
+  await act(async () => vi.advanceTimersByTimeAsync(299_000));
+  expect(backend.send).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.getAllByText('No personal usage')).toHaveLength(2);
+  expect(backend.send).toHaveBeenCalledTimes(3);
   expect(backend.send.mock.calls.every(([url]) => url === `${path}/available`)).toBe(true);
 });
 
