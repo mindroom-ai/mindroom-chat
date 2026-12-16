@@ -1,10 +1,22 @@
-import { createClient, EventType, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import {
+  createClient,
+  EventType,
+  KnownMembership,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { discoverThreadLinks } from '../../event-store/thread-links/threadLinkHistory';
-import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import {
+  observeThreadLinks,
+  threadLinkIndex,
+} from '../../event-store/thread-links/threadLinkIndex';
 import { isRecord } from '../../lib/isRecord';
+import { markClientClosed, markClientDeactivated } from '../../matrix/client/closeClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import { deferred } from '../open/test-utils/deferred';
 import { addThreadLink, resolvePastedThread, unlinkThreads } from './threadLinkActions';
 
 const sender = '@casey:example.org';
@@ -128,6 +140,39 @@ it('keeps an older encrypted pair removed when its other thread is visited', asy
   await unlinkThreads(mx, first, second);
   await discoverThreadLinks(mx, rooms[1]!, second.threadId, signal);
   expect(threadLinkIndex(mx).connections(second)).toEqual([]);
+});
+
+it.each([
+  ['add', 'close'],
+  ['add', 'rejoin'],
+  ['unlink', 'close'],
+  ['unlink', 'deactivate'],
+  ['unlink', 'rejoin'],
+] as const)('%s cannot send through a %s during root history lookup', async (op, transition) => {
+  const { mx, rooms, relations, send } = setup();
+  onTestFinished(observeThreadLinks(mx));
+  const add = () => addThreadLink(mx, first, second, new AbortController().signal);
+  if (op === 'unlink') await add();
+  send.mockClear();
+  const page = deferred<{ chunk: [] }>();
+  relations.mockClear().mockReturnValueOnce(page.promise);
+  const result = Promise.allSettled([op === 'add' ? add() : unlinkThreads(mx, first, second)]);
+  await vi.waitFor(() => expect(relations).toHaveBeenCalled());
+
+  if (transition === 'close') markClientClosed(mx);
+  else if (transition === 'deactivate') markClientDeactivated(mx);
+  else {
+    const room = rooms[1]!;
+    room.updateMyMembership(KnownMembership.Leave);
+    mx.emit(RoomEvent.MyMembership, room, KnownMembership.Leave, KnownMembership.Join);
+    room.updateMyMembership(KnownMembership.Join);
+  }
+  page.resolve({ chunk: [] });
+
+  const [outcome] = await result;
+  const survives = op === 'unlink' && transition === 'rejoin';
+  expect(send.mock.calls.map(([roomId]) => roomId)).toEqual(survives ? [first.roomId] : []);
+  expect(outcome?.status).toBe(survives ? 'fulfilled' : 'rejected');
 });
 
 it('does not publish a failed pair or send a marker for a non-root endpoint', async () => {

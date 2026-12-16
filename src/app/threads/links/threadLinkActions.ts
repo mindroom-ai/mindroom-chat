@@ -21,6 +21,7 @@ import { abortDeadline } from '../../lib/combineAbortSignals';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { untilAborted } from '../../lib/mindroomRequestError';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { parseMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
@@ -127,16 +128,23 @@ export async function resolvePastedThread(
   }
 }
 
+type LeasedEndpoint = ThreadEndpoint & { lease: AbortSignal };
+
+const holdEndpoints = (mx: MatrixClient, endpoints: ThreadEndpoint[]): LeasedEndpoint[] => {
+  const index = threadLinkIndex(mx);
+  return endpoints.map((endpoint) => ({ ...endpoint, lease: index.roomSignal(endpoint.roomId) }));
+};
+
 async function write(
   mx: MatrixClient,
-  { roomId, threadId }: ThreadEndpoint,
+  { roomId, threadId, lease }: LeasedEndpoint,
   op: 'link' | 'unlink',
   id: string
 ) {
   const room = mx.getRoom(roomId);
-  if (!canWriteThreadLink(mx, room)) throw new Error('Room cannot accept a link');
+  if (isClientDeactivated(mx) || lease.aborted || !canWriteThreadLink(mx, room))
+    throw new Error('Room cannot accept a link');
   const index = threadLinkIndex(mx);
-  const signal = index.roomSignal(roomId);
   const content = linkRecordContent({ op, id, threadId });
   const txnId = mx.makeTxnId();
   try {
@@ -146,7 +154,7 @@ async function write(
       content as never,
       txnId
     );
-    if (!signal.aborted)
+    if (!lease.aborted && !isClientDeactivated(mx))
       index.record(
         new MatrixEvent({
           event_id: eventId,
@@ -164,14 +172,16 @@ async function write(
 
 const readKnownRoots = (
   mx: MatrixClient,
-  endpoints: ThreadEndpoint[],
+  endpoints: LeasedEndpoint[],
   signal?: AbortSignal,
   requestSignal?: AbortSignal
 ) =>
   Promise.allSettled(
-    endpoints.map(({ roomId, threadId }) =>
-      readThreadLinkRoot(mx, mx.getRoom(roomId), threadId, signal, requestSignal)
-    )
+    endpoints
+      .filter(({ lease }) => !lease.aborted)
+      .map(({ roomId, threadId }) =>
+        readThreadLinkRoot(mx, mx.getRoom(roomId), threadId, signal, requestSignal)
+      )
   );
 
 export async function addThreadLink(
@@ -183,34 +193,35 @@ export async function addThreadLink(
   if (endpointKey(first) === endpointKey(second)) throw new Error('Cannot link a thread to itself');
   const index = threadLinkIndex(mx);
   if (index.connectionTo(first, second)) return;
+  const endpoints = holdEndpoints(mx, [first, second]);
   const validation = new AbortController();
   const deadline = abortDeadline(8_000, signal, validation.signal);
   try {
     await Promise.all(
-      [first, second].map(async ({ roomId, threadId }) => {
+      endpoints.map(async ({ roomId, threadId, lease }) => {
         const room = mx.getRoom(roomId);
         if (!canWriteThreadLink(mx, room)) throw new Error('Unavailable room');
-        const lease = index.roomSignal(roomId);
         const root = await findMessage(mx, room, threadId, deadline.signal);
         if (threadForMessage(root, mx.getIgnoredUsers()) !== threadId || lease.aborted)
           throw new Error('Unavailable thread');
       })
     );
     deadline.signal.throwIfAborted();
-    await readKnownRoots(mx, [first, second], signal, deadline.signal);
+    await readKnownRoots(mx, endpoints, signal, deadline.signal);
     signal.throwIfAborted();
   } finally {
     validation.abort();
     deadline.stop();
   }
+  // Neither half of an add may start if either original membership expired.
+  if (endpoints.some(({ lease }) => lease.aborted)) throw new Error('Unavailable thread');
   if (index.connectionTo(first, second)) return;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
-  const results = await Promise.allSettled([
-    write(mx, first, 'link', id),
-    write(mx, second, 'link', id),
-  ]);
+  const results = await Promise.allSettled(
+    endpoints.map((endpoint) => write(mx, endpoint, 'link', id))
+  );
   if (results.some(({ status }) => status === 'rejected'))
     throw new Error('Incomplete thread link');
 }
@@ -222,15 +233,13 @@ export async function unlinkThreads(
 ) {
   const index = threadLinkIndex(mx);
   const ids = new Set(index.connectionTo(first, second)?.ids);
-  await readKnownRoots(mx, [first, second]);
+  const endpoints = holdEndpoints(mx, [first, second]);
+  await readKnownRoots(mx, endpoints);
   index.connectionTo(first, second)?.ids.forEach((id) => ids.add(id));
-  const writable = [first, second].filter(({ roomId }) =>
-    canWriteThreadLink(mx, mx.getRoom(roomId))
-  );
   await Promise.all(
     [...ids].map(async (id) => {
       const results = await Promise.allSettled(
-        writable.map((endpoint) => write(mx, endpoint, 'unlink', id))
+        endpoints.map((endpoint) => write(mx, endpoint, 'unlink', id))
       );
       if (!results.some(({ status }) => status === 'fulfilled'))
         throw new Error('Unlink reached neither thread');
