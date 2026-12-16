@@ -285,9 +285,13 @@ test('a new upload-root thread shows its caption and ordered files, then counts 
   await expect(copyFileLink(row, 'crossing.zip')).toBeVisible();
   await findParts(page, captionEvent, file);
   await closeThread(page);
+  await expect(card.getByTitle('3 msgs')).toBeVisible();
   await seedRoomOverviewState({ page, ...world, viewMode: 'classic' });
-  const chip = rowOf(page, quote.event_id).locator(`[data-thread-root-id="${root.event_id}"]`);
-  await expect(chip).toHaveText('3 replies');
+  const quoteRow = rowOf(page, quote.event_id);
+  await expect(quoteRow.locator(`button[data-event-id="${answer.event_id}"]`)).toContainText(
+    'The crossing is approved'
+  );
+  await expect(quoteRow.locator('[data-thread-root-id]')).toHaveCount(0);
   await expect(copyFileLink(row, 'crossing.zip')).toBeVisible();
   await findParts(page, captionEvent, file);
 });

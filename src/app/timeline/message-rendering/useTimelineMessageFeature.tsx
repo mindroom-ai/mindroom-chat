@@ -840,11 +840,6 @@ export const useTimelineMessageFeature = ({
       );
       const cards = data.replyCards?.byReply.get(eventId);
       const replyEventId = kind === 'sticker' ? undefined : shouldShowReply(row, data);
-      const replyThreadId = event.threadRootId;
-      const replyThreadRecord =
-        !threadId && replyEventId && replyThreadId
-          ? data.threadRecordMap.get(replyThreadId)
-          : undefined;
       const {
         encrypted: eventEncrypted,
         showUrlPreview: eventShowUrlPreview,
@@ -1036,14 +1031,8 @@ export const useTimelineMessageFeature = ({
                 <Reply
                   room={eventRoom}
                   replyEventId={replyEventId}
-                  threadRootId={replyThreadId}
-                  threadReplyCount={
-                    replyThreadRecord?.foldedAttachmentReplies
-                      ? displayThreadReplyCount(replyThreadRecord)
-                      : undefined
-                  }
+                  threadRootId={event.threadRootId}
                   timelineSet={timelineSet}
-                  hideThreadIndicator={!!threadId}
                   data-event-id={replyEventId}
                   onClick={
                     isCrossRoomRow && !data.forkPrefixEventIds?.has(replyEventId)
