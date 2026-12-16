@@ -6,7 +6,7 @@ import { isDomElementNode, splitLeadingToolRefs } from './toolRefDom';
 import { cloneDomNodes, domContainsText, getReplySlot, isBlankOrBreak } from './replyDomNodes';
 import { inspectRenderedToolCalls } from '../html/HtmlBlocks';
 
-export type FinishedWorkDomSplit = { work: ChildNode[]; answer: ChildNode[] };
+type FinishedWorkDomSplit = { work: ChildNode[]; answer: ChildNode[]; compactionsOnly: boolean };
 export type FinishedWorkDomResult = { toolCallIndexes: number[]; split?: FinishedWorkDomSplit };
 
 const MEDIA_ELEMENTS = new Set(['img', 'video', 'audio']);
@@ -123,7 +123,7 @@ export const splitFinishedWorkDom = (
     hasRepeatedCompactions && hasVisibleWork(answer.filter((node) => !getReplySlot(node)));
   if (lastNode < 0) {
     return canFoldCompactionsAbove(nodes)
-      ? { toolCallIndexes: indexes, split: { work: [], answer: nodes } }
+      ? { toolCallIndexes: indexes, split: { work: [], answer: nodes, compactionsOnly: true } }
       : { toolCallIndexes: indexes };
   }
   const drawn = new Set(indexes);
@@ -140,11 +140,10 @@ export const splitFinishedWorkDom = (
       const work = cloneDomNodes([...nodes.slice(0, end - 1), ...cut[0]]);
       const answer = cloneDomNodes([...cut[1], ...tail]);
       if (hasCrossHalfFootnote(work, answer)) return { toolCallIndexes: indexes };
-      const canSplit = hasVisibleWork(work, drawn)
-        ? hasVisibleWork(answer)
-        : canFoldCompactionsAbove(answer);
+      const compactionsOnly = !hasVisibleWork(work, drawn);
+      const canSplit = compactionsOnly ? canFoldCompactionsAbove(answer) : hasVisibleWork(answer);
       return canSplit
-        ? { toolCallIndexes: indexes, split: { work, answer } }
+        ? { toolCallIndexes: indexes, split: { work, answer, compactionsOnly } }
         : { toolCallIndexes: indexes };
     }
     end += drawnInTail + 1;

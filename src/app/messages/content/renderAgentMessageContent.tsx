@@ -1,4 +1,4 @@
-import { useContext, useMemo, type JSX, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
@@ -28,6 +28,7 @@ import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import { projectChronologicalMessageDom } from '../html/chronologicalMessageDom';
 import { hasRoomMention } from '../html/roomMentions';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
+import { MessageTextBodyRefContext } from '../layout/layout';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
@@ -99,6 +100,25 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
   if (!(COMPACTIONS_CONTENT_KEY in content) && !(LIVE_COMPACTIONS_KEY in content)) return content;
   const { [COMPACTIONS_CONTENT_KEY]: _list, [LIVE_COMPACTIONS_KEY]: _live, ...rest } = content;
   return rest;
+};
+
+const isReplyEngaged = (body: HTMLDivElement | null | undefined): boolean => {
+  if (!body) return false;
+  const doc = body.ownerDocument;
+  // An expanded seam trigger also accounts for an open card in a portal outside the body.
+  if (
+    body.contains(doc.activeElement) ||
+    body.querySelector('[data-compaction-seam] > button[aria-expanded="true"]')
+  ) {
+    return true;
+  }
+  const selection = doc.getSelection();
+  if (!selection) return false;
+  for (let i = 0; i < selection.rangeCount; i += 1) {
+    const range = selection.getRangeAt(i);
+    if (!range.collapsed && range.intersectsNode(body)) return true;
+  }
+  return false;
 };
 
 export type RenderAgentMessageContentOptions = {
@@ -359,6 +379,19 @@ function AgentReplyBody({
         : undefined,
     [shouldFold, displayDom, plan?.bodyEmpty, htmlReactParserOptions, compactionsForFold]
   );
+  const split = fold?.split;
+  const compactionsOnly = split?.compactionsOnly === true;
+  const bodyRef = useContext(MessageTextBodyRefContext);
+  const [allowCompactionFold, setAllowCompactionFold] = useState<boolean | undefined>(
+    compactionsOnly ? true : undefined
+  );
+  // Ordinary finished-work folds bypass this check. Before the first compaction-only fold,
+  // inspect the still-mounted body once and keep it whole for this mount if the reader is using it.
+  useLayoutEffect(() => {
+    if (compactionsOnly && allowCompactionFold === undefined) {
+      setAllowCompactionFold(!isReplyEngaged(bodyRef?.current));
+    }
+  }, [allowCompactionFold, bodyRef, compactionsOnly]);
 
   const plainStripped =
     canonicalDom === undefined && runErrorEnabled && runError && plainBody !== undefined
@@ -407,10 +440,9 @@ function AgentReplyBody({
         durationMs={workDurationMs}
         whole={wrapReasoning(renderDom(displayDom))}
         folded={
-          fold?.split && {
-            work: wrapReasoning(renderDom(fold.split.work)),
-            answer: renderDom(fold.split.answer),
-          }
+          split && (!compactionsOnly || allowCompactionFold)
+            ? { work: wrapReasoning(renderDom(split.work)), answer: renderDom(split.answer) }
+            : undefined
         }
       />
     ) : (

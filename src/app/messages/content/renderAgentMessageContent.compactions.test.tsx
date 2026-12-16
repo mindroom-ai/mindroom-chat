@@ -20,6 +20,8 @@ import {
   type RenderAgentMessageContentOptions,
 } from './renderAgentMessageContent';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
+import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
+import { ManualExpansionStateContext } from '../manualExpansionState';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
 import { LIVE_COMPACTIONS_KEY, LIVE_REASONING_KEY } from '../live/useLiveReplyContent';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
@@ -277,6 +279,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.getSelection()?.removeAllRanges();
   cleanupDom();
   act(() => renderer?.unmount());
   renderer = undefined;
@@ -577,20 +580,64 @@ describe('compaction seams in finished and live replies', () => {
     'io.mindroom.ai_run': { version: 1, status: 'completed' },
   };
 
-  it('keeps focus on a streamed answer link when only the reply status changes', () => {
-    const content = reply(paragraphs(markerLines(1, 2), '[The answer.](https://example.org)'), [
+  it.each(['focus', 'selection'] as const)(
+    'keeps %s in a streamed answer when only the reply status changes',
+    (engagement) => {
+      const content = reply(paragraphs(markerLines(1, 2), '[The answer.](https://example.org)'), [
+        entry('c1', 1),
+        entry('c2', 2),
+      ]);
+      const { rerender } = renderDom(replyTree(content));
+      const answer = screen.getByRole('link', { name: ANSWER });
+      const selection = window.getSelection()!;
+      if (engagement === 'focus') {
+        domAct(() => answer.focus());
+        expect(document.activeElement).toBe(answer);
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(answer);
+        selection.addRange(range);
+        expect(selection.toString()).toBe(ANSWER);
+        expect(document.activeElement).toBe(document.body);
+      }
+
+      rerender(replyTree({ ...content, ...completed }));
+
+      if (engagement === 'focus') expect(document.activeElement).toBe(answer);
+      else expect(selection.toString()).toBe(ANSWER);
+      expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
+    }
+  );
+
+  it('still folds narrated work open when Thinking has focus at completion', () => {
+    const content = reply(paragraphs(WORK, markerLines(1, 2), ANSWER), [
       entry('c1', 1),
       entry('c2', 2),
     ]);
-    const { rerender } = renderDom(replyTree(content));
-    const answer = screen.getByRole('link', { name: ANSWER });
-    domAct(() => answer.focus());
-    expect(document.activeElement).toBe(answer);
+    const reasoning = 'Checking the sample.';
+    const expansion = new Map<string, boolean>();
+    const tree = (current: Record<string, unknown>) => (
+      <ManualExpansionStateContext value={expansion}>
+        <ToolCallMessageContext value={{ eventId: replyId, roomId: mEvent.getRoomId() }}>
+          {replyTree(current)}
+        </ToolCallMessageContext>
+      </ManualExpansionStateContext>
+    );
+    const { rerender } = renderDom(tree({ ...content, [LIVE_REASONING_KEY]: reasoning }));
+    const thinking = screen.getByRole('button', { name: /^Thinking/ });
+    domAct(() => thinking.focus());
+    fireEvent.click(thinking);
+    expect(document.activeElement).toBe(thinking);
+    expect(screen.getByText(reasoning)).toBeDefined();
 
-    rerender(replyTree({ ...content, ...completed }));
+    rerender(tree({ ...content, ...completed, 'io.mindroom.reasoning': { text: reasoning } }));
 
-    expect(document.activeElement).toBe(answer);
-    expect(screen.getByRole('link', { name: ANSWER })).toBe(answer);
+    const worked = screen.getByRole('button', { name: /^Worked for / });
+    expect(worked.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(reasoning)).toBeDefined();
+    fireEvent.click(worked);
+    expect(worked.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(ANSWER)).toBeDefined();
   });
 
   it.each(['hover', 'tap', 'keyboard', 'Tab to answer'] as const)(

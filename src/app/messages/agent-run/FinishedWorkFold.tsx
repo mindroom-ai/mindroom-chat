@@ -1,7 +1,6 @@
 import {
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type AnimationEvent,
@@ -17,7 +16,6 @@ import {
   replyDisclosureScope,
 } from '../manualExpansionState';
 import { useFindReveal } from '../findReveal';
-import { MessageTextBodyRefContext } from '../layout/layout';
 import { useToolCallsShown } from '../toolCallVisibility';
 import { ToolCallMessageContext } from './toolCallStatus';
 import { formatWorkDuration } from '../../lib/time';
@@ -61,12 +59,7 @@ type FinishedWorkFoldProps = {
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
  * the timeline's manual expansion state, and the row follows the timeline's expand all.
  */
-export function FinishedWorkFold({
-  foldKey,
-  durationMs,
-  whole,
-  folded: candidate,
-}: FinishedWorkFoldProps) {
+export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: FinishedWorkFoldProps) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const message = useContext(ToolCallMessageContext);
@@ -74,12 +67,6 @@ export function FinishedWorkFold({
   const scope = replyDisclosureScope(message?.roomId, message?.eventId);
   const manualExpansionState = useContext(ManualExpansionStateContext);
   const expandAllInit = useContext(ExpandAllInitContext);
-  const bodyRef = useContext(MessageTextBodyRefContext);
-  const [layout, setLayout] = useState<'whole' | 'folded' | 'retained'>(
-    candidate ? 'folded' : 'whole'
-  );
-  const deciding = !!candidate && layout === 'whole';
-  const folded = layout === 'folded' ? candidate : undefined;
   const isFolded = Boolean(folded);
   const [open, setOpen] = useState(() => {
     const saved = manualExpansionState?.get(foldKey);
@@ -87,6 +74,7 @@ export function FinishedWorkFold({
     if (saved !== undefined && (isFolded || saved === false)) return saved;
     return expandAllInit ?? false;
   });
+  const [wasFolded, setWasFolded] = useState(isFolded);
   const persistAutoOpenRef = useRef(false);
   const toolsShownRef = useRef(toolsShown);
   toolsShownRef.current = toolsShown;
@@ -104,23 +92,10 @@ export function FinishedWorkFold({
     moving === 'opening' ? workRef : undefined
   );
 
-  if (!candidate && layout === 'folded') setLayout('whole');
-
-  // Check the still-mounted body before replacing its subtree. A seam's card can be open even
-  // with focus outside the body. Keep the whole reply for this mount so leaving it is safe too.
-  useLayoutEffect(() => {
-    if (!deciding) return;
-    const body = bodyRef?.current;
-    if (
-      body &&
-      (body.contains(body.ownerDocument.activeElement) ||
-        body.querySelector('[data-compaction-seam] > button[aria-expanded="true"]'))
-    ) {
-      setLayout('retained');
-      return;
-    }
-    setLayout('folded');
-    // Keep previously opened thinking and tools visible in the new fold.
+  // If the reader had thinking or tools open while the reply streamed, keep the newly folded work
+  // open in place instead of collapsing it out from under them.
+  if (folded && !wasFolded) {
+    setWasFolded(true);
     if (
       !open &&
       manualExpansionState?.get(foldKey) !== false &&
@@ -130,7 +105,9 @@ export function FinishedWorkFold({
       setOpen(true);
       setMoving(undefined);
     }
-  }, [bodyRef, deciding, foldKey, manualExpansionState, open, scope, toolsShown]);
+  } else if (!folded && wasFolded) {
+    setWasFolded(false);
+  }
 
   // While streaming, snapshot an open inner disclosure when the row unmounts (scroll-out) or
   // transitions to folded; if the reader scrolls back while still streaming, clear that snapshot
