@@ -14,6 +14,11 @@ import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
+import { keepUnthreadedReceiptEvents } from '../matrix/receiptReadTs';
+import {
+  clearThreadReceiptTargets,
+  rememberThreadReceiptTargets,
+} from '../matrix/threadReceiptTargets';
 import { readThreadSignals } from '../threads/cross-room/threadSignals';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds } from './threadTurnFolds';
 import type { TimelineListLedger } from './TimelineViewport';
@@ -293,6 +298,38 @@ describe('a reply above newer rows', () => {
     expect(onVisibleFinish).not.toHaveBeenCalled();
     unmount();
     expect(room.listenerCount(RoomEvent.Receipt)).toBe(0);
+  });
+
+  it('invalidates opening evidence without a thread model or reply-above candidates', () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+    const room = new Room(ROOM_ID, mx, VIEWER);
+    mx.store.storeRoom(room);
+    const stop = keepUnthreadedReceiptEvents(mx);
+    const listeners = room.listenerCount(RoomEvent.Receipt);
+    const onReceiptEvidenceChanged = vi.fn();
+    const { unmount } = renderViewport(offscreenViewport(), [], {
+      enabled: false,
+      timelineSet: room.getUnfilteredTimelineSet(),
+      onReceiptEvidenceChanged,
+    });
+    try {
+      act(() => {
+        room.addReceipt(synthesizeReceipt('@other:example.org', mid, ReceiptType.Read));
+        room.addReceipt(synthesizeReceipt(VIEWER, mid, ReceiptType.Read));
+      });
+      expect(onReceiptEvidenceChanged).toHaveBeenCalledOnce();
+      act(() => {
+        rememberThreadReceiptTargets(VIEWER, ROOM_ID, [
+          { threadId: '$root', raw: mid.event, find: () => undefined },
+        ]);
+      });
+      expect(onReceiptEvidenceChanged).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      stop();
+      clearThreadReceiptTargets(VIEWER);
+    }
+    expect(room.listenerCount(RoomEvent.Receipt)).toBe(listeners);
   });
 
   it('dispatches once when the SDK emits a receipt but rejects its local echo', async () => {

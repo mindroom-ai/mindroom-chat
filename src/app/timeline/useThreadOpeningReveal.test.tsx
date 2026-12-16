@@ -37,6 +37,7 @@ type Props = {
   geometry: Geometry;
   tookOver?: boolean;
   onDeadline?: () => boolean;
+  foldedIds?: Set<string>;
 };
 
 const shown: { hidden?: boolean } = {};
@@ -48,12 +49,14 @@ function Harness({
   geometry,
   tookOver = false,
   onDeadline,
+  foldedIds,
 }: Props) {
   shown.hidden = useThreadOpeningReveal({
     viewKey,
     opensAtLatest,
     rows,
     onDeadline,
+    foldedIds,
     scrollRef: { current: scrollArea(geometry) },
     readerTookOver: () => tookOver,
   });
@@ -142,19 +145,24 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(false);
   });
 
-  it('uses the expired reveal budget on the first usable rows, not the empty list', () => {
-    const onDeadline = vi.fn(() => true);
+  it('does not spend the reveal budget while the first history is still loading', () => {
+    const onDeadline = vi.fn(() => false);
     render({ geometry: AT_TOP, rows: [], onDeadline });
     act(() => {
       vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
     });
     expect(onDeadline).not.toHaveBeenCalled();
-    expect(shown.hidden).toBe(true);
 
+    // Even if the fetch took longer than the budget, don't flash the earlier window.
     render({ geometry: AT_TOP, onDeadline });
-    expect(onDeadline).toHaveBeenCalledOnce();
     expect(shown.hidden).toBe(true);
-    render({ geometry: AT_END, onDeadline });
+    expect(onDeadline).not.toHaveBeenCalled();
+
+    // A real window that never lands must still come out of hiding.
+    act(() => {
+      vi.advanceTimersByTime(THREAD_REVEAL_AFTER_MS);
+    });
+    expect(onDeadline).toHaveBeenCalledOnce();
     expect(shown.hidden).toBe(false);
   });
 
@@ -166,6 +174,15 @@ describe('useThreadOpeningReveal', () => {
     expect(shown.hidden).toBe(true);
 
     render({ geometry: { ...AT_END, mounted: [18, 19, 20] }, rows });
+    expect(shown.hidden).toBe(false);
+  });
+
+  it('uses the last visible tile, not an omitted folded tail row', () => {
+    render({
+      geometry: AT_END,
+      rows: messages(23),
+      foldedIds: new Set(['$21', '$22']),
+    });
     expect(shown.hidden).toBe(false);
   });
 

@@ -267,9 +267,11 @@ export interface TimelineLiveEndOptions {
     hasRows: boolean;
     unread?: {
       divider: RefObject<HTMLElement | null>;
-      provisional?: boolean;
+      revealed: () => boolean;
+      hasPreview: (scroller: HTMLElement) => boolean;
+      windowMeasured: (scroller: HTMLElement, divider: HTMLElement) => boolean;
       scrollToOffset: (top: number) => void;
-      anchorMeasurements?: TimelineScrollLedgerController['anchorUnreadLanding'];
+      anchorMeasurements: TimelineScrollLedgerController['anchorUnreadLanding'];
     };
     scrollThreadToEnd: () => void;
     setAtBottom: (value: boolean) => void;
@@ -440,18 +442,28 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
       const cur = latestRef.current;
       const { opening, revision, correction, destination } = placement;
       if (typeof destination === 'object') {
-        const divider = opening.unread?.divider.current;
-        if (!divider || !element.contains(divider)) return false;
+        const { unread } = opening;
+        const divider = unread?.divider.current;
+        if (!unread || !divider || !element.contains(divider)) return false;
         const top = threadUnreadOpeningTop(element, divider);
         const fits = top >= element.scrollHeight - element.clientHeight - 1;
-        if (Math.abs(element.scrollTop - top) > 1) {
+        const revealed = unread.revealed();
+        if (!revealed && Math.abs(element.scrollTop - top) > 1) {
           if (fits) opening.scrollThreadToEnd();
-          else opening.unread?.scrollToOffset(top);
+          else unread.scrollToOffset(top);
         }
-        if (Math.abs(element.scrollTop - top) > 1) return false;
-        if (fits && (opening.unread?.provisional || cur.listHeightHeld)) return true;
-        if (!fits) opening.unread?.anchorMeasurements?.(divider);
-        bottomFollow.completeUnreadPlacement(opening.visit);
+        const landed = Math.abs(element.scrollTop - top) <= 1;
+        if (
+          (!revealed && !landed) ||
+          cur.listHeightHeld ||
+          !unread.windowMeasured(element, divider)
+        )
+          return true;
+        const preview = fits && landed && unread.hasPreview(element);
+        if (landed && (!fits || preview)) unread.anchorMeasurements(divider);
+        if (preview) return true;
+        if (landed) bottomFollow.completeUnreadPlacement(opening.visit);
+        else bottomFollow.disarm();
         opening.setAtBottom(distanceBelowView(element) <= 1);
         return true;
       }

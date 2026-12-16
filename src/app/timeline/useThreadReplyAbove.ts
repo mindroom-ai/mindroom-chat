@@ -139,6 +139,7 @@ export const useThreadReplyAbove = ({
   requiresUnreadEnd,
   canReadFinish,
   onVisibleFinish,
+  onReceiptEvidenceChanged,
 }: CandidateOptions & {
   viewKey: string;
   enabled: boolean;
@@ -151,6 +152,7 @@ export const useThreadReplyAbove = ({
   requiresUnreadEnd?: () => boolean;
   canReadFinish?: () => boolean;
   onVisibleFinish: (finish: MatrixEvent) => void;
+  onReceiptEvidenceChanged?: () => void;
 }) => {
   const room = thread?.room;
   const eventRoom = room ?? timelineSet.room ?? undefined;
@@ -207,7 +209,8 @@ export const useThreadReplyAbove = ({
     }
     return anchors;
   }, [folds]);
-  const refresh = () => {
+  const refresh = (receiptChanged = false) => {
+    if (receiptChanged) onReceiptEvidenceChanged?.();
     const inner = list.ledger.virtualInnerRef.current;
     let next: Candidate | undefined;
     if (scrollElement?.clientHeight && inner && candidates.length) {
@@ -311,23 +314,24 @@ export const useThreadReplyAbove = ({
     scrollElement.addEventListener('scroll', onScroll, { passive: true });
     return () => scrollElement.removeEventListener('scroll', onScroll);
   }, [scrollElement, candidates.length, refreshRef]);
+  const receiptRoom = room ?? (onReceiptEvidenceChanged ? eventRoom : undefined);
   useLayoutEffect(() => {
-    if (!room || !viewerId) return undefined;
+    if (!receiptRoom || !viewerId) return undefined;
     const onReceipt = (receipt: MatrixEvent) => {
       const ids = receiptThreadIds(receipt, viewerId);
-      if (!ids || ids.includes(threadId)) refreshRef.current();
+      if (!ids || ids.includes(threadId)) refreshRef.current(true);
     };
-    room.on(RoomEvent.Receipt, onReceipt);
+    receiptRoom.on(RoomEvent.Receipt, onReceipt);
     const stopReceiptProof =
-      room.client &&
-      onReceiptProofHydrated(room.client, (roomId) => {
-        if (roomId === room.roomId) refreshRef.current();
+      receiptRoom.client &&
+      onReceiptProofHydrated(receiptRoom.client, (roomId) => {
+        if (roomId === receiptRoom.roomId) refreshRef.current(true);
       });
     return () => {
-      room.removeListener(RoomEvent.Receipt, onReceipt);
+      receiptRoom.removeListener(RoomEvent.Receipt, onReceipt);
       stopReceiptProof?.();
     };
-  }, [room, threadId, viewerId, refreshRef]);
+  }, [receiptRoom, threadId, viewerId, refreshRef]);
   useLayoutEffect(refresh);
   useDocumentFocusChange(
     useCallback(

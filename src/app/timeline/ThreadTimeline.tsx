@@ -104,13 +104,12 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
-import {
-  getCachedLongTextContent,
-  getLongTextSource,
-  subscribeLongTextHydration,
-} from '../matrix/protocol/longText';
+import { subscribeLongTextHydration } from '../matrix/protocol/longText';
 import { readThreadOpeningEvidence, resolveThreadOpening } from './threadOpeningUnread';
-import { hasThreadOpeningPreviewInView } from './timelineOpeningGeometry';
+import {
+  hasMeasuredThreadOpeningWindow,
+  hasThreadOpeningPreviewInView,
+} from './timelineOpeningGeometry';
 import { useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
@@ -330,7 +329,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
-  const visit = JSON.stringify([viewKey, eventId, forkAt]);
+  const threadVisitKey = (target?: string) => JSON.stringify([viewKey, target, forkAt]);
+  const visit = threadVisitKey(eventId);
   // Completing a restored place does not open the same visit at the bottom. Fork previews
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThreadAtLatest(visit, initialDestination);
@@ -898,6 +898,12 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenBeforeFolding(event),
     [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
+  const isReplyAboveRowHidden = useCallback(
+    (event: MatrixEvent) =>
+      isHiddenBeforeTurnFolds(event) ||
+      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
+    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
+  );
   const timelineAtLiveEnd = isTimelineAtLiveEnd({
     threadId,
     liveTimelineLinked: true,
@@ -909,14 +915,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const openingHistory = useMemo(() => {
     if (!viewerId || !threadEvents.length || !needsOpeningEvidence) return undefined;
     const tailComplete = timelineAtLiveEnd && !open.firstPaintHeld;
-    const complete = history.backwardBoundaryConfirmed && tailComplete;
     return {
       room,
       thread,
       threadId,
       viewerId,
       events: ownThreadEvents,
-      complete,
+      backwardBoundaryConfirmed: history.backwardBoundaryConfirmed,
       tailComplete,
       connectedTail:
         thread && threadTailLoaded && !threadState.canPaginateThreadFront
@@ -947,11 +952,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
         if (anchor && threadEventIndexMap.has(anchor)) return anchor;
-        return threadEventIndexMap.has(id) &&
-          !isHiddenBeforeTurnFolds(event) &&
-          !secretRequestTimeline.hiddenEventIds.has(id)
-          ? id
-          : undefined;
+        return threadEventIndexMap.has(id) && !isReplyAboveRowHidden(event) ? id : undefined;
       },
     });
     if (!choice || !bottomFollow.resolveThreadOpening(visit, choice)) return false;
@@ -1086,18 +1087,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [turnFolds.view.breaks]
   );
   const atLiveEndRef = useLatestRef(timelineAtLiveEnd);
-  // A short preview isn't evidence that the full answer fits at the live edge.
-  const coldUnread = useMemo(() => {
-    void layoutRevision; // Sidecar hydration can change content without replacing its event.
-    if (unreadIndex === undefined) return false;
-    return threadEvents.slice(unreadIndex).some((row) => {
-      const source = getLongTextSource(getRowContent(row));
-      return !!source && !getCachedLongTextContent(source, mx);
-    });
-  }, [getRowContent, layoutRevision, mx, threadEvents, unreadIndex]);
+  const placingUnread = !!unreadOpening && bottomFollow.isOpeningThread(visit);
   useEffect(
-    () => (coldUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
-    [coldUnread, mx]
+    () => (placingUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
+    [placingUnread, mx]
   );
   useThreadReadingPlace(
     threadReadingMemory,
@@ -1327,6 +1320,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadUserScrolled,
     timelineAtLiveEnd,
   });
+  const hasOpeningPreview = useCallback(
+    (scroller: HTMLElement) =>
+      hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex),
+    [threadEventIndexMap, unreadIndex]
+  );
   const followRepairedEdits = useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
@@ -1335,14 +1333,21 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       visit,
       hasRows: threadEvents.length > 0,
       scrollThreadToEnd,
-      setAtBottom,
+      setAtBottom: (value) => {
+        setAtBottom(value);
+        if (unreadOpening) forceLayoutRender();
+      },
       onReaderReachedEdge: () => {
         if (readerScrolledRef.current.value && bottomFollow.reachThreadEdge(visit))
           forceLayoutRender();
       },
       unread: unreadOpening && {
         divider: unreadMarkerRef,
-        provisional: coldUnread,
+        // Once the deadline exposes the available rows, settle proof without moving them.
+        revealed: (): boolean => !hideOpeningThreadRows,
+        hasPreview: hasOpeningPreview,
+        windowMeasured: (scroller, divider) =>
+          hasMeasuredThreadOpeningWindow(scroller, divider, virtualizer),
         scrollToOffset: (top) => virtualizer.scrollToOffset(top, { behavior: 'auto' }),
         anchorMeasurements: ledger.anchorUnreadLanding,
       },
@@ -1371,13 +1376,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       ? undefined
       : () => {
           // A choice made in this commit still needs its own render to place the viewport.
-          if (openingDestination === 'pending')
-            return bottomFollow.threadDestination(visit) !== 'pending' || decideOpening(true);
-          if (openingAtLatest) return true; // Latest still needs its mounted last tile.
-          if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+          if (
+            openingDestination === 'pending' &&
+            (bottomFollow.threadDestination(visit) !== 'pending' || decideOpening(true))
+          )
+            return true;
+          if (openingAtLatest || openingDestination === 'pending') bottomFollow.disarm();
           return false;
         },
     rows: threadEvents,
+    foldedIds: turnFolds.view.hiddenIds,
     indexOffset: threadLeadingOffset,
     scrollRef,
     readerTookOver: openingInactive,
@@ -1402,6 +1410,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     bottomFollow,
     hideOpeningThreadRows,
     incompleteOpening,
+    layoutRevision,
     openingDestination,
     openingHistory,
     visit,
@@ -1410,21 +1419,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const checksPreview = !!readProtection || !!unreadOpening;
   const canReadOpening = useCallback(() => {
     const scroller = scrollRef.current;
-    return (
-      showsReadableRows &&
-      !(
-        checksPreview &&
-        scroller &&
-        hasThreadOpeningPreviewInView(scroller, threadEventIndexMap, unreadIndex)
-      )
-    );
-  }, [checksPreview, scrollRef, showsReadableRows, threadEventIndexMap, unreadIndex]);
-  const isReplyAboveRowHidden = useCallback(
-    (event: MatrixEvent) =>
-      isHiddenBeforeTurnFolds(event) ||
-      secretRequestTimeline.hiddenEventIds.has(event.getId() ?? ''),
-    [isHiddenBeforeTurnFolds, secretRequestTimeline.hiddenEventIds]
-  );
+    return showsReadableRows && !(checksPreview && scroller && hasOpeningPreview(scroller));
+  }, [checksPreview, hasOpeningPreview, scrollRef, showsReadableRows]);
   const replyAboveVirtualizer = useMemo(
     () => createGroupedReplyAboveVirtualizer(virtualizer, pluginGroups, scrollElement),
     [virtualizer, pluginGroups, scrollElement]
@@ -1447,6 +1443,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     folds: turnFolds.view,
     displayOnlyEvent,
     canReadFinish: canReadOpening,
+    onReceiptEvidenceChanged: needsOpeningEvidence ? forceLayoutRender : undefined,
     requiresUnreadEnd: () => !!getReadProtection(),
     onVisibleFinish: (finish) => {
       if (thread) {
@@ -1727,6 +1724,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
 
+  const threadUnreadIndex =
+    unreadOpening?.incomplete && !incompleteOpening ? undefined : unreadIndex;
   return (
     <TimelineViewport
       find={find}
@@ -1786,16 +1785,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         const target = session.targets.getPending();
         if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
         readingPlace.current?.finish();
-        if (eventId && !forkAt)
-          bottomFollow.carryLatestTo(JSON.stringify([viewKey, undefined, forkAt]));
+        if (eventId && !forkAt) bottomFollow.carryLatestTo(threadVisitKey());
         handleJumpToLatestTap();
         forceLayoutRender();
       }}
       tiles={{
         threadId,
         threadEvents,
-        threadUnreadIndex:
-          unreadOpening?.incomplete && !incompleteOpening ? undefined : unreadIndex,
+        readUptoAbsoluteIndex: threadUnreadIndex === undefined ? undefined : threadUnreadIndex - 1,
         incompleteUnread: unreadOpening?.incomplete,
         unreadMarkerRef,
         threadLoadOlderAt,

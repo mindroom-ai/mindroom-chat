@@ -70,7 +70,7 @@ const open = (
     threadId: rootId,
     viewerId: reader,
     events,
-    complete,
+    backwardBoundaryConfirmed: complete,
     tailComplete: true,
     requireReceiptInTail,
     connectedTail,

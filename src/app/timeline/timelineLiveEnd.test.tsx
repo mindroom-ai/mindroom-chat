@@ -6,12 +6,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
+import { LONG_TEXT_PREVIEW_ATTRIBUTE } from '../messages/content/renderableLongText';
+import {
+  hasMeasuredThreadOpeningWindow,
+  hasThreadOpeningPreviewInView,
+} from './timelineOpeningGeometry';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import type { TimelineScrollLedgerController } from './timelineScrollLedgerController';
 import {
   contentResizeEntries,
   ingestLiveFrame,
   stubResizeObserver,
+  stubScrollGeometry,
 } from './test-utils/liveEndFixture';
 import {
   computeHeldEndSpacer,
@@ -1409,6 +1415,109 @@ describe('useHeldRowsLayout', () => {
 });
 
 describe('thread opening placement', () => {
+  it.each(['archive', 'short thread'] as const)(
+    'waits for mounted measurements and the full unread body in a %s',
+    (kind) => {
+      const visit = '$thread';
+      const end = kind === 'archive' ? 1200 : 0;
+      const sizes = { scrollHeight: end + 600, clientHeight: 600 };
+      const bottomFollow = createBottomFollowOwner();
+      bottomFollow.commitThreadVisit(visit, 'pending');
+      bottomFollow.resolveThreadOpening(visit, { eventId: '$unread', incomplete: false });
+      const scroller = document.createElement('div');
+      const list = scroller.appendChild(document.createElement('div'));
+      stubScrollGeometry(scroller, sizes);
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 600));
+      vi.spyOn(list, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, -scroller.scrollTop, 400, sizes.scrollHeight)
+      );
+      const rows = [
+        { index: 0, key: '$read', start: end, size: 280, end: end + 280, lane: 0 },
+        { index: 1, key: '$unread', start: end + 280, size: 110, end: end + 390, lane: 0 },
+      ];
+      const elementsCache = new Map<string, HTMLElement>();
+      const mount = ({ index, key, start, size }: VirtualItem) => {
+        const tile = list.appendChild(document.createElement('div'));
+        tile.dataset.index = `${index}`;
+        tile.dataset.messageId = String(key);
+        Object.defineProperties(tile, {
+          offsetTop: { value: start },
+          offsetHeight: { configurable: true, value: size },
+        });
+        elementsCache.set(String(key), tile);
+        return tile;
+      };
+      const unreadTile = mount(rows[1]!);
+      const divider = unreadTile.appendChild(document.createElement('div'));
+      const rowBounds = () =>
+        new DOMRect(0, rows[1]!.start - scroller.scrollTop, 400, rows[1]!.size);
+      divider.getBoundingClientRect = rowBounds;
+      unreadTile.getBoundingClientRect = rowBounds;
+      unreadTile.setAttribute(LONG_TEXT_PREVIEW_ATTRIBUTE, '');
+      let revealed = false;
+      const unread = {
+        divider: { current: divider },
+        scrollToOffset: (top: number) => {
+          scroller.scrollTop = top;
+        },
+        anchorMeasurements: vi.fn(),
+        revealed: () => revealed,
+        windowMeasured: (area: HTMLElement, marker: HTMLElement) =>
+          hasMeasuredThreadOpeningWindow(area, marker, {
+            elementsCache,
+            measurementsCache: rows,
+            getVirtualItemForOffset: () => rows[0],
+          }),
+        hasPreview: (area: HTMLElement) =>
+          hasThreadOpeningPreviewInView(area, new Map([['$unread', 1]]), 1),
+      };
+      const scrollThreadToEnd = vi.fn(() => {
+        scroller.scrollTop = sizes.scrollHeight - sizes.clientHeight;
+      });
+      function Harness() {
+        useTimelineLiveEnd({
+          scrollElement: scroller,
+          bottomFollow,
+          surface: 'thread',
+          threadOpening: {
+            visit,
+            hasRows: true,
+            unread,
+            setAtBottom: () => undefined,
+            scrollThreadToEnd,
+          },
+        });
+        return null;
+      }
+      let renderer: ReactTestRenderer | undefined;
+      act(() => {
+        renderer = create(<Harness />);
+      });
+      expect(scroller.scrollTop).toBe(end);
+      expect(bottomFollow.threadReadProtection(visit)).toBe('unreached');
+      expect(unread.anchorMeasurements).not.toHaveBeenCalled();
+
+      mount(rows[0]!);
+      act(() => renderer?.update(<Harness />));
+      expect(bottomFollow.threadReadProtection(visit)).toBe('unreached');
+
+      // A slow preview in a short pane can become visible before the body arrives.
+      // Settling it takes no scrolling and must not depend on a reader scroll event.
+      revealed = kind === 'short thread';
+      scrollThreadToEnd.mockClear();
+      unreadTile.removeAttribute(LONG_TEXT_PREVIEW_ATTRIBUTE);
+      rows[1]!.size += 80;
+      rows[1]!.end += 80;
+      Object.defineProperty(unreadTile, 'offsetHeight', { value: rows[1]!.size });
+      if (!revealed) sizes.scrollHeight += 80;
+      act(() => renderer?.update(<Harness />));
+      expect(scroller.scrollTop).toBe(revealed ? 0 : end + 80);
+      expect(scrollThreadToEnd).toHaveBeenCalledTimes(revealed ? 0 : 1);
+      expect(bottomFollow.threadReadProtection(visit)).toBe('end');
+      act(() => renderer?.unmount());
+    }
+  );
+
   it('skips scrolling into a held shrink tail and stays pinned once the hold clears', () => {
     let topPos = 500;
     const scrollTo = vi.fn(({ top }: { top: number; behavior: ScrollBehavior }) => {

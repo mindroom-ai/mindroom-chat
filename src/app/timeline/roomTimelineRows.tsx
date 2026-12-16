@@ -831,7 +831,6 @@ export const renderTimelineTiles = (p: {
   silentRuns?: MembershipFoldView;
   /** Receives the "New messages" line, so the timeline knows when it is in view. */
   unreadMarkerRef?: Ref<HTMLDivElement>;
-  threadUnreadIndex?: number;
   incompleteUnread?: boolean;
   measureElement: (node: Element | null) => void;
   beginRowInteraction?: BeginRowInteraction;
@@ -906,12 +905,11 @@ export const renderTimelineTiles = (p: {
             (event) => isRowHidden(event) || !rowOwnsDate(event, isUndatedBreak(foldAt(event)))
           ),
     getAbsoluteIndex: threadId
-      ? p.threadUnreadIndex === undefined
+      ? p.readUptoAbsoluteIndex === undefined
         ? undefined
         : (index) => index
       : getRoomAbsoluteIndex,
-    readUptoAbsoluteIndex:
-      p.threadUnreadIndex === undefined ? p.readUptoAbsoluteIndex : p.threadUnreadIndex - 1,
+    readUptoAbsoluteIndex: p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
     showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),

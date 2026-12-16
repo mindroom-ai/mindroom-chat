@@ -14,7 +14,7 @@ type OpeningHistory = {
   threadId: string;
   viewerId: string;
   events: readonly MatrixEvent[];
-  complete: boolean;
+  backwardBoundaryConfirmed: boolean;
   tailComplete: boolean;
   connectedTail: readonly MatrixEvent[];
 };
@@ -25,7 +25,7 @@ export const readThreadOpeningEvidence = ({
   threadId,
   viewerId,
   events,
-  complete,
+  backwardBoundaryConfirmed,
   tailComplete,
   connectedTail,
 }: OpeningHistory) => {
@@ -35,6 +35,7 @@ export const readThreadOpeningEvidence = ({
       return [];
     return [
       {
+        id,
         event,
         edit: getEditedEvent(id, event, thread?.timelineSet),
         finish: getFinishingEdit(event, thread ?? undefined),
@@ -73,7 +74,9 @@ export const readThreadOpeningEvidence = ({
     !isAfterThreadReceipt(evidence, tail.event, tail.finish);
   return {
     unreadReplies,
-    incomplete: unresolved || !(complete || receiptInTail || tailAlreadyRead),
+    incomplete:
+      unresolved ||
+      !((backwardBoundaryConfirmed && tailComplete) || receiptInTail || tailAlreadyRead),
     unresolved,
     receiptInTail,
   };
@@ -100,8 +103,8 @@ export const resolveThreadOpening = ({
     if (eventId) return { eventId, incomplete };
   }
   if (!unresolved) {
-    for (const { event } of unreadReplies) {
-      const eventId = visibleRow(event.getId()!, event);
+    for (const { id, event } of unreadReplies) {
+      const eventId = visibleRow(id, event);
       if (eventId) return { eventId, incomplete };
     }
   }
