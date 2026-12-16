@@ -1,5 +1,6 @@
 import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortRoomArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
@@ -28,7 +29,7 @@ export const Editor = style([
   glassFloating,
   {
     overflow: 'hidden',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.composer,
     color: color.SurfaceVariant.OnContainer,
     selectors: {
       '&:focus-within': {
@@ -201,7 +202,7 @@ export const EditorPlaceholder = style({
 
 // Chips, code and spoilers share one tinted, rounded surface.
 const tintedSurface = {
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   backgroundColor: color.SurfaceVariant.ContainerActive,
 } as const;
 

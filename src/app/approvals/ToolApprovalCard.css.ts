@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { glassSurface } from '../ui/styles/Glass.css';
 import { SectionBody, SectionMeta } from './ThreadApprovals.css';
 
@@ -15,7 +16,7 @@ export const Card = style([
     paddingBlock: config.space.S300,
     paddingInline: config.space.S300,
     color: color.SurfaceVariant.OnContainer,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
   },
 ]);
 

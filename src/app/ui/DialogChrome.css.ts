@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from './styles/corners';
 import { Viewport } from './InsetScrollbar.css';
 import { touchTarget } from './styles/touchTarget';
 
@@ -23,6 +24,7 @@ export const SheetTitleBar = style({
 export const InsetField = style({
   selectors: {
     '&&': {
+      borderRadius: corner.field,
       backgroundColor: `color-mix(in srgb, ${color.Background.Container} 72%, transparent)`,
       boxShadow: `inset 0 0 0 ${config.borderWidth.B300} color-mix(in srgb, ${color.Surface.ContainerLine} 80%, transparent)`,
       transition: 'box-shadow 120ms ease, background-color 120ms ease',
@@ -78,7 +80,7 @@ export const SheetSectionLabel = style({
 });
 
 export const SheetRow = style({
-  borderRadius: config.radii.R400,
+  borderRadius: corner.row,
   selectors: {
     '&:hover, &:focus-within': {
       backgroundColor: `color-mix(in srgb, ${color.Surface.ContainerHover} 75%, transparent)`,

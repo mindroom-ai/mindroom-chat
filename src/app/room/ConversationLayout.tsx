@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Box, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
@@ -86,7 +87,7 @@ const NOTICE_STYLE: CSSProperties = {
   margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
 };
 
 const setInset = (area: HTMLElement, property: string, height: number) => {
