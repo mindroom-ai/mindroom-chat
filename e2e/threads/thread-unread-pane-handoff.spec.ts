@@ -42,12 +42,18 @@ test('moving a partially read answer preserves its offset and does not acknowled
     'm.relates_to': { rel_type: 'm.thread', event_id: root },
   });
   const lastParagraph = 'Last, file the finished review.';
-  const body = [
+  const paragraphs = [
     'First, review the examples.',
     ...Array.from({ length: 72 }, (_, i) => `Step ${i + 1}: compare this note with the draft.`),
     lastParagraph,
-  ].join('\n\n');
-  const complete = { msgtype: 'm.text', body, 'io.mindroom.stream_status': 'completed' };
+  ];
+  const complete = {
+    msgtype: 'm.text',
+    body: paragraphs.join('\n\n'),
+    format: 'org.matrix.custom.html',
+    formatted_body: paragraphs.map((paragraph) => `<p>${paragraph}</p>`).join(''),
+    'io.mindroom.stream_status': 'completed',
+  };
   const finish = await send({
     ...complete,
     'm.new_content': complete,
@@ -84,7 +90,13 @@ test('moving a partially read answer preserves its offset and does not acknowled
   expect(dispatched).toEqual([]);
 
   await side.locator('[data-thread-header-scroller]').hover();
+  const accepted = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      decodeURIComponent(new URL(response.url()).pathname).endsWith(`/receipt/m.read/${finish}`)
+  );
   await page.mouse.wheel(0, 10_000);
   await expect(row(side).getByText(lastParagraph, { exact: true })).toBeInViewport();
-  await expect.poll(() => dispatched).toEqual([finish]);
+  expect((await accepted).status()).toBe(200);
+  expect(dispatched).toEqual([finish]);
 });

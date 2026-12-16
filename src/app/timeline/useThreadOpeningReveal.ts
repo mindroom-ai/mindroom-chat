@@ -4,7 +4,7 @@ import { reactionOrEditEvent } from '../matrix/room';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 
-/** The longest a thread's rows stay hidden while it opens, whatever holds them back. */
+/** The budget for deciding how to present the available thread history. */
 export const THREAD_REVEAL_AFTER_MS = 1_500;
 
 type ThreadOpeningRevealOptions = {
@@ -14,7 +14,7 @@ type ThreadOpeningRevealOptions = {
   opensAtLatest: boolean;
   /** Pending evidence or an unread target being placed by the same opening owner. */
   waitsForUnread?: boolean;
-  /** Resolve the available history at the existing reveal deadline. True means render the choice. */
+  /** At the reveal deadline, return true to keep the rows hidden until the choice is placed. */
   onDeadline?: () => boolean;
   /** The rows of the thread's virtual list. */
   rows: readonly MatrixEvent[];
@@ -36,8 +36,9 @@ type ThreadOpeningRevealOptions = {
  * to the bottom, and on a long thread they would paint at the top and jump there a moment later.
  * The rows stay hidden until the view first rests at the end of its scroll range with the list's
  * last tile mounted (the virtual list can still hold the rows of the scroll position before the
- * pin), checked after changes to rows or scroll geometry, after the pins; or the reader takes over; or
- * THREAD_REVEAL_AFTER_MS pass. Once shown, they stay shown for the view. The last tile is the last
+ * pin), checked after changes to rows or scroll geometry. Reader takeover can reveal sooner; the
+ * deadline lets callers fall back when history is incomplete. Once shown, rows stay shown for
+ * the view. The last tile is the last
  * row's that is not an edit or a reaction: those have no tile once they measure to no height
  * (renderTimelineTiles), and a streamed reply leaves its edits at the end of the list.
  */
