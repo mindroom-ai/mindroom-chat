@@ -230,10 +230,18 @@ it.each([false, true])(
       contents.mainFrame.executeJavaScript.mockImplementation(execute);
       contents.emit('will-prevent-unload');
       const destination = { id: '!meeting:example.test', label: 'Test room' };
-      capture.configure({ enabled: true, destinations: [destination], defaultDestinationId: null });
+      const offerId = '10000000-0000-4000-8000-000000000001';
+      capture.configure({
+        offerId,
+        enabled: true,
+        destinations: [destination],
+        defaultDestinationId: null,
+      });
       const write = (type: string, fields: object) =>
         helper.stdout.write(`${JSON.stringify({ type, ...fields })}\n`);
       write('session-started', {
+        offerId,
+        manual: false,
         sessionId: 'fake-session',
         destinationId: destination.id,
         appName: 'Example meeting',
