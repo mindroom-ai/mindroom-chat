@@ -30,6 +30,7 @@ import { AllThreadsStage } from '../../shell/AllThreadsStage';
 import { useAllThreadsUnderLayer } from '../all/allThreadsUnderLayerContext';
 import { clearPendingThreadTag, setPendingThreadTag } from '../tags/threadTagPending';
 import { LONGEST_PLAY_MS } from '../../ui/listMotion';
+import type { ThreadRecord } from '../../event-store/threads/types';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { CompactThreadLayout } from './compactRoomSections';
 import { stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
@@ -65,6 +66,7 @@ type ReturnOptions = {
   filterScopeKey?: string;
   activityOrder?: string[];
   stillResolved?: () => boolean;
+  divider?: 'time band' | 'stale cleanup';
 };
 
 function ResolveControls({
@@ -119,6 +121,12 @@ let acknowledge: (written: boolean) => void;
 const mx = { getSafeUserId: () => '@reader:example.org' } as MatrixClient;
 const OVERVIEW = '/threads/';
 const ROOM_PATH = `/home/${ROOM_ID}/`;
+const activityTs = (id: string) => {
+  const day = new Date();
+  day.setHours(12, 0, 0, 0);
+  day.setDate(day.getDate() - (id === '$c' ? 8 : id === '$b' ? 1 : 0));
+  return day.getTime();
+};
 
 function MeasuredColumns({ children }: { children: (mode: boolean | null) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -141,6 +149,7 @@ function ReturningList({
   changedFilter,
   filterScopeKey,
   activityOrder,
+  divider,
   stillResolved = () => state.resolved,
 }: ReturnOptions) {
   useResolveReturnVisit(undefined);
@@ -194,6 +203,20 @@ function ReturningList({
         expandDone: !!state.done.length,
         filterScopeKey: changedFilter && resolved ? 'last-week' : filterScopeKey,
         orderBeforeResolve: resolved && !changedFilter ? { id: '$a', itemIds: ids } : undefined,
+        ...(divider && {
+          listTimeBandsEnabled: true,
+          threadRecordMap: new Map(ids.map((id) => [
+            id,
+            { status: { isResolved: resolved && id === '$a', lastActivityTs: activityTs(id) } } as ThreadRecord,
+          ])),
+          staleCleanup: divider === 'stale cleanup' ? {
+            count: 1,
+            days: 7,
+            cutoffTs: activityTs('$c'),
+            eligibleIds: new Set(['$c']),
+            onOpen: vi.fn(),
+          } : undefined,
+        }),
       }
     );
   const overview = measureColumns ? (
@@ -383,6 +406,18 @@ it.each(['list', 'group', 'columns'] as const)(
     }
   }
 );
+
+it.each([
+  ['time band', '[data-time-band="thisWeek"]'],
+  ['stale cleanup', '[data-stale-threads-divider]'],
+] as const)('holds the %s divider below the departure until it can glide', (divider, selector) => {
+  state.working = ['$x', '$a', '$b', '$c'];
+  const page = startReturn({ delayed: true, divider });
+  resolveAndBack(page);
+
+  expect(page.container.querySelector(DEPARTURE)?.textContent).toContain('$a');
+  expect(page.container.querySelector<HTMLElement>(selector)?.style.translate).toBe('0px 100px');
+});
 
 it('holds the new header in the departing slot but reveals it on keyboard focus', () => {
   state.working = ['$b', '$a'];

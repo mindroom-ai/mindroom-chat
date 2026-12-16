@@ -95,8 +95,13 @@ export const list = (
   compactRoomScrollStateRef: { current: ScrollAnchorMemory } = { current: new Map() },
   options?: Pick<
     CompactRoomViewProps,
-    'columnsMode' | 'filterScopeKey' | 'expandDone' | 'orderBeforeResolve'
-  >
+    | 'columnsMode'
+    | 'filterScopeKey'
+    | 'expandDone'
+    | 'orderBeforeResolve'
+    | 'listTimeBandsEnabled'
+    | 'staleCleanup'
+  > & Partial<Pick<CompactRoomViewProps, 'threadRecordMap'>>
 ) => (
   <CompactRoomView
     room={room}
@@ -104,7 +109,6 @@ export const list = (
     filterBarShown={filterBarShown}
     sectionsNow={layout === 'list' ? undefined : 1}
     columnsMode={layout === 'columns'}
-    {...options}
     threadRootIds={threadRootIds}
     threadRecordMap={
       new Map([
@@ -112,6 +116,7 @@ export const list = (
         ['$a', { status: { isResolved: state.resolved } } as ThreadRecord],
       ])
     }
+    {...options}
     onThreadClick={onThreadClick}
     compactRoomScrollStateRef={compactRoomScrollStateRef}
   />

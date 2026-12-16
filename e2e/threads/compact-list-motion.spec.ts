@@ -8,6 +8,7 @@ import {
   registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
+  threadRelation,
 } from '../helpers/matrix';
 import { expectRoomCompact } from '../helpers/roomViewSwitch';
 import {
@@ -46,13 +47,6 @@ type Play = {
   /** The pseudo-element it played on, as the card's tint does. */
   pseudo?: string;
 };
-
-const threadRelation = (rootId: string) => ({
-  rel_type: 'm.thread',
-  event_id: rootId,
-  is_falling_back: true,
-  'm.in_reply_to': { event_id: rootId },
-});
 
 const CARDS = '[data-compact-room-view] [data-motion-row] [data-thread-root-id]';
 const DEPARTURE = '[data-resolve-return-departure]';
@@ -157,7 +151,7 @@ test.describe('the Compact cards in motion', () => {
       await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Looking into ticket ${500 + index} now.`,
-        'm.relates_to': threadRelation(rootId),
+        ...threadRelation(rootId),
       });
       rootIds.push(rootId);
     }
@@ -247,7 +241,7 @@ test.describe('the Compact cards in motion', () => {
     await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'Found it: the exporter does not quote commas.',
-      'm.relates_to': threadRelation(oldest),
+      ...threadRelation(oldest),
     });
     await expect.poll(async () => (await cardOrder(page))[0], { timeout: 30_000 }).toBe(oldest);
     await expect(async () => {
@@ -391,7 +385,7 @@ test.describe('the Compact cards in motion', () => {
         await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
           msgtype: 'm.text',
           body: reply,
-          'm.relates_to': threadRelation(rootId),
+          ...threadRelation(rootId),
         });
         await expect(page.getByText(reply, { exact: true }).first()).toBeVisible();
         await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
@@ -420,6 +414,81 @@ test.describe('the Compact cards in motion', () => {
       }
     );
   }
+
+  test('yields the Space List fold when an incoming reply reorders live cards', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const reader = await registerDisposableUser(`clm_live_return_${RUN}`, PASSWORD);
+    const agent = await registerAgentAccount(HOMESERVER, 'helper_live_return');
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: 'Live queue',
+      invite: [agent.userId],
+    });
+    await joinRoom(HOMESERVER, agent.accessToken, roomId);
+    const space = await createRoom(HOMESERVER, reader.accessToken, { name: 'Workspace', space: true });
+    await addRoomToSpace(HOMESERVER, reader.accessToken, space, roomId);
+    const roots: string[] = [];
+    for (const label of ['C', 'B', 'A', 'X']) {
+      const root = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Card ${label}`,
+      });
+      await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Initial reply to ${label}`,
+        ...threadRelation(root),
+      });
+      roots.push(root);
+    }
+    const [c, b, a, x] = roots as [string, string, string, string];
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+    });
+    await seedRoomOverviewState({
+      page,
+      roomId: space,
+      userId: reader.userId,
+      filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
+    });
+    await page.goto(`/${encodeURIComponent(space)}/threads/`);
+    const list = page.locator('[data-space-threads-list]');
+    const cards = list.locator('[data-thread-root-id]');
+    const order = () => cards.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-thread-root-id')));
+    await expect.poll(order).toEqual([x, a, b, c]);
+    await list.locator(`[data-thread-root-id="${a}"]`).click();
+    const banner = page.locator('[data-thread-context-banner]');
+    await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
+    await expect(banner.getByRole('button', { name: 'Resolved', exact: true })).toBeVisible();
+    await page.goBack();
+    const row = (root: string) => list.locator('[data-motion-row]').filter({ has: page.locator(`[data-thread-root-id="${root}"]`) });
+    await expect(page.locator(DEPARTURE)).toBeAttached();
+    const translate = (root: string) => row(root).evaluate((node) => node.style.translate);
+    expect(await translate(x)).toBe('');
+    expect(await translate(b)).toMatch(/^0px [1-9]/);
+    expect(await translate(c)).toMatch(/^0px [1-9]/);
+
+    // Sample the commit that promotes C, not the list after the cue would have expired anyway.
+    const promoted = page.evaluate(({ c, departure }) => new Promise<{ cue: boolean; translation: string }>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const first = document.querySelector<HTMLElement>('[data-space-threads-list] [data-thread-root-id]');
+        if (first?.dataset.threadRootId !== c) return;
+        observer.disconnect();
+        resolve({
+          cue: !!document.querySelector(departure),
+          translation: first.closest<HTMLElement>('[data-motion-row]')?.style.translate ?? '',
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }), { c, departure: DEPARTURE });
+    await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'A normal reply promotes C.',
+      ...threadRelation(c),
+    });
+    expect(await promoted).toEqual({ cue: false, translation: '' });
+    expect(await order()).toEqual([c, x, b]);
+  });
 
   for (const { width, scope, peek, offscreen } of [
     { width: 1280, scope: 'All Threads', peek: false, offscreen: false },
@@ -468,7 +537,7 @@ test.describe('the Compact cards in motion', () => {
       await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
         msgtype: 'm.text',
         body: 'Reply to index this thread.',
-        'm.relates_to': threadRelation(root),
+        ...threadRelation(root),
       });
       await loginWithPassword(page, {
         homeserver: HOMESERVER,
