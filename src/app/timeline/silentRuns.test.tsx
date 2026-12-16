@@ -451,6 +451,54 @@ describe('live silent replies', () => {
     }
   );
 
+  it('does not offer Stop on an unverified pre-gap parent when reference recovery fails', async () => {
+    const { mx, room } = fixture();
+    const retired = liveRun();
+    const fresh = liveRun('$fresh-live', 'Checking a fresh sample', 20);
+    const audit = run('$prior-audit', -10, { thread_id: ROOT }, reference());
+    const unavailable = deferPage();
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...wire(event('$levels', 0, 'm.room.power_levels', { state_default: 50 })),
+        state_key: '',
+      }),
+    ]);
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Syncing);
+    vi.spyOn(room, 'getMyMembership').mockReturnValue(KnownMembership.Join);
+    let referenceRequests = 0;
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => {
+      if (id !== ROOT) return { chunk: [] };
+      referenceRequests += 1;
+      if (referenceRequests === 1) return { chunk: [wire(retired), wire(audit)] };
+      if (referenceRequests === 2) return unavailable.promise;
+      return { chunk: [wire(fresh), wire(audit)] };
+    });
+    const send = vi.spyOn(mx, 'sendEvent').mockResolvedValue({ event_id: '$stop' });
+    render(<ThreadLiveHistory room={room} />);
+    const stop = await screen.findByRole<HTMLButtonElement>('button', { name: 'Stop reply' });
+    expect(stop.disabled).toBe(false);
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Reconnecting, SyncState.Syncing);
+      // The old parent was retired while offline; its redaction fell outside the new timeline.
+      room.resetLiveTimeline('gap', null);
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    });
+    await act(async () => unavailable.reject(new Error('Reference history unavailable')));
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^1 silent run\b/ })).toBeTruthy();
+    act(() => {
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
+    expect(send).toHaveBeenCalledWith(
+      ROOM,
+      null,
+      'm.reaction',
+      { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$fresh-live', key: '🛑' } },
+      expect.any(String)
+    );
+  });
+
   it('drops detached checkpoint text across a room timeline gap even if reload fails', async () => {
     const { mx, room } = fixture();
     const parent = liveRun();
