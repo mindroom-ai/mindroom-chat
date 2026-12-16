@@ -25,7 +25,11 @@ export function useThreadLinks(room: Room, threadId: string, discover = false) {
     };
     // A gap during recovery and the return to live sync need only one history read.
     const state = mx.getSyncState();
-    if (state !== SyncState.Error && state !== SyncState.Reconnecting && state !== SyncState.Catchup)
+    if (
+      state !== SyncState.Error &&
+      state !== SyncState.Reconnecting &&
+      state !== SyncState.Catchup
+    )
       void discoverThreadLinks(mx, room, threadId, controller.signal);
     mx.on(ClientEvent.Sync, onSync);
     return () => {
