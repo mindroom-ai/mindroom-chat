@@ -209,7 +209,7 @@ export function RoomRowsTimeline({
     editor: props.editor,
     scrollRef,
     showThreadRepliesInRoom,
-    recommendationShortcut: !showThreadRepliesInRoom || state.liveTimelineLinked,
+    recommendationShortcut: state.liveTimelineLinked,
     getReaderScrollWait,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
@@ -554,21 +554,22 @@ export function RoomRowsTimeline({
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
   const roomProjection = membershipFolds.rows;
-  const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } = usePinHistoryRows({
-    room,
-    viewerId,
-    history: importHistory,
-    classic: showThreadRepliesInRoom,
-    chronological,
-    entries: roomProjection.entries,
-    linkedTimelines,
-    ignored: ignoredUsersSet,
-    hiddenHistory,
-    isPinThreadHidden,
-    isHiddenBeforeFolding,
-    groupedTailIds,
-    renderMessage: feature.renderEvent,
-  });
+  const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } =
+    usePinHistoryRows({
+      room,
+      viewerId,
+      history: importHistory,
+      classic: showThreadRepliesInRoom,
+      chronological,
+      entries: roomProjection.entries,
+      linkedTimelines,
+      ignored: ignoredUsersSet,
+      hiddenHistory,
+      isPinThreadHidden,
+      isHiddenBeforeFolding,
+      groupedTailIds,
+      renderMessage: feature.renderEvent,
+    });
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
   forgetFormedFoldHeights(renderedRoomRowsRef.current, membershipFolds.view);
