@@ -8,11 +8,12 @@ export function useThreadLinks(room: Room, threadId: string, discover = false) {
   const mx = useMatrixClient();
   const index = threadLinkIndex(mx);
   useSyncExternalStore(index.subscribe, index.getRevision);
+  const gapRevision = index.getGapRevision();
   useEffect(() => {
     if (!discover) return undefined;
     const controller = new AbortController();
     void discoverThreadLinks(mx, room, threadId, controller.signal);
     return () => controller.abort();
-  }, [discover, mx, room, threadId]);
+  }, [discover, gapRevision, mx, room, threadId]);
   return index.connections({ roomId: room.roomId, threadId });
 }

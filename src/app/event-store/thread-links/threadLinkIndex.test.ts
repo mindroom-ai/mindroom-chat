@@ -50,6 +50,7 @@ const member = (sender: string) => ({
 });
 
 const joined = (events: IEvent[] = [], members = [a.sender]) => ({
+  summary: { 'm.heroes': [] },
   timeline: { events, prev_batch: null, limited: false },
   state: { events: members.map(member) },
   ephemeral: { events: [] },
