@@ -106,7 +106,10 @@ describe('QuestionCard', () => {
       roomId: ROOM_ID,
       getMember: (userId: string) =>
         userId === COLLEAGUE ? { userId, roomId: ROOM_ID, rawDisplayName: 'Kai' } : null,
+      getThread: () => null,
       getUnfilteredTimelineSet: () => ({
+        getTimelineForEvent: (id: string) => (id === mEvent.getId() ? {} : undefined),
+        isTimelineInLiveChain: () => true,
         relations: {
           getChildEventsForEvent: relationsOf ?? (() => (reactions.length ? relations : undefined)),
         },

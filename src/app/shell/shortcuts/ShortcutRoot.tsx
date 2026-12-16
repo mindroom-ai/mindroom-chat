@@ -7,6 +7,7 @@ import {
   type MatrixEvent,
 } from 'matrix-js-sdk';
 import { getPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
+import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { desktopBridge } from '../../lib/nativeShell';
@@ -42,13 +43,9 @@ const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): b
   const eventId = card.getAttribute('data-question-answerable');
   const source = eventId && room?.findEventById(eventId);
   if (!room || !eventId || !source) return false;
-  // A root can get a numeric answer in the room or in its own thread, regardless of the pane.
-  const relation = source.getRelation();
-  const threadId = relation?.rel_type === RelationType.Thread ? relation.event_id : undefined;
-  const answerThreadId = threadId ?? eventId;
-  const pages = threadId ? [] : getLinkedTimelines(room.getLiveTimeline());
-  const thread = room.getThread(answerThreadId);
-  if (thread) pages.push(...getLinkedTimelines(thread.liveTimeline));
+  const linked = getLinkedQuestionSource(room, source, eventId);
+  if (!linked) return false;
+  const pages = linked.sets.flatMap((set) => getLinkedTimelines(set.getLiveTimeline()));
   const askedAt = Number(card.getAttribute('data-question-asked-at'));
   const possibleAnswer = (event: MatrixEvent) => {
     const { msgtype, body } = event.getOriginalContent<Record<string, unknown>>();
@@ -63,8 +60,7 @@ const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): b
     );
   };
   return (
-    pages.some((page) => page.getEvents().some((event) => event.getId() === eventId)) &&
-    !getPendingThreadEvents(room, answerThreadId).some(possibleAnswer) &&
+    !getPendingThreadEvents(room, linked.answerThreadId).some(possibleAnswer) &&
     !pages.some((page) => page.getEvents().some(possibleAnswer))
   );
 };

@@ -230,6 +230,64 @@ it.each([
   }
 );
 
+it.each(['cached history', 'a detached page'])(
+  'keeps a thread question from %s clickable without advertising a shortcut',
+  async (history) => {
+    const root = text('$root', VIEWER, 'Pick a color', 1);
+    const question = text('$question', AGENT, 'Which color?', 2, '$root');
+    const hit = mockReadingLayout();
+    const { room, container, rerender } = await render(null, undefined, [root]);
+    const thread = room.createThread('$root', root, [], false);
+    const set = thread.getUnfilteredTimelineSet();
+    if (history === 'a detached page') {
+      const page = set.addTimeline();
+      set.addEventsToTimeline([question], true, false, page);
+      expect(set.getTimelineForEvent('$question')).toBe(page);
+    } else {
+      room.addKnownEvent(question);
+      expect(room.findEventById('$question')).toBe(question);
+      expect(set.getTimelineForEvent('$question')).toBeFalsy();
+    }
+    const send = vi.spyOn(room.client, 'sendEvent').mockResolvedValue({ event_id: '$reaction' });
+    rerender(
+      <>
+        <ShortcutRoot />
+        <Pane
+          timelineChildren={
+            <QuestionCard
+              question={{
+                text: 'Which color?',
+                options: [
+                  { key: '🔴', label: 'Red' },
+                  { key: '🟢', label: 'Green' },
+                ],
+                recommendedKey: '🟢',
+              }}
+              mEvent={question}
+              roomId={ROOM}
+              threadId="$root"
+              recommendationShortcut
+              showText
+            />
+          }
+        />
+      </>
+    );
+    const green = screen.getByRole('button', { name: /Green/ });
+    expect(green.textContent).toContain('Recommended');
+    expect(green.hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(green.querySelector('kbd')).toBeNull();
+    expect(container.querySelector('[data-question-answerable]')).toBeNull();
+    hit.mockReturnValue(green);
+    container.querySelector<HTMLElement>('[data-message-scrollport]')!.focus();
+    expect(enter()).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+
+    fireEvent.click(green);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  }
+);
+
 it.each(['Linux', 'MacIntel'])(
   'answers from an open thread’s auto-focused idle composer on %s',
   async (os) => {

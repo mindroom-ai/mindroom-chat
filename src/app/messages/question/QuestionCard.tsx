@@ -5,6 +5,7 @@ import { Icon, Icons, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
 import { RelationsEvent } from 'matrix-js-sdk/lib/models/relations';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getLinkedQuestionSource } from '../../event-store/timeline/linkedQuestionSource';
 import { usePauseAnimationWhenHidden } from '../../lib/hooks/usePauseWhenHidden';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getEventReactions, getMemberDisplayName } from '../../matrix/room';
@@ -254,7 +255,12 @@ export function QuestionCard({
   );
 
   const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
-  const showShortcut = recommendationShortcut && !pending;
+  const shortcutEligible =
+    recommendationShortcut &&
+    canAnswer &&
+    !answer &&
+    !!getLinkedQuestionSource(room, mEvent, eventId);
+  const showShortcut = shortcutEligible && !pending;
 
   const optionsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -296,9 +302,7 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
-      data-question-answerable={
-        recommendationShortcut && canAnswer && !answer ? eventId : undefined
-      }
+      data-question-answerable={shortcutEligible ? eventId : undefined}
       data-question-room={roomId}
       data-question-asked-at={askedAt}
     >
