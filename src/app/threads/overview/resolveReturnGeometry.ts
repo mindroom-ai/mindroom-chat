@@ -167,7 +167,10 @@ export const captureResolveDeparture = (
       for (const { element, rect } of measure(rows, bounds)) {
         const key = element.getAttribute(ROW);
         const was = rowsBefore.get(key);
-        if (key === id) {
+        // Unlike cards, section headers aren't virtualized: a new key has no painted source slot.
+        const enteringHeader =
+          !was && rowsBefore.size > 0 && element.hasAttribute('data-compact-section');
+        if (key === id || enteringHeader) {
           if (!element.contains(focused))
             parts.push(hold(element, { opacity: '0' }, { opacity: '1' }, enterTransition));
         } else if (was) {
