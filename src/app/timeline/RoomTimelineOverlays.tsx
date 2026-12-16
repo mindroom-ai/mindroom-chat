@@ -162,7 +162,11 @@ export function JumpToLatestAction({
       data-jump-to-latest={showLatest ? '' : undefined}
       style={
         incompleteUnread === 'top'
-          ? { top: `calc(${overlay.controlsTopInset} + ${config.space.S300})`, bottom: 'auto' }
+          ? {
+              top: `calc(${overlay.controlsTopInset} + (100% - ${overlay.controlsTopInset} - ${overlay.footerInset}) / 4)`,
+              transform: 'translateY(-25%)',
+              bottom: 'auto',
+            }
           : undefined
       }
       className={classNames(
