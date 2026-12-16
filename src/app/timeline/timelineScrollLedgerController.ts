@@ -220,7 +220,10 @@ export const useTimelineScrollLedgerController = ({
   }, [viewKey]);
   const [, setCommitTick] = useState(0);
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
-  const readerChoice = useRef<{ key: VirtualItemKey; visit: string; focus?: Element }>(undefined);
+  const readerChoice = useMemo(() => {
+    void threadOpeningVisit;
+    return { current: undefined as { key: VirtualItemKey; focus?: Element } | undefined };
+  }, [threadOpeningVisit]);
   const recordReaderChoice = (target: EventTarget | null, viaFocus = false) => {
     if (threadOpeningVisit !== undefined && target && target instanceof Element) {
       const tile = target.closest('[data-index]');
@@ -230,7 +233,6 @@ export const useTimelineScrollLedgerController = ({
         if (row) {
           readerChoice.current = {
             key: row.key,
-            visit: threadOpeningVisit,
             focus: viaFocus ? target : undefined,
           };
           return true;
@@ -240,17 +242,18 @@ export const useTimelineScrollLedgerController = ({
     if (viaFocus ? readerChoice.current?.focus : target === null) readerChoice.current = undefined;
     return false;
   };
-  const readReaderChoiceKey = (element: HTMLElement | null) => {
-    const choice = readerChoice.current;
-    return (
-      editingRowKey ??
-      (choice &&
-      choice.visit === threadOpeningVisit &&
-      (!choice.focus || choice.focus === element?.ownerDocument?.activeElement)
-        ? choice.key
-        : undefined)
-    );
-  };
+  const readReaderChoiceKey = useCallback(
+    (element: HTMLElement | null) => {
+      const choice = readerChoice.current;
+      return (
+        editingRowKey ??
+        (choice && (!choice.focus || choice.focus === element?.ownerDocument?.activeElement)
+          ? choice.key
+          : undefined)
+      );
+    },
+    [editingRowKey, readerChoice]
+  );
   const flushScrolledRowsRef = useRef<() => void>(undefined);
   const requestCommit = useCallback(() => setCommitTick((tick) => tick + 1), []);
   const beginRowInteraction = useCallback<BeginRowInteraction>(
@@ -258,11 +261,11 @@ export const useTimelineScrollLedgerController = ({
       if (threadOpeningVisit === undefined) return;
       const end = bottomFollow?.beginRowInteraction(threadOpeningVisit);
       if (!end) return;
-      readerChoice.current = { key, visit: threadOpeningVisit };
+      readerChoice.current = { key };
       virtualizerRef.current?.cancelScroll();
       return end;
     },
-    [bottomFollow, threadOpeningVisit]
+    [bottomFollow, readerChoice, threadOpeningVisit]
   );
   const { reflow, plan, commit } = useWidthReflowAnchor({
     getScrollElement,
@@ -1142,9 +1145,9 @@ export const useTimelineScrollLedgerController = ({
         return false;
       }
       const holdOffset = readVirtualizerHoldOffset(instance);
-      const offset = !hasPendingVirtualizerAnchor(instance)
-        ? (readLiveClassificationOffset(instance) ?? instance.scrollOffset ?? 0)
-        : (instance.scrollOffset ?? 0);
+      const pendingAnchor = hasPendingVirtualizerAnchor(instance);
+      const nativeOffset = readLiveClassificationOffset(instance);
+      const offset = (pendingAnchor ? null : nativeOffset) ?? instance.scrollOffset ?? 0;
       const { scrollElement } = instance;
       const listTop =
         scrollElement && reflow.readCommittedListTop(scrollElement, virtualInnerRef.current);
@@ -1159,10 +1162,35 @@ export const useTimelineScrollLedgerController = ({
         foldOffset += visibleTop - listTop;
       }
       const survivor = survivorAnchorRef.current;
-      const survivorIndex =
+      let survivorIndex =
         survivor && instance.measurementsCache[survivor.index]?.key === survivor.key
           ? survivor.index
           : -1;
+      // Stable-key measurements can move the chosen reply just like a structural row change.
+      if (
+        survivorIndex < 0 &&
+        scrollElement &&
+        listTop != null &&
+        !suspendThreadHistoryAnchor &&
+        !bottomFollow?.isArmed() &&
+        !pendingAnchor &&
+        nativeOffset == null &&
+        holdOffset === 0 &&
+        canWriteScroll(instance)
+      ) {
+        const key = readReaderChoiceKey(scrollElement);
+        const tile = key === undefined ? undefined : instance.elementsCache.get(key);
+        if (tile && tile.parentElement === virtualInnerRef.current) {
+          const row = instance.measurementsCache[instance.indexFromElement(tile)];
+          if (
+            row?.size &&
+            row.key === key &&
+            row.end > foldOffset &&
+            row.start < offset - listTop + scrollElement.clientHeight
+          )
+            survivorIndex = row.index;
+        }
+      }
       const staleKey = Boolean(staleKeysRef.current?.has(item.key));
       suppressExternalHoldRef.current = staleKey;
       const above =
@@ -1221,9 +1249,11 @@ export const useTimelineScrollLedgerController = ({
       return false;
     };
   }, [
+    bottomFollow,
     clearHistoryAnchors,
     explicitToggle,
     itemCount,
+    readReaderChoiceKey,
     reflow,
     renderRowMoveBeforePaint,
     resettingView,

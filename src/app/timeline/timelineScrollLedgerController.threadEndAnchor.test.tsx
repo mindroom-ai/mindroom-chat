@@ -129,12 +129,12 @@ const noTargets: ThreadTargetCommands = {
   wakeRetry: () => undefined,
 };
 
-const deferredNewestRepair = () => {
+const deferredNewestRepair = (index = 49) => {
   const mx = createClient({ baseUrl: 'https://example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org');
   const reply = new MatrixEvent({
     type: 'm.room.message',
-    event_id: '$m-49',
+    event_id: `$m-${index}`,
     sender: '@agent:example.org',
     origin_server_ts: 1000,
     content: { msgtype: 'm.text', body: 'Thinking...' },
@@ -157,6 +157,7 @@ const deferredNewestRepair = () => {
     mx,
     room,
     threadEvents: [reply],
+    index,
     async complete() {
       fetch.resolve({ originalEvent: reply, events: [edit], nextBatch: null, prevBatch: null });
       await wait(0);
@@ -210,6 +211,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       prepend?: ReturnType<typeof useThreadPrependViewport>;
       clearReaderChoice?: () => void;
+      hasReaderChoice?: () => boolean;
     } = {};
     let renderedListHeight = 0;
     let extraContentHeight = 0;
@@ -281,6 +283,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       });
       mounted.virtualizer = controller.virtualizer;
       mounted.clearReaderChoice = () => controller.recordReaderChoice(null);
+      mounted.hasReaderChoice = controller.hasThreadReaderChoice;
       mounted.prepend = useThreadPrependViewport({
         scrollRef,
         bottomFollow,
@@ -384,7 +387,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         notifyThreadEventsChanged: () => undefined,
         onEditsApplied: () => {
           followRepairedEdits();
-          controller.virtualizer.resizeItem(49, ROW_HEIGHT + 200);
+          controller.virtualizer.resizeItem(repairSource.index, ROW_HEIGHT + 200);
         },
       });
 
@@ -498,6 +501,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       firstRows,
       render,
       clearReaderChoice: () => mounted.clearReaderChoice?.(),
+      hasReaderChoice: () => mounted.hasReaderChoice?.(),
       growContent: (px: number) => {
         extraContentHeight += px;
       },
@@ -1607,6 +1611,82 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       stream.clear();
     }
   );
+
+  it('does not recover a disclosure reader choice after visiting another thread', async () => {
+    const { scrollElement, render, initialKeys, hasReaderChoice } = await mountThread(
+      undefined,
+      false,
+      undefined,
+      'run-error'
+    );
+    const toggle = scrollElement.querySelector<HTMLButtonElement>(
+      '[data-message-disclosure-toggle]'
+    )!;
+    flushSync(() => toggle.click());
+    expect(hasReaderChoice()).toBe(true);
+    render(initialKeys, undefined, '$thread-2');
+    expect(hasReaderChoice()).toBe(false);
+    render(initialKeys, undefined, '$thread-1');
+    expect(hasReaderChoice()).toBe(false);
+  });
+
+  it.each([48, 49])('keeps the menu opener in place when history repairs row %s', async (index) => {
+    function Actions() {
+      const [open, setOpen] = useState(false);
+      useRowInteraction(open);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>More options</button>
+          {open &&
+            createPortal(
+              <button
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') setOpen(false);
+                }}
+              >
+                Reply
+              </button>,
+              document.body
+            )}
+        </>
+      );
+    }
+    const repair = deferredNewestRepair(index);
+    const { scrollElement, getVirtualizer, render } = await mountThread(
+      undefined,
+      false,
+      undefined,
+      <Actions />,
+      repair
+    );
+    const virtualizer = getVirtualizer();
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    scrollElement.getBoundingClientRect = () => domRect(0, VIEWPORT_HEIGHT);
+    inner.getBoundingClientRect = () =>
+      domRect(HEADER_PX - scrollElement.scrollTop, virtualizer.getTotalSize());
+    render();
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
+    const opener = within(scrollElement).getByRole('button', { name: 'More options' });
+    for (const i of new Set([index, 49])) {
+      const row = inner.querySelector<HTMLElement>(`[data-index="${i}"]`)!;
+      setRect(row, HEADER_PX + i * ROW_HEIGHT - REAL_BOTTOM, ROW_HEIGHT);
+      virtualizer.measureElement(row);
+    }
+    opener.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    opener.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    flushSync(() => opener.click());
+    const item = within(document.body).getByRole('button', { name: 'Reply' });
+    item.focus();
+    flushSync(() => fireEvent.keyDown(item, { key: 'Escape' }));
+    opener.focus();
+    const y = visualTopOf(virtualizer, scrollElement, 49);
+    await repair.complete();
+    render();
+    expect(scrollElement.scrollHeight - scrollElement.clientHeight).toBe(REAL_BOTTOM + 200);
+    expect(visualTopOf(virtualizer, scrollElement, 49)).toBe(y);
+    expect(document.activeElement).toBe(opener);
+    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + (index < 49 ? 200 : 0));
+  });
 
   it.each(['fresh', 'stale', 'grew while open'] as const)(
     'follows only fresh edge growth after Escape closes a row menu (%s)',
