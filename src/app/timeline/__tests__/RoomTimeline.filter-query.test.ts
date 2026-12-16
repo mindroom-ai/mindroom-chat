@@ -215,8 +215,9 @@ describe('RoomTimeline filter query wiring', () => {
       try {
         const progress = () => renderer.root.findAllByProps({ 'data-quiet-target': '$room-live' });
         await settle();
-        const { state } = renderer.root.findByType(RoomRowsTimeline)
-          .props as React.ComponentProps<typeof RoomRowsTimeline>;
+        const { state } = renderer.root.findByType(RoomRowsTimeline).props as React.ComponentProps<
+          typeof RoomRowsTimeline
+        >;
         expect(state.threadIndex.showCompactRoomView).toBe(false);
         expect(state.threadIndex.roomOverviewOrderActive).toBe(true);
         expect(state.renderableEvents.map((event) => event.getId())).toContain(live.getId());
