@@ -140,7 +140,17 @@ function rig(config?: ClientConfig, watch = false) {
         paused: false,
       },
     });
-  return { ...t, app, tree, host, session, start, consent, emit, startedAtMs };
+  const speech = () =>
+    emit({
+      type: 'audio-stretch',
+      sessionId: 'native-1',
+      source: 'self',
+      startedAtMs,
+      durationMs: 1,
+      wav: new Uint8Array(76),
+    });
+  const stop = () => emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
+  return { ...t, app, tree, host, session, start, consent, emit, startedAtMs, speech, stop };
 }
 
 it.each([false, true])(
@@ -174,18 +184,9 @@ it.each([false, true])(
         heartbeat();
       });
       await waitFor(() => expect(t.requests).toHaveLength(4));
-      act(() =>
-        t.emit({
-          type: 'audio-stretch',
-          sessionId: 'native-1',
-          source: 'self',
-          startedAtMs: t.startedAtMs,
-          durationMs: 1,
-          wav: new Uint8Array(76),
-        })
-      );
+      act(t.speech);
       await waitFor(() => expect(t.requests).toHaveLength(5));
-      act(() => t.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' }));
+      act(t.stop);
       await waitFor(() => expect(t.requests).toHaveLength(6));
     } finally {
       interval.mockRestore();
@@ -302,18 +303,9 @@ it.each([false, true])(
     } else {
       act(t.consent);
       await waitFor(() => expect(reads).toHaveLength(4));
-      act(() =>
-        t.emit({
-          type: 'audio-stretch',
-          sessionId: 'native-1',
-          source: 'self',
-          startedAtMs: t.startedAtMs,
-          durationMs: 1,
-          wav: new Uint8Array(76),
-        })
-      );
+      act(t.speech);
       await waitFor(() => expect(reads).toHaveLength(5));
-      act(() => t.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' }));
+      act(t.stop);
       await waitFor(() => expect(reads).toHaveLength(6));
       expect(reads.slice(2)).toEqual([
         `${API}/destination`,

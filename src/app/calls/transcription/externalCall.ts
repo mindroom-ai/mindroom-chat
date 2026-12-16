@@ -1,5 +1,7 @@
 import type { ActiveMeetingSession, MeetingCaptureEvent } from '../../lib/meetingCaptureTypes';
+import { readRetryAfterMs } from '../../lib/mindroomHttp';
 import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { sleep } from './liveCallPoll';
 
 export type ExternalCallHttp = {
   request<T>(path: string, init?: RequestInit): Promise<T>;
@@ -22,29 +24,12 @@ const HEARTBEAT_MS = 30_000;
 const CONTROL_MS = 15_000;
 const UPLOAD_MS = 30_000;
 const START_RETRY_MS = 1_000;
-const QUEUE_SIZE = 8;
+export const AUDIO_QUEUE_LIMIT = 8;
 const MAX_RETRY_MS = 10_000;
 const NO_REDIRECT = { method: 'POST', redirect: 'error' } as const;
 
 const deadline = (signal: AbortSignal, ms = CONTROL_MS) =>
   AbortSignal.any([signal, AbortSignal.timeout(ms)]);
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<boolean>((resolve) => {
-    if (signal.aborted) {
-      resolve(false);
-      return;
-    }
-    const abort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener('abort', abort, { once: true });
-  });
-
 const json = (response: Response) =>
   response.json() as Promise<{
     code?: string;
@@ -65,13 +50,6 @@ const admissionIssue = (error: unknown): Failure => {
     if (status === 409 && hasCode(body, 'call-in-progress')) return 'roomBusy';
   }
   return 'callFailed';
-};
-const retryDelay = (header: string | null) => {
-  if (!header) return 1_000;
-  const value = header.trim();
-  if (/^\d+$/.test(value)) return Number(value) * 1_000;
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? 1_000 : Math.max(0, at - Date.now());
 };
 type CallAnswer = {
   call?: {
@@ -246,7 +224,7 @@ export function startExternalCall({
           (await json(response))?.code === 'too-many-requests'
         ) {
           // The core refuses this before admission. A timeout/5xx could already have written a line.
-          const wait = retryDelay(response.headers.get('Retry-After'));
+          const wait = readRetryAfterMs(response.headers.get('Retry-After')) ?? 1_000;
           if (wait <= MAX_RETRY_MS && (await sleep(wait, init.signal))) {
             while (control && !init.signal.aborted) await control;
             continue;
@@ -403,7 +381,7 @@ export function startExternalCall({
         return;
       const { queue } = lanes[event.source];
       queue.push(event);
-      if (queue.length > QUEUE_SIZE) {
+      if (queue.length > AUDIO_QUEUE_LIMIT) {
         queue.shift();
         notify(onGap);
       }

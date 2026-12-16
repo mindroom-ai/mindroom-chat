@@ -51,14 +51,22 @@ function rig() {
     }),
   } satisfies MeetingCaptureHost;
   let roomId: string | undefined;
-  const request = vi.fn(async (path: string, _init?: RequestInit) => {
+  const request = vi.fn(async (path: string, init?: RequestInit) => {
     if (path.includes('/destination?')) {
       const id = new URL(path, 'https://example.org').searchParams.get('roomId');
       return id === personal.id ? personal : destination;
     }
     if (path.endsWith('/call')) roomId = decodeURIComponent(path.split('/').at(-2) ?? '');
     return {
-      call: { id: 'call-1', roomId, source: 'external', endedAt: null, rowEventId: '$row' },
+      call: {
+        id: 'call-1',
+        roomId,
+        source: 'external',
+        endedAt: null,
+        rowEventId: '$row',
+        pausedBy:
+          path.endsWith('/pause') && init?.body === '{"paused":true}' ? '@me:example.org' : null,
+      },
     };
   });
   const send = vi.fn(async (_path: string, _init?: RequestInit) => Response.json({ line: null }));
@@ -91,8 +99,8 @@ function rig() {
     startedAtMs: Date.now(),
     paused: false,
   };
-  const consent = (id = shared.id) =>
-    emit({ type: 'session-started', session: { ...session, destinationId: id } });
+  const consent = (id = shared.id, sessionId = session.sessionId) =>
+    emit({ type: 'session-started', session: { ...session, sessionId, destinationId: id } });
   const speech = (source: 'self' | 'remote') =>
     emit({
       type: 'audio-stretch',
@@ -320,4 +328,145 @@ it('retries a failed optional watcher lookup only while opted in and idle', asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('clears a failed stop after native OFF without an end event and can stop the next recording', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  const rejection = new Error('Host unavailable');
+  x.host.stop.mockRejectedValueOnce(rejection).mockRejectedValueOnce(rejection);
+  x.controller.control('stop');
+  await vi.waitFor(() => expect(x.controller.get().recording).toBeUndefined());
+  expect(x.host.setWatcherConfig).toHaveBeenLastCalledWith({
+    enabled: false,
+    destinations: [],
+    defaultDestinationId: null,
+  });
+  expect(x.controller.get().stopping).toBe(false);
+  await x.controller.start(shared.id);
+  x.consent(shared.id, 'native-2');
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  x.controller.control('stop');
+  expect(x.host.stop).toHaveBeenLastCalledWith('native-2');
+});
+
+it('restores the opted-in watcher immediately after a manual choice is rejected', async () => {
+  const x = rig();
+  x.setDestination({ ...shared, isPersonalAssistant: true });
+  x.controller.setWatcher({
+    enabled: true,
+    roomIds: [shared.id, personal.id],
+    preferred: personal.id,
+    ignored: [],
+  });
+  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+  // A room verified as personal for this account cannot later be offered as shared.
+  x.setDestination(shared);
+  await x.controller.start(shared.id);
+  expect(x.controller.get().issue).toBe('destinationsUnavailable');
+  expect(x.host.requestManualPrompt).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(x.host.setWatcherConfig.mock.lastCall?.[0]).toMatchObject({
+      enabled: true,
+      destinations: [{ id: personal.id }],
+    })
+  );
+  expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+});
+
+it('rechecks the opted-in watcher after stopping an unoffered session fails', async () => {
+  const x = rig();
+  x.controller.setWatcher({ enabled: true, roomIds: [shared.id], preferred: null, ignored: [] });
+  await vi.waitFor(() => expect(x.host.setWatcherConfig.mock.lastCall?.[0].enabled).toBe(true));
+  x.host.stop.mockRejectedValueOnce(new Error('Host unavailable'));
+  x.consent(personal.id);
+  await vi.waitFor(() => expect(x.host.setWatcherConfig).toHaveBeenCalledTimes(3));
+  expect(x.host.setWatcherConfig.mock.calls.map(([config]) => config.enabled)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  expect(x.request).toHaveBeenCalledTimes(2);
+  expect(x.posts()).toEqual([]);
+});
+
+it('does not let a late OFF reply clear a subsequent recording', async () => {
+  const x = rig();
+  await x.controller.start(shared.id);
+  x.consent();
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  const rejection = new Error('Host unavailable');
+  x.host.stop.mockRejectedValueOnce(rejection).mockRejectedValueOnce(rejection);
+  let resolveOff!: (snapshot: MeetingCaptureStatus) => void;
+  x.host.setWatcherConfig.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveOff = resolve;
+      })
+  );
+  x.controller.control('stop');
+  await vi.waitFor(() => expect(resolveOff).toBeTypeOf('function'));
+  x.emit({ type: 'session-ended', sessionId: 'native-1', reason: 'user-stop' });
+  await x.controller.start(shared.id);
+  x.consent(shared.id, 'native-2');
+  await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+  resolveOff(await x.host.getStatus());
+  await Promise.resolve();
+  expect(x.controller.get().recording?.phase).toBe('live');
+  expect(x.controller.get().issue).toBeUndefined();
+});
+
+it('keeps pending serialized and projects pause even during verification and admission', async () => {
+  const x = rig();
+  const deferredDestination = () => {
+    let resolve!: (value: typeof shared) => void;
+    x.request.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        })
+    );
+    return (destination: typeof shared) => resolve(destination);
+  };
+  const offer = deferredDestination();
+  const starting = x.controller.start(shared.id);
+  expect(x.controller.get().pending).toBe(true);
+  await x.controller.start(personal.id);
+  await vi.waitFor(() => expect(x.request).toHaveBeenCalledOnce());
+  offer(shared);
+  await starting;
+  const verify = deferredDestination();
+  const pause = (paused: boolean) =>
+    x.emit({ type: 'session-paused', sessionId: 'native-1', paused });
+  x.consent();
+  pause(true);
+  expect(x.controller.get().recording).toMatchObject({ phase: 'checking', paused: true });
+  await vi.waitFor(() => expect(x.request).toHaveBeenCalledTimes(2));
+  // Keep admission pending while the native recorder toggles pause again.
+  let admit!: () => void;
+  const reply = x.request.getMockImplementation()!;
+  x.request.mockImplementationOnce(async (...args) => {
+    const result = await reply(...args);
+    await new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    return result;
+  });
+  verify(shared);
+  await vi.waitFor(() => expect(admit).toBeTypeOf('function'));
+  expect(x.controller.get().recording).toMatchObject({ phase: 'starting', paused: true });
+  pause(false);
+  expect(x.controller.get().recording).toMatchObject({ phase: 'starting', paused: false });
+  pause(true);
+  expect(x.controller.get().recording).toMatchObject({ phase: 'starting', paused: true });
+  admit();
+  await vi.waitFor(() =>
+    expect(x.controller.get().recording).toMatchObject({ phase: 'paused', paused: true })
+  );
 });

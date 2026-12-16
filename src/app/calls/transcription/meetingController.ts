@@ -6,7 +6,12 @@ import {
   type MeetingCaptureHost,
   type MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
-import { startExternalCall, type ExternalCall, type ExternalCallReceipt } from './externalCall';
+import {
+  AUDIO_QUEUE_LIMIT,
+  startExternalCall,
+  type ExternalCall,
+  type ExternalCallReceipt,
+} from './externalCall';
 import type { MeetingDispatch } from './meetingCaptureRoute';
 import type {
   CaptureProblem,
@@ -23,6 +28,16 @@ type Session = Choice & {
   held: Record<Stretch['source'], Stretch[]>;
   call?: ExternalCall;
 };
+
+const recording = (
+  { native: { appName, paused }, destination }: Session,
+  phase: NonNullable<CaptureView['recording']>['phase']
+): CaptureView['recording'] => ({
+  appName,
+  paused,
+  destination,
+  phase: phase === 'checking' || phase === 'starting' ? phase : paused ? 'paused' : 'live',
+});
 
 const OFF = { enabled: false, destinations: [], defaultDestinationId: null } as const;
 const WATCHER_RETRY_MS = 60_000;
@@ -62,7 +77,6 @@ export function createMeetingController({
   let configured = new Map<string, Choice>();
   // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
-  let working = false;
   let watching = false;
   let dirty = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -125,20 +139,28 @@ export function createMeetingController({
     );
     return checks.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   };
+  const turnOff = () => {
+    configured.clear();
+    watching = false;
+    return host.setWatcherConfig(OFF);
+  };
   const configure = async (
     rooms: readonly Choice[],
     enabled: boolean,
     preferred: string | null,
-    ignored: readonly string[] = [],
-    manual = false
+    ignored: readonly string[] = []
   ) => {
     const verified = rooms.filter(
       ({ destination: { id, personal }, dispatch }) =>
         dispatch.authorize() && (personal || !privateIds.has(id))
     );
+    // Replace the prior helper/config together. An outstanding prompt in the old helper cannot
+    // send a late start after we reinterpret a choice (even a reused room ID).
+    if (configured.size && (!enabled || watching || !verified.length)) await turnOff();
+    if (scope.signal.aborted || active || !verified.length) return false;
     const destinations = verified.map(({ destination }) => destination);
     const draft: MeetingWatcherConfig = {
-      enabled: enabled && destinations.length > 0,
+      enabled,
       destinations,
       defaultDestinationId:
         destinations.find(
@@ -146,25 +168,16 @@ export function createMeetingController({
         )?.id ?? null,
       ...(ignored.length > 0 && { ignoredBundleIds: ignored }),
     };
-    // Replace the prior helper/config together. An outstanding prompt in the old helper cannot
-    // send a late start after we reinterpret a choice (even a reused room ID).
-    if (configured.size && (manual || watching || !destinations.length)) {
-      configured.clear();
-      watching = false;
-      await host.setWatcherConfig(OFF);
-    }
-    if (scope.signal.aborted || active) return false;
-    if (!destinations.length) return false;
     configured = new Map(verified.map((choice) => [choice.destination.id, choice]));
     destinations.forEach(({ id, personal }) => {
       if (personal) privateIds.add(id);
     });
-    watching = draft.enabled;
+    watching = enabled;
     status(await host.setWatcherConfig(draft));
     return true;
   };
   const busy = () =>
-    working || !!active || view.finishing || view.prompting || scope.signal.aborted;
+    view.pending || !!active || view.finishing || view.prompting || scope.signal.aborted;
   const scheduleRetry = () => {
     if (retry || scope.signal.aborted || view.status?.supported === false) return;
     retry = setTimeout(() => {
@@ -177,7 +190,6 @@ export function createMeetingController({
     if (!dirty || busy()) return;
     dirty = false;
     if (view.status?.supported === false || (!configured.size && !hints?.enabled)) return;
-    working = true;
     update({ pending: true });
     try {
       const current = hints;
@@ -194,7 +206,6 @@ export function createMeetingController({
     } catch {
       if (hints?.enabled) scheduleRetry();
     } finally {
-      working = false;
       update({ pending: false });
       void refreshWatcher();
     }
@@ -202,7 +213,6 @@ export function createMeetingController({
 
   const start = async (roomId?: string) => {
     if (busy() || view.status?.supported === false) return;
-    working = true;
     const current = hints;
     update({ roomId, pending: true, issue: undefined, result: undefined, gap: false });
     try {
@@ -211,18 +221,8 @@ export function createMeetingController({
           ? [await check(roomId, scope.signal, undefined, true)]
           : await choices(current?.roomIds ?? []);
       if (scope.signal.aborted || active || (roomId === undefined && current !== hints)) return;
-      if (
-        !(await configure(
-          rooms,
-          false,
-          roomId ?? current?.preferred ?? null,
-          current?.ignored,
-          true
-        ))
-      ) {
-        update({ issue: 'destinationsUnavailable' });
-        return;
-      }
+      if (!(await configure(rooms, false, roomId ?? current?.preferred ?? null, current?.ignored)))
+        throw new Error('No verified destinations');
       if (scope.signal.aborted) return;
       if ([...configured.values()].some(({ dispatch }) => !dispatch.authorize())) {
         throw new Error('Destination changed before the prompt');
@@ -233,7 +233,6 @@ export function createMeetingController({
       update({ issue: 'destinationsUnavailable', prompting: false });
       dirty = true;
     } finally {
-      working = false;
       update({ pending: false });
       void refreshWatcher();
     }
@@ -249,10 +248,11 @@ export function createMeetingController({
     dirty = true;
     void host.stop(item.native.sessionId).catch(async () => {
       if (active !== item) return;
-      configured.clear();
-      await host.setWatcherConfig(OFF).catch(() => undefined);
-      if (active === item) active = undefined;
-      update({ recording: undefined, issue: 'hostFailed' });
+      const stopped = await turnOff().catch(() => undefined);
+      if (active !== item) return;
+      active = undefined;
+      if (stopped) status(stopped);
+      update({ recording: undefined, stopping: false, issue: 'hostFailed' });
       void refreshWatcher();
     });
   };
@@ -260,11 +260,16 @@ export function createMeetingController({
     if (active?.native.sessionId === native.sessionId) return;
     const choice = configured.get(native.destinationId);
     if (active || view.finishing || !choice) {
+      const incumbent = active;
+      const offered = configured;
       if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
         await host.stop(native.sessionId);
       } catch {
-        if (!scope.signal.aborted) await host.setWatcherConfig(OFF).catch(() => undefined);
+        if (!scope.signal.aborted && active === incumbent && configured === offered) {
+          if (hints?.enabled) dirty = true;
+          await turnOff().catch(() => undefined);
+        }
       }
       void refreshWatcher();
       return;
@@ -283,7 +288,7 @@ export function createMeetingController({
       issue: undefined,
       result: undefined,
       gap: false,
-      recording: { appName: native.appName, paused: native.paused, destination, phase: 'checking' },
+      recording: recording(item, 'checking'),
     });
     let fresh: Destination;
     try {
@@ -297,14 +302,7 @@ export function createMeetingController({
       fail(item, 'destinationChanged');
       return;
     }
-    update({
-      recording: {
-        appName: native.appName,
-        paused: item.native.paused,
-        destination,
-        phase: 'starting',
-      },
-    });
+    update({ recording: recording(item, 'starting') });
     item.call = startExternalCall({
       http: dispatch.http,
       session: item.native,
@@ -313,14 +311,7 @@ export function createMeetingController({
       onGap: () => update({ gap: true }),
       onReady: (callId) => {
         if (active !== item || item.check.signal.aborted) return;
-        update({
-          recording: {
-            appName: native.appName,
-            paused: item.native.paused,
-            destination,
-            phase: item.native.paused ? 'paused' : 'live',
-          },
-        });
+        update({ recording: recording(item, 'live') });
         showLive(destination.id, callId);
       },
     });
@@ -352,12 +343,11 @@ export function createMeetingController({
       finishing: !!draining,
       ...(error && { issue: error }),
     });
-    if (error || !call) {
-      call?.dispose();
-      void refreshWatcher();
-      return;
-    }
     try {
+      if (error || !call) {
+        call?.dispose();
+        return;
+      }
       const receipt = await call.finish().finally(() => {
         draining = undefined;
       });
@@ -382,7 +372,7 @@ export function createMeetingController({
     } catch {
       update({ issue: 'deliveryUnconfirmed' });
     } finally {
-      update({ finishing: false });
+      if (call && !error) update({ finishing: false });
       void refreshWatcher();
     }
   };
@@ -425,25 +415,12 @@ export function createMeetingController({
       item.native = { ...item.native, paused: event.paused };
       if (event.paused) item.held = { self: [], remote: [] };
       item.call?.pause(event.paused);
-      const recording = view.recording;
-      if (recording)
-        update({
-          recording: {
-            ...recording,
-            paused: event.paused,
-            phase:
-              recording.phase === 'live' || recording.phase === 'paused'
-                ? event.paused
-                  ? 'paused'
-                  : 'live'
-                : recording.phase,
-          },
-        });
+      if (view.recording) update({ recording: recording(item, view.recording.phase) });
     } else if (!item.native.paused) {
       if (item.call) item.call.push(event);
       else {
         const queue = item.held[event.source];
-        if (queue.length >= 8) {
+        if (queue.length >= AUDIO_QUEUE_LIMIT) {
           queue.shift();
           update({ gap: true });
         }
