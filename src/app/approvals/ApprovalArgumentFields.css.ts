@@ -1,7 +1,10 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
+
+export const approvalArgumentsArea = createContainer();
+const narrow = `${approvalArgumentsArea} (inline-size < ${toRem(360)})`;
 
 // Argument rows sit inside an approval or tool surface, which owns the glass.
 export const Fields = style({
@@ -13,6 +16,18 @@ export const Fields = style({
   minWidth: 0,
   fontSize: toRem(13),
   lineHeight: 1.5,
+  '@container': {
+    [narrow]: {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+      rowGap: 0,
+      selectors: {
+        'dd > &': {
+          borderInlineStart: `1px solid ${color.SurfaceVariant.ContainerLine}`,
+          paddingInlineStart: config.space.S100,
+        },
+      },
+    },
+  },
 });
 
 export const Key = style({
@@ -23,6 +38,7 @@ export const Key = style({
   overflowWrap: 'anywhere',
   // Give a command or code block the full grid width with its label on the preceding line.
   selectors: { [`${Fields}[data-wide-code] > &:has(+ dd > pre)`]: { gridColumn: '1 / -1' } },
+  '@container': { [narrow]: { selectors: { 'dd + &': { marginBlockStart: config.space.S200 } } } },
 });
 
 export const Value = style({

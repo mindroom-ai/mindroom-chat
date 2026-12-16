@@ -20,6 +20,7 @@ const PASSWORD = 'activity-e2e-password';
 const RUN = Date.now().toString(36);
 // Wraps onto several lines in the Activity list, as a long answer an agent offers does.
 const LONG_OPTION = 'v4 draft, with the rewritten summary and the new install steps';
+const REPORT_HEADING = 'Quarterly inventory totals by warehouse';
 
 type Fixture = {
   person: DisposableUser;
@@ -53,18 +54,21 @@ const seed = async (browserName: string): Promise<Fixture> => {
 
   const askRoot = await sendRoomMessage(HOMESERVER, person.accessToken, roomId, {
     msgtype: 'm.text',
-    body: `Ship the staging deploy ${RUN}`,
+    body: `Preview an inventory report ${RUN}`,
   });
   await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
     msgtype: 'm.text',
-    body: `${person.userId} I need your approval for the deploy.`,
+    body: `${person.userId} I need your approval for the report preview.`,
     'm.mentions': { user_ids: [person.userId] },
     ...thread(askRoot),
   });
   await sendEvent(agent, roomId, 'io.mindroom.tool_approval', {
-    tool_name: 'run_shell_command',
-    arguments: { command: 'npm run deploy:staging' },
-    agent_name: 'code',
+    tool_name: 'draft_inventory_report',
+    arguments: {
+      command: 'inventory-report preview --group warehouse',
+      report_columns: { comparison_period_column: REPORT_HEADING, summary: 'Available stock' },
+    },
+    agent_name: 'reporter',
     requester_id: person.userId,
     approver_user_id: person.userId,
     approvable: true,
@@ -176,6 +180,41 @@ test.describe('phone approval', () => {
   });
 });
 
+test('preview and expanded approval values use the narrow Activity column', async ({ page }) => {
+  await signIn(page, fixture.person);
+  const bell = page.getByRole('button', { name: /^Activity/ }).first();
+  await bell.click();
+  await expect(page.getByRole('dialog', { name: 'Activity' })).toBeVisible();
+  await bell.click();
+
+  const list = page.getByRole('navigation', { name: 'Activity' });
+  const args = list.locator('[data-activity-row="approval"] [data-approval-arguments]');
+  const toggle = args.locator('button[aria-expanded]');
+  for (const state of ['preview', 'expanded']) {
+    const open = state === 'expanded';
+    if (open) await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(open), { timeout: 60_000 });
+    await expect(args.getByText(REPORT_HEADING, { exact: true })).toHaveCSS(
+      '-webkit-line-clamp',
+      open ? 'none' : '3'
+    );
+    for (const key of ['report_columns', 'comparison_period_column']) {
+      const geometry = await args.getByText(key, { exact: true }).evaluate((label) => {
+        const { left, bottom, width } = label.getBoundingClientRect();
+        const value = label.nextElementSibling!.getBoundingClientRect();
+        return {
+          indent: Math.abs(value.left - left),
+          gap: value.top - bottom,
+          widthDifference: Math.abs(width - value.width),
+        };
+      });
+      expect(geometry.indent, `${state} ${key}`).toBeLessThanOrEqual(1);
+      expect(geometry.gap, `${state} ${key}`).toBeGreaterThanOrEqual(0);
+      expect(geometry.widthDifference, `${state} ${key}`).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
 test('the bell lists what waits and what is new, and answers an approval in place', async ({
   page,
 }) => {
@@ -189,8 +228,8 @@ test('the bell lists what waits and what is new, and answers an approval in plac
   const approvalRow = popover.locator('[data-activity-row="approval"]');
   await expect(approvalRow).toContainText('needs approval', { timeout: 60_000 });
   // The tool, and what it runs, as the thread's approval card shows its arguments.
-  await expect(approvalRow).toContainText('run_shell_command');
-  await expect(approvalRow).toContainText('npm run deploy:staging');
+  await expect(approvalRow).toContainText('draft_inventory_report');
+  await expect(approvalRow).toContainText('inventory-report preview --group warehouse');
   await expect(popover.locator('[data-activity-row="reply"]')).toContainText('Leave at 7:45 AM.');
 
   await approvalRow.getByRole('button', { name: 'Approve' }).click();
