@@ -9,7 +9,7 @@ const statusBarTheme = vi.hoisted(() => ({
 
 vi.mock('./statusBarTheme', () => statusBarTheme);
 
-import { DarkTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
+import { DarkTheme, GreenTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
@@ -86,11 +86,20 @@ describe('themeBootstrap', () => {
       expect(matchMedia).not.toHaveBeenCalled();
     });
 
-    it('shows it signed in until a theme is picked, though the stored switch follows the system', () => {
+    it('defaults the frame to Green without tinting signed-in reading', () => {
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: true, isPeopleDrawer: false });
 
-      expectInitialTheme('green-theme', '/');
+      expectInitialTheme('light-theme', '/');
+      expect(document.body.classList.contains('green-theme')).toBe(false);
+      expect(document.documentElement.style.getPropertyValue('--app-frame-bg-color')).toBe(
+        GreenTheme.pageColor
+      );
+      expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('dark');
+      expect(document.querySelector('meta[name="color-scheme"]')).toHaveProperty('content', 'light');
+
+      setMatchMedia(true);
+      expectInitialTheme('dark-theme', '/');
     });
 
     it('keeps a picked theme, and fills the unset pick of its kind', () => {
