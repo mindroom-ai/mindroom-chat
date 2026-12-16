@@ -578,11 +578,17 @@ test.describe.serial('Space Threads overview', () => {
       ]);
       expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
       expect(Math.min(threadsBox!.height, overviewBox!.height)).toBeGreaterThanOrEqual(44);
+      await expect(allThreads).toHaveAttribute('aria-current', 'page');
+      await expect(allThreads.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
       for (const [link, label] of [
         [allThreads, 'All threads'],
         [overview, 'Overview'],
       ] as const) {
+        const row = (await link.locator('..').boundingBox())!;
+        const target = (await link.boundingBox())!;
+        expect.soft(row.height, `"${label}" paints at room-row height`).toBeCloseTo(36);
+        expect(row.y + row.height / 2).toBeCloseTo(target.y + target.height / 2);
         const lines = await link.getByText(label, { exact: true }).evaluate((text) => {
           const range = document.createRange();
           range.selectNodeContents(text);
@@ -590,8 +596,12 @@ test.describe.serial('Space Threads overview', () => {
         });
         expect.soft(lines, `"${label}" fits on one line at 320px`).toBe(1);
       }
-      await overview.tap();
+      // Tap the real link just inside its top edge, outside the shorter painted row.
+      await overview.tap({ position: { x: overviewBox!.width / 2, y: 1 } });
       await expect(phone.page).toHaveURL(/\/lobby\/?$/);
+      await phone.page.locator('#phone-nav-menu-button').tap();
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      await expect(overview.locator('..')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     } finally {
       await phone.context.close();
     }
