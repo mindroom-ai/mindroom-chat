@@ -71,6 +71,9 @@ function Probe({ menu = false, headerMenu = false }: { menu?: boolean; headerMen
           Pick a room
         </button>
       </div>
+      <div data-pending-submission="row">
+        <button type="button">Cancel</button>
+      </div>
       <input data-testid="text" />
       <button type="button" data-testid="button" aria-expanded={menu}>
         b
@@ -143,6 +146,12 @@ describe('useComposerFocus', () => {
 
     rerender(<Probe headerMenu />);
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(state()).toBe('false|false');
+  });
+
+  it('does not expand when the queued upload Cancel button receives focus', () => {
+    render(<Probe />);
+    act(() => screen.getByRole('button', { name: 'Cancel' }).focus());
     expect(state()).toBe('false|false');
   });
 

@@ -1,16 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, type Atom } from 'jotai';
-import { Box, Chip, Icon, IconButton, IconSrc, Icons, Text, color } from 'folds';
-import type { MatrixError } from 'matrix-js-sdk';
-import {
-  UploadCard,
-  UploadCardCancel,
-  UploadCardCompressionProgress,
-  UploadCardError,
-  UploadCardProgress,
-} from './UploadCard';
-import * as css from './UploadCard.css';
+import { Box, Icon, IconButton, Icons, Text, color } from 'folds';
+import { UploadCard, UploadCardCancel, UploadCardError, UploadCardProgress } from './UploadCard';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
 import { useObjectURL } from '../../lib/hooks/useObjectURL';
@@ -18,7 +10,6 @@ import {
   isUploadItemReady,
   type TUploadItem,
   type TUploadMetadata,
-  type Upload,
   UploadStatus,
   useBindUploadAtom,
   type ZipFailureReason,
@@ -37,13 +28,7 @@ import {
 import { bytesToSize } from '../../lib/common';
 import { revealDirectionControls } from '../../ui/directional';
 
-/** The icon for a file by its MIME type. */
-export const getFileTypeIcon = (mimeType: string): IconSrc => {
-  if (mimeType.startsWith('image/')) return Icons.Photo;
-  if (mimeType.startsWith('video/')) return Icons.Vlc;
-  if (mimeType.startsWith('audio/')) return Icons.Play;
-  return Icons.File;
-};
+import { KitButton } from '../../ui/kit/Button';
 
 const fileNameOf = (file: { name?: string }): string => file.name ?? '';
 
@@ -58,85 +43,57 @@ export { getTooLargeError };
 function CompressingProgressLine({
   progressAtom,
   label,
+  detail,
 }: {
   progressAtom: Atom<number>;
   label: string;
+  detail: string;
 }) {
   const progress = useAtomValue(progressAtom);
-  return <UploadCardCompressionProgress progress={progress} label={label} />;
+  const percentage = Math.min(100, Math.max(0, Math.round(progress * 100)));
+  return (
+    <UploadCardProgress value={percentage} total={100} label={label}>
+      {detail}
+    </UploadCardProgress>
+  );
 }
 
-type UploadStatusLineProps = {
-  upload: Upload;
-  blockedError?: MatrixError;
+type UploadErrorLineProps = {
+  error: Error;
+  fileSize: number;
   maxUploadSize?: number;
-  zipFailedMessage?: string;
   onCompressToZip?: () => void;
-  compressToZipLabel?: string;
   onRetry?: () => void;
-  /** Text of the retry action. */
-  retryLabel?: string;
 };
 
-/** Progress, error, or nothing, for the bottom of an upload card. */
-export function UploadStatusLine({
-  upload,
-  blockedError,
+/** Errors and recovery actions under a staged file. */
+function UploadErrorLine({
+  error,
+  fileSize,
   maxUploadSize,
-  zipFailedMessage,
   onCompressToZip,
-  compressToZipLabel,
   onRetry,
-  retryLabel,
-}: UploadStatusLineProps) {
-  if (zipFailedMessage) {
-    return <UploadCardError>{zipFailedMessage}</UploadCardError>;
-  }
-
-  const error = blockedError ?? (upload.status === UploadStatus.Error ? upload.error : undefined);
-
-  if (error) {
-    const message = getMatrixUploadErrorMessage(error, undefined, {
-      fileSize: upload.file.size,
-      maxUploadSize,
-    });
-    const tooLarge = isTooLargeError(error);
-    return (
-      <Box alignItems="Center" gap="200" justifyContent="SpaceBetween">
-        <UploadCardError>{message}</UploadCardError>
-        {tooLarge && onCompressToZip ? (
-          <Chip
-            type="button"
-            variant="Secondary"
-            radii="Pill"
-            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-            onClick={onCompressToZip}
-          >
-            <Text as="span" size="B300">
-              {compressToZipLabel}
-            </Text>
-          </Chip>
-        ) : (
-          !tooLarge &&
-          onRetry && (
-            <Chip type="button" variant="Critical" radii="Pill" onClick={onRetry}>
-              <Text as="span" size="B300">
-                {retryLabel}
-              </Text>
-            </Chip>
-          )
-        )}
-      </Box>
-    );
-  }
-
-  if (upload.status === UploadStatus.Loading) {
-    return (
-      <UploadCardProgress sentBytes={upload.progress.loaded} totalBytes={upload.progress.total} />
-    );
-  }
-
-  return null;
+}: UploadErrorLineProps) {
+  const { t } = useTranslation();
+  const message = getMatrixUploadErrorMessage(error, undefined, { fileSize, maxUploadSize });
+  const tooLarge = isTooLargeError(error);
+  return (
+    <Box alignItems="Center" gap="200" justifyContent="SpaceBetween" wrap="Wrap">
+      <UploadCardError>{message}</UploadCardError>
+      {tooLarge && onCompressToZip ? (
+        <KitButton size="sm" onClick={onCompressToZip}>
+          {t('sharedUi.uploadCardRenderer.compressToZip')}
+        </KitButton>
+      ) : (
+        !tooLarge &&
+        onRetry && (
+          <KitButton size="sm" tone="critical" onClick={onRetry}>
+            {t('sharedUi.uploadCardRenderer.retry')}
+          </KitButton>
+        )
+      )}
+    </Box>
+  );
 }
 
 type UploadHandlers = {
@@ -251,8 +208,7 @@ export const UploadCardRenderer = ({
   );
   // Pictures and videos can be sent as spoilers (MSC4193); other files have no preview to hide.
   const canBeSpoiler = mimeType.startsWith('image/') || mimeType.startsWith('video/');
-  // Direction controls in the name show as code points; the upload keeps the name as it is.
-  const name = revealDirectionControls(fileNameOf(originalFile) || fileNameOf(file));
+  const name = fileNameOf(originalFile) || fileNameOf(file);
   const showUseOriginal =
     onUseOriginal !== undefined &&
     canUseOriginal &&
@@ -270,16 +226,23 @@ export const UploadCardRenderer = ({
         : t(ZIP_FAILED_KEYS[compression.reason])
       : undefined;
 
+  const size =
+    compression?.status === 'compressed'
+      ? t('sharedUi.uploadCardRenderer.compressedSize', {
+          originalSize: bytesToSize(compression.originalSize),
+          compressedSize: bytesToSize(originalFile.size),
+        })
+      : bytesToSize(originalFile.size);
+  const compressingLabel = t('sharedUi.uploadCardRenderer.compressing');
+  const localError =
+    (upload.status === UploadStatus.Success && fileItem.deliveryError) || zipFailedMessage;
+  const uploadError = blocked ?? (upload.status === UploadStatus.Error ? upload.error : undefined);
+
   return (
     <UploadCard
-      outlined
-      before={
-        previewUrl ? (
-          <img className={css.UploadCardPreview} src={previewUrl} alt="" />
-        ) : (
-          <Icon src={getFileTypeIcon(mimeType)} />
-        )
-      }
+      name={name}
+      mimeType={mimeType}
+      previewUrl={previewUrl}
       after={
         <>
           {!isCompressing && upload.status === UploadStatus.Success && (
@@ -307,56 +270,52 @@ export const UploadCardRenderer = ({
         </>
       }
       bottom={
-        upload.status === UploadStatus.Success && fileItem.deliveryError ? (
-          <UploadCardError>{fileItem.deliveryError}</UploadCardError>
-        ) : compression?.status === 'compressing' ? (
-          <CompressingProgressLine
-            progressAtom={compression.progressAtom}
-            label={t('sharedUi.uploadCardRenderer.compressing')}
-          />
+        localError ? (
+          <UploadCardError>{localError}</UploadCardError>
         ) : (
-          <UploadStatusLine
-            upload={upload}
-            blockedError={blocked}
-            maxUploadSize={maxUploadSize}
-            zipFailedMessage={zipFailedMessage}
-            onCompressToZip={canCompressToZip ? () => onCompressToZip(fileItem) : undefined}
-            compressToZipLabel={t('sharedUi.uploadCardRenderer.compressToZip')}
-            onRetry={
-              autoUpload ? (!blocked ? () => void startUpload() : undefined) : onDeferredRetry
-            }
-            retryLabel={t('sharedUi.uploadCardRenderer.retry')}
-          />
+          !isCompressing &&
+          uploadError && (
+            <UploadErrorLine
+              error={uploadError}
+              fileSize={upload.file.size}
+              maxUploadSize={maxUploadSize}
+              onCompressToZip={canCompressToZip ? () => onCompressToZip(fileItem) : undefined}
+              onRetry={
+                autoUpload ? (!blocked ? () => void startUpload() : undefined) : onDeferredRetry
+              }
+            />
+          )
         )
       }
     >
-      <Text size="H6" truncate title={name}>
-        {name}
-      </Text>
-      <Box alignItems="Center" gap="200" wrap="Wrap">
-        <Text size="T200" priority="300" style={{ whiteSpace: 'nowrap' }}>
-          {compression?.status === 'compressed'
-            ? t('sharedUi.uploadCardRenderer.compressedSize', {
-                originalSize: bytesToSize(compression.originalSize),
-                compressedSize: bytesToSize(originalFile.size),
-              })
-            : bytesToSize(originalFile.size)}
+      {compression?.status === 'compressing' ? (
+        <CompressingProgressLine
+          progressAtom={compression.progressAtom}
+          label={compressingLabel}
+          detail={t('sharedUi.msgTypeRenderers.fileMeta', { type: compressingLabel, size })}
+        />
+      ) : !localError && !uploadError && upload.status === UploadStatus.Loading ? (
+        <UploadCardProgress
+          value={upload.progress.loaded}
+          total={upload.progress.total}
+          label={revealDirectionControls(name)}
+        >
+          {size}
+        </UploadCardProgress>
+      ) : (
+        <Text as="span" size="T200" priority="300">
+          {size}
         </Text>
-        {showUseOriginal && (
-          <Chip
-            type="button"
-            size="400"
-            variant="SurfaceVariant"
-            radii="Pill"
-            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
-            onClick={() => onUseOriginal(fileItem)}
-          >
+      )}
+      {showUseOriginal && (
+        <div>
+          <KitButton size="sm" fill="None" onClick={() => onUseOriginal(fileItem)}>
             <Text as="span" size="T200">
               {t('sharedUi.uploadCardRenderer.useOriginal')}
             </Text>
-          </Chip>
-        )}
-      </Box>
+          </KitButton>
+        </div>
+      )}
     </UploadCard>
   );
 };

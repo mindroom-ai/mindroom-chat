@@ -410,7 +410,6 @@ vi.mock('../upload/UploadCard', () => ({
 }));
 
 vi.mock('../upload/UploadCardRenderer', () => ({
-  getFileTypeIcon: () => 'File',
   UploadCardRenderer: ({
     fileItem,
     autoUpload = true,

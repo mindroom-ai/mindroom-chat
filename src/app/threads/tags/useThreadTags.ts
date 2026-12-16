@@ -50,7 +50,7 @@ export const useThreadTags = (room: Room, threadRootId?: string): ThreadTagsStat
   const roomPowerLevels = usePowerLevelsContext();
   const permissions = useRoomPermissions(useRoomCreators(room), roomPowerLevels);
   const events = useStateEvents(room, MINDROOM_THREAD_TAGS_EVENT);
-  const pendingVersion = usePendingThreadTagsVersion();
+  const pendingVersion = usePendingThreadTagsVersion(room);
   const pinnedEventIds = usePinnedEventIds(room);
 
   const trustVersion = useAgentTrustVersion(room.roomId);
@@ -60,16 +60,15 @@ export const useThreadTags = (room: Room, threadRootId?: string): ThreadTagsStat
   }, [events, trustVersion]);
   const liveContent = (threadRootId && aggregated.get(threadRootId)) || EMPTY_CONTENT;
   const content = useMemo(
-    () =>
-      threadRootId ? withPendingThreadTags(room.roomId, threadRootId, liveContent) : liveContent,
+    () => (threadRootId ? withPendingThreadTags(room, threadRootId, liveContent) : liveContent),
     // The pending store is external; its version is the change signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [room.roomId, threadRootId, liveContent, pendingVersion]
+    [room, threadRootId, liveContent, pendingVersion]
   );
 
   useEffect(() => {
-    if (threadRootId) settlePendingThreadTags(room.roomId, threadRootId, liveContent);
-  }, [liveContent, pendingVersion, room.roomId, threadRootId]);
+    if (threadRootId) settlePendingThreadTags(room, threadRootId, liveContent);
+  }, [liveContent, pendingVersion, room, threadRootId]);
   const pinned = !!threadRootId && pinnedEventIds.includes(threadRootId);
   const canEdit = permissions.stateEvent(MINDROOM_THREAD_TAGS_EVENT, myUserId);
 

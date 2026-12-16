@@ -26,6 +26,7 @@ import { replaceMatrixUserIdsWithDisplayNames } from '../../event-store/threads/
 import { truncateRecentThreadSummaryText } from '../../event-store/threads/recentThreadSummaryUtils';
 import { getThreadSummaryStateSnapshot } from '../../event-store/threads/threadSummaryState';
 import {
+  acknowledgePendingThreadTagRemoval,
   clearPendingThreadTag,
   setPendingThreadTag,
   withPendingThreadTags,
@@ -105,10 +106,11 @@ export async function writeThreadTag(
     ? buildPerTagEventContent(userId, extra.note, extra.data, extra.set_at)
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
-  // The pending tag is the content being sent: its author, time, note and data.
-  setPendingThreadTag(room.roomId, ...pending, content ?? null);
+  const receipt = { stateKey };
+  setPendingThreadTag(room, ...pending, content ?? null, receipt);
+  let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;
   try {
-    await mx.sendStateEvent(
+    response = await mx.sendStateEvent(
       room.roomId,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       MINDROOM_THREAD_TAGS_EVENT as any,
@@ -116,9 +118,10 @@ export async function writeThreadTag(
       stateKey
     );
   } catch (err) {
-    clearPendingThreadTag(room.roomId, ...pending);
+    clearPendingThreadTag(room, ...pending, receipt);
     throw err;
   }
+  if (!present) acknowledgePendingThreadTagRemoval(room, ...pending, receipt, response.event_id);
 }
 
 const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
@@ -128,7 +131,7 @@ const getEffectiveThreadTags = (room: Room, threadRootId: string) => {
       .getState(EventTimeline.FORWARDS)
       ?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT) ?? [];
   const live = aggregateThreadTagEvents(events).get(threadRootId) ?? { tags: {} };
-  return withPendingThreadTags(room.roomId, threadRootId, live);
+  return withPendingThreadTags(room, threadRootId, live);
 };
 
 export const hasEffectiveResolvedTag = (room: Room, threadRootId: string): boolean =>

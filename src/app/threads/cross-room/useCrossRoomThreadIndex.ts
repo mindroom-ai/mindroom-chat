@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { RoomEvent, RoomStateEvent, type RoomEventHandlerMap } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -41,6 +41,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
 import {
   hasPendingThreadTags,
+  observePendingThreadTagEcho,
   settlePendingThreadTags,
   subscribePendingThreadTags,
 } from '../tags/threadTagPending';
@@ -66,8 +67,6 @@ import { currentHistoryLocation } from '../../routes/historyStack';
 
 const BOOTSTRAP_ROOM_CHUNK_SIZE = 5;
 const PARALLEL_SUMMARY_ROOM_LOADS = 2;
-
-type RoomListenerDisposer = () => void;
 
 type CrossRoomThreadIndexController = {
   syncJoinedRooms: (roomIds: string[]) => void;
@@ -214,7 +213,6 @@ export const useCrossRoomThreadIndex = () => {
   const sessionIdRef = useRef(activeSession?.sessionId);
   const userIdRef = useRef(userId);
   const joinedRoomIdsRef = useRef(joinedRoomIds);
-  const roomDisposersRef = useRef(new Map<string, RoomListenerDisposer>());
   const controllerRef = useRef<CrossRoomThreadIndexController | undefined>(undefined);
 
   recentThreadsRef.current = recentThreads;
@@ -249,7 +247,7 @@ export const useCrossRoomThreadIndex = () => {
       userIdRef.current === effectUserId &&
       sessionIdRef.current === effectSessionId &&
       (mx.getUserId() ?? effectUserId) === effectUserId;
-    const roomDisposers = roomDisposersRef.current;
+    const roomDisposers = new Map<string, { room: Room; dispose: () => void }>();
     const cachedOwnRoots = new WeakSet<Thread>();
 
     const buildEntry = (
@@ -257,10 +255,8 @@ export const useCrossRoomThreadIndex = () => {
       threadRootId: string,
       roomSnapshots: Map<string, ReturnType<typeof createCrossRoomThreadEntrySnapshot>>
     ) => {
-      if (!roomDisposers.has(roomId)) return undefined;
-
       const room = mx.getRoom(roomId);
-      if (!isJoinedTimelineRoom(room)) return undefined;
+      if (!isJoinedTimelineRoom(room) || roomDisposers.get(roomId)?.room !== room) return;
 
       const thread = room.getThread(threadRootId);
       const rootEvent = thread?.rootEvent ?? room.findEventById(threadRootId);
@@ -330,10 +326,8 @@ export const useCrossRoomThreadIndex = () => {
     const enqueueThread = (roomId: string, threadRootId: string | undefined) => {
       if (!isEffectCurrent()) return;
       if (!threadRootId) return;
-      if (!roomDisposers.has(roomId)) return;
-
       const room = mx.getRoom(roomId);
-      if (!isJoinedTimelineRoom(room)) return;
+      if (!isJoinedTimelineRoom(room) || roomDisposers.get(roomId)?.room !== room) return;
 
       const thread = room.getThread(threadRootId);
       if (isPendingThreadRootEvent(thread?.rootEvent ?? room.findEventById(threadRootId))) {
@@ -551,6 +545,18 @@ export const useCrossRoomThreadIndex = () => {
         }
       };
 
+      const handleTimelineEvent: RoomEventHandlerMap[RoomEvent.Timeline] = (
+        event,
+        _room,
+        older,
+        removed,
+        data
+      ) => {
+        if (mx.getRoom(room.roomId) !== room) return;
+        if (!older && !removed && data?.liveEvent) observePendingThreadTagEcho(room, event, true);
+        handleTimeline(event);
+      };
+
       let prevActiveThreads: ReadonlySet<string> = new Set();
       let prevExpiryTs: number | undefined;
       const syncActiveRuns = (reconcileEntries = true) => {
@@ -616,7 +622,7 @@ export const useCrossRoomThreadIndex = () => {
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
       room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
-      room.on(RoomEvent.Timeline, handleTimeline);
+      room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
       room.on(ThreadEvent.New, handleThread);
       room.on(ThreadEvent.Update, handleThread);
@@ -652,21 +658,24 @@ export const useCrossRoomThreadIndex = () => {
         ? subscribeToThreadSummaryState(sessionId, room.roomId, handleSummaryStateChange)
         : undefined;
 
-      roomDisposers.set(room.roomId, () => {
-        activeRunsTimer.clear();
-        schedulesTimer.clear();
-        scheduleWatchers.delete(room.roomId);
-        activeRunsRefreshers.delete(room.roomId);
-        room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-        room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
-        room.removeListener(RoomEvent.Receipt, handleReceipt);
-        room.removeListener(RoomEvent.Timeline, handleTimeline);
-        room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
-        room.removeListener(ThreadEvent.New, handleThread);
-        room.removeListener(ThreadEvent.Update, handleThread);
-        room.removeListener(ThreadEvent.NewReply, handleThread);
-        room.removeListener(ThreadEvent.Delete, handleThreadDelete);
-        unsubscribeSummaryState?.();
+      roomDisposers.set(room.roomId, {
+        room,
+        dispose: () => {
+          activeRunsTimer.clear();
+          schedulesTimer.clear();
+          scheduleWatchers.delete(room.roomId);
+          activeRunsRefreshers.delete(room.roomId);
+          room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
+          room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
+          room.removeListener(RoomEvent.Receipt, handleReceipt);
+          room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
+          room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
+          room.removeListener(ThreadEvent.New, handleThread);
+          room.removeListener(ThreadEvent.Update, handleThread);
+          room.removeListener(ThreadEvent.NewReply, handleThread);
+          room.removeListener(ThreadEvent.Delete, handleThreadDelete);
+          unsubscribeSummaryState?.();
+        },
       });
     };
 
@@ -676,33 +685,30 @@ export const useCrossRoomThreadIndex = () => {
 
     const removeRoomListeners = (roomId: string) => {
       pendingSummaryRooms.delete(roomId);
-      const dispose = roomDisposers.get(roomId);
-      if (!dispose) return;
+      const listener = roomDisposers.get(roomId);
+      if (!listener) return;
       roomDisposers.delete(roomId);
-      dispose();
+      listener.dispose();
     };
 
     const syncJoinedRooms = (roomIds: string[]) => {
       if (!isEffectCurrent()) return;
 
-      const nextRoomIds = new Set(
+      const nextRooms = new Map(
         roomIds
           .map((roomId) => mx.getRoom(roomId))
           .filter(isJoinedTimelineRoom)
-          .map((room) => room.roomId)
+          .map((room) => [room.roomId, room])
       );
 
-      Array.from(roomDisposers.keys()).forEach((roomId) => {
-        if (nextRoomIds.has(roomId)) return;
+      roomDisposers.forEach(({ room }, roomId) => {
+        if (nextRooms.get(roomId) === room) return;
         removeRoomListeners(roomId);
         bootstrapRooms.delete(roomId);
         removeRoomFromIndex(roomId);
       });
 
-      const addedRooms = roomIds
-        .map((roomId) => mx.getRoom(roomId))
-        .filter(isJoinedTimelineRoom)
-        .filter((room) => !roomDisposers.has(room.roomId));
+      const addedRooms = [...nextRooms.values()].filter((room) => !roomDisposers.has(room.roomId));
       addedRooms.forEach(addRoomListeners);
       sortRoomsByActivity(addedRooms);
       if (effectSessionId && addedRooms.length > 0) {
@@ -720,7 +726,7 @@ export const useCrossRoomThreadIndex = () => {
       } else {
         scheduleRoomBootstrap(addedRooms);
       }
-      if (nextRoomIds.size === 0 && bootstrapRooms.size === 0 && idleHandle === undefined) {
+      if (nextRooms.size === 0 && bootstrapRooms.size === 0 && idleHandle === undefined) {
         setSnapshot((current) =>
           current.bootstrapped ? current : { ...current, bootstrapped: true }
         );
@@ -732,11 +738,13 @@ export const useCrossRoomThreadIndex = () => {
 
     const handleMembership = (room: Room) => {
       if (room.getMyMembership?.() === 'join') {
+        if (mx.getRoom(room.roomId) !== room) return;
         syncJoinedRooms(joinedRoomIdsRef.current);
         enqueueRoomThreads(room);
         return;
       }
 
+      if (roomDisposers.get(room.roomId)?.room !== room) return;
       removeRoomListeners(room.roomId);
       removeRoomFromIndex(room.roomId);
     };
@@ -749,7 +757,9 @@ export const useCrossRoomThreadIndex = () => {
       });
     };
     const unsubscribePendingPins = subscribePendingPins(handlePinChange);
-    const unsubscribePendingTags = subscribePendingThreadTags(enqueueThread);
+    const unsubscribePendingTags = subscribePendingThreadTags((room, threadRootId) => {
+      if (mx.getRoom(room.roomId) === room) enqueueThread(room.roomId, threadRootId);
+    });
     const unsubscribeReceiptProof = onReceiptProofHydrated(mx, (roomId) => {
       if (!roomDisposers.has(roomId)) return;
       const room = mx.getRoom(roomId);
@@ -807,8 +817,7 @@ export const useCrossRoomThreadIndex = () => {
       if (!roomId) return;
 
       const room = mx.getRoom(roomId);
-      if (!room) return;
-      if (!roomDisposers.has(room.roomId)) return;
+      if (!room || roomDisposers.get(roomId)?.room !== room) return;
 
       if (schedulesChanged) {
         scheduleWatchers.get(roomId)?.refresh();
@@ -825,14 +834,10 @@ export const useCrossRoomThreadIndex = () => {
         if (typeof stateKey !== 'string') return;
         const parsed = parsePerTagStateKey(stateKey);
         const threadRootId = parsed?.threadRootId ?? stateKey;
-        if (hasPendingThreadTags(room.roomId, threadRootId, parsed?.tagName)) {
+        if (hasPendingThreadTags(room, threadRootId, parsed?.tagName)) {
+          observePendingThreadTagEcho(room, event);
           const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
-          settlePendingThreadTags(
-            room.roomId,
-            threadRootId,
-            liveContent ?? { tags: {} },
-            parsed?.tagName
-          );
+          settlePendingThreadTags(room, threadRootId, liveContent ?? { tags: {} }, parsed?.tagName);
         }
         enqueueThread(room.roomId, threadRootId);
       }

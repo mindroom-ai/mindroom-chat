@@ -98,8 +98,8 @@ export function useResolveReturn(
     const view = arrived && !paused ? host.current : null;
     const unwatchScroll = view && watchScrollMovement(view, stop);
     frame.refresh = refreshRef.current = refresh;
-    const unsubscribe = subscribePendingThreadTags((roomId, rootId) => {
-      if (roomId === frame.room.roomId && rootId === frame.root) refresh();
+    const unsubscribe = subscribePendingThreadTags((changedRoom, rootId) => {
+      if (changedRoom === frame.room && rootId === frame.root) refresh();
     });
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') stop();

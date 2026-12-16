@@ -1,49 +1,60 @@
 import { style } from '@vanilla-extract/css';
-import { recipe } from '@vanilla-extract/recipes';
-import { DefaultReset, color, config, toRem } from 'folds';
-import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
+import { color, config, toRem } from 'folds';
+import { artworkWidth, dividerInset } from '../../ui/FileIdentity.css';
 
-// Icon row on top, extra detail (progress, error) stacked below it.
-const stackedRows = style({
-  display: 'flex',
-  flexFlow: 'column',
-  minWidth: 0,
-});
+const thumbSize = toRem(36);
+const rowGap = toRem(10);
+const rowInset = toRem(6);
+const detailInset = `calc(${artworkWidth} + ${rowGap})`;
 
-// One file in the upload board: icon, name and actions on top, progress or error below.
-export const UploadCard = recipe({
-  base: [
-    DefaultReset,
-    glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
-    stackedRows,
-    {
-      rowGap: config.space.S200,
-      paddingBlock: config.space.S200,
-      paddingInline: config.space.S300,
-      borderRadius: config.radii.R400,
-    },
-  ],
-  variants: {
-    outlined: {
-      true: glassOutline,
-    },
-  },
+export const UploadCard = style({
+  minInlineSize: 0,
+  paddingBlock: config.space.S100,
+  paddingInline: rowInset,
+  vars: { [artworkWidth]: toRem(30), [dividerInset]: `calc(${rowInset} + ${detailInset})` },
 });
+export const WithPreview = style({ vars: { [artworkWidth]: thumbSize } });
+
+export const Row = style({ display: 'flex', alignItems: 'center', gap: rowGap });
+export const Details = style({ flex: '1 1 auto', minInlineSize: 0 });
+export const Extra = style({ marginInlineStart: detailInset, paddingBlockEnd: config.space.S100 });
 
 export const UploadCardError = style({
   display: 'flex',
   alignItems: 'flex-start',
   gap: config.space.S100,
   color: color.Critical.Main,
-  minWidth: 0,
+  minInlineSize: 0,
   overflowWrap: 'anywhere',
 });
 
 // A square thumbnail for an image upload, in the place of its file-type icon.
 export const UploadCardPreview = style({
   flexShrink: 0,
-  inlineSize: toRem(36),
-  blockSize: toRem(36),
+  inlineSize: thumbSize,
+  blockSize: thumbSize,
   objectFit: 'cover',
   borderRadius: config.radii.R300,
+});
+
+export const ProgressLine = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  columnGap: toRem(7),
+  rowGap: toRem(2),
+  fontVariantNumeric: 'tabular-nums',
+});
+
+export const Meter = style({
+  flex: `0 1 ${toRem(88)}`,
+  minInlineSize: toRem(26),
+});
+
+export const Remove = style({
+  flexShrink: 0,
+  minInlineSize: toRem(36),
+  minBlockSize: toRem(36),
+  paddingInline: 0,
+  '@media': { '(pointer: coarse)': { minInlineSize: toRem(44), minBlockSize: toRem(44) } },
 });

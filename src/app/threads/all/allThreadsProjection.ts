@@ -174,7 +174,7 @@ export const createCheckpointProjections = () => {
           let inputs: ReturnType<typeof threadInputs> | undefined;
           const schedule = getThreadScheduledStatus(statusMap, id);
           const detached = observed.local && detachedRevisions(room, observed.local);
-          const reusable = !hasPendingThreadTags(roomId, id);
+          const reusable = !hasPendingThreadTags(room, id);
           const cached = fact && reusable && rows.get(fact);
           const sameDetached = cached && sameItems(cached.detached, detached);
           if (
