@@ -1551,7 +1551,7 @@ function RoomContent() {
                     onKeepThread={keepMain}
                     keepThreadOverview={overviewOrigin}
                     allowKeepDrag={secondFits}
-                    onSwapThreads={secondShown ? swapThreads : undefined}
+                    onSwapThreads={secondShown && second.verified ? swapThreads : undefined}
                     {...headerPanels}
                   />
                 </AttachmentDockContext>

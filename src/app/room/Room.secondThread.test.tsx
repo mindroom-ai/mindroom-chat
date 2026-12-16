@@ -761,6 +761,7 @@ describe('the second thread beside the open one', () => {
     await renderRoom('$a');
     expect(panel()).not.toBeNull();
     expect(screen.queryByTestId('b-composer')).toBeNull();
+    expect(state.view?.onSwapThreads).toBeUndefined();
     expect(announcers()).toEqual(['$a']);
     expect(state.reportUnavailable).toBeTypeOf('function');
     await act(async () => state.reportUnavailable?.());
