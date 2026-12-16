@@ -8,6 +8,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
+import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
 import {
   CHROMIUM_WITH_SCROLLBARS,
@@ -765,6 +766,51 @@ test.describe.serial('Space Threads overview', () => {
       await expect(picker).toHaveAccessibleName(`Post to ${names[0]}`);
       expect(await selectedNameEms()).toBeGreaterThanOrEqual(2);
     } finally {
+      await context.close();
+    }
+  });
+
+  test('keeps the phone destination caption while an attachment send locks the picker', async ({
+    browser,
+  }) => {
+    const { user } = workspace;
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Paper Studio' });
+    const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name: 'Notes' });
+    await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+    // Room mode leaves the editor visible during a send instead of opening the pending thread.
+    await sendStateEvent(HOMESERVER, user.accessToken, roomId, 'io.mindroom.thread_mode', '', {
+      mode: 'room',
+    });
+
+    const { context, page } = await openInContext(browser, PHONE, 'dark-theme', user);
+    let releaseUpload!: () => void;
+    const uploadGate = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    try {
+      await page.route('**/_matrix/media/*/upload**', async (route) => {
+        await uploadGate;
+        await route.continue();
+      });
+      await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
+      const composer = page.locator('[data-space-composer]');
+      const header = composer.locator('[data-composer-header]');
+      const picker = header.getByRole('button', { name: 'Post to Notes', exact: true });
+      const caption = header.getByText('Post to:', { exact: true });
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
+
+      await attachFiles(page, composer, 'notes.txt');
+      await composer.getByRole('button', { name: 'Send message', exact: true }).tap();
+      await expect(picker).toHaveCount(0);
+      await expect(header.getByText('Notes', { exact: true })).toBeVisible();
+      await expect(caption).toBeVisible();
+
+      releaseUpload();
+      await expect(picker).toBeVisible();
+      await expect(caption).toBeHidden();
+    } finally {
+      releaseUpload();
       await context.close();
     }
   });

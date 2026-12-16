@@ -302,7 +302,7 @@ globalStyle(`${editorHeader} > ${ComposerDestinationFrame} > ${ComposerDestinati
 });
 // Match selectable destinations even without a recent row (and therefore no container).
 globalStyle(
-  `${editorHeader} ${ComposerDestination}:has(> ${DestinationPicker}) > ${DestinationLabel}`,
+  `${editorHeader} ${ComposerDestination}:has(> [data-space-composer-picker]) > ${DestinationLabel}`,
   {
     '@media': { [phoneViewport]: { display: 'none' } },
   }
