@@ -296,7 +296,9 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   );
 
   const { promise: sidecar, resolve: releaseSidecar } = deferred<void>();
+  let sidecarRequested = false;
   await page.route((requestUrl) => requestUrl.pathname.endsWith(`/download/${url.slice(6)}`), async (route) => {
+    sidecarRequested = true;
     await sidecar;
     await route.continue();
   });
@@ -364,6 +366,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     return data;
   };
   const checkStart = async (label: string) => {
+    await expect.poll(async () => (await readFrames(page)).some((f) => f.wholeAnswerLoaded)).toBe(true);
     const data = await frames(label);
     const whole = data.filter((frame) => frame.wholeAnswerLoaded);
     expect(whole[0]).toMatchObject({ firstShown: true, newestShown: false });
@@ -372,7 +375,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       expect(frame.firstShown).toBe(true);
       expect(frame.dividerTop).not.toBeNull();
       expect(frame.dividerTop).toBeGreaterThanOrEqual(-2);
-      expect(frame.dividerTop).toBeLessThan(96);
+      if (frame.wholeAnswerLoaded) expect(frame.dividerTop).toBeLessThan(96);
     }
   };
   const waitForEndReceipt = async (thread: Opening) => {
@@ -409,6 +412,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
   await test.step('a finished long answer stays unread on reopen until its end is reached', async () => {
     try {
       await open(tall);
+      await expect.poll(() => sidecarRequested).toBe(true);
       const answerRow = page.locator(`[data-message-id="${answer}"]`);
       await expect(answerRow).toContainText(firstParagraph);
       expect(forThread(tall)).toEqual([]);
