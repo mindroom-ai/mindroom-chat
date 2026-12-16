@@ -22,8 +22,7 @@ export const hasThreadOpeningPreviewInView = (
   for (const preview of scroller.querySelectorAll(`[${LONG_TEXT_PREVIEW_ATTRIBUTE}]`)) {
     const row = preview.closest('[data-message-id]');
     const index = indices.get(row?.getAttribute('data-message-id') ?? '');
-    if (firstUnreadIndex !== undefined && index !== undefined && index < firstUnreadIndex)
-      continue;
+    if (firstUnreadIndex !== undefined && index !== undefined && index < firstUnreadIndex) continue;
     const box = row?.getBoundingClientRect();
     if (box && box.bottom > top && box.top < bottom) return true;
   }

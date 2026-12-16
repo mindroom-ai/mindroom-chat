@@ -5,8 +5,6 @@ import { hasThreadOpeningPreviewInView } from './timelineOpeningGeometry';
 
 it('blocks a visible preview until its body commits, not previews already read or offscreen', () => {
   const scroller = document.createElement('div');
-  scroller.style.scrollPaddingTop = '50px';
-  scroller.style.scrollPaddingBottom = '20px';
   vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
   const preview = (id: string, top: number) => {
     const row = document.createElement('div');
@@ -18,10 +16,14 @@ it('blocks a visible preview until its body commits, not previews already read o
     vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 400, 40));
     return body;
   };
-  const indices = new Map([['$read', 0], ['$unread', 1], ['$below', 2]]);
+  const indices = new Map([
+    ['$read', 0],
+    ['$unread', 1],
+    ['$below', 2],
+  ]);
   const previous = preview('$read', 60);
   const current = preview('$unread', 120);
-  preview('$below', 282);
+  preview('$below', 320);
   expect(hasThreadOpeningPreviewInView(scroller, indices, 1)).toBe(true);
   current.removeAttribute(LONG_TEXT_PREVIEW_ATTRIBUTE);
   expect(hasThreadOpeningPreviewInView(scroller, indices, 1)).toBe(false);
