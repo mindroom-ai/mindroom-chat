@@ -2275,6 +2275,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vista compacta",
+        "useRoomDefault": "Usar a vista predefinida da sala",
         "threadFiltersActive": "Filtros de tópicos (ativos)",
         "mindroomSettings": "Definições do MindRoom"
       },
@@ -2651,6 +2652,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usar o modelo da sala",
+        "currentChoiceUnknown": "Ainda não se sabe qual modelo esta conversa está usando.",
         "effort": "Esforço",
         "effortFor": "Esforço de {{model}}",
         "effortLevel": "Esforço: {{level}}",

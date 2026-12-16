@@ -2221,6 +2221,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Kompakt görünüm",
+        "useRoomDefault": "Odanın varsayılan görünümünü kullan",
         "threadFiltersActive": "Konu filtreleri (etkin)",
         "mindroomSettings": "MindRoom ayarları"
       },
@@ -2560,6 +2561,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Odanın modelini kullan",
+        "currentChoiceUnknown": "Bu ileti dizisinin şu anki modeli henüz bilinmiyor.",
         "effort": "Çaba",
         "effortFor": "{{model}} için çaba",
         "effortLevel": "Çaba: {{level}}",

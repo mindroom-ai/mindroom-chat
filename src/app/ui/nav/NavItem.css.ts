@@ -1,6 +1,7 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { motion } from '../styles/Motion.css';
 
 const variant = (name: 'Background' | 'Surface' | 'SurfaceVariant' | 'Primary' | 'Secondary') => ({
@@ -20,6 +21,9 @@ const fillingFlex = { ...centeredFlex, flexGrow: 1, minWidth: 0 } as const;
 /** Every sidebar row, whatever its variant: the hook for rules about what sits inside it. */
 const NavItemRow = style({});
 
+export const navItemMinBlockSizeVar = createVar();
+export const navItemMinBlockSize = fallbackVar(navItemMinBlockSizeVar, toRem(36));
+
 // A sidebar row. Its action (NavButton or NavLink) fills it; NavItemOptions sit at its end.
 export const NavItem = recipe({
   base: [
@@ -28,7 +32,7 @@ export const NavItem = recipe({
     centeredFlex,
     {
       position: 'relative',
-      minBlockSize: toRem(36),
+      minBlockSize: navItemMinBlockSize,
       inlineSize: '100%',
       // Rows read at body size T300 (14 px) in medium weight, as in docs/design/reference/home.png:
       // at 500 a row's text matches the reference's width and ink to the pixel, at 400 it has
@@ -65,11 +69,9 @@ export const NavItem = recipe({
     },
     radii: {
       '0': { borderRadius: 0 },
-      '300': { borderRadius: config.radii.R300 },
-      // Page navigation rows have 12px corners (docs/design/reference/room-dark.png: the open
-      // row fits 12.2px), folds' R500. Callers ask for a row with "400", so that name takes it.
-      '400': { borderRadius: config.radii.R500 },
-      '500': { borderRadius: config.radii.R500 },
+      '300': { borderRadius: corner.control },
+      '400': { borderRadius: corner.row },
+      '500': { borderRadius: corner.card },
       Pill: { borderRadius: config.radii.Pill },
     },
     highlight: {
@@ -108,7 +110,7 @@ export const NavItemContent = style([
   fillingFlex,
   {
     gap: config.space.S200,
-    minBlockSize: toRem(36),
+    minBlockSize: navItemMinBlockSize,
     paddingInline: config.space.S200,
   },
 ]);

@@ -11,6 +11,7 @@ import {
   menuSurface,
   overlaySurface,
 } from '../ui/glass/Surface.css';
+import { corner } from '../ui/styles/corners';
 import {
   ThreadMenu,
   ThreadMenuDetails,
@@ -37,7 +38,7 @@ vi.mock('@vanilla-extract/css', async (original) => ({
 
 it('gives floating surfaces only an overridable radius, without clipping or menu vars', () => {
   expect(rules.get(overlaySurface)).toStrictEqual({
-    selectors: { ':where(&)': { borderRadius: menuRadius } },
+    selectors: { ':where(&)': { borderRadius: corner.dialog } },
   });
 });
 
@@ -57,7 +58,7 @@ it('shares concentric rem corners and divider insets across menus and toolbar po
   expect(dividerMargin).not.toBe(config.space.S0);
   expect(rules.get(menuItemSurface)).toMatchObject({
     selectors: {
-      '&&': { borderRadius: fallbackVar(rowRadius, config.radii.R300) },
+      '&&': { borderRadius: fallbackVar(rowRadius, corner.control) },
     },
   });
   expect(rules.get(menuDividerSurface)).toMatchObject({
@@ -68,8 +69,8 @@ it('shares concentric rem corners and divider insets across menus and toolbar po
   expect(rules.get(floatingCardSurface)).toMatchObject({
     selectors: {
       '&&&': {
-        borderRadius: config.radii.R400,
-        vars: { [rowRadius]: config.radii.R300, [dividerMargin]: config.space.S0 },
+        borderRadius: corner.card,
+        vars: { [rowRadius]: corner.control, [dividerMargin]: config.space.S0 },
       },
     },
   });

@@ -13,7 +13,6 @@ import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
-import type { Room } from 'matrix-js-sdk';
 import { Avatar, Badge, Box, Icons, Text, config, toRem } from 'folds';
 import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
@@ -65,7 +64,7 @@ import type { PluginHeaderAction } from '../plugins/headerActions';
 import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
-import { roomThreadFilterBarHidden, type RoomViewMode } from '../navigation/roomViewMode';
+import { roomThreadFilterBarHidden } from '../navigation/roomViewMode';
 import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -91,7 +90,8 @@ import * as css from './RoomViewHeaderLayout.css';
 
 export type RoomViewHeaderProps = {
   hasMindroomAgents?: boolean;
-  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'>;
+  viewOverride?: Pick<ReturnType<typeof useRoomViewMode>, 'viewMode' | 'setViewMode'> &
+    Partial<Pick<ReturnType<typeof useRoomViewMode>, 'availableViewModes' | 'storedViewMode'>>;
   joinRequestCount?: number;
   /** The open thread, if any: the room's view switch does not apply inside a thread. */
   threadId?: string;
@@ -197,30 +197,15 @@ const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): stri
   return isDirect ? getDirectPath() : getHomePath();
 };
 
-/**
- * The room's view and its Compact and Threads switch: Compact shows threads as cards, Threads the
- * room's roots with a chip for each thread. Classic stays a stored choice (or Jump to Time); from
- * it the switch goes to Compact.
- */
-const useViewSwitch = (
-  room: Room,
-  hasMindroomAgents: boolean | undefined,
-  viewOverride: RoomViewHeaderProps['viewOverride']
-) => {
-  const stored = useRoomViewMode(room.roomId, hasMindroomAgents);
-  const { availableViewModes } = stored;
-  const { viewMode, setViewMode } = viewOverride ?? stored;
-  const fullMode: RoomViewMode | undefined = availableViewModes.includes('threaded')
-    ? 'threaded'
-    : availableViewModes.find((mode) => mode !== 'compact');
-  if (!availableViewModes.includes('compact') || fullMode === undefined) {
-    return { viewMode, viewSwitch: undefined };
-  }
-  const compact = viewMode === 'compact';
-  return {
-    viewMode,
-    viewSwitch: { compact, toggle: () => setViewMode(compact ? fullMode : 'compact') },
-  };
+const useHeaderRoomView = (roomId: string, viewOverride: RoomViewHeaderProps['viewOverride']) => {
+  const supplied = viewOverride?.availableViewModes !== undefined;
+  const fallback = useRoomViewMode(roomId, {
+    viewOverride: supplied ? viewOverride.viewMode : undefined,
+  });
+  const availableViewModes = viewOverride?.availableViewModes ?? fallback.availableViewModes;
+  const storedViewMode = supplied ? viewOverride.storedViewMode : fallback.storedViewMode;
+  const { viewMode, setViewMode } = viewOverride ?? fallback;
+  return { viewMode, setViewMode, availableViewModes, storedViewMode };
 };
 
 /**
@@ -268,17 +253,19 @@ export function RoomViewHeader({
     fixedPluginSlots
   );
   const mx = useMatrixClient();
-  const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents, viewOverride);
+  const { viewMode, setViewMode, availableViewModes, storedViewMode } = useHeaderRoomView(
+    room.roomId,
+    viewOverride
+  );
+  const compact = viewMode === 'compact';
+  const canSwitchView = !threadId && availableViewModes.includes('compact');
   const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
   const savedHidden = roomThreadFilterBarHidden(viewMode, hideFilterBar);
   const dismissReveal = savedHidden ? onDismissFilterBarReveal : undefined;
   const filterBarHidden = savedHidden && !dismissReveal;
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
-  const hasFilterBar =
-    !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));
-  const defaults = createDefaultRoomThreadFilterState(
-    viewMode === 'compact' ? 'compact' : 'threads'
-  );
+  const hasFilterBar = !threadId && (compact || (viewMode === 'threaded' && !!hasMindroomAgents));
+  const defaults = createDefaultRoomThreadFilterState(compact ? 'compact' : 'threads');
   const hiddenFiltersActive =
     hasFilterBar &&
     filterBarHidden &&
@@ -491,16 +478,28 @@ export function RoomViewHeader({
       ? t('roomTriggers.openActiveLabel', { total: activeTriggerCount })
       : t('roomTriggers.openOffLabel', { total: triggerCount });
   const listed: (RoomHeaderEntry | false | undefined)[] = [
-    viewSwitch &&
-      !threadId && {
-        id: 'viewSwitch',
-        label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
-        icon: CompactViewIcon,
-        placement: 'auto',
-        pressed: viewSwitch.compact,
-        active: viewSwitch.compact,
-        run: viewSwitch.toggle,
-        marker: 'data-room-view-switch',
+    // Classic is a stored choice or reached through Jump to Time.
+    canSwitchView && {
+      id: 'viewSwitch',
+      label: t('mindroomUi.threads.mindroomRoomViewHeader.compactView'),
+      icon: CompactViewIcon,
+      placement: 'auto',
+      pressed: compact,
+      active: compact,
+      run: () => setViewMode(compact ? 'threaded' : 'compact'),
+      marker: 'data-room-view-switch',
+    },
+    canSwitchView &&
+      storedViewMode !== undefined && {
+        id: 'resetView',
+        label: t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault'),
+        icon: Icons.Reload,
+        placement: 'menu',
+        marker: 'data-use-room-default',
+        run: (opener) => {
+          setViewMode(undefined);
+          if (opener) restoreFocusAfterDismiss(opener);
+        },
       },
     hasFilterBar && {
       id: 'filterBar',

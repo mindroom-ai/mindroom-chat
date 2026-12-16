@@ -2329,6 +2329,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Компактный вид",
+        "useRoomDefault": "Использовать вид комнаты по умолчанию",
         "threadFiltersActive": "Фильтры веток (активны)",
         "mindroomSettings": "Настройки MindRoom"
       },
@@ -2742,6 +2743,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Использовать модель комнаты",
+        "currentChoiceUnknown": "Пока неизвестно, какая модель используется в этой ветке.",
         "effort": "Усилие",
         "effortFor": "Усилие для {{model}}",
         "effortLevel": "Усилие: {{level}}",

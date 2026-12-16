@@ -268,8 +268,11 @@ test('resolving a thread takes its question out of Activity until something new 
 
   // The row goes though its thread still shows beside the list: resolving is the person's answer.
   await page.getByRole('main').getByRole('button', { name: 'Resolve', exact: true }).click();
-  await expect(page.getByRole('main').getByRole('button', { name: 'Resolved' })).toBeVisible();
+  const resolved = page.getByRole('main').getByRole('button', { name: 'Resolved' });
+  await expect(resolved).toBeVisible();
   await expect(questionRow).toHaveCount(0, { timeout: 30_000 });
+  // Wait for the resolution to reach the server so the mention gets a later timestamp.
+  await expect(resolved).toBeEnabled();
 
   await sendRoomMessage(HOMESERVER, fixture.agent.accessToken, fixture.roomId, {
     msgtype: 'm.text',

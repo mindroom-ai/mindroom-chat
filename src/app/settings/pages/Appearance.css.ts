@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
+import { color, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
 import { COMPACT_SETTINGS } from '../../ui/settings/scopeLabel.css';
 
@@ -13,7 +14,7 @@ export const AppearanceChoice = style([
       '&&': {
         maxInlineSize: '100%',
         minBlockSize: toRem(36),
-        borderRadius: config.radii.R400,
+        borderRadius: corner.field,
         justifyContent: 'space-between',
         color: color.SurfaceVariant.OnContainer,
       },

@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css';
-import { config } from 'folds';
+import { corner } from '../styles/corners';
 
 // Markers of the floating cards layout, whose rules are in shell/layout/floatingCardsLayout.css.ts:
 // the signed-in shell carries FloatingShell while the content shows as cards, and every page
@@ -14,5 +14,5 @@ export const PageSurface = style({});
 /** The divider between the navigation column and the page, which the gap replaces. */
 export const PageDivider = style({});
 
-/** A floating card's corner radius. */
-export const cardRadius = config.radii.R500;
+/** Outer corners of the page and side panels in the floating layout. */
+export const cardRadius = corner.panel;

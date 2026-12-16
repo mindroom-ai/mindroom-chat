@@ -524,6 +524,27 @@ describe('composer model picker', () => {
     expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Quick helper').id);
   });
 
+  it('requires a fresh choice if discovery changes the runtime under a highlighted model', async () => {
+    const offer = createState({ selectionUnknown: true });
+    await open(offer);
+    await keyDown(list()!, 'ArrowDown');
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(optionNamed('Quick helper').id);
+
+    const second = { ...runtime, id: 'runtime-two', deviceId: 'SECOND' };
+    const discovered = createState({ runtime: second, runtimes: [second] });
+    act(() => root.render(<ModelPicker state={discovered} />));
+    await keyDown(document.activeElement!, 'Enter');
+    expect(discovered.selectModel).not.toHaveBeenCalled();
+    expect(discovered.resetToRoomDefault).not.toHaveBeenCalled();
+    expect(list()).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
+
+    await click(trigger());
+    await keyDown(list()!, 'ArrowDown');
+    await keyDown(list()!, 'Enter');
+    expect(discovered.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
+  });
+
   it('supports arrow selection, Enter, and Escape from the list', async () => {
     const state = createState();
     await open(state);
@@ -735,6 +756,10 @@ describe('composer model picker', () => {
       models: [],
       inherited: [],
     });
+    vi.mocked(state.chooseRuntime).mockImplementation((id) => {
+      const chosen = state.runtimes.find((option) => option.id === id);
+      root.render(<ModelPicker state={{ ...state, runtime: chosen }} />);
+    });
     await open(state);
 
     const chooser = screen.getByRole('button', { name: 'Runtime' });
@@ -753,13 +778,18 @@ describe('composer model picker', () => {
     expect(trigger().getAttribute('aria-expanded')).toBe('true');
     await waitFor(() => expect(document.activeElement).toBe(chooser));
 
+    await click(
+      within(openRuntime()).getByRole('menuitemradio', { name: '@runtime:example.org on DESKTOP' })
+    );
+    expect(trigger().getAttribute('aria-expanded')).toBe('true');
+
     const choice = within(openRuntime()).getByRole('menuitemradio', {
       name: '@second-runtime:example.org on MOBILE',
     });
     fireEvent.pointerDown(choice);
     fireEvent.mouseDown(choice);
     fireEvent.click(choice);
-    expect(state.chooseRuntime).toHaveBeenCalledExactlyOnceWith('runtime-two');
+    expect(vi.mocked(state.chooseRuntime).mock.calls).toEqual([['runtime-one'], ['runtime-two']]);
     expect(screen.queryByRole('menu', { name: 'Runtime' })).toBeNull();
     expect(trigger().getAttribute('aria-expanded')).toBe('true');
     await waitFor(() => expect(document.activeElement).toBe(chooser));
@@ -791,6 +821,24 @@ describe('composer model picker', () => {
     act(() => root.render(<ModelPicker state={{ ...state, error }} />));
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Loading models');
     expect(container.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+  });
+
+  it('offers an explicit keyboard reset without marking or naming a current model', async () => {
+    const state = createState({ selectionUnknown: true, loading: true });
+    await open(state);
+    expect(screen.getByRole('button', { name: 'Choose model' })).toBe(trigger());
+    expect(screen.getByRole('status').textContent).toBe(
+      'This thread’s current model is not known yet.'
+    );
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('option', { selected: true })).toBeNull();
+    const reset = screen.getByRole('option', { name: /^Use room model/ });
+    expect(reset.getAttribute('aria-disabled')).toBe('false');
+    expect(list()?.getAttribute('aria-activedescendant')).toBe(reset.id);
+    await keyDown(list()!, 'Enter');
+    expect(state.resetToRoomDefault).toHaveBeenCalledOnce();
+    expect(state.selectModel).not.toHaveBeenCalled();
   });
 
   it('shows only loading status while discovery has no models to list', async () => {
@@ -928,6 +976,37 @@ describe('composer model picker', () => {
     expect(trigger()).toBe(document.activeElement);
   });
 
+  it('closes an open room offer instead of targeting the newly answering runtime', async () => {
+    await open(createState({ selectionUnknown: true }));
+    expect(list()).not.toBeNull();
+
+    const answering = { ...runtime, id: 'runtime-two', deviceId: 'SECOND' };
+    const state = createState({ runtime: answering, runtimes: [answering] });
+    act(() => root.render(<ModelPicker state={state} />));
+
+    expect(list()).toBeNull();
+    expect(state.selectModel).not.toHaveBeenCalled();
+    expect(state.resetToRoomDefault).not.toHaveBeenCalled();
+  });
+
+  it('keeps a model rejection visible after trying to switch runtimes while pending', async () => {
+    const state = createState({
+      runtimes: [runtime, { ...runtime, id: 'runtime-two', deviceId: 'SECOND' }],
+    });
+    await open(state);
+    await click(optionNamed('Quick helper'));
+    act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+
+    await click(screen.getByRole('button', { name: 'Runtime' }));
+    const choice = screen.queryByRole('menuitemradio', { name: '@runtime:example.org on SECOND' });
+    if (choice) await click(choice);
+
+    const error = 'Selection denied';
+    act(() => root.render(<ModelPicker state={{ ...state, error }} />));
+    expect(screen.getByRole('alert').textContent).toContain(error);
+    expect(state.chooseRuntime).not.toHaveBeenCalled();
+  });
+
   it('does not steal focus when a dismissed pending command later succeeds', async () => {
     const state = createState();
     const outside = document.createElement('input');
@@ -1034,6 +1113,34 @@ describe('composer model picker', () => {
         optionNamed(title).dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
       );
     };
+
+    it.each([false, true])(
+      'chooses explicit effort without a current level (mobile: %s)',
+      async (mobile) => {
+        const state = levelled({
+          selectionUnknown: true,
+          inherited: [{ entity: 'assistant', model: 'sol' }],
+        });
+        act(() =>
+          root.render(
+            <ScreenSizeProvider value={mobile ? ScreenSize.Mobile : ScreenSize.Desktop}>
+              <ModelPicker state={state} />
+            </ScreenSizeProvider>
+          )
+        );
+        await click(trigger());
+        expect(container.querySelector('[data-effort-entry]')).toBeNull();
+        expect(column()).toBeNull();
+        for (let step = 0; step < 4; step += 1) await keyDown(list()!, 'ArrowDown');
+        await keyDown(list()!, 'Enter');
+        expect(group()?.getAttribute('aria-label')).toBe('Effort for Sol');
+        expect(radios().every((row) => row.getAttribute('aria-checked') === 'false')).toBe(true);
+        const defaultLevel = radio('High, default');
+        expect(document.activeElement).toBe(defaultLevel);
+        await click(defaultLevel);
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('sol', 'high');
+      }
+    );
 
     it('shows no column while no model has levels', async () => {
       await open(createState());
@@ -1328,13 +1435,15 @@ describe('composer model picker', () => {
 
       await click(optionNamed(luna.display_name));
       const other = { ...runtime, id: 'runtime-two' };
-      act(() => root.render(<ModelPicker state={{ ...state, runtime: other }} />));
+      const switched = { ...state, runtime: other, runtimes: [other] };
+      act(() => root.render(<ModelPicker state={switched} />));
+      expect(list()).toBeNull();
+      await click(trigger());
       expect(group()).toBeNull();
-      expect(document.activeElement).toBe(list());
       await click(optionNamed(luna.display_name));
-      act(() => root.render(<ModelPicker state={{ ...state, models: [sol] }} />));
+      act(() => root.render(<ModelPicker state={{ ...switched, models: [sol] }} />));
       expect(group()).toBeNull();
-      act(() => root.render(<ModelPicker state={state} />));
+      act(() => root.render(<ModelPicker state={switched} />));
       expect(group()).toBeNull();
       expect(state.selectModel).not.toHaveBeenCalled();
     });
@@ -1520,6 +1629,26 @@ describe('composer model picker', () => {
         screen.getByRole('listbox').focus();
         await keyDown(list()!, 'ArrowRight');
         expect(document.activeElement).toBe(radio('Low, default'));
+        await click(radio('Medium'));
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
+      });
+
+      it('reopens explicitly previewed effort by touch while the current choice is unknown', async () => {
+        const state = levelled({ selectionUnknown: true, models: [luna] });
+        await openOnPhone(state);
+        expect(entry()).toBeNull();
+        await click(optionNamed(luna.display_name));
+        expect(column()?.getAttribute('data-mode')).toBe('view');
+
+        await click(back()!);
+        expect(document.activeElement).toBe(list());
+        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
+        expect(entry()?.getAttribute('aria-label')).toBe('Effort');
+        await click(entry()!);
+        expect(group()?.getAttribute('aria-label')).toBe('Effort for Luna');
+        expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+        expect(state.selectModel).not.toHaveBeenCalled();
+        expect(state.resetToRoomDefault).not.toHaveBeenCalled();
         await click(radio('Medium'));
         expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
       });

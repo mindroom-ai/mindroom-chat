@@ -2437,6 +2437,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "عرض مدمج",
+        "useRoomDefault": "استخدام العرض الافتراضي للغرفة",
         "threadFiltersActive": "عوامل تصفية سلاسل المحادثات (مفعّلة)",
         "mindroomSettings": "إعدادات MindRoom"
       },
@@ -2924,6 +2925,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "استخدام نموذج الغرفة",
+        "currentChoiceUnknown": "النموذج الحالي لهذا النقاش غير معروف بعد.",
         "effort": "الجهد",
         "effortFor": "الجهد لـ ⁨{{model}}⁩",
         "effortLevel": "الجهد: ⁨{{level}}⁩",

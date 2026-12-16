@@ -8,19 +8,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { createSessionId } from '../matrix/session/sessions';
 import { getRoomViewModeStorageKey, type RoomViewMode } from './roomViewMode';
-import { resolveEffectiveRoomViewMode, useRoomViewMode } from './useRoomViewMode';
-
-describe('resolveEffectiveRoomViewMode', () => {
-  it('preserves the account-scoped room preference', () => {
-    expect(resolveEffectiveRoomViewMode('classic', false)).toBe('classic');
-    expect(resolveEffectiveRoomViewMode('threaded', false)).toBe('threaded');
-  });
-
-  it('shows a direct message between people in Threads', () => {
-    expect(resolveEffectiveRoomViewMode('compact', true)).toBe('threaded');
-    expect(resolveEffectiveRoomViewMode('classic', true)).toBe('threaded');
-  });
-});
+import { isRoomInClassicView, useRoomViewMode } from './useRoomViewMode';
 
 describe('useRoomViewMode', () => {
   const userId = '@alice:example.org';
@@ -191,11 +179,21 @@ describe('useRoomViewMode', () => {
     expect(results.get(secondRoomId)?.viewMode).toBe('threaded');
   });
 
-  it('keeps the stored mode in a direct message whose m.direct partner is an agent not loaded yet', () => {
+  it('recognizes Classic for navigation only when it is an available personal choice', () => {
+    const roomId = '!classic-dm:example.org';
+    addRoom(roomId, [userId, '@mindroom_router:example.org']);
+    storeMode(roomId, 'classic');
+    const client = mx as unknown as MatrixClient;
+    expect(isRoomInClassicView(client, roomId, true)).toBe(false);
+    expect(isRoomInClassicView(client, roomId, false)).toBe(true);
+    storage.clear();
+    expect(isRoomInClassicView(client, roomId, false)).toBe(false);
+  });
+
+  it('opens a lazy agent DM in Compact before its m.direct partner loads', () => {
     const roomId = '!cold-agent-dm:example.org';
     addRoom(roomId, [userId]);
     directContent = { [agentId]: [roomId] };
-    storeMode(roomId, 'compact');
 
     render([roomId], [roomId]);
 

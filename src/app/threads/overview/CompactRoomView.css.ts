@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../../ui/InsetScrollbar.css';
 import {
@@ -94,7 +95,7 @@ export const EmptyState = style({
   justifyContent: 'center',
   minHeight: '8rem',
   padding: config.space.S400,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   border: `${config.borderWidth.B300} dashed ${color.SurfaceVariant.ContainerLine}`,
   color: color.SurfaceVariant.OnContainer,
 });
@@ -258,7 +259,7 @@ export const Card = style([
     padding: `${config.space.S200} ${config.space.S300}`,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     inlineSize: '100%',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
     vars: { [cardSurface]: color.SurfaceVariant.Container },
     backgroundColor: cardSurface,
     minInlineSize: 0,
@@ -305,7 +306,7 @@ export const CardButton = style([
     color: 'inherit',
     textAlign: 'start',
     cursor: 'pointer',
-    borderRadius: config.radii.R300,
+    borderRadius: corner.control,
     ':focus-visible': focusRing,
     selectors: { [`&${KEY_FOCUS}`]: focusRing },
   },

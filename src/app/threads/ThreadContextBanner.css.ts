@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
@@ -40,11 +41,17 @@ const whenCompact = (compact: CSSProperties) => ({
 const BannerLayout = style({
   margin: `0 ${config.space.S300} ${THREAD_BANNER_BOTTOM_MARGIN}`,
   padding: config.space.S300,
-  borderRadius: config.radii.R500,
+  borderRadius: corner.dialog,
   position: 'relative',
   pointerEvents: 'auto',
-  selectors: { [`&${Collapsed}`]: { width: 'fit-content', padding: config.space.S100 } },
-  '@media': { [shortViewport]: { padding: config.space.S200 } },
+  selectors: {
+    [`&${Collapsed}`]: {
+      width: 'fit-content',
+      padding: config.space.S100,
+      borderRadius: corner.card,
+    },
+  },
+  '@media': { [shortViewport]: { padding: config.space.S200, borderRadius: corner.composer } },
 });
 
 export const CompactHidden = style(whenCompact({ display: 'none' }));
@@ -310,7 +317,7 @@ const SummaryChangedTint = keyframes({
 });
 
 export const SummaryTextChanged = style({
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   animation: `${SummaryChangedTint} 2.4s ease-out`,
   '@media': {
     '(prefers-reduced-motion: reduce)': {
@@ -429,7 +436,7 @@ export const TriggerChip = style({
   maxWidth: '14rem',
   gap: config.space.S100,
   padding: `0 ${config.space.S100}`,
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   border: 'none',
   background: 'none',
   color: 'inherit',

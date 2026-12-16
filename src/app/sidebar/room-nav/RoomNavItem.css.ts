@@ -1,9 +1,12 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../ListNavigation.css';
 
 export const roomNotchInset = createVar();
 export const roomLeadingInset = createVar();
+export const roomDisclosureWidth = createVar();
+export const defaultRoomDisclosureWidth = toRem(24);
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
 export const RoomRow = style({
@@ -15,7 +18,7 @@ export const RoomRow = style({
       content: '""',
       position: 'absolute',
       insetInlineStart: fallbackVar(roomNotchInset, '0px'),
-      insetBlock: toRem(9),
+      insetBlock: `calc(${navItemMinBlockSize} / 4)`,
       inlineSize: toRem(2),
       borderRadius: config.radii.Pill,
       backgroundColor: fallbackVar(roomNotch, 'transparent'),
@@ -46,11 +49,32 @@ export const RoomGlyph = style({
     },
   },
 });
+export const RoomDisclosure = style({
+  selectors: {
+    [`${RoomRow} &&`]: {
+      position: 'relative',
+      alignSelf: 'stretch',
+      justifyContent: 'center',
+      flex: 'none',
+      inlineSize: fallbackVar(roomDisclosureWidth, defaultRoomDisclosureWidth),
+      padding: 0,
+      borderRadius: toRem(6),
+    },
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: '-2px' },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      // The built-in category hit slop must not reach the link or adjacent rows.
+      selectors: { [`${RoomRow} &&[aria-expanded]::after`]: { insetBlock: 0, insetInline: 0 } },
+    },
+  },
+});
 export const RoomContent = style({
   selectors: {
     [`${ListNavigation} &&`]: {
       paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
     },
+    [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineStart: 0 },
   },
 });
 export const RoomLabel = style({});
@@ -65,11 +89,6 @@ globalStyle(`${ListNavigation} ${RoomRow}[data-selected=true] ${RoomLabel}`, {
   color: 'inherit',
   opacity: 1,
   fontWeight: 600,
-});
-
-export const SubRoomBranch = style({
-  paddingInlineStart: config.space.S400,
-  vars: { [roomNotchInset]: '0px' },
 });
 
 /** Wraps a row avatar so an optional corner badge (such as an active-run dot) can sit over it. */

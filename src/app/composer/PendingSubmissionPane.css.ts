@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { SheetFooter } from '../ui/DialogChrome.css';
 import { Viewport } from '../ui/InsetScrollbar.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
@@ -35,7 +36,7 @@ export const FullPaneCard = style([
     maxInlineSize: toRem(520),
     maxBlockSize: '100%',
     overflow: 'hidden',
-    borderRadius: config.radii.R500,
+    borderRadius: corner.composer,
   },
 ]);
 export const RowPane = style({
@@ -65,7 +66,7 @@ export const Row = style({ paddingBlock: config.space.S200, paddingInline: confi
 export const CaptionPreview = style({
   backgroundColor: `color-mix(in srgb, ${color.Background.Container} 65%, transparent)`,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  borderRadius: config.radii.R300,
+  borderRadius: corner.row,
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
 });
