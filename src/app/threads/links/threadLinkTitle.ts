@@ -8,7 +8,7 @@ import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 /** Link labels use the thread title, never an excerpt from its messages. */
 export function getThreadLinkTitle(
   room: Room,
-  root: MatrixEvent,
+  root: MatrixEvent | undefined,
   thread: Thread | null,
   preferredSummaryInfo: ThreadSummaryInfo | undefined
 ) {

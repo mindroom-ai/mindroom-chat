@@ -158,20 +158,21 @@ it('omits an existing historical pair when opened from a cold overview card', as
   expect(unreadNetwork).toHaveBeenCalledTimes(1);
 });
 
-it.each([false, true])(
-  'uses the shared destination title and hides it when its author is ignored (cached: %s)',
-  async (cached) => {
+it.each(['live', 'cached', 'unloaded'])(
+  'uses a saved destination title with a %s root, but hides it for a known ignored author',
+  async (initialRoot) => {
     const { mx, room, root, append, title, show, ignoreAuthor } = setup();
     const target = root('$target', 1, AUTHOR);
-    if (cached)
+    if (initialRoot === 'cached')
       cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
-    else append(target);
+    else if (initialRoot === 'live') append(target);
     title('$target', 'Shared state title');
     for (const threadId of ['$source', '$target'])
       threadLinkIndex(mx).record(new MatrixEvent(marker(threadId)));
     show(<LinkedThreadsChip room={room} threadId="$source" />);
     fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
     expect(await screen.findByRole('button', { name: 'Shared state title' })).toBeTruthy();
+    if (initialRoot === 'unloaded') append(target);
     ignoreAuthor();
     expect(screen.queryByText('Shared state title')).toBeNull();
     expect(screen.queryByText('Raw message excerpt')).toBeNull();

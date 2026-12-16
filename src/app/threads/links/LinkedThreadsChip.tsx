@@ -39,9 +39,12 @@ function ConnectionRow({
   const ignored = useIgnoredUsers();
   const { thread, root } = useObservedThreadRoot(room, other.threadId);
   const sender = root?.getSender();
-  const visibleRoot = root && sender && !ignored.includes(sender) ? root : undefined;
+  const visibleRoot =
+    root && sender && !root.isRedacted() && !ignored.includes(sender) ? root : undefined;
   const title =
-    visibleRoot && getThreadLinkTitle(room, visibleRoot, thread, summaries.get(other.threadId));
+    !root || visibleRoot
+      ? getThreadLinkTitle(room, visibleRoot, thread, summaries.get(other.threadId))
+      : undefined;
   const untitledTs = title ? undefined : visibleRoot?.getTs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);

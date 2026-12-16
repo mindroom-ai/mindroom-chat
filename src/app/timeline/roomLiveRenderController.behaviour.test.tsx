@@ -19,6 +19,7 @@ import {
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
+import { MINDROOM_THREAD_LINK, linkRecordContent } from '../matrix/protocol/threadLinks';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
 
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
@@ -263,6 +264,23 @@ const NO_PIN = { count: 0, smooth: false };
 const UNCHANGED = { start: 0, end: 10 };
 
 describe('useRoomLiveRenderController, room view', () => {
+  it.each([MINDROOM_THREAD_LINK, 'm.room.encrypted'])(
+    'does not read or move the room on a %s marker arrival or echo',
+    (type) => {
+      vi.stubGlobal('document', { hasFocus: () => true });
+      const view = renderController();
+      const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID });
+      view.arrive(makeEvent('$link', { type, content }), true);
+      const echo = pending(makeEvent('~own-link', { type, content, sender: ME }));
+      view.echoAdded(echo);
+      echo.setStatus(null);
+      view.echoStatusChanged(echo);
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(view.ranges()).toEqual([]);
+      expect(view.pin()).toEqual(NO_PIN);
+    }
+  );
+
   it('sends a read receipt for a live message the reader sees', () => {
     vi.stubGlobal('document', { hasFocus: () => true });
     const view = renderController({ hideActivity: true });
