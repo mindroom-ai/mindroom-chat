@@ -1,3 +1,4 @@
+import { setTimeout as wait } from 'node:timers/promises';
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
@@ -60,24 +61,31 @@ const seed = async (tailLength: number, withOlder = false, tallPreview = false) 
   const human = (content: Record<string, unknown>) => send(reader.accessToken, content);
   const bot = (content: Record<string, unknown>) => send(agent.accessToken, content);
   const root = await bot({ body: 'Placeholder root' });
+  const ordered = (send: typeof human) => async (content: Record<string, unknown>) => {
+    // The thread breaks server timestamp ties by event ID, not fixture send order.
+    await wait(5);
+    return send(content);
+  };
+  const seedHuman = ordered(human);
+  const seedBot = ordered(bot);
   const relation = threadRelation(root);
   const older = withOlder
-    ? await human({ ...tall('Placeholder older reply'), ...relation })
+    ? await seedHuman({ ...tall('Placeholder older reply'), ...relation })
     : undefined;
-  const question = await human({ body: 'Placeholder question', ...relation });
-  const firstProgress = await bot({ body: 'Placeholder progress A', ...relation });
-  const secondProgress = await bot({ body: 'Placeholder progress B', ...relation });
-  await bot({ body: 'Placeholder progress C', ...relation });
+  const question = await seedHuman({ body: 'Placeholder question', ...relation });
+  const firstProgress = await seedBot({ body: 'Placeholder progress A', ...relation });
+  const secondProgress = await seedBot({ body: 'Placeholder progress B', ...relation });
+  await seedBot({ body: 'Placeholder progress C', ...relation });
   const preview = (body: string) => (tallPreview ? tall(body) : { body });
-  const answer = await bot({ ...preview('Placeholder answer'), ...relation });
-  const readerReply = await human({ ...preview('Placeholder reader reply'), ...relation });
+  const answer = await seedBot({ ...preview('Placeholder answer'), ...relation });
+  const readerReply = await seedHuman({ ...preview('Placeholder reader reply'), ...relation });
   const tail: string[] = [];
   /* eslint-disable no-await-in-loop */
   for (let i = 0; i < tailLength; i += 1) {
-    tail.push(await human({ ...tall(`Placeholder tail ${i}`), ...relation }));
+    tail.push(await seedHuman({ ...tall(`Placeholder tail ${i}`), ...relation }));
   }
   /* eslint-enable no-await-in-loop */
-  const empty = await human({ body: 'Placeholder empty root' });
+  const empty = await seedHuman({ body: 'Placeholder empty root' });
   return {
     reader,
     agent,
