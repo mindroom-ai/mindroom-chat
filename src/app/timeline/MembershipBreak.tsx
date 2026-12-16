@@ -60,13 +60,6 @@ export function MembershipBreak({ summary, open, onToggle }: MembershipBreakProp
   return <DashedTimelineDisclosure label={label} open={open} onToggle={onToggle} />;
 }
 
-const PILL_CLASS = {
-  membership: css.MembershipPill,
-  silent: css.SilentPill,
-  'silent-live': css.SilentLivePill,
-  pins: css.PinBatchPill,
-};
-
 export function DashedTimelineDisclosure({
   label,
   suffix,
@@ -92,7 +85,15 @@ export function DashedTimelineDisclosure({
       <span className={css.Line} />
       <Control
         type={onToggle ? 'button' : undefined}
-        className={PILL_CLASS[variant]}
+        className={
+          live
+            ? css.SilentLivePill
+            : silent
+              ? css.SilentPill
+              : variant === 'pins'
+                ? css.PinBatchPill
+                : css.MembershipPill
+        }
         data-message-disclosure-toggle={onToggle ? '' : undefined}
         aria-expanded={onToggle ? open : undefined}
         onClick={onToggle}

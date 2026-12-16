@@ -1664,9 +1664,24 @@ const waitForCondition = async (condition: () => boolean, cycles = 500) => {
 };
 
 const emitClientSync = (current = 'SYNCING', previous = 'SYNCING', data?: SyncStateData) => {
-  const syncHandler = matrixClientMock.on.mock.calls.find(([event]) => event === 'sync')?.[1] as
-    ((currentState: string, previousState: string, data?: SyncStateData) => void) | undefined;
-  syncHandler?.(current, previous, data);
+  matrixClientMock.getSyncState.mockReturnValue(current);
+  matrixClientMock.getSyncStateData.mockReturnValue(data ?? null);
+  // The room and provider share a client in the SDK. Deliver sync to both, not just the first hook.
+  const removed = new Set(
+    [...matrixClientMock.removeListener.mock.calls, ...matrixClientMock.off.mock.calls]
+      .filter(([event]) => event === 'sync')
+      .map(([, listener]) => listener)
+  );
+  for (const [event, listener] of matrixClientMock.on.mock.calls.slice()) {
+    if (event === 'sync' && !removed.has(listener)) {
+      const syncHandler = listener as (
+        state: string,
+        prev: string,
+        details?: SyncStateData
+      ) => void;
+      syncHandler(current, previous, data);
+    }
+  }
 };
 
 beforeEach(() => {
