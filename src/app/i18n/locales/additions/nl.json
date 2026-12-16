@@ -2026,6 +2026,7 @@
         "profileChanges_other": "{{count}} profielwijzigingen"
       },
       "questionCard": {
+        "recommended": "Aanbevolen",
         "title": "Vraag",
         "waiting": "Wacht op jou",
         "answered": "Beantwoord",
@@ -2928,6 +2929,7 @@
       "nextThread": "Volgende thread selecteren",
       "openThread": "Naar de threads, daarna de geselecteerde openen",
       "openThreadBeside": "De geselecteerde thread in een tweede kolom openen",
+      "answerRecommendedQuestion": "Het aanbevolen antwoord kiezen",
       "leaveThread": "Open thread verlaten, daarna de threads",
       "resolveThread": "Open of geselecteerde thread oplossen of heropenen",
       "undoResolve": "Oplossen van de thread ongedaan maken",

@@ -209,8 +209,11 @@ describe('the shortcut table', () => {
     expect(moveStep(press({ key: 'ArrowDown', altKey: true }))).toBeUndefined();
   });
 
-  it('gives every chord its own keys', () => {
-    const keys = SHORTCUT_IDS.map((id) => SHORTCUTS[id].keys);
+  it('only shares Mod+Enter with the pane-scoped fallback', () => {
+    expect(SHORTCUTS.answerRecommendedQuestion.keys).toBe(SHORTCUTS.openThreadBeside.keys);
+    const keys = SHORTCUT_IDS.filter((id) => id !== 'answerRecommendedQuestion').map(
+      (id) => SHORTCUTS[id].keys
+    );
     expect(new Set(keys).size).toBe(keys.length);
   });
 });
@@ -232,6 +235,7 @@ describe('formatShortcut and ariaShortcut', () => {
     ['nextThread', '⌘⌥↓', 'Ctrl+Alt+↓'],
     ['openThread', '⌥→', 'Alt+→'],
     ['openThreadBeside', '⌘↵', 'Ctrl+Enter'],
+    ['answerRecommendedQuestion', '⌘↵', 'Ctrl+Enter'],
     ['leaveThread', '⌥←', 'Alt+←'],
     ['focusComposer', 'Esc', 'Esc'],
     ['zoomIn', '⌘+', 'Ctrl++'],

@@ -1978,6 +1978,7 @@
         "profileChanges_other": "{{count}} 次资料更改"
       },
       "questionCard": {
+        "recommended": "推荐",
         "title": "问题",
         "waiting": "等你回答",
         "answered": "已回答",
@@ -2833,6 +2834,7 @@
       "nextThread": "选中下一个讨论串",
       "openThread": "前往讨论串列表，再打开选中的讨论串",
       "openThreadBeside": "在第二栏打开选中的讨论串",
+      "answerRecommendedQuestion": "选择推荐答案",
       "leaveThread": "离开当前讨论串，再离开讨论串列表",
       "resolveThread": "解决或重新打开当前或选中的讨论串",
       "undoResolve": "撤消讨论串的已解决标记",

@@ -2074,6 +2074,7 @@
         "profileChanges_other": "{{count}} changements de profil"
       },
       "questionCard": {
+        "recommended": "Recommandé",
         "title": "Question",
         "waiting": "Vous attend",
         "answered": "Réponse donnée",
@@ -3023,6 +3024,7 @@
       "nextThread": "Sélectionner le fil suivant",
       "openThread": "Aller aux fils, puis ouvrir le fil sélectionné",
       "openThreadBeside": "Ouvrir le fil sélectionné dans une deuxième colonne",
+      "answerRecommendedQuestion": "Choisir la réponse recommandée",
       "leaveThread": "Quitter le fil ouvert, puis les fils",
       "resolveThread": "Résoudre ou rouvrir le fil ouvert ou sélectionné",
       "undoResolve": "Annuler la résolution du fil",
