@@ -171,7 +171,8 @@ describe('feature ownership architecture', () => {
       violator,
       "thread.initialEventsFetched = true; thread['replayEvents'] = null; room['addLiveEvents']([]);"
     );
-    expect(memberOwnership([violator]).threadState).toEqual([
+    const fixture = memberOwnership([violator]);
+    expect(fixture.threadState).toEqual([
       {
         file: appRelativePath(violator),
         accesses: [
@@ -180,6 +181,10 @@ describe('feature ownership architecture', () => {
         ],
       },
     ]);
+    expect(fixture.roomOperations).toEqual([
+      { file: appRelativePath(violator), accesses: [{ name: 'addLiveEvents', kind: 'call' }] },
+    ]);
+    expect(fixture.timelineInsertion).toEqual([]);
 
     const { threadState, roomOperations, timelineInsertion } = memberOwnership(
       walkProductionSources(APP_ROOT)
