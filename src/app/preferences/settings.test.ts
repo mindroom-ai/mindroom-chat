@@ -43,6 +43,35 @@ describe('getSettings', () => {
     storageValue = null;
   });
 
+  it.each([
+    [{ useSystemTheme: true, pageZoom: 90 }, undefined],
+    [{ useSystemTheme: false }, true],
+    [{ themeId: 'green-theme' }, true],
+    [{ lightThemeId: 'silver-theme', darkThemeId: 'green-theme' }, true],
+    [{ themeId: 'green-theme', applyThemeToConversations: false }, false],
+    [{ themeId: 'green-theme', applyThemeToConversations: null }, undefined],
+    [{ themeId: 'green-theme', applyThemeToConversations: 'false' }, undefined],
+  ] as const)('migrates stored %j to apply theme to conversations = %s', async (raw, expected) => {
+    const { getSettings } = await import('./settings');
+    storageValue = JSON.stringify(raw);
+    expect(getSettings().applyThemeToConversations).toBe(expected);
+    expect(storageValue).toBe(JSON.stringify(raw));
+  });
+
+  it('keeps conversation defaults unset through unrelated writes and a new workspace pick', async () => {
+    const { getSettings, setSettings } = await import('./settings');
+    setSettings({ ...getSettings(), pageZoom: 90 });
+    expect(JSON.parse(storageValue ?? '{}')).toHaveProperty('applyThemeToConversations', null);
+    expect(JSON.parse(storageValue ?? '{}')).not.toHaveProperty('conversationAppearance');
+    setSettings({ ...getSettings(), themeId: 'green-theme', useSystemTheme: false });
+    expect(getSettings()).toMatchObject({
+      themeId: 'green-theme',
+      useSystemTheme: false,
+      applyThemeToConversations: undefined,
+      conversationAppearance: undefined,
+    });
+  });
+
   it('turns the voice key on until the person switches it off', async () => {
     const { getSettings } = await import('./settings');
     storageValue = null;

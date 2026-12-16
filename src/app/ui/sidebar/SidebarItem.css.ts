@@ -2,7 +2,7 @@ import { createVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { corner } from '../styles/corners';
-import { DARK_THEMES } from '../../preferences/themeNames';
+import { inDarkTheme } from '../../preferences/themeNames';
 import { motion } from '../styles/Motion.css';
 import { shortViewport } from '../styles/shortViewport';
 
@@ -143,9 +143,8 @@ const railButtonFill = (tone: string, percent: number) =>
  */
 const pressed = `${sidebarItemRoot} &&:active`;
 
-/** A raised rail button that is hovered, focused or has its menu open, under `scope`. */
-const raisedEngaged = (scope: string) =>
-  [':hover', ':focus-visible', menuOpen].map((state) => `${scope}&&&${state}`).join(', ');
+/** A raised rail button that is hovered, focused or has its menu open. */
+const raisedEngaged = `&&&:is(:hover, :focus-visible, ${menuOpen})`;
 
 /** The 42 px rounded square that a rail entry's icon or avatar fills. */
 export const SidebarAvatar = recipe({
@@ -237,14 +236,14 @@ export const SidebarAvatar = recipe({
             backdropFilter: 'none',
             WebkitBackdropFilter: 'none',
           },
-          [raisedEngaged('')]: {
+          [raisedEngaged]: {
             backgroundColor: railButtonFill(color.Secondary.ContainerLine, 82),
           },
           // room-dark.png: on dark rails the button barely lifts off the rail; its rim shows it.
-          [`${DARK_THEMES} &&&`]: {
+          [inDarkTheme('&&&')]: {
             backgroundColor: railButtonFill(color.Background.ContainerHover, 10),
           },
-          [raisedEngaged(`${DARK_THEMES} `)]: {
+          [inDarkTheme(raisedEngaged)]: {
             backgroundColor: railButtonFill(color.Background.ContainerActive, 50),
           },
         },

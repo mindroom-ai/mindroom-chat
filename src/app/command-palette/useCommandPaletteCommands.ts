@@ -88,8 +88,8 @@ export const useCommandPaletteCommands = ({
 }: CommandPaletteCommandsOptions): CommandPaletteCommands => {
   const { t, i18n } = useTranslation();
   const store = useStore();
-  const settings = useAtomValue(settingsAtom);
-  const { useSystemTheme } = useAtomValue(themeSettingsAtom);
+  const settings = useAtomValue(themeSettingsAtom);
+  const { useSystemTheme } = settings;
   // The chosen theme, not the one shown for a look: the check mark stays on what is stored.
   const themeId = useChosenTheme().id;
   const languageCode = useAppLanguageCode();
@@ -131,7 +131,7 @@ export const useCommandPaletteCommands = ({
               const current = store.get(settingsAtom);
               store.set(settingsAtom, {
                 ...current,
-                [settingSwitch.key]: !current[settingSwitch.key],
+                [settingSwitch.key]: !store.get(themeSettingsAtom)[settingSwitch.key],
               });
             }
           : () =>
@@ -158,7 +158,7 @@ export const useCommandPaletteCommands = ({
           themeId: theme.id,
           useSystemTheme: false,
         }),
-      // The whole app shows the highlighted theme; nothing is stored until it is chosen.
+      // Preview the workspace (and reading if themed); nothing is stored until chosen.
       preview: () => {
         store.set(themePreviewAtom, theme.id);
         return () => store.set(themePreviewAtom, undefined);

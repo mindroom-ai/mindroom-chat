@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "কর্মক্ষেত্রের থিম",
+        "conversations": "কথোপকথন",
+        "applyThemeToConversations": "কথোপকথনে থিম প্রয়োগ করুন",
+        "applyThemeDescription": "কথোপকথনসহ পুরো অ্যাপে কর্মক্ষেত্রের রং ব্যবহার করুন।",
+        "conversationAppearance": "কথোপকথনের চেহারা"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "ব্যক্তিগত প্যাক",

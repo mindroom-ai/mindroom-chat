@@ -619,6 +619,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Tema do espaço de trabalho",
+        "conversations": "Conversas",
+        "applyThemeToConversations": "Aplicar tema às conversas",
+        "applyThemeDescription": "Usa as cores do espaço de trabalho em toda a aplicação, incluindo nas conversas.",
+        "conversationAppearance": "Aspeto das conversas"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Pacote pessoal",

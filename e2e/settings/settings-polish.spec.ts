@@ -294,6 +294,7 @@ const pageLines = (dialog: Locator) =>
     return {
       titleBar: headers.length > 0 ? headers.some(lined) : null,
       rows: rows.length,
+      cardStarts: rows.filter((row) => row.matches(':first-child')).length,
       firstRowLines: insetRows.filter((row) => row.matches(':first-child')).length,
       insetRowLines: insetRows.length,
       rowBorders: rows.filter((row) => {
@@ -418,7 +419,7 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
   const lines = await pageLines(dialog);
   expect(lines.titleBar).toBe(false);
   expect(lines.firstRowLines).toBe(0);
-  expect(lines.insetRowLines).toBe(lines.rows - 2); // Theme and Display each start without a line.
+  expect(lines.insetRowLines).toBe(lines.rows - lines.cardStarts);
   expect(lines.insetRowLines).toBeGreaterThan(0);
   expect(lines.rowBorders).toBe(0);
   await page.keyboard.press('Escape');

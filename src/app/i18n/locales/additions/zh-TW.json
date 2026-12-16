@@ -591,6 +591,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "工作區主題",
+        "conversations": "對話",
+        "applyThemeToConversations": "將主題套用至對話",
+        "applyThemeDescription": "在整個應用程式中使用工作區配色，包括對話。",
+        "conversationAppearance": "對話外觀"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "個人包",

@@ -8,8 +8,9 @@ import {
   BUILTIN_DARK_THEMES,
   CUSTOM_THEME_ID,
   DARK_THEME_NAMES,
-  DARK_THEMES,
+  inDarkTheme,
 } from '../preferences/themeNames';
+import { DEFAULT_SETTINGS } from '../preferences/settings';
 
 // Read the actual rules and resolved palette values, not a second table of expected colors.
 const rules = new Map<string, StyleRule>();
@@ -60,7 +61,9 @@ it.each(['primary', 'critical'] as const)(
     expect(solid.selectors?.['&:not(:disabled):hover']?.backgroundColor).toBe(MainHover);
     expect(solid.selectors?.['&:not(:disabled):active']?.backgroundColor).toBe(MainActive);
     expect(
-      Object.keys(solid.selectors ?? {}).some((selector) => selector.includes(CUSTOM_THEME_ID))
+      Object.keys(solid.selectors ?? {}).some((selector) =>
+        selector.startsWith(`.${CUSTOM_THEME_ID}`)
+      )
     ).toBe(false);
   }
 );
@@ -84,10 +87,10 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
       for (const state of ['', ':not(:disabled):hover', ':not(:disabled):active']) {
         const selector = `&${state}`;
         const dark = isDark(name)
-          ? solid.selectors?.[`${BUILTIN_DARK_THEMES} ${selector}`]
+          ? solid.selectors?.[inDarkTheme(selector, BUILTIN_DARK_THEMES)]
           : undefined;
         const foreground = isDark(name)
-          ? (solid.selectors?.[`${BUILTIN_DARK_THEMES} &`]?.color ?? solid.color)
+          ? (solid.selectors?.[inDarkTheme('&', BUILTIN_DARK_THEMES)]?.color ?? solid.color)
           : solid.color;
         const fill =
           dark?.backgroundColor ??
@@ -101,7 +104,7 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
 
   if (isDark(name)) {
     it('keeps all 360 translucent tag hues readable over neutral surfaces', () => {
-      const pill = rules.get(pillClass)?.selectors?.[`${DARK_THEMES} &`];
+      const pill = rules.get(pillClass)?.selectors?.[inDarkTheme('&')];
       const { color: foreground, backgroundColor: fill } = pill ?? {};
       if (typeof foreground !== 'string' || typeof fill !== 'string')
         throw new Error('Missing dark pill colors');
@@ -122,3 +125,33 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
     });
   }
 });
+
+it.each(['light', 'dark'] as const)(
+  'keeps any workspace accent readable in %s conversations',
+  async (kind) => {
+    const { THEMES, resolveAppTheme, resolveDeploymentThemes } = await import('./useTheme');
+    const { readingSurfaces, themePalettes } = await import('./colors.css');
+    const deployment = resolveDeploymentThemes({
+      customTheme: { palette: { Primary: { Main: '#777' } } },
+    });
+    for (const workspace of [...THEMES, deployment.customTheme!]) {
+      const reading = resolveAppTheme(
+        { ...DEFAULT_SETTINGS, conversationAppearance: kind },
+        deployment,
+        kind,
+        workspace.id
+      );
+      expect(reading.kind).toBe(kind);
+      expect(reading.workspace ?? reading).toBe(workspace);
+      const palette = reading.themePalette ?? themePalettes[kind];
+      expect(palette.surface).toBe(themePalettes[kind].surface);
+      for (const group of readingSurfaces[kind]) {
+        for (const surface of [group.Container, group.ContainerHover, group.ContainerActive]) {
+          contrast(palette.primary, surface, workspace.name);
+        }
+      }
+      contrast(palette.onPrimary, palette.primary, workspace.name);
+      contrast(palette.onPrimary, palette.primaryHover, workspace.name);
+    }
+  }
+);

@@ -661,6 +661,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "سمة مساحة العمل",
+        "conversations": "المحادثات",
+        "applyThemeToConversations": "تطبيق السمة على المحادثات",
+        "applyThemeDescription": "استخدام ألوان مساحة العمل في التطبيق كله، بما في ذلك المحادثات.",
+        "conversationAppearance": "مظهر المحادثات"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "الحزمة الشخصية",

@@ -605,6 +605,13 @@
       }
     },
     "settings": {
+      "appearance": {
+        "workspaceTheme": "Çalışma alanı teması",
+        "conversations": "Sohbetler",
+        "applyThemeToConversations": "Temayı sohbetlere uygula",
+        "applyThemeDescription": "Sohbetler dâhil uygulamanın tamamında çalışma alanının renklerini kullan.",
+        "conversationAppearance": "Sohbet görünümü"
+      },
       "emojisStickers": {
         "userPack": {
           "title": "Kişisel paket",
