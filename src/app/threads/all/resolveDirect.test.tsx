@@ -422,24 +422,31 @@ it('folds from the Grouped card menu into expanded Done without waiting for dism
   expect(page.onOpenThread).not.toHaveBeenCalled();
 });
 
-it('returns from the Resolve menu to the next Working card when Done is folded', async () => {
-  const page = setup('group', { foldedDone: true });
-  vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
-  const trigger = page.card('$b');
-  act(() => trigger.focus());
-  fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true });
-  const resolve = await page.findByRole('menuitem', { name: 'Resolve', exact: true });
-  act(() => resolve.focus());
-  await act(async () => fireEvent.click(resolve));
-  page.project();
+it.each(['Shift+F10', 'More + Enter'] as const)(
+  'returns from the Resolve menu opened with %s to the next Working card',
+  async (opener) => {
+    const page = setup('group', { foldedDone: true });
+    vi.spyOn(page.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$saved' });
+    const trigger =
+      opener === 'Shift+F10'
+        ? page.card('$b')
+        : page.row('$b').querySelector<HTMLElement>('[data-compact-thread-more]')!;
+    act(() => trigger.focus());
+    if (opener === 'Shift+F10') fireEvent.keyDown(trigger, { key: 'F10', shiftKey: true });
+    else fireEvent.click(trigger, { detail: 0 }); // The click dispatched by keyboard activation.
+    const resolve = await page.findByRole('menuitem', { name: 'Resolve', exact: true });
+    act(() => resolve.focus());
+    await act(async () => fireEvent.click(resolve));
+    page.project();
 
-  // The cue starts while the menu is still open; Escape cannot restore its removed trigger.
-  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $b'));
-  expect(trigger.isConnected).toBe(false);
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-  await waitFor(() => expect(document.activeElement).toBe(page.card('$c')));
-  expect(page.queryByRole('menu')).toBeNull();
-});
+    // The cue starts while the menu is still open; Escape cannot restore its removed trigger.
+    await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $b'));
+    expect(trigger.isConnected).toBe(false);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(page.card('$c')));
+    expect(page.queryByRole('menu')).toBeNull();
+  }
+);
 
 it.each([
   ['group', false],
