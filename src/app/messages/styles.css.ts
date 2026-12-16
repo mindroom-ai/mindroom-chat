@@ -15,7 +15,7 @@ export const MessageBase = style({
 });
 
 export const HistoricalActivity = style({
-  color: color.SurfaceVariant.OnContainer,
+  color: `color-mix(in srgb, ${color.Surface.OnContainer} 88%, transparent)`,
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 });
