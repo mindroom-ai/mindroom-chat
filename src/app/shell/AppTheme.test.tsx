@@ -3,6 +3,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { Provider as JotaiProvider, createStore } from 'jotai';
+import { createMemoryRouter } from 'react-router-dom';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -21,6 +22,7 @@ import { putSession, removeSession } from '../matrix/session/sessions';
 import { applyAppTheme } from '../theme/appliedTheme';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
+import { AUTH_ROUTE_ID } from './Router';
 
 vi.mock('@capacitor/splash-screen', () => ({ SplashScreen: { hide: vi.fn() } }));
 
@@ -29,6 +31,7 @@ vi.mock('../theme/appliedTheme', () => ({
 }));
 
 vi.mock('./Router', () => ({
+  AUTH_ROUTE_ID: 'authentication',
   createRouter: vi.fn(),
 }));
 
@@ -82,12 +85,15 @@ function ProvidedTheme() {
 /** The case's tree, unmounted after it so that it cannot react to a later case's changes. */
 let mounted: ReactTestRenderer | undefined;
 
-const renderTheme = (store = createStore()): ReactTestRenderer => {
+const renderTheme = (
+  store = createStore(),
+  router?: ReturnType<typeof createMemoryRouter>
+): ReactTestRenderer => {
   let renderer!: ReactTestRenderer;
   act(() => {
     renderer = create(
       <JotaiProvider store={store}>
-        <AppTheme>
+        <AppTheme router={router}>
           <ProvidedTheme />
         </AppTheme>
       </JotaiProvider>
@@ -264,6 +270,37 @@ describe('AppTheme', () => {
       removeSession(sessionId);
     });
     expect(lastApplied()).toBe(DarkTheme);
+  });
+
+  it('keeps deployment branding for Add account before and after the router mounts', async () => {
+    installColorScheme(false);
+    signIn();
+    const store = createStore();
+    store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
+    window.history.replaceState(null, '', '/login/?addAccount=1');
+    const router = createMemoryRouter(
+      [
+        { id: AUTH_ROUTE_ID, path: '/login/', element: null },
+        { path: '/home/', element: null },
+      ],
+      { initialEntries: ['/login/?addAccount=1'] }
+    );
+    try {
+      renderTheme(store);
+      expect(lastApplied()).toBe(GreenTheme);
+      act(() => mounted?.unmount());
+      const renderer = renderTheme(store, router);
+      expect(providedTheme(renderer)).toBe(GreenTheme.id);
+
+      // The router, not a second listener on window.location, owns navigation after startup.
+      await act(() => router.navigate('/home/'));
+      expect(providedTheme(renderer)).toBe(LightTheme.id);
+      await act(() => router.navigate('/login/?addAccount=1'));
+      expect(lastApplied()).toBe(GreenTheme);
+    } finally {
+      router.dispose();
+      window.history.replaceState(null, '', '/');
+    }
   });
 
   it('keeps a neutral reading scheme while previewing a workspace and switching the system', () => {

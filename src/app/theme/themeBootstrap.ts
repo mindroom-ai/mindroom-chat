@@ -27,6 +27,12 @@ const isUnauthRoute = (raw: string | undefined): boolean => {
   return UNAUTH_ROUTE_PATH_PATTERN.test(normalized);
 };
 
+/** The startup address, until the mounted router can supply the actual matched route. */
+export const isInitialAuthRoute = (
+  pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
+  hash = typeof window !== 'undefined' ? window.location.hash : undefined
+): boolean => isUnauthRoute(pathname) || isUnauthRoute(hash);
+
 const hasActiveStoredSession = (): boolean => {
   try {
     if (
@@ -70,7 +76,7 @@ export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
 ): Theme => {
-  const signedIn = !isUnauthRoute(pathname) && !isUnauthRoute(hash) && hasActiveStoredSession();
+  const signedIn = !isInitialAuthRoute(pathname, hash) && hasActiveStoredSession();
   return resolveAppTheme(
     signedIn ? getSettings() : undefined,
     resolveDeploymentThemes(readCachedClientConfig())
@@ -94,6 +100,7 @@ export const applyThemeToDom = (input: Theme | Pick<Theme, 'id'>): void => {
   html.classList.remove(CUSTOM_THEME_ID, ...THEMES.map((entry) => entry.id));
   html.classList.add(theme.id);
   html.dataset.themeKind = theme.kind;
+  body.dataset.themeKind = theme.kind;
 
   for (const key of appliedOverrideKeys) body.style.removeProperty(key);
   appliedOverrideKeys = [];

@@ -11,6 +11,7 @@ vi.mock('./statusBarTheme', () => statusBarTheme);
 
 import { DarkTheme, GreenTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
+import { BUILTIN_DARK_THEMES, inDarkTheme } from '../preferences/themeNames';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
 
@@ -56,6 +57,7 @@ describe('themeBootstrap', () => {
     delete document.documentElement.dataset.themeKind;
     delete document.documentElement.dataset.themeName;
     document.body.className = '';
+    delete document.body.dataset.themeKind;
     document.body.style.cssText = '';
     window.location.hash = '';
     window.localStorage.clear();
@@ -491,6 +493,7 @@ describe('themeBootstrap', () => {
     nativeSync.mockImplementationOnce(() => {
       expect([...root.classList]).toEqual(['desktop-shell', theme.id]);
       expect([...document.body.classList]).toEqual([configClass, varsClass, ...theme.classNames]);
+      expect(document.body.dataset.themeKind).toBe(theme.kind);
       expect(root.style.getPropertyValue('--app-bg-color')).toBe(theme.pageColor);
       const { style } = document.createElement('div');
       style.backgroundColor = theme.pageColor;
@@ -517,6 +520,32 @@ describe('themeBootstrap', () => {
       expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it('matches dark controls in the nearest theme, with Custom spared built-in colors', () => {
+    applyThemeToDom(DarkTheme);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const control = document.createElement('button');
+    container.append(control);
+    const dark = inDarkTheme('button');
+    const builtIn = inDarkTheme('button', BUILTIN_DARK_THEMES);
+    try {
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(true);
+      container.dataset.workspaceTheme = '';
+      container.dataset.themeKind = 'light';
+      expect(control.matches(dark)).toBe(false);
+      container.dataset.themeKind = 'dark';
+      container.classList.add('custom-theme');
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(false);
+      applyThemeToDom(LightTheme);
+      expect(control.matches(dark)).toBe(true);
+      expect(control.matches(builtIn)).toBe(false);
+    } finally {
+      container.remove();
     }
   });
 

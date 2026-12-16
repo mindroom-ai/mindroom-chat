@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type CSSProper
 import { atom, useAtomValue } from 'jotai';
 import { color } from 'folds';
 import { selectAtom } from 'jotai/utils';
+import { arePlainValuesEqual } from '../lib/arePlainValuesEqual';
 import { type Settings, settingsAtom } from '../preferences/settings';
 import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
@@ -200,10 +201,7 @@ const appearanceSettingsAtom = selectAtom(
     lightThemeId,
     darkThemeId,
   }),
-  (a, b) =>
-    Object.keys(a).every(
-      (key) => a[key as keyof AppearanceSettings] === b[key as keyof AppearanceSettings]
-    )
+  arePlainValuesEqual
 );
 
 const DARK_SCHEME_QUERY = '(prefers-color-scheme: dark)';
@@ -253,8 +251,8 @@ export const resolveAppTheme = (
   systemKind?: ThemeKind,
   previewId?: string
 ): Theme => {
+  if (!settings) return resolveSignedOutTheme(deploymentTheme, systemKind);
   const preview = getThemeById(previewId, customTheme);
-  if (!settings) return preview ?? resolveSignedOutTheme(deploymentTheme, systemKind);
 
   const workspace =
     preview ??
