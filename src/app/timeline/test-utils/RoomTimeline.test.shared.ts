@@ -1611,9 +1611,7 @@ const makeRoom = ({
     }),
     createThread,
     roomId,
-    client: {
-      getUserId: () => '@alice:example.org',
-    },
+    client: matrixClientMock,
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
     getOldestThreadedReceiptTs: () => Infinity,
