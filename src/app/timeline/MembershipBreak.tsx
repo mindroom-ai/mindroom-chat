@@ -113,7 +113,7 @@ export function DashedTimelineDisclosure({
   );
   return (
     <div
-      className={silent ? css.SilentBreak : css.MembershipBreak}
+      className={variant === 'silent' ? css.SilentBreak : css.MembershipBreak}
       data-membership-break={variant === 'membership' ? true : undefined}
       data-silent-run-break={silent ? '' : undefined}
     >

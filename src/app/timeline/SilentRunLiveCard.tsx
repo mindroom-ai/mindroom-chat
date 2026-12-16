@@ -92,6 +92,7 @@ export function SilentRunLiveCard({ fold: { live, room } }: { fold: LiveSilentRu
         }
         suffix={
           <span className={css.SilentLiveMeta}>
+            {' · '}
             <bdi>{formatWorkDuration(now - startedAt, locale)}</bdi>
             {!!toolCount && <> · {t('activity.toolCount', { count: toolCount })}</>}
           </span>

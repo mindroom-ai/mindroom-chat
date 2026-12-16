@@ -382,9 +382,9 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      if (!isSilentRunFold(membershipFold.fold))
-        return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      return SILENT_BREAK_ESTIMATE_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
+      return isDatedFold(membershipFold)
+        ? SILENT_BREAK_ESTIMATE_PX + dayPx()
+        : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
     }
     if (
       o.hiddenIds?.has(id) ||
@@ -451,9 +451,9 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       }
     );
     if (silentFold) {
-      return (
-        SILENT_BREAK_ESTIMATE_PX + (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0)
-      );
+      return isDatedFold(silentFold)
+        ? SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above)
+        : TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
     }
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });

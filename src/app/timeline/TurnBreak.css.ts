@@ -102,7 +102,7 @@ export const SilentActions = style({
 export const SilentLiveMeta = style({
   flexShrink: 0,
   color: color.SurfaceVariant.OnContainer,
-  paddingInlineStart: config.space.S200,
+  paddingInlineStart: config.space.S100,
 });
 export const SilentStop = style([
   Pill,
