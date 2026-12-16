@@ -405,7 +405,9 @@ describe('AllThreadsList in a Space', () => {
     const layout = standInForListMotion();
     const measure = layout.rects.getMockImplementation()!;
     layout.rects.mockImplementation(function rect(this: HTMLElement) {
-      return this.classList.contains(Cards) ? new DOMRect(0, 0, 300, 300) : measure.call(this);
+      return this.classList.contains(Cards) || this.hasAttribute('data-space-threads-list')
+        ? new DOMRect(0, 0, 300, 300)
+        : measure.call(this);
     });
     const a = entry(ROOM_A, '$a', 'Alpha');
     const b = entry(ROOM_A, '$b', 'Beta');

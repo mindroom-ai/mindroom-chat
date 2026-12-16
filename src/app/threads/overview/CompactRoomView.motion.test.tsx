@@ -185,6 +185,15 @@ describe('local resolve in Compact', () => {
     expect(container.querySelector('[data-motion-fold-copy]')).toBeNull();
   });
 
+  it('leaves the separate Thread Board without the resolve cue', async () => {
+    const { container } = render(<div data-thread-board>{list(['$a', '$b'])}</div>);
+    await act(async () => {
+      await setThreadResolved(mx, room, '$a', true);
+    });
+    expect(sendStateEvent).toHaveBeenCalledOnce();
+    expect(container.querySelector('[data-motion-fold]')).toBeNull();
+  });
+
   it('does not replay a resolve that happened before this overview mounted', async () => {
     await setThreadResolved(mx, room, '$a', true);
     const { container, rerender } = render(list(['$a', '$b']));

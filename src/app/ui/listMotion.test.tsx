@@ -3,7 +3,8 @@ import { useRef } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ROW_HEIGHT, ROW_WIDTH, standInForListMotion } from './__tests__/listMotionStandIn';
-import { cueListFold, LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, useListMotion } from './listMotion';
+import { LONGEST_PLAY_MS, MOST_ROWS_IN_MOTION, useListMotion } from './listMotion';
+import { cueListFold } from './listMotionFold';
 
 function List({ order, pinned = [] }: { order: string[]; pinned?: string[] }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -142,7 +143,12 @@ describe('useListMotion', () => {
     motion.rects.mockImplementation(function rect(this: HTMLElement) {
       const box = measure.call(this);
       // The scrollport anchors B, so the list and its remaining rows move down a slot.
-      return new DOMRect(box.x, box.y + (departing.isConnected ? 0 : ROW_HEIGHT), box.width, box.height);
+      return new DOMRect(
+        box.x,
+        box.y + (departing.isConnected ? 0 : ROW_HEIGHT),
+        box.width,
+        box.height
+      );
     });
     const clear = cueListFold(departing, () => undefined);
     try {

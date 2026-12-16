@@ -15,7 +15,8 @@ import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store
 import { isThreadPinned, subscribePendingPins } from '../../event-store/threads/threadPinning';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { cueListFold, motionAllowed } from '../../ui/listMotion';
+import { motionAllowed } from '../../ui/listMotion';
+import { cueListFold } from '../../ui/listMotionFold';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { getThreadPrimarySummaryText } from '../../event-store/threads/threadPresentation';
 import { subscribePendingThreadTags } from '../tags/threadTagPending';
@@ -194,8 +195,9 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       }
       if (!motionAllowed()) return;
       const view = resolvedHostRef.current?.querySelector<HTMLElement>(listSelector);
-      const card = view && findCompactCard(view, id);
-      if (!view || !isVisibleCompactCard(card, view)) return;
+      if (!view || view.closest('[data-thread-board]')) return;
+      const card = findCompactCard(view, id);
+      if (!isVisibleCompactCard(card, view)) return;
       const { top, right, bottom, left } = card.getBoundingClientRect();
       if (top >= window.innerHeight || left >= window.innerWidth || bottom <= 0 || right <= 0)
         return;

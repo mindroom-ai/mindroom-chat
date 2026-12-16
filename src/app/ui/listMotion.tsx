@@ -7,6 +7,14 @@ import {
   useRef,
 } from 'react';
 import { onCssTransitionDone } from './cssMotion';
+import {
+  FOLD_COPY,
+  FOLD_CUE,
+  FOLD_DURATION_MS,
+  FOLD_PROPERTIES,
+  findListFold,
+  type RowPlace,
+} from './listMotionFold';
 import { motion } from './styles/Motion.css';
 import { transition } from './styles/transition';
 import './listMotion.css';
@@ -14,10 +22,6 @@ import './listMotion.css';
 // A row is a stacking context at rest (listMotion.css.ts): one that became one only while it
 // played would have the browser lay out the whole list at the start and the end of every play.
 const ROW = 'data-motion-row';
-const FOLD_CUE = 'data-motion-fold';
-const FOLD_COPY = 'data-motion-fold-copy';
-const FOLD_HOLD_MS = 420;
-const FOLD_DURATION_MS = 280;
 
 const GLIDE_PROPERTIES = ['translate'];
 const GLIDE_TRANSITION = transition(GLIDE_PROPERTIES, motion.duration.Slower);
@@ -33,8 +37,6 @@ const LEAVE_TRANSITION = transition(
   motion.duration.Normal,
   motion.easing.Accelerate
 );
-
-const FOLD_PROPERTIES = ['clip-path', 'opacity'];
 
 type RowPlay = {
   row: HTMLElement;
@@ -62,11 +64,8 @@ export const MOST_ROWS_IN_MOTION = 300;
  */
 export const LONGEST_PLAY_MS = 1000;
 
-/** A row and where it showed on the page. */
-type Place = { row: HTMLElement; rect: DOMRect };
-
 /** The rows in view before a change, and where the list stood then. */
-type Before = { rows: Map<string, Place>; list: DOMRect; scrollTop: number; scrollLeft: number };
+type Before = { rows: Map<string, RowPlace>; list: DOMRect; scrollTop: number; scrollLeft: number };
 
 /**
  * Whether motion may play at all: the page is seen and the reader did not ask for less. Read
@@ -78,18 +77,6 @@ export const motionAllowed = (): boolean =>
   globalThis.document?.visibilityState !== 'hidden' &&
   !(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
-/** Marks a live row now. Only a removal during this cue can turn it into a fold. */
-export const cueListFold = (row: HTMLElement, onClear: () => void): (() => void) => {
-  row.setAttribute(FOLD_CUE, `${performance.now() + FOLD_HOLD_MS}`);
-  const clear = () => {
-    row.removeAttribute(FOLD_CUE);
-    window.clearTimeout(timer);
-    onClear();
-  };
-  const timer = window.setTimeout(clear, FOLD_HOLD_MS + FOLD_DURATION_MS);
-  return clear;
-};
-
 const rowsOf = (list: HTMLElement): HTMLElement[] => [
   ...list.querySelectorAll<HTMLElement>(`[${ROW}]`),
 ];
@@ -97,8 +84,8 @@ const rowsOf = (list: HTMLElement): HTMLElement[] => [
 const nearView = ({ top, bottom }: DOMRect): boolean =>
   bottom > -window.innerHeight / 2 && top < window.innerHeight * 1.5;
 
-const readRows = (all: HTMLElement[]): Map<string, Place> => {
-  const rows = new Map<string, Place>();
+const readRows = (all: HTMLElement[]): Map<string, RowPlace> => {
+  const rows = new Map<string, RowPlace>();
   all.forEach((row) => {
     const key = row.getAttribute(ROW);
     if (!key) return;
@@ -123,7 +110,7 @@ const readBefore = (list: HTMLElement): Before | undefined => {
 };
 
 /** A copy out of the flow and out of reach of the pointer, keyboard and screen reader. */
-const leavingRow = ({ row, rect }: Place, top: number, left: number, fold: boolean): Start => {
+const leavingRow = ({ row, rect }: RowPlace, top: number, left: number, fold: boolean): Start => {
   const copy = row.cloneNode(true) as HTMLElement;
   copy.removeAttribute(ROW);
   if (fold) copy.setAttribute(FOLD_COPY, '');
@@ -180,7 +167,7 @@ const play = (
   const destinations = readRows(all);
   const keys = new Set(all.map((row) => row.getAttribute(ROW)));
   const moves: { row: HTMLElement; from: DOMRect; dx: number; dy: number }[] = [];
-  const left: Place[] = [];
+  const left: RowPlace[] = [];
   let stayed = false;
   before.rows.forEach((was, key) => {
     const now = destinations.get(key);
@@ -200,53 +187,42 @@ const play = (
   });
   if (!stayed) return false; // A different room/search: there is nothing to follow.
 
-  const top = before.scrollTop - before.list.top - list.clientTop;
-  const x = before.scrollLeft - before.list.left - list.clientLeft;
-  const now = performance.now();
-  const fold = left.find(({ row, rect }) => {
-    const cue = row.getAttribute(FOLD_CUE);
-    if (cue === null || Number(cue) <= now) return false;
-    const extent = list.getBoundingClientRect();
-    // The copy may not extend the scroll range now that the actual row is gone.
-    if (rect.bottom + top > extent.height + 0.5) return false;
-    // A virtual column clips at its new extent. Don't hold a visible survivor outside it.
-    const viewport = foldOnly && list.parentElement?.getBoundingClientRect();
-    return (
-      !viewport ||
-      !moves.some(({ from }) => {
-        const shownTop = Math.max(from.top, viewport.top);
-        const shownBottom = Math.min(from.bottom, viewport.bottom);
-        return (
-          shownBottom > shownTop &&
-          (shownTop < extent.top - 0.5 || shownBottom > extent.bottom + 0.5)
-        );
-      })
-    );
+  const entering: RowPlace[] = [];
+  destinations.forEach((place, key) => {
+    if (!before.rows.has(key) && nearView(place.rect)) entering.push(place);
   });
+  const offset = {
+    top: before.scrollTop - before.list.top - list.clientTop,
+    left: before.scrollLeft - before.list.left - list.clientLeft,
+  };
+  const fold = findListFold(list, offset, left, moves, entering, foldOnly);
   if (foldOnly && !fold) return false;
-  const foldAt = fold && Number(fold.row.getAttribute(FOLD_CUE));
-  const glideAt = foldAt === undefined ? undefined : foldAt + FOLD_DURATION_MS;
+  const glideAt = fold && fold.at + FOLD_DURATION_MS;
 
   // The row that travels furthest passes over the others; of rows that swap, the one going up.
   const far = Math.max(0, ...moves.map(({ dy }) => Math.abs(dy)));
   let over = moves.filter(({ dy }) => Math.abs(dy) > far - 1);
   if (over.some(({ dy }) => dy > 0)) over = over.filter(({ dy }) => dy > 0);
   const raised = new Set(over.length < moves.length ? over : []);
-  const starts = moves.map<Start>((move) => ({
-    row: move.row,
-    kind: 'glide',
-    style: { translate: `${move.dx}px ${move.dy}px`, zIndex: raised.has(move) ? '1' : '' },
-  }));
-  destinations.forEach(({ row, rect }, key) => {
-    if (!before.rows.has(key) && nearView(rect)) {
-      starts.push({
-        row,
-        kind: 'enter',
-        style: { opacity: '0', translate: '0px -8px', scale: '0.98' },
-      });
-    }
+  const starts = moves.map<Start>((move) => {
+    // While the old slots are held, clicks must hit the visible rows, not the resting wrappers.
+    const layer = Number(!!fold) + Number(raised.has(move));
+    return {
+      row: move.row,
+      kind: 'glide',
+      style: { translate: `${move.dx}px ${move.dy}px`, zIndex: layer ? String(layer) : '' },
+    };
   });
-  left.forEach((place) => starts.push(leavingRow(place, top, x, place === fold)));
+  entering.forEach(({ row }) => {
+    starts.push({
+      row,
+      kind: 'enter',
+      style: { opacity: '0', translate: '0px -8px', scale: '0.98' },
+    });
+  });
+  left.forEach((place) =>
+    starts.push(leavingRow(place, offset.top, offset.left, place === fold?.place))
+  );
   if (starts.length === 0) return false;
 
   starts.forEach(({ row, kind, style }) => {
@@ -292,14 +268,14 @@ const play = (
         opacity: '1',
         scale: '1',
       });
-    } else if (foldAt !== undefined && row.hasAttribute(FOLD_COPY)) {
+    } else if (fold && row.hasAttribute(FOLD_COPY)) {
       run.detach = onCssTransitionDone(row, FOLD_PROPERTIES, run.finish);
       Object.assign(row.style, {
         transition: transition(
           FOLD_PROPERTIES,
           `${FOLD_DURATION_MS}ms`,
           undefined,
-          delayUntil(foldAt)
+          delayUntil(fold.at)
         ),
         clipPath: 'inset(50% 0%)',
         opacity: '0',
