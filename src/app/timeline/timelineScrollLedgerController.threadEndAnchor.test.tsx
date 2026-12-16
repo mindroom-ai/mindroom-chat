@@ -44,7 +44,6 @@ const IPHONE_UA =
 const DESKTOP_CHROME_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-const STUB_KEYS = ['$root', '$latest'];
 const PAGE_ONE = Array.from({ length: 29 }, (_, i) => `$page-1-${i}`);
 
 const dragTouchTo = (el: HTMLElement, top: number) => {
@@ -113,7 +112,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     initialScrollTop?: number,
     opensAtLatest = false,
     coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
-    reader?: 'link' | 'editor'
+    reader?: 'root-link' | 'link' | 'editor'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -149,14 +148,15 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const paginateBack = vi.fn(async () => undefined);
     const paginatable = coldStub === 'hidden' || coldStub === 'visible';
     const empty = coldStub === 'empty' || coldStub === 'spinner';
+    const defaultVisit = '$thread-1';
+    const rootKey = reader === 'root-link' ? defaultVisit : '$root';
     const initialKeys = empty
       ? []
       : paginatable
-        ? STUB_KEYS
+        ? [rootKey, '$latest']
         : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
-    const defaultVisit = '$thread-1';
     const pendingTargets = { current: noTargets };
     function ThreadHarness({ keys, visit }: { keys: string[]; visit: string }) {
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
@@ -290,8 +290,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
           {reader &&
             rows.map((row) => (
               <div key={row.key} data-index={row.index} data-message-id={row.key}>
-                {row.key === '$latest' &&
-                  (reader === 'link' ? (
+                {row.key === (reader === 'root-link' ? visit : '$latest') &&
+                  (reader !== 'editor' ? (
                     <a href="#sample" ref={(node) => controlRect(node, row.start)}>
                       Example link
                     </a>
@@ -319,7 +319,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render();
     await wait(0);
     if (initialScrollTop !== undefined) {
-      scrollElement.dispatchEvent(new Event('pointerdown'));
+      scrollElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' }));
       scrollElement.scrollTop = initialScrollTop;
       scrollElement.dispatchEvent(new Event('scroll'));
       render();
@@ -379,7 +379,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const v = getVirtualizer();
       expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
       expect(scrollInternals(v)._trailing).toBe(0);
-      if (takeover) scrollElement.dispatchEvent(new Event('pointerdown'));
+      if (takeover)
+        scrollElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' }));
       scrollTo.mockClear();
 
       render(['$root', ...PAGE_ONE, '$latest']);
@@ -434,24 +435,33 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 
-  it.each(['link', 'editor'] as const)(
-    'preserves the focused %s and its visible reply through hydration',
+  it.each(['root-link', 'link', 'editor'] as const)(
+    'preserves the focused %s and its visible message through hydration',
     async (reader) => {
-      const { scrollElement, render, bottomFollow } = await mountThread(
+      const { scrollElement, initialKeys, render, bottomFollow } = await mountThread(
         undefined,
         true,
         'visible',
         reader
       );
       const sibling = document.createElement('button');
-      document.body.append(sibling);
+      if (reader === 'root-link') {
+        const header = document.createElement('header');
+        header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+        header.append(sibling);
+        scrollElement.prepend(header);
+      } else document.body.append(sibling);
       sibling.focus();
       const control = scrollElement.querySelector<HTMLElement>(
-        reader === 'link' ? 'a' : '[contenteditable]'
+        reader === 'editor' ? '[contenteditable]' : 'a'
       )!;
-      if (reader === 'link') {
+      if (reader !== 'editor') {
         sibling.dispatchEvent(
-          new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true })
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            key: 'Tab',
+            shiftKey: reader === 'link',
+          })
         );
       } else {
         // The pencil and ArrowUp take over via onStartEdit before the inline editor receives focus.
@@ -463,16 +473,54 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const top = control.getBoundingClientRect().top;
       expect(top).toBeLessThan(VIEWPORT_HEIGHT);
 
-      render(['$root', ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
+      render([initialKeys[0]!, ...PAGE_ONE, ...PAGE_ONE.map((key) => `${key}-older`), '$latest']);
       expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
       expect(document.activeElement).toBe(control);
       expect(control.isConnected).toBe(true);
-      // There is no more range below the last reply to maintain the underfilled preview's Y.
+      // The last reply can only be anchored as far as the new bottom; the root need not move.
       expect(control.getBoundingClientRect().top).toBe(
-        Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
+        reader === 'root-link' ? top : Math.max(top, VIEWPORT_HEIGHT - COMPOSER_PX - ROW_HEIGHT)
       );
     }
   );
+
+  it('waits through a stationary press on blank space and opens at latest on release', async () => {
+    const { scrollElement, render, scrollTo, writes } = await mountThread(
+      undefined,
+      true,
+      'visible'
+    );
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    // This part of the viewport is outside both the sticky header and the measured rows.
+    scrollElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    scrollTo.mockClear();
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(writes()).toEqual([]);
+
+    scrollElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    scrollElement.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    expect(scrollElement.scrollTop).toBeGreaterThan(0);
+  });
+
+  it('does not pull back after a native scrollbar drag on the viewport', async () => {
+    const { scrollElement, initialKeys, render, writes, scrollTo } = await mountThread();
+    scrollElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    const readerTop = scrollElement.scrollTop - 180;
+    scrollElement.scrollTop = readerTop;
+    scrollElement.dispatchEvent(new Event('scroll'));
+    scrollElement.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    scrollTo.mockClear();
+    render([...initialKeys, '$newer']);
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+    expect(writes()).toEqual([]);
+    expect(scrollElement.scrollTop).toBe(readerTop);
+  });
 
   it.each([false, true])(
     'holds a bare press through hydration with a collapsed caret (composer previously focused: %s)',
@@ -749,23 +797,27 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   );
 
   it.each([
-    { dual: false, move: false },
-    { dual: true, move: false },
-    { dual: true, move: true },
+    { dual: false, move: false, header: false },
+    { dual: true, move: false, header: false },
+    { dual: true, move: true, header: false },
+    { dual: true, move: false, header: true },
   ])(
-    'checks touch contact at native rest (TouchEvents: $dual, movement: $move)',
-    async ({ dual, move }) => {
+    'checks touch contact at native rest (TouchEvents: $dual, movement: $move, header: $header)',
+    async ({ dual, move, header }) => {
       const { scrollElement, getVirtualizer, render } = await mountThread();
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const v = getVirtualizer();
       let atRest = false;
       Object.defineProperty(v, '_canWriteScroll', { value: () => atRest, configurable: true });
-      const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
-      message.dataset.messageId = '$m-49';
+      const origin = header
+        ? scrollElement.appendChild(document.createElement('button'))
+        : appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+      if (header) origin.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+      else origin.dataset.messageId = '$m-49';
       const pointer = (type: string) =>
         new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'touch' });
-      message.dispatchEvent(pointer('pointerdown'));
-      if (dual) message.dispatchEvent(new Event('touchstart', { bubbles: true }));
+      origin.dispatchEvent(pointer('pointerdown'));
+      if (dual) origin.dispatchEvent(new Event('touchstart', { bubbles: true }));
       v.resizeItem(49, ROW_HEIGHT + 200);
       render();
       document.body.dispatchEvent(pointer('pointerup'));
@@ -773,7 +825,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (dual) {
         vi.advanceTimersByTime(300);
         expect(scrollElement.scrollTop).toBe(REAL_BOTTOM);
-        message.dispatchEvent(new Event('touchend', { bubbles: true }));
+        origin.dispatchEvent(new Event('touchend', { bubbles: true }));
         await Promise.resolve();
       }
       expect(readVirtualizerHoldOffset(v)).toBe(0);
@@ -813,22 +865,34 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     selection.removeAllRanges();
   });
 
-  it('only an accepted older-page request supersedes opening', async () => {
-    const { scrollElement, initialKeys, render, beginPage, lockPage } = await mountThread();
-    const request = {
-      lease: { roomId: '!room:example.org', threadId: '$thread-1', generation: 1 },
-    };
-    expect(lockPage(request)).toBe(true);
-    expect(beginPage({ ...request })).toBe(false);
-    render([...initialKeys, '$growth']);
-    expect(scrollElement.scrollTop).toBe(REAL_BOTTOM + ROW_HEIGHT);
+  it.each([false, true])(
+    'only an accepted Load Older click supersedes opening (accepted: %s)',
+    async (accepted) => {
+      const { scrollElement, initialKeys, render, beginPage, lockPage, bottomFollow } =
+        await mountThread();
+      const request = {
+        lease: { roomId: '!room:example.org', threadId: '$thread-1', generation: 1 },
+      };
+      if (!accepted) expect(lockPage(request)).toBe(true);
+      const inner = scrollElement.firstElementChild!;
+      const loadOlder = inner.appendChild(document.createElement('button'));
+      loadOlder.textContent = 'Load older';
+      const onClick = vi.fn(() => beginPage(request));
+      loadOlder.addEventListener('click', onClick);
+      loadOlder.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+      loadOlder.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+      await Promise.resolve(); // A real click can be dispatched after the pointerup microtasks.
+      expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
+      loadOlder.click();
+      expect(onClick).toHaveReturnedWith(accepted);
 
-    render(initialKeys, undefined, '$thread-2');
-    expect(beginPage({ lease: { ...request.lease, threadId: '$thread-2' } })).toBe(true);
-    const top = scrollElement.scrollTop;
-    render([...initialKeys, '$growth']);
-    expect(scrollElement.scrollTop).toBe(top);
-  });
+      render([...initialKeys, '$growth']);
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+      expect(scrollElement.scrollTop).toBe(accepted ? REAL_BOTTOM : REAL_BOTTOM + ROW_HEIGHT);
+    }
+  );
 
   it('unfolds a visible row in place at the bottom after a click releases the pin', async () => {
     const { scrollElement, getVirtualizer, render } = await mountThread();
@@ -851,7 +915,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
   it('follows live-reply growth while latest-row pin holds, then unfolds in place after a click', async () => {
     const { scrollElement, pins, getVirtualizer, render, bottomFollow } = await mountThread();
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
     render();
 
     // A qualifying own send activates the latest-row pin.
@@ -867,8 +931,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     // A pre-commit pin goes stale when the reader takes over from an active pin.
     pins.current = { count: pins.current.count + 1, smooth: false };
     const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
-    // Clicking a visible row releases the pin; subsequent expansion unfolds in place.
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    // The disclosure consumes the active live-follow pin before the expansion is measured.
+    const message = appendMeasuredRow(scrollElement, 49, ROW_HEIGHT);
+    message.dataset.messageId = '$m-49';
+    const summary = message.appendChild(document.createElement('summary'));
+    summary.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    summary.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    summary.click();
     expect(bottomFollow.shouldApply(pins.current.count)).toBe(false);
     render();
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 400);
@@ -893,7 +962,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const v = getVirtualizer();
     // Release the opening pin, expand penultimate row 48 to 720px (row 49 is 80px), and position
     // row 48 at viewport y = 120px (scrollTop = 4800, document y = HEADER_PX + 4800 = 4920).
-    scrollElement.dispatchEvent(new Event('pointerdown'));
+    scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -20 }));
     v.resizeItem(48, 720);
     v.resizeItem(49, 80);
     render();

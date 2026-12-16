@@ -831,15 +831,18 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         handledEvents.add(event);
         const target =
           typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
+        const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
+        const editable = isThread && target?.closest('input, textarea, [contenteditable="true"]');
+        const press = event.type === 'pointerdown' || event.type === 'touchstart';
         const touch =
           event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
-        const press = event.type === 'pointerdown' || event.type === 'touchstart';
+        // Touch on a neutral control can still hold the native scroller until release.
         if (
+          press &&
           isThread &&
           isOpening() &&
-          press &&
-          !rowDisclosure(target) &&
-          (touch || target?.closest('[data-message-id]'))
+          (touch || !(header || editable)) &&
+          !rowDisclosure(target)
         ) {
           if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
             contact = {
@@ -858,8 +861,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           }
           return;
         }
-        const header = target?.closest(`[${THREAD_HEADER_ATTRIBUTE}]`);
-        const editable = isThread && target?.closest('input, textarea, [contenteditable="true"]');
         if (press && (header || editable)) return;
         if ((isThread || header) && event.type === 'keydown') {
           const { key } = event as KeyboardEvent;

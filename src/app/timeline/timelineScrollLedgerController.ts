@@ -65,12 +65,9 @@ export type { WidthReflowControl } from './useWidthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
 
-const focusedReplyTile = (inner: Element | null, focus: Element | null, threadId: string) => {
-  const message = focus?.closest('[data-message-id]');
-  const tile = message?.closest('[data-index]');
-  return tile?.parentElement === inner && message?.getAttribute('data-message-id') !== threadId
-    ? tile
-    : undefined;
+const messageTile = (inner: Element | null, focus: Element) => {
+  const tile = focus.closest('[data-message-id]')?.closest('[data-index]');
+  return tile?.parentElement === inner ? tile : undefined;
 };
 const EMPTY_KEYS: ReadonlySet<VirtualItemKey> = new Set();
 
@@ -215,10 +212,9 @@ export const useTimelineScrollLedgerController = ({
   const tabFocus = useRef<{ element: Element; visit: string }>(undefined);
   const recordTabFocus = (target: EventTarget | null) => {
     if (
-      threadId &&
       threadOpeningVisit !== undefined &&
       target instanceof Element &&
-      focusedReplyTile(virtualInnerRef.current, target, threadId)
+      messageTile(virtualInnerRef.current, target)
     ) {
       tabFocus.current = { element: target, visit: threadOpeningVisit };
       return true;
@@ -661,7 +657,7 @@ export const useTimelineScrollLedgerController = ({
         ((tabFocus.current?.element === active && tabFocus.current.visit === threadOpeningVisit) ||
           (editingEventId && active.closest('[data-editable-name="MessageEditor"]')))
       ) {
-        const tile = focusedReplyTile(virtualInnerRef.current, active, threadId);
+        const tile = messageTile(virtualInnerRef.current, active);
         const rect = active.getBoundingClientRect();
         const top = el.getBoundingClientRect().top;
         if (
