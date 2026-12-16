@@ -195,7 +195,12 @@ describe('useDirectRooms', () => {
       ...root,
       unsigned: {
         'm.relations': {
-          'm.thread': { latest_event: latest, count, current_user_participated: false },
+          'm.thread': {
+            latest_event: latest,
+            'io.mindroom.latest_reply': latest,
+            count,
+            current_user_participated: false,
+          },
         },
       },
     });
@@ -251,9 +256,18 @@ describe('useDirectRooms', () => {
       expect(snapshots).toHaveLength(renders + 1);
       expect(order()).toEqual([ada.roomId, bo.roomId]);
       if (!loaded) {
-        const redaction = wireEvent(ada.roomId, 400, 'm.room.redaction');
-        await act(() => add(ada, new MatrixEvent({ ...redaction, redacts: missed.event_id })));
-        expect(existing.replyToEvent?.isRedacted()).toBe(true);
+        const redact = (target: IEvent, ts: number) => {
+          const raw = wireEvent(ada.roomId, ts, 'm.room.redaction');
+          return act(() => add(ada, new MatrixEvent({ ...raw, redacts: target.event_id })));
+        };
+        const newer = reply(400);
+        await act(() => add(ada, new MatrixEvent(newer)));
+        expect(getRoomActivityTimestamp(ada)).toBe(400);
+        await redact(newer, 500);
+        expect(existing.replyToEvent).toBeNull();
+        expect(getRoomActivityTimestamp(ada)).toBe(300);
+        expect(order()).toEqual([ada.roomId, bo.roomId]);
+        await redact(missed, 600);
         expect(order()).toEqual([bo.roomId, ada.roomId]);
       }
     } finally {

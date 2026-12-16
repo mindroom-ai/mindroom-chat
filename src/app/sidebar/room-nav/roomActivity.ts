@@ -73,11 +73,16 @@ export const getRoomActivityTimestamp = (room: Room | null | undefined): number 
       const reply = thread.replyToEvent;
       if (reply && isActivityMessageEvent(reply, room)) {
         maxTs = Math.max(maxTs, validTs(reply.getTs?.()));
-      } else if (reply && (reply.isRedacted?.() || isThreadSummaryEvent(reply))) {
+      } else if (
+        reply
+          ? reply.isRedacted?.() || isThreadSummaryEvent(reply)
+          : thread.initialEventsFetched === false
+      ) {
         // A title can displace a detached reply, and redacting it erases its title marker.
-        const redactedId = reply.isRedacted?.() ? reply.getId() : undefined;
+        const redactedId = reply?.isRedacted?.() ? reply.getId() : undefined;
         for (const previous of [
-          peekRetainedThreadSummaryReply(thread),
+          // With no SDK head, only use a bundle the SDK knows how to redact.
+          reply ? peekRetainedThreadSummaryReply(thread) : undefined,
           getBundledThreadPreviews(room, thread.rootEvent).reply,
         ]) {
           if (!previous || !isActivityMessageEvent(previous, room)) continue;
