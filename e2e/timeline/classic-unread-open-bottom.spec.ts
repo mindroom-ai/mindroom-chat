@@ -15,8 +15,10 @@ import {
   setAccountData,
 } from '../helpers/matrix';
 import { deferred } from '../helpers/threadHistory';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
 
-test.use({ viewport: { width: 1280, height: 800 } });
+// Keep WebKit's backward history requests visible to Playwright's route gate.
+test.use({ viewport: { width: 1280, height: 800 }, ...blockWebKitServiceWorkers });
 test.describe.configure({ timeout: 120_000 });
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
