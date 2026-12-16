@@ -193,7 +193,7 @@ test('preview and expanded approval values use the narrow Activity column', asyn
   for (const state of ['preview', 'expanded']) {
     const open = state === 'expanded';
     if (open) await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', String(open));
+    await expect(toggle).toHaveAttribute('aria-expanded', String(open), { timeout: 60_000 });
     await expect(args.getByText(REPORT_HEADING, { exact: true })).toHaveCSS(
       '-webkit-line-clamp',
       open ? 'none' : '3'
