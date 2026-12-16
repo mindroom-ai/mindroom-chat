@@ -126,8 +126,7 @@ function InvitedBy({ roomId }: { roomId: string }) {
 
 /**
  * Where this account stands with a room it knows but has not joined: an invite it may turn down,
- * or a room it left or was removed from, which it may forget. Forgetting leads home, since the
- * room is gone from the account.
+ * or a room it left or was removed from, which it may forget.
  */
 function KnownRoomActions({ roomId, address }: { roomId: string; address: string }) {
   const { t } = useTranslation();
@@ -536,7 +535,10 @@ function PageBack({ addresses, phone }: { addresses: string[]; phone: boolean })
     }
     const joinedSpace = space && !addresses.includes(space) && isJoinedRoom(mx.getRoom(space));
     void navigate(
-      sectionPathOf(joinedSpace ? space : undefined, `/${routeSegment(pathname, 1) ?? ''}/`),
+      sectionPathOf(
+        joinedSpace ? space : undefined,
+        `/${routeSegment(pathname, 1)?.toLowerCase() ?? ''}/`
+      ),
       { replace: true }
     );
   };
@@ -624,16 +626,17 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
     )
   );
   const summary = state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;
-  const { room, membership } = useMyMembership(summary?.room_id ?? roomId ?? roomIdOrAlias);
+  const resolvedRoomId = summary?.room_id ?? roomId ?? roomIdOrAlias;
+  const { room, membership } = useMyMembership(resolvedRoomId);
   const pending = usePendingRoomExit();
   const exiting = pending && (!pending.preview || !room);
   const unavailable = failed && membership !== Membership.Invite && !exiting;
   const alias = summary?.canonical_alias;
   const target =
-    (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined) ??
-    (isRoomAlias(alias) ? alias : undefined) ??
     previewName(summary?.name) ??
     knownPreviewName(room) ??
+    (isRoomAlias(alias) ? alias : undefined) ??
+    (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined) ??
     t(unavailable ? 'sharedUi.roomCard.unavailableTitle' : 'sharedUi.roomCard.unnamedRoom');
 
   let body: ReactNode;
@@ -642,9 +645,7 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   } else if (!exiting && room && membership === Membership.Invite) {
     body = <LocalInviteCard {...props} room={room} />;
   } else if (unavailable) {
-    body = (
-      <UnreachableRoom address={roomIdOrAlias} roomId={roomId ?? roomIdOrAlias} retry={retry} />
-    );
+    body = <UnreachableRoom address={roomIdOrAlias} roomId={resolvedRoomId} retry={retry} />;
   } else {
     body = (
       <Box direction="Column" alignItems="Center" gap="300">
@@ -659,9 +660,7 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
       <LinkHeader
         target={target}
         unavailable={unavailable}
-        addresses={[roomIdOrAlias, summary?.room_id ?? roomId ?? room?.roomId].filter(
-          (address): address is string => !!address
-        )}
+        addresses={[roomIdOrAlias, resolvedRoomId]}
       />
       <Box
         grow="Yes"

@@ -9,17 +9,19 @@ import { ActionDialog } from '../ui/ActionDialog';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
-import { revealDirectionControls } from '../ui/directional';
+import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import type { RoomActionDialog } from './roomActions';
 
 export function TakeOffParentEntry({
   roomId,
+  roomLabel,
   parent,
   refusal,
   close,
   showDialog,
 }: {
   roomId: string;
+  roomLabel: string;
   parent: Room;
   refusal?: string;
   close: () => void;
@@ -36,7 +38,13 @@ export function TakeOffParentEntry({
       onSelect={() => {
         close();
         showDialog((done) => (
-          <RemoveListing label={label} parentId={parent.roomId} roomId={roomId} close={done} />
+          <RemoveListing
+            label={label}
+            parentId={parent.roomId}
+            roomId={roomId}
+            roomLabel={roomLabel}
+            close={done}
+          />
         ));
       }}
     />
@@ -47,11 +55,13 @@ function RemoveListing({
   label,
   parentId,
   roomId,
+  roomLabel,
   close,
 }: {
   label: string;
   parentId: string;
   roomId: string;
+  roomLabel: string;
   close: () => void;
 }) {
   const { t } = useTranslation();
@@ -63,6 +73,9 @@ function RemoveListing({
   const busy = state.status === AsyncStatus.Loading;
   return (
     <ActionDialog label={label} busy={busy} onClose={close}>
+      <Text size="L400" {...ownDirectionLine}>
+        {revealDirectionControls(roomLabel)}
+      </Text>
       <Text size="T300">{t('featureUi.subRooms.removeDescription')}</Text>
       {state.status === AsyncStatus.Error && (
         <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>

@@ -7,31 +7,28 @@ import { getActiveSession } from '../matrix/session/sessions';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { ACTIVITY_PATH, DIRECT_PATH, ROOM_LINK_PATH, THREADS_PATH } from '../routes/paths';
 import {
-  getActivityPath,
-  getActivityRoomPath,
-  getDirectPath,
-  getDirectRoomPath,
-  getHomePath,
-  getHomeRoomPath,
-  getSpacePath,
-  getSpaceRoomPath,
-  getThreadsPath,
-  getThreadsRoomPath,
-} from '../routes/pathUtils';
+  ACTIVITY_PATH,
+  DIRECT_PATH,
+  HOME_PATH,
+  ROOM_LINK_PATH,
+  THREADS_PATH,
+} from '../routes/paths';
+import { getSpacePath, getSpaceRoomPath } from '../routes/pathUtils';
 import { useOptionalNavToActivePathAtom } from '../routes/useNavToActivePath';
 import { isJoinedRoom } from './routeVisibility';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { routeSegment } from './useRoomRouteParams';
 
 /** The list for a room's section, or the path to a room within that same section. */
-export function sectionPathOf(spaceId?: string, section?: string, roomId?: string): string {
+export function sectionPathOf(
+  spaceId: string | undefined,
+  section: string,
+  roomId?: string
+): string {
   if (spaceId) return roomId ? getSpaceRoomPath(spaceId, roomId) : getSpacePath(spaceId);
-  if (section === DIRECT_PATH) return roomId ? getDirectRoomPath(roomId) : getDirectPath();
-  if (section === ACTIVITY_PATH) return roomId ? getActivityRoomPath(roomId) : getActivityPath();
-  if (section === THREADS_PATH) return roomId ? getThreadsRoomPath(roomId) : getThreadsPath();
-  return roomId ? getHomeRoomPath(roomId) : getHomePath();
+  const root = [DIRECT_PATH, ACTIVITY_PATH, THREADS_PATH].includes(section) ? section : HOME_PATH;
+  return roomId ? `${root}${encodeURIComponent(roomId)}` : root;
 }
 
 export const pendingRoomExitAtom = atom<{ client: MatrixClient; key: string; preview: boolean }>();
@@ -62,15 +59,20 @@ export function useRoomExit() {
     const activeRoute = router.state.matches.at(-1);
     const params = activeRoute?.params ?? {};
     const first = routeSegment(location.pathname, 1);
-    const second = routeSegment(location.pathname, 2);
-    const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
-    const roomSegment = params.roomIdOrAlias ? second : undefined;
+    // A space preview replaces its outlet, even when the URL also names a child room.
+    const targetAddress =
+      params.spaceIdOrAlias && first === previewAddress
+        ? first
+        : params.roomIdOrAlias
+          ? routeSegment(location.pathname, 2)
+          : undefined;
     const active = previewAddress
-      ? (params.spaceIdOrAlias && first === previewAddress) || roomSegment === previewAddress
-      : resolveKnownRoomId(client, roomSegment) === roomId;
-    if (!active) return undefined;
+      ? targetAddress === previewAddress
+      : resolveKnownRoomId(client, targetAddress) === roomId;
+    if (!targetAddress || !active) return undefined;
 
-    const section = `/${first ?? ''}/`;
+    const spaceId = params.spaceIdOrAlias ? resolveKnownRoomId(client, first) : undefined;
+    const section = `/${first?.toLowerCase() ?? ''}/`;
     const session = getActiveSession()?.sessionId;
     const before = store.get(roomToParentsAtom).get(roomId);
     const pending = { client, key: location.key, preview: previewAddress !== undefined };
@@ -111,10 +113,7 @@ export function useRoomExit() {
       if (rememberedPaths) {
         for (const [navId, { pathname }] of store.get(rememberedPaths)) {
           const address = routeSegment(pathname, 2);
-          if (
-            address &&
-            (address === roomSegment || resolveKnownRoomId(client, address) === roomId)
-          ) {
+          if (address === targetAddress || resolveKnownRoomId(client, address) === roomId) {
             store.set(rememberedPaths, { type: 'DELETE', navId });
           }
         }

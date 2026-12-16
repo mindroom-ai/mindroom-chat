@@ -211,7 +211,13 @@ function NewSubRoomEntry({ room, spaceId, close, showDialog }: RoomActionProps) 
 function ListedRoomAction({ parent, ...props }: RoomActionProps & { parent: Room }) {
   const refusal = useListRoomsRefusal(parent);
   return (
-    <TakeOffParentEntry {...props} parent={parent} roomId={props.room.roomId} refusal={refusal} />
+    <TakeOffParentEntry
+      {...props}
+      parent={parent}
+      roomId={props.room.roomId}
+      roomLabel={props.room.name}
+      refusal={refusal}
+    />
   );
 }
 

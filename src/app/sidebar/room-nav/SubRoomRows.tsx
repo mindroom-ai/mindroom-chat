@@ -191,7 +191,15 @@ const findRetainedPreview = (
   return found;
 };
 
-function PreviewOptions({ parent, roomId }: { parent: Room; roomId: string }) {
+function PreviewOptions({
+  parent,
+  roomId,
+  roomLabel,
+}: {
+  parent: Room;
+  roomId: string;
+  roomLabel: string;
+}) {
   const [anchor, setAnchor] = useState<RectCords>();
   const { dialog, showDialog } = useRoomActionDialog();
   return (
@@ -205,6 +213,7 @@ function PreviewOptions({ parent, roomId }: { parent: Room; roomId: string }) {
               <TakeOffParentEntry
                 parent={parent}
                 roomId={roomId}
+                roomLabel={roomLabel}
                 close={close}
                 showDialog={showDialog}
               />
@@ -230,12 +239,11 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
     <RoomSummaryLoader roomIdOrAlias={roomId} viaServers={viaServers}>
       {(state) => {
         const summary = state.status === AsyncStatus.Success ? state.data : undefined;
-        const name = revealDirectionControls(
+        const label =
           previewName(summary?.name) ??
-            summary?.canonical_alias ??
-            knownPreviewName(client.getRoom(roomId)) ??
-            t('sharedUi.roomCard.unnamedRoom')
-        );
+          knownPreviewName(client.getRoom(roomId)) ??
+          previewName(summary?.canonical_alias);
+        const name = revealDirectionControls(label ?? t('sharedUi.roomCard.unnamedRoom'));
         const space = summary?.room_type === RoomType.Space;
         const glyph = space ? (
           <RoomIcon joinRule={summary?.join_rule} space />
@@ -272,7 +280,9 @@ function RoomToJoinRow({ roomId, viaServers, listingParent, to, selected }: Room
                 </Text>
               </NavItemContent>
             </NavLink>
-            {listingParent && <PreviewOptions parent={listingParent} roomId={roomId} />}
+            {listingParent && (
+              <PreviewOptions parent={listingParent} roomId={roomId} roomLabel={label ?? roomId} />
+            )}
           </NavItem>
         );
       }}

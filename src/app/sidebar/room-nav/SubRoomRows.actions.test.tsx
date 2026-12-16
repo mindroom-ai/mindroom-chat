@@ -91,6 +91,9 @@ it.each([
       fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from Studio planning' }));
     };
     open();
+    expect(
+      screen.getByRole('dialog', { name: 'Remove from Studio planning' }).textContent
+    ).toContain('Desk layouts');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(send).not.toHaveBeenCalled();
     open();

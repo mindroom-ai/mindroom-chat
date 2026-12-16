@@ -1,6 +1,7 @@
 import React from 'react';
 import { EventEmitter } from 'node:events';
 import { ClientEvent, JoinRule, RoomType, type MatrixClient } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import {
   createMemoryRouter,
@@ -14,8 +15,10 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import { HOME_ROOM_PATH, ROOM_LINK_PATH } from '../../routes/paths';
-import { getHomeRoomPath } from '../../routes/pathUtils';
+import { makeNavToActivePathAtom } from '../../routes/navToActivePath';
+import { HOME_ROOM_PATH, ROOM_LINK_PATH, SPACE_ROOM_PATH } from '../../routes/paths';
+import { getDirectRoomPath, getHomeRoomPath, getSpaceRoomPath } from '../../routes/pathUtils';
+import { NavToActivePathProvider } from '../../routes/useNavToActivePath';
 import { JoinBeforeNavigate } from './JoinBeforeNavigate';
 
 const mocks = vi.hoisted(() => ({
@@ -185,63 +188,105 @@ describe('JoinBeforeNavigate after a join', () => {
   });
 });
 
-it('stays on the explicit preview until Forget succeeds, even if sync drops its actions first', async () => {
-  const roomId = '!departed:example.org';
-  let finish = () => {};
-  const response = new Promise<object>((resolve) => {
-    finish = () => resolve({});
-  });
-  const events = new EventEmitter();
-  const room = { roomId, name: 'Departed room', getMyMembership: () => 'leave' };
-  let cached = true;
-  const client = {
-    ...mx,
-    getRoom: () => (cached ? room : null),
-    forget: vi.fn(() => response),
-    on: events.on.bind(events),
-    removeListener: events.removeListener.bind(events),
-  } as unknown as MatrixClient;
-  mocks.summary = { room_id: roomId, name: room.name, join_rule: JoinRule.Invite };
-  const router = createMemoryRouter(
-    [
-      {
-        path: ROOM_LINK_PATH,
-        element: <JoinBeforeNavigate roomIdOrAlias={roomId} redirectToCanonical />,
-      },
-      { path: '/home/', element: <div /> },
-    ],
-    { initialEntries: [`/room/${encodeURIComponent(roomId)}/`] }
-  );
-  let view: ReactTestRenderer | undefined;
-  await act(async () => {
-    view = create(
-      <MatrixClientProvider value={client}>
-        <RouterProvider router={router} />
-      </MatrixClientProvider>
+const departedId = '!departed:example.org';
+const departedAlias = '#departed%2Farchive:example.org';
+const childId = '!child:example.org';
+
+it.each([
+  [ROOM_LINK_PATH, `/room/${encodeURIComponent(departedAlias)}/`, departedAlias],
+  // SpaceRouteProvider can preview the space, not the second segment named by the leaf route.
+  [SPACE_ROOM_PATH, getSpaceRoomPath(departedId, childId), departedId],
+])(
+  'exits only the preview target on %s when Forget succeeds',
+  async (pattern, pathname, previewAddress) => {
+    const roomId = departedId;
+    const otherSpace = '!other-space:example.org';
+    const remembered = makeNavToActivePathAtom('@exit:example.org');
+    const store = createStore();
+    const kept = { pathname: getSpaceRoomPath(otherSpace, childId), search: '', hash: '' };
+    store.set(remembered, { type: 'PUT', navId: otherSpace, path: kept });
+    store.set(remembered, {
+      type: 'PUT',
+      navId: 'home',
+      path: { pathname: getHomeRoomPath(roomId), search: '', hash: '' },
+    });
+    if (previewAddress === departedAlias) {
+      store.set(remembered, {
+        type: 'PUT',
+        navId: 'direct',
+        path: { pathname: getDirectRoomPath(departedAlias), search: '', hash: '' },
+      });
+    }
+    let finish = () => {};
+    const response = new Promise<object>((resolve) => {
+      finish = () => resolve({});
+    });
+    const events = new EventEmitter();
+    const room = { roomId, name: 'Departed room', getMyMembership: () => 'leave' };
+    let cached = true;
+    const client = {
+      ...mx,
+      getRoom: (id: string) => (cached && id === roomId ? room : null),
+      forget: vi.fn(() => response),
+      on: events.on.bind(events),
+      removeListener: events.removeListener.bind(events),
+    } as unknown as MatrixClient;
+    mocks.summary = { room_id: roomId, name: room.name, join_rule: JoinRule.Invite };
+    const router = createMemoryRouter(
+      [
+        {
+          path: pattern,
+          element: (
+            <JoinBeforeNavigate
+              roomIdOrAlias={previewAddress}
+              redirectToCanonical={pattern === ROOM_LINK_PATH}
+            />
+          ),
+        },
+        { path: '/home/', element: <div /> },
+      ],
+      { initialEntries: [pathname] }
     );
-  });
-  expect(router.state.location.pathname).toContain('/room/');
-  const findForget = () =>
-    view!.root
-      .findAllByType('button')
-      .find((button) => button.findAll((node) => node.children.includes('Forget Room')).length > 0);
-  const forgetButton = findForget();
-  expect(forgetButton).toBeDefined();
-  act(() => {
-    forgetButton?.props.onClick();
-  });
-  expect(client.forget).toHaveBeenCalledExactlyOnceWith(roomId);
-  act(() => {
-    cached = false;
-    events.emit(ClientEvent.DeleteRoom, roomId);
-  });
-  expect(findForget()).toBeUndefined();
-  expect(router.state.location.pathname).toContain('/room/');
-  await act(() => {
-    finish();
-    return response.then(() => undefined);
-  });
-  expect(router.state.location.pathname).toBe('/home/');
-  expect(router.state.historyAction).toBe('REPLACE');
-  act(() => view?.unmount());
-});
+    let view: ReactTestRenderer | undefined;
+    await act(async () => {
+      view = create(
+        <Provider store={store}>
+          <NavToActivePathProvider value={remembered}>
+            <MatrixClientProvider value={client}>
+              <RouterProvider router={router} />
+            </MatrixClientProvider>
+          </NavToActivePathProvider>
+        </Provider>
+      );
+    });
+    expect(router.state.location.pathname).toBe(pathname);
+    const findForget = () =>
+      view!.root
+        .findAllByType('button')
+        .find(
+          (button) => button.findAll((node) => node.children.includes('Forget Room')).length > 0
+        );
+    const forgetButton = findForget();
+    expect(forgetButton).toBeDefined();
+    act(() => {
+      forgetButton?.props.onClick();
+    });
+    expect(client.forget).toHaveBeenCalledExactlyOnceWith(roomId);
+    act(() => {
+      cached = false;
+      events.emit(ClientEvent.DeleteRoom, roomId);
+    });
+    expect(findForget()).toBeUndefined();
+    expect(router.state.location.pathname).toBe(pathname);
+    await act(() => {
+      finish();
+      return response.then(() => undefined);
+    });
+    expect(router.state.location.pathname).toBe('/home/');
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(store.get(remembered).get('home')).toBeUndefined();
+    expect(store.get(remembered).get('direct')).toBeUndefined();
+    expect(store.get(remembered).get(otherSpace)).toEqual(kept);
+    act(() => view?.unmount());
+  }
+);
