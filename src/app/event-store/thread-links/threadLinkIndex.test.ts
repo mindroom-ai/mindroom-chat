@@ -135,6 +135,18 @@ describe('the thread link marker projection', () => {
     expect(index.connections(other)).toEqual([{ other: source, ids: [another] }]);
   });
 
+  it('does not restore a pair when its unlink author is ignored', () => {
+    const { mx, index } = setup();
+    for (const half of [a, b]) index.record(new MatrixEvent(half));
+    const unlinkAuthor = '@bob:example.org';
+    expect(index.connections(source)).toHaveLength(1);
+    index.record(new MatrixEvent({ ...fixture.unlink, sender: unlinkAuthor }));
+    expect(index.connections(source)).toEqual([]);
+    vi.spyOn(mx, 'isUserIgnored').mockImplementation((sender) => sender === unlinkAuthor);
+    expect(index.connections(source)).toEqual([]);
+    expect(index.connections(other)).toEqual([]);
+  });
+
   it('updates on ignore, redaction and leave, then stops observing on unmount', () => {
     const { index, mx, notes } = setup();
     const stop = observeThreadLinks(mx);

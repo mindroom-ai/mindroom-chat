@@ -292,7 +292,7 @@ describe('markThreadAsRead', () => {
 
 describe('markRoomAndThreadsAsRead', () => {
   it.each([true, false])(
-    'looks behind link metadata for an unloaded reply (within the bounded page: %s)',
+    'looks behind multiple pages of link metadata (cursor advances: %s)',
     async (found) => {
       const local = makeMessageEvent('$main', 1);
       const remote = makeThreadReplyEvent('$remote-reply', 2);
@@ -301,17 +301,18 @@ describe('markRoomAndThreadsAsRead', () => {
         type: MINDROOM_THREAD_LINK,
         content: linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: THREAD_ID }),
       });
-      const olderMarker = { ...marker.event, event_id: '$unlink', origin_server_ts: 2 };
+      const quietPage = Array.from({ length: 30 }, (_, i) => ({
+        ...marker.event,
+        event_id: `$older-marker-${i}`,
+      }));
       const room = { ...makeRoom([local]), hasThreadUnreadNotification: () => true };
       const mx = {
         ...makeClient(room),
         createMessagesRequest: vi
           .fn()
           .mockResolvedValueOnce({ chunk: [marker.event], end: 'older' })
-          .mockResolvedValueOnce({
-            chunk: found ? [olderMarker, remote.event] : [olderMarker],
-            end: 'more',
-          }),
+          .mockResolvedValueOnce({ chunk: quietPage, end: 'more' })
+          .mockResolvedValue({ chunk: found ? [remote.event] : quietPage, end: 'more' }),
       };
       const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
       onTestFinished(() => sendOwnReceipt.mockRestore());
@@ -321,6 +322,7 @@ describe('markRoomAndThreadsAsRead', () => {
       expect(mx.createMessagesRequest.mock.calls).toEqual([
         [ROOM_ID, null, 1, Direction.Backward],
         [ROOM_ID, 'older', 30, Direction.Backward],
+        [ROOM_ID, 'more', 30, Direction.Backward],
       ]);
       expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(
         found ? remote : local,

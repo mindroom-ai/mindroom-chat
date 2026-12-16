@@ -97,13 +97,13 @@ function createIndex(mx: MatrixClient) {
       if (!isJoinedRoom(mx.getRoom(roomId))) return;
       markers.forEach((marker) => {
         const { id, sender, op } = marker;
-        if (!ids.has(id) || mx.isUserIgnored(sender)) return;
+        if (!ids.has(id)) return;
         const key = endpointKey(marker);
         if (op === 'unlink') {
           const removed = unlinks.get(id) ?? new Set<string>();
           removed.add(key);
           unlinks.set(id, removed);
-        } else {
+        } else if (!mx.isUserIgnored(sender)) {
           const pair = JSON.stringify([id, sender]);
           const endpoints = links.get(pair) ?? new Map<string, Marker>();
           endpoints.set(key, marker);

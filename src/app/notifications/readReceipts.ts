@@ -20,6 +20,8 @@ import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import { untilAborted } from '../lib/mindroomRequestError';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
 import { isThreadLinkMarker } from '../matrix/protocol/threadLinks';
@@ -512,32 +514,33 @@ const fetchLatestRoomEvent = async (
   roomId: string
 ): Promise<{ ok: true; event: MatrixEvent | undefined } | { ok: false }> => {
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
+  const deadline = abortDeadline(9_000);
   try {
     const map = mx.getEventMapper?.() ?? ((raw: Partial<IEvent>) => new MatrixEvent(raw));
-    const response = await mx.createMessagesRequest(roomId, null, 1, Direction.Backward);
-    const raw = response.chunk?.[0];
-    const head = raw ? map(raw) : undefined;
-    if (!head || !isThreadLinkMarker(head)) {
-      return { ok: true, event: isConfirmed(head) ? head : undefined };
-    }
     // The explicit unthreaded read still needs to reach unloaded activity behind quiet metadata.
-    if (response.end) {
-      const preceding = await mx.createMessagesRequest(
-        roomId,
-        response.end,
-        30,
-        Direction.Backward
+    let from: string | null = null;
+    const visited = new Set<string>();
+    while (!deadline.signal.aborted) {
+      // eslint-disable-next-line no-await-in-loop
+      const { chunk, end } = await untilAborted(
+        mx.createMessagesRequest(roomId, from, from ? 30 : 1, Direction.Backward),
+        deadline.signal
       );
-      for (const event of preceding.chunk ?? []) {
+      for (const event of chunk ?? []) {
         const candidate = map(event);
         if (isConfirmed(candidate)) return { ok: true, event: candidate };
       }
+      if (!from && !end && !chunk?.length) return { ok: true, event: undefined };
+      if (!end || visited.has(end)) break;
+      visited.add(end);
+      from = end;
     }
-    // A bounded lookup that found only metadata cannot justify clearing all local counts.
-    return { ok: false };
   } catch {
-    return { ok: false };
+    // An unavailable room head cannot justify clearing all local counts.
+  } finally {
+    deadline.stop();
   }
+  return { ok: false };
 };
 
 /**
