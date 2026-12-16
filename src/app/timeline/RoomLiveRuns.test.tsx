@@ -30,6 +30,7 @@ const fixture = () => {
     baseUrl: 'https://example.org',
     userId: VIEWER,
     store: new MemoryStore(),
+    timelineSupport: true,
   });
   const room = new Room(ROOM, mx, VIEWER);
   mx.store.storeRoom(room);
@@ -89,42 +90,54 @@ const fixture = () => {
 
 afterEach(cleanup);
 
-it('cold-opens the Compact Working card without placing its parent in history', async () => {
-  const { mx, room, event, parent, working, renderCards } = fixture();
-  const edit = event(
-    RUN,
-    '$checkpoint',
-    {
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
-      'm.new_content': { ...parent.getContent(), body: 'Recovered sample' },
-    },
-    10
-  );
-  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
-  await room.addLiveEvents([edit], { addToState: false });
-  expect(room.getLiveTimeline().getEvents()).toContain(edit);
-  expect(room.findEventById('$parent')).toBeUndefined();
-  fetchEvent.mockClear();
-  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
-  renderCards();
-  const pill = await screen.findByRole('button', { name: /working/i });
-  fireEvent.click(pill);
-  expect(await screen.findByText('Recovered sample')).toBeTruthy();
-  act(() => working('$other-thread'));
-  expect(screen.getByRole('button', { name: /working/i })).toBe(pill);
-  expect(fetchEvent).toHaveBeenCalledTimes(1);
-  expect(room.findEventById('$parent')).toBeUndefined();
+it.each([false, true])(
+  'recovers the Compact Working card without placing its parent in history (disconnected: %s)',
+  async (disconnected) => {
+    const { mx, room, event, parent, working, renderCards } = fixture();
+    const previous = disconnected ? room.getLiveTimeline() : undefined;
+    if (previous) {
+      await room.addLiveEvents([parent], { addToState: false });
+      room.resetLiveTimeline('back', 'forward');
+      working();
+      const timelineSet = room.getUnfilteredTimelineSet();
+      expect(timelineSet.getTimelineForEvent('$parent')).toBe(previous);
+      expect(timelineSet.isTimelineInLiveChain(previous)).toBe(false);
+    }
+    const edit = event(
+      RUN,
+      '$checkpoint',
+      {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$parent' },
+        'm.new_content': { ...parent.getContent(), body: 'Recovered sample' },
+      },
+      10
+    );
+    const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
+    await room.addLiveEvents([edit], { addToState: false });
+    expect(room.getLiveTimeline().getEvents()).toContain(edit);
+    expect(room.findTimelineEventById('$parent')).toBe(disconnected ? parent : undefined);
+    fetchEvent.mockClear();
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [edit.event as IEvent] });
+    renderCards();
+    const pill = await screen.findByRole('button', { name: /working/i });
+    fireEvent.click(pill);
+    expect(await screen.findByText('Recovered sample')).toBeTruthy();
+    act(() => working('$other-thread'));
+    expect(screen.getByRole('button', { name: /working/i })).toBe(pill);
+    expect(fetchEvent).toHaveBeenCalledTimes(1);
+    expect(room.findTimelineEventById('$parent')).toBe(disconnected ? parent : undefined);
 
-  fetchEvent.mockResolvedValue({
-    ...parent.event,
-    content: {},
-    unsigned: { redacted_because: { type: 'm.room.redaction' } },
-  } as IEvent);
-  await act(async () => {
-    mx.emit(ClientEvent.Event, event('m.room.redaction', '$redaction', { redacts: '$parent' }));
-  });
-  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
-});
+    fetchEvent.mockResolvedValue({
+      ...parent.event,
+      content: {},
+      unsigned: { redacted_because: { type: 'm.room.redaction' } },
+    } as IEvent);
+    await act(async () => {
+      mx.emit(ClientEvent.Event, event('m.room.redaction', '$redaction', { redacts: '$parent' }));
+    });
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+  }
+);
 
 it('ignores a stored snapshot and its deltas when first opened after a gap', async () => {
   const { mx, room, event, parent, working, renderCards } = fixture();

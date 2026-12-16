@@ -261,14 +261,14 @@ agent's matching Working lease. Without a matching lease, a caught-up client can
 parent retirement if current room power levels prohibit that agent from publishing Working.
 The disclosure disappears when the agent leaves or is removed from the room, even without a lease.
 It shows elapsed time and tool count, and expands to show progress from same-type replacements
-and ordinary live frames. If recent sync contains a quiet checkpoint but omits its room-mode
-parent, Chat can fetch the parent for the disclosure without putting it in timeline history. A
-room timeline gap clears the disclosure's checkpoints and makes live frames from older snapshots
-ineligible, even when the disclosure opens after the gap. This is visibility only: there is no
-cancellation action on the disclosure. Stop on ordinary visible replies is unchanged. Quiet
-progress does not affect unread, notifications or activity ordering. The writer retires the
-parent when the run settles, sending an ordinary message for a finding or a separate immutable
-audit for a no-report result.
+and ordinary live frames. If recent sync contains a quiet checkpoint but its room-mode parent
+is missing from the live-linked timeline, Chat can fetch the parent without putting it in history.
+A room timeline gap clears the disclosure's checkpoints and makes live frames from older
+snapshots ineligible, even when the disclosure opens after the gap. This is visibility only:
+there is no cancellation action on the disclosure. Stop on ordinary visible replies is unchanged.
+Quiet progress does not affect unread, notifications or activity ordering. The writer retires
+the parent when the run settles, sending an ordinary message for a finding or a separate
+immutable audit for a no-report result.
 
 **Room presentation default:** `io.mindroom.default_view_mode` is room state with an empty state key
 and content `{"mode":"threaded"}` or `{"mode":"compact"}`. Missing, cleared, and invalid values

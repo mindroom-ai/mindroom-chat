@@ -31,6 +31,12 @@ export function useRecoveredRoomSilentRuns(
   useEffect(() => {
     const mx = room?.client;
     if (!room || typeof mx?.fetchRoomEvent !== 'function') return undefined;
+    const roomTimelineSet = room.getUnfilteredTimelineSet();
+    const isInLiveChain = (id: string) => {
+      // A limited sync can leave the old segment indexed but outside the current room history.
+      const timeline = roomTimelineSet.getTimelineForEvent(id);
+      return !!timeline && roomTimelineSet.isTimelineInLiveChain(timeline);
+    };
     let controller = new AbortController();
     const lookups = new Map<string, Lookup>();
     const publish = () => {
@@ -85,7 +91,7 @@ export function useRecoveredRoomSilentRuns(
         !lookups.has(id) &&
         event.isRelation(RelationType.Replace) &&
         isSilentRunAuditCandidate(event.event) &&
-        !room.findTimelineEventById(id) &&
+        !isInLiveChain(id) &&
         canShowRef.current(event.getSender() ?? '')
       ) {
         load(id, event);
@@ -102,7 +108,7 @@ export function useRecoveredRoomSilentRuns(
       lookups.clear();
     };
     const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
-      if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      if (timelineSet !== roomTimelineSet) return;
       clear();
       controller = new AbortController();
       publish();
