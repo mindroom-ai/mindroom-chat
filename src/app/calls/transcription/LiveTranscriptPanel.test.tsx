@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
+import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -194,11 +195,10 @@ describe('LiveTranscriptPanel', () => {
     render(store);
     const header = container.querySelector('header');
     const pause = header?.querySelector<HTMLButtonElement>('[aria-label="Pause transcription"]');
-    const close = header?.querySelector<HTMLButtonElement>('[aria-label="Close"]');
+    const close = within(header!).getByRole('button', { name: /^Close$/ });
     expect(pause).not.toBeNull();
-    expect(close).not.toBeNull();
     expect(Array.from(pause!.classList)).toEqual(
-      expect.arrayContaining(Array.from(close!.classList))
+      expect.arrayContaining(Array.from(close.classList))
     );
 
     act(() =>
@@ -211,7 +211,7 @@ describe('LiveTranscriptPanel', () => {
     );
     expect(pause!.getAttribute('aria-pressed')).toBe('true');
     expect(Array.from(pause!.classList)).not.toEqual(
-      expect.arrayContaining(Array.from(close!.classList))
+      expect.arrayContaining(Array.from(close.classList))
     );
   });
 
@@ -373,7 +373,9 @@ describe('LiveTranscriptPanel', () => {
 
   it('closes with its close button', () => {
     const { onClose } = render(inCall());
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click());
+    const panel = within(container).getByTestId('live-transcript-panel');
+    const close = within(panel).getByRole('button', { name: /^Close$/ });
+    act(() => close.click());
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

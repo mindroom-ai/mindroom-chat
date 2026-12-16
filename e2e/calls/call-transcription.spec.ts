@@ -297,7 +297,7 @@ test("two people in a call are transcribed under their names, Pause leaves a gap
     await expect(panelLog.locator('[data-live-transcript-gap]')).toHaveText(['Paused']);
 
     // Both leave. Closing the live transcript brings the call panel back.
-    await panel.getByRole('button', { name: 'Close the live transcript' }).click();
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
     await callPanel(page).getByRole('button', { name: 'End' }).click();
     await callPanel(guest.page).getByRole('button', { name: 'End' }).click();
     await expect(page.locator('[data-call-tab]')).toHaveCount(0);

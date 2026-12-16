@@ -740,7 +740,7 @@ export function RoomView(props: RoomViewProps) {
                   : { viewMode: roomTimelineViewMode, setViewMode: NOOP }
               }
             />
-            {meetingCapture && !peekingOnly && !columnFills && (
+            {meetingCapture && !peekingOnly && !columnFills && !pendingFills && (
               <MeetingCaptureStatus roomId={roomId} />
             )}
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
@@ -793,7 +793,10 @@ export function RoomView(props: RoomViewProps) {
         >
           <div ref={columnRef} style={COLUMN_STYLE}>
             {pendingThread.selected ? (
-              <PendingSubmissionPane pending={pendingThread.selected} back={pendingThread.back} />
+              <>
+                {meetingCapture && pendingFills && <MeetingCaptureStatus roomId={roomId} />}
+                <PendingSubmissionPane pending={pendingThread.selected} back={pendingThread.back} />
+              </>
             ) : !crossRoomFork && !peekingForwardOnly && threadState.threadNotFound ? (
               // A thread that is not this room's, nor of any joined room the client knows. Filling
               // the page, the column has the room's header the room area hides.
