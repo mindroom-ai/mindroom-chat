@@ -77,6 +77,9 @@ async function atLowPageZoom(page: Page, scroll: Locator, check: (zoom: number) 
   const html = page.locator('html');
   const original = await html.evaluate((el) => el.style.fontSize);
   const gap = Number(await scroll.getAttribute('data-thread-header-bottom-gap'));
+  const viewport = page.viewportSize()!;
+  // Keep enough scroll runway as the zoomed-out fixture takes up less space.
+  await page.setViewportSize({ ...viewport, height: 560 });
   try {
     for (const zoom of [50, 75]) {
       await html.evaluate((el, zoom) => {
@@ -92,6 +95,7 @@ async function atLowPageZoom(page: Page, scroll: Locator, check: (zoom: number) 
     await html.evaluate((el, original) => {
       el.style.fontSize = original;
     }, original);
+    await page.setViewportSize(viewport);
     await expect(scroll).toHaveAttribute('data-thread-header-bottom-gap', `${gap}`);
   }
 }
