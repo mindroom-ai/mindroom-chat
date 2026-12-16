@@ -87,8 +87,8 @@ function ConnectionRow({
         )
         .finally(deadline.stop);
       lookup.current = undefined;
-      if (controller.signal.aborted) return;
       setBusy(false);
+      if (controller.signal.aborted) return;
       if (unavailable) return setError('unavailable');
     }
     onClose();

@@ -166,7 +166,7 @@ export function ThreadLinkPicker({
       if (!controller.signal.aborted) setError('failed');
     } finally {
       attempt.current = undefined;
-      if (!controller.signal.aborted) setBusy(false);
+      setBusy(false);
     }
   };
   return (

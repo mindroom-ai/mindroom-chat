@@ -15,7 +15,7 @@ import {
   SyncState,
   type IEvent,
 } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
+import { Activity, type ReactNode } from 'react';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import {
   observeThreadLinks,
@@ -104,11 +104,13 @@ function setup() {
     });
   };
   const show = (child: ReactNode) =>
-    render(
-      <Provider store={store}>
-        <MatrixClientProvider value={mx}>{child}</MatrixClientProvider>
-      </Provider>
-    );
+    render(child, {
+      wrapper: ({ children }) => (
+        <Provider store={store}>
+          <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+        </Provider>
+      ),
+    });
   return { mx, room, unreadNetwork, root, append, title, ignoreAuthor, show };
 }
 
@@ -129,6 +131,32 @@ it('searches live-only standalone roots outside the first 80 without fetching hi
   expect(unreadNetwork).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(close).toHaveBeenCalledExactlyOnceWith();
+});
+
+it('reenables the picker when Activity reopens after aborting a pending lookup', async () => {
+  const { mx, room, show } = setup();
+  const pending = deferred<Partial<IEvent>>();
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValueOnce(pending.promise);
+  const close = vi.fn();
+  const tree = (mode: 'hidden' | 'visible') => (
+    <Activity mode={mode}>
+      <ThreadLinkPicker room={room} threadId="$source" discover={false} onClose={close} />
+    </Activity>
+  );
+  const view = show(tree('visible'));
+  const link = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Link thread' });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Or paste a thread link' }), {
+    target: { value: `https://matrix.to/#/${ROOM}/$target` },
+  });
+  fireEvent.click(link());
+  expect(link().disabled).toBe(true);
+  view.rerender(tree('hidden'));
+  expect(fetch.mock.calls[0]?.[2]?.abortSignal?.aborted).toBe(true);
+  await act(async () => pending.reject(new Error('Offline')));
+  view.rerender(tree('visible'));
+  expect(link().disabled).toBe(false);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(close).not.toHaveBeenCalled();
 });
 
 it('refreshes an open picker for live decryption and standalone catalog publication', async () => {
