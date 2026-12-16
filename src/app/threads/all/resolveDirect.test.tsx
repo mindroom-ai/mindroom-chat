@@ -44,7 +44,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(layout: 'all' | 'compact' | 'group' | 'columns' = 'all') {
+function setup(layout: 'all' | 'compact' | 'space' | 'group' | 'columns' = 'all') {
   const grouped = layout === 'group' || layout === 'columns';
   if (layout === 'columns') onTestFinished(stubColumnLayout());
   const motion = standInForListMotion();
@@ -126,10 +126,10 @@ function setup(layout: 'all' | 'compact' | 'group' | 'columns' = 'all') {
         mx,
         rooms: [room],
         entries,
-        initialPath: grouped ? getSpaceThreadsPath('!space:example.org') : '/threads/',
+        initialPath: layout === 'all' ? '/threads/' : getSpaceThreadsPath('!space:example.org'),
         props: {
           ...projection(),
-          appWide: !grouped,
+          appWide: layout === 'all',
           columns: layout === 'columns',
           onOpenThread,
         },
@@ -190,6 +190,46 @@ it('folds only the latest departing shortcut card, without taking focus or waiti
   expect(page.motion.left()).toEqual([page.playing()]);
   expect(page.container.querySelectorAll(DEPARTURE)).toHaveLength(1);
   expect(page.onOpenThread).not.toHaveBeenCalled();
+});
+
+it('keeps the fold when a delayed Space projection clamps the bottom scroll offset', async () => {
+  const page = setup('space');
+  const result = deferred<{ event_id: string }>();
+  const send = vi.spyOn(page.mx, 'sendStateEvent').mockReturnValue(result.promise);
+  const view = page.container.querySelector<HTMLElement>('[data-space-threads-list]')!;
+  let requestedTop = 200;
+  vi.spyOn(view, 'clientHeight', 'get').mockReturnValue(100);
+  vi.spyOn(view, 'scrollHeight', 'get').mockImplementation(
+    () => Number(view.dataset.compactCardCount) * 100
+  );
+  vi.spyOn(view, 'scrollTop', 'get').mockImplementation(() =>
+    Math.min(requestedTop, view.scrollHeight - view.clientHeight)
+  );
+  const rect = page.motion.rects.getMockImplementation()!;
+  page.motion.rects.mockImplementation(function (this: HTMLElement) {
+    const box = rect.call(this);
+    if (this === view) return new DOMRect(0, 0, box.width, view.clientHeight);
+    return this.closest('[data-motion-row]')
+      ? new DOMRect(box.x, box.y - view.scrollTop, box.width, box.height)
+      : box;
+  });
+  fireEvent.scroll(view);
+
+  fireEvent.click(page.row('$c').querySelector('[data-compact-thread-resolve]')!);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(view.scrollTop).toBe(200);
+  expect(page.departure()).toBeNull();
+
+  page.project();
+  expect(view.scrollTop).toBe(100);
+  expect(page.departure()?.textContent).toContain('Summary $c');
+  fireEvent.scroll(view); // The browser reports its clamp after the list commit.
+  await act(async () => result.resolve({ event_id: '$saved' }));
+  await waitFor(() => expect(page.playing()?.textContent).toContain('Summary $c'));
+
+  requestedTop = 50;
+  fireEvent.scroll(view);
+  expect(page.departure()).toBeNull();
 });
 
 it('writes from the Compact quick action, but only acknowledges a successful departure', async () => {
