@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -10,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import {
   ExpandAllInitContext,
+  HoldFinishedWorkContext,
   ManualExpansionStateContext,
   hasOpenReplyDisclosure,
   rememberManualExpansionState,
@@ -59,7 +61,12 @@ type FinishedWorkFoldProps = {
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
  * the timeline's manual expansion state, and the row follows the timeline's expand all.
  */
-export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: FinishedWorkFoldProps) {
+export function FinishedWorkFold({
+  foldKey,
+  durationMs,
+  whole,
+  folded: candidate,
+}: FinishedWorkFoldProps) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const message = useContext(ToolCallMessageContext);
@@ -67,6 +74,12 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
   const scope = replyDisclosureScope(message?.roomId, message?.eventId);
   const manualExpansionState = useContext(ManualExpansionStateContext);
   const expandAllInit = useContext(ExpandAllInitContext);
+  const [holds, setHolds] = useState(0);
+  const hold = useCallback(() => {
+    setHolds((n) => n + 1);
+    return () => setHolds((n) => n - 1);
+  }, []);
+  const folded = holds === 0 ? candidate : undefined;
   const isFolded = Boolean(folded);
   const [open, setOpen] = useState(() => {
     const saved = manualExpansionState?.get(foldKey);
@@ -157,7 +170,7 @@ export function FinishedWorkFold({ foldKey, durationMs, whole, folded }: Finishe
   if (!folded) {
     // A split that comes back later starts at rest, not in the middle of a slide it lost.
     if (moving !== undefined) setMoving(undefined);
-    return whole;
+    return <HoldFinishedWorkContext value={hold}>{whole}</HoldFinishedWorkContext>;
   }
 
   const toggle = () => {

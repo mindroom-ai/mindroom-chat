@@ -2,6 +2,13 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import {
+  act as domAct,
+  cleanup as cleanupDom,
+  fireEvent,
+  render as renderDom,
+  screen,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import { MatrixEvent } from 'matrix-js-sdk';
@@ -230,29 +237,34 @@ const createNodeMock = (element: React.ReactElement) =>
     ? { getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }), contains: () => false }
     : null;
 
-const render = (
+const replyTree = (
   content: Record<string, unknown>,
   overrides: Partial<RenderAgentMessageContentOptions> = {}
+) => (
+  <ClientConfigProvider value={{}}>
+    {/* As RenderMessageContent wraps a reply: its cog folds the calls while hidden. */}
+    <ToolCallsFold>
+      {renderAgentMessageContent({
+        mEvent,
+        eventId: replyId,
+        fromMindroomAgent: true,
+        displayName: 'Agent',
+        msgType: 'm.text',
+        content,
+        htmlReactParserOptions,
+        linkifyOpts,
+        ...overrides,
+      })}
+    </ToolCallsFold>
+  </ClientConfigProvider>
+);
+
+const render = (
+  content: Record<string, unknown>,
+  overrides?: Partial<RenderAgentMessageContentOptions>
 ) =>
   act(() => {
-    const tree = (
-      <ClientConfigProvider value={{}}>
-        {/* As RenderMessageContent wraps a reply: its cog folds the calls while hidden. */}
-        <ToolCallsFold>
-          {renderAgentMessageContent({
-            mEvent,
-            eventId: replyId,
-            fromMindroomAgent: true,
-            displayName: 'Agent',
-            msgType: 'm.text',
-            content,
-            htmlReactParserOptions,
-            linkifyOpts,
-            ...overrides,
-          })}
-        </ToolCallsFold>
-      </ClientConfigProvider>
-    );
+    const tree = replyTree(content, overrides);
     if (renderer) renderer.update(tree);
     else renderer = create(tree, { createNodeMock });
   });
@@ -263,6 +275,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanupDom();
   act(() => renderer?.unmount());
   renderer = undefined;
 });
@@ -561,6 +574,49 @@ describe('compaction seams in finished and live replies', () => {
     'io.mindroom.stream_status': 'completed',
     'io.mindroom.ai_run': { version: 1, status: 'completed' },
   };
+
+  it.each(['tap', 'keyboard'] as const)('keeps an active compaction card (%s)', (input) => {
+    const compactions = [entry('c1', 1), entry('c2', 2)];
+    const tree = (finished: boolean) => (
+      <>
+        {replyTree(
+          reply(
+            paragraphs(markerLines(1, 2), finished ? ANSWER : ''),
+            compactions,
+            finished ? completed : undefined
+          )
+        )}
+        <button type="button">Outside reply</button>
+      </>
+    );
+    const { container, rerender } = renderDom(tree(false));
+    const trigger = container.querySelector<HTMLButtonElement>('[data-compaction-seam] button')!;
+    if (input === 'keyboard') domAct(() => trigger.focus());
+    fireEvent.click(trigger, { detail: input === 'keyboard' ? 0 : 1 });
+    const card = screen.getByRole('tooltip');
+    expect(document.activeElement).toBe(input === 'keyboard' ? card : document.body);
+
+    rerender(tree(true));
+    expect(screen.queryByRole('tooltip')).toBe(card);
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+    const outside = screen.getByRole('button', { name: 'Outside reply' });
+    if (input === 'keyboard') {
+      expect(document.activeElement).toBe(card);
+      fireEvent.keyDown(card, { key: 'Escape' });
+      expect(screen.queryByRole('tooltip')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      expect(container.querySelector('[data-work-fold]')).toBeNull();
+      domAct(() => outside.focus());
+      expect(document.activeElement).toBe(outside);
+    } else {
+      fireEvent.pointerDown(outside);
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    }
+    expect(container.querySelector('[data-work-fold]')?.getAttribute('aria-expanded')).toBe(
+      'false'
+    );
+    expect(screen.getAllByText(ANSWER)).toHaveLength(1);
+  });
 
   it.each([true, false])('folds repeated seams without narration (tools shown: %s)', (shown) => {
     getDefaultStore().set(settingsAtom, { ...getSettings(), showToolCalls: shown });
