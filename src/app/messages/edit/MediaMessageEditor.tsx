@@ -1,5 +1,5 @@
 import { Box, Button, Text, color, config } from 'folds';
-import { MsgType } from 'matrix-js-sdk';
+import { MsgType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   useContext,
   useEffect,
@@ -27,7 +27,6 @@ import { matchesHotkey } from '../../shortcuts/shortcuts';
 import { revealDirectionControls } from '../../ui/directional';
 import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { EditorButtons } from './EditorButtons';
-import type { EditSession } from './MessageEditor';
 import { isEditableMediaContent, type EditableMediaContent } from './canEditMessageEvent';
 import { getEditedContent, getEditorDocument, isUnchanged } from './editorContent';
 import {
@@ -85,7 +84,13 @@ export function MediaMessageEditor({
   content,
   revision,
   onDone,
-}: EditSession & { content: EditableMediaContent; revision: EditableRevision }) {
+}: {
+  room: Room;
+  mEvent: MatrixEvent;
+  content: EditableMediaContent;
+  revision: EditableRevision;
+  onDone: () => void;
+}) {
   const client = useMatrixClient();
   const uploadLimit = useMediaConfig()['m.upload.size'];
   const editor = useEditor();

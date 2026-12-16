@@ -1,6 +1,7 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import { BackTarget } from '../../ui/page/PhoneBackButton.css';
 import { LoneTouchTarget, PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import { ListHeaderActionIdle } from '../ListNavigation.css';
@@ -27,6 +28,8 @@ export const ShortcutRow = style({
 const shortcut = createContainer();
 // A 70px label, 14px icon, 4px gap and two 6px insets need a 100px cell at default zoom.
 const narrowShortcut = `${shortcut} (inline-size < ${toRem(100)})`;
+const touchShortcuts = `(max-width: ${MOBILE_MAX_WIDTH}px), (pointer: coarse)`;
+const shortcutHitInset = `max(0px, calc((44px - ${navItemMinBlockSize}) / 2))`;
 
 export const ShortcutItem = style({
   containerName: shortcut,
@@ -34,8 +37,22 @@ export const ShortcutItem = style({
   // Let each link fill its target even if the neighbouring label wraps.
   selectors: { '&&': { alignItems: 'stretch', minBlockSize: toRem(32) } },
   '@media': {
-    [`(max-width: ${MOBILE_MAX_WIDTH}px), (pointer: coarse)`]: {
-      selectors: { '&&': { minBlockSize: '44px' } },
+    [touchShortcuts]: {
+      selectors: {
+        '&&': { minBlockSize: navItemMinBlockSize, marginBlock: shortcutHitInset },
+        '&&:active': { backgroundColor: 'var(--nav-item-active)' },
+      },
+    },
+  },
+});
+
+// Extend the link into the unpainted margins. The padding keeps wrapped labels inside the fill.
+globalStyle(`${ShortcutItem} > a`, {
+  '@media': {
+    [touchShortcuts]: {
+      minBlockSize: '44px',
+      marginBlock: `calc(-1 * ${shortcutHitInset})`,
+      paddingBlock: shortcutHitInset,
     },
   },
 });

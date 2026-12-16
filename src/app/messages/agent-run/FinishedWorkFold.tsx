@@ -40,22 +40,21 @@ type FinishedWorkFoldProps = {
   /** The reply as it renders unfolded. */
   whole: ReactNode;
   /**
-   * The reply split after its last tool call once it finished long, with an answer there;
+   * The finished reply split between its work and answer;
    * undefined while it streams or when it may not fold, and it then renders whole.
    */
   folded?: {
-    /** The work: reasoning, tool calls and the text between them. */
+    /** The work: reasoning, tool calls, compactions and the text between them. */
     work: ReactNode;
-    /** What follows the last tool call: the answer, shown folded or not. */
+    /** The answer, shown folded or not. */
     answer: ReactNode;
   };
 };
 
 /**
  * A finished agent reply, its work folded into one `Worked for 2m 13s` row above its answer,
- * when it shows text or media before its last call. Until it may fold, the reply renders whole,
- * as it would without this component, which stays in its tree so its state lasts while it
- * streams.
+ * when it shows text or media before its last call, or repeated compactions. Otherwise it renders
+ * whole, as it would without this component, which stays in its tree while the reply streams.
  * Clicking the row shows the work in place. The choice survives virtualization remounts through
  * the timeline's manual expansion state.
  */

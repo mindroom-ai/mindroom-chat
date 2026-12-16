@@ -4,6 +4,7 @@ import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAtomValue, useStore } from 'jotai';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useResolvedRoomIdOrAlias } from '../navigation/useResolvedRoomIdOrAlias';
+import { useRoomExitTarget } from '../navigation/useRoomExit';
 import { IsDirectRoomProvider, RoomProvider } from '../matrix/hooks/useRoom';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { allRoomsAtom } from '../matrix/state/roomList';
@@ -47,7 +48,7 @@ export function RoomRoute({
   const { roomIdOrAlias = '', eventId } = useRoomRouteParams();
   const [searchParams] = useSearchParams();
   const { viaServers, threadId } = getRoomSearchParams(searchParams);
-  const { roomId, isResolvingAlias } = useResolvedRoomIdOrAlias(roomIdOrAlias);
+  const { roomId, serverRoomId, isResolvingAlias } = useResolvedRoomIdOrAlias(roomIdOrAlias);
   const { hasCompletedInitialSync } = useClientStartupContext();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const directs = useAtomValue(mDirectAtom);
@@ -61,6 +62,7 @@ export function RoomRoute({
     routedRoomIds: joinedRoomIds,
   });
   const showsRoom = !!joined && !space;
+  useRoomExitTarget(showsRoom && !redirectToCanonical ? serverRoomId : undefined);
   const { key } = useLocation();
   const store = useStore();
   useLayoutEffect(() => {

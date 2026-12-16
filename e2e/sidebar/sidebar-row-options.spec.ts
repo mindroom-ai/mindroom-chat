@@ -356,7 +356,7 @@ for (const direction of ['ltr', 'rtl'] as const) {
 
       // An open menu keeps it shown after the pointer and focus leave.
       await button.click();
-      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
       await page.mouse.move(900, 450);
       await settle(page);
       await expect(options).toHaveAttribute('data-shown', 'true');

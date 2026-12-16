@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { Room } from 'matrix-js-sdk';
 import type { RectCords } from 'folds';
-import { type ReactNode, type Ref, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { markMainTimelineAsRead } from '../../notifications/readReceipts';
 import { useRoomEscapeReadReceipts } from '../../room/useRoomEscapeReadReceipts';
-import { RoomNavOptions } from './RoomNavOptions';
+import { RoomRowOptions } from './RoomRowOptions';
 
 vi.mock('../../ui/directional', () => ({
   PopOut: ({
@@ -26,32 +25,26 @@ vi.mock('../../ui/directional', () => ({
   ),
 }));
 
-vi.mock('../../room/RoomActionsMenu', () => ({
-  RoomActionsMenu: ({ ref }: { ref: Ref<HTMLDivElement> }) => (
-    <div ref={ref} role="menu">
-      <button type="button">Room action</button>
-    </div>
-  ),
-}));
-
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
 vi.mock('../../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markThreadAsRead: vi.fn(),
 }));
 
-const room = { roomId: '!other:example.org' } as Room;
 const openRoomId = '!open:example.org';
 
 function Harness() {
   const [anchor, setAnchor] = useState<RectCords>();
   useRoomEscapeReadReceipts({ hideActivity: false, roomId: openRoomId });
   return (
-    <RoomNavOptions
-      room={room}
+    <RoomRowOptions
       anchor={anchor}
       onAnchorChange={setAnchor}
-      showDialog={() => undefined}
+      renderMenu={() => (
+        <div role="menu">
+          <button type="button">Room action</button>
+        </div>
+      )}
       shown
     />
   );

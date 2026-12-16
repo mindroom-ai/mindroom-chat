@@ -30,6 +30,26 @@ test('trusted CI and Agent Contract runs request all four AWS labels for their a
   assert.ok(resolve.run.includes(forkGuard));
 });
 
+test('phone touch targets run unsharded after the contract specs on Chat PRs only', () => {
+  const { steps } = contract.jobs['agent-contract'];
+  const spec = 'e2e/ui/agent-phone-a11y.spec.ts';
+  const phoneSteps = steps.filter((step) => step.run?.includes(spec));
+  assert.equal(phoneSteps.length, 1, 'expected one dedicated phone accessibility step');
+  const [phone] = phoneSteps;
+  const index = steps.indexOf(phone);
+  assert.equal(steps[index - 1]?.name, 'Agent contract specs');
+  assert.equal(steps[index + 1]?.name, 'Upload failure artifacts');
+  assert.ok(contract.on.pull_request, 'expected native pull request runs');
+  // A backend caller can also have a pull_request event, but not the Chat repository.
+  const chatPr = `${repo} && github.event_name == 'pull_request'`;
+  assert.equal(fold(phone.if), `matrix.shard == 4 && ${chatPr}`);
+  const command = `npx playwright test --project=chromium --grep-invert WebKit ${spec}`;
+  assert.equal(fold(phone.run.trim()), command);
+  assert.deepEqual(phone.env, steps[index - 1].env);
+  assert.equal(phone.env.E2E_REQUIRE_AGENT_STACK, '1');
+  assert.equal(phone['continue-on-error'] ?? false, false);
+});
+
 const job = retry.jobs.retry;
 const [step] = job.steps;
 const python = step.run.match(/^python3 - <<'PY'\n([\s\S]+)\nPY\n$/)?.[1];
