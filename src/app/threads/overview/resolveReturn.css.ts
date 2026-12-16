@@ -2,7 +2,7 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { motion } from '../../ui/styles/Motion.css';
 import { ColumnExtent } from './CompactThreadColumns.css';
-import { AlertCard, Card, TitleText } from './CompactRoomView.css';
+import { AlertCard, Card, CardAction, TimeText, TitleText } from './CompactRoomView.css';
 
 const fold = keyframes({
   from: { clipPath: 'inset(0)' },
@@ -72,9 +72,12 @@ globalStyle(surface, {
   animation: `${wash} 180ms ease-out`,
 });
 globalStyle(`${playing} [data-compact-card-preview]`, { paddingInlineEnd: '1.5em' });
-globalStyle(`${playing} .${AlertCard} .${TitleText}`, {
-  paddingInlineEnd: '1.5em',
+const alertSurface = `${surface}.${AlertCard}`;
+// Reserve the gutter on the end item in either the desktop or touch subgrid.
+globalStyle(`${alertSurface} .${TimeText}, ${alertSurface}:not(:has(.${TimeText})) .${TitleText}`, {
+  marginInlineEnd: `var(${CHECK_GUTTER}, ${CHECK_GUTTER_PX}px)`,
 });
+globalStyle(`${alertSurface} ~ .${CardAction}`, { display: 'none' });
 globalStyle(`${surface}::before`, {
   content: "''",
   position: 'absolute',
