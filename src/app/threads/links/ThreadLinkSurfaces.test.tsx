@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
@@ -19,6 +19,7 @@ import {
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import '../../ui/__tests__/kitSetup';
 import { LinkedThreadsChip } from './LinkedThreadsChip';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 
@@ -36,7 +37,6 @@ vi.mock('../../navigation/useRoomNavigate', () => ({
 }));
 
 afterEach(() => {
-  cleanup();
   clearThreadSummarySharedState(SESSION);
   cachedRoot.mockReset();
 });
