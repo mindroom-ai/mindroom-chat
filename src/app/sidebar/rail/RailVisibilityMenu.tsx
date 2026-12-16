@@ -87,11 +87,9 @@ function RailVisibilitySwitch({ button, label }: { button: RailButton; label: st
 
 function PluginRailVisibilitySwitch({ tab }: { tab: RegisteredRailTab }) {
   const toggle = usePluginRailTabToggle(tab.key);
-  const renderRow = (available: boolean) =>
-    available || toggle.checked ? <VisibilitySwitchRow label={tab.label} toggle={toggle} /> : null;
   return (
-    <PluginRailTabAvailability tab={tab} fallback={renderRow(false)}>
-      {renderRow}
+    <PluginRailTabAvailability tab={tab} fallback={null}>
+      {(available) => available && <VisibilitySwitchRow label={tab.label} toggle={toggle} />}
     </PluginRailTabAvailability>
   );
 }

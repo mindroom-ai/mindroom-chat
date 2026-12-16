@@ -274,7 +274,7 @@ describe('Settings > Sidebar', () => {
     }
   );
 
-  it('lets users unpin unavailable tabs and restores the pin on save failure', async () => {
+  it('keeps focus in the row on unavailable unpin and restores the pin on save failure', async () => {
     state.showPluginTabs = true;
     let rejectWrite!: (error: Error) => void;
     state.write.mockImplementation(async (update) => {
@@ -299,19 +299,29 @@ describe('Settings > Sidebar', () => {
           rejectWrite = reject;
         })
     );
-    fireEvent.click(toggle('Reviews'));
-    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('false');
-    expect(toggle('Reviews').matches(':disabled')).toBe(true);
+    const reviews = toggle('Reviews');
+    const row = screen.getByRole('group', { name: 'Reviews' });
+    reviews.focus();
+    expect(document.activeElement).toBe(reviews);
+    act(() => reviews.click());
+    expect(document.activeElement).toBe(row);
+    expect(reviews.getAttribute('aria-checked')).toBe('false');
+    expect(reviews.matches(':disabled')).toBe(true);
 
     await act(async () => rejectWrite(new Error('offline')));
-    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('true');
+    expect(reviews.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('alert').textContent).toContain('Could not save the change');
+    expect(document.activeElement).toBe(row);
 
-    await act(async () => {
-      toggle('Reviews').click();
-    });
+    const builds = toggle('Builds');
+    builds.focus();
+    await act(async () => reviews.click());
     expect(state.shownPluginRailTabs).toEqual([]);
-    expect(toggle('Reviews').getAttribute('aria-checked')).toBe('false');
+    expect(reviews.matches(':disabled')).toBe(true);
+    expect(document.activeElement).toBe(builds);
+    await act(async () => reviews.click());
+    expect(reviews.getAttribute('aria-checked')).toBe('false');
+    expect(state.write).toHaveBeenCalledTimes(3);
   });
 
   it('isolates a tab whose hook throws', async () => {

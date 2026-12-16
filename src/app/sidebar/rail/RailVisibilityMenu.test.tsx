@@ -308,29 +308,27 @@ describe('RailVisibilityMenu', () => {
     }
   );
 
-  it('opens from a plugin tab, restores it on save failure, and lets users unpin it when unavailable', async () => {
+  it('restores a failed plugin unpin and omits the saved pin until the tab is available again', async () => {
     const { store, setAccountData } = renderRail();
     act(() => store.set(accountSettingsAtom, { shownPluginRailTabs: ['example/reviews'] }));
     const reviews = screen.getByRole('button', { name: 'Reviews' });
     fireEvent.contextMenu(reviews);
     expect(reviews.getAttribute('data-menu-open')).toBe('true');
 
-    const pendingOff = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true });
+    const row = screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true });
     setAccountData.mockRejectedValueOnce(new Error('offline'));
-    fireEvent.click(pendingOff);
+    fireEvent.click(row);
     expect(screen.queryByRole('button', { name: 'Reviews' })).toBeNull();
-    expect(pendingOff.getAttribute('aria-checked')).toBe('false');
-
-    const alert = await screen.findByRole('alert');
+    expect(row.getAttribute('aria-checked')).toBe('false');
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not save the change');
     expect(screen.getByRole('button', { name: 'Reviews' })).toBeTruthy();
-    expect(pendingOff.getAttribute('aria-checked')).toBe('true');
-    expect(alert.textContent).toContain('Could not save the change');
+    expect(row.getAttribute('aria-checked')).toBe('true');
 
     act(() => store.set(reviewsVisible, false));
-    expect(screen.queryByRole('button', { name: 'Reviews' })).toBeNull();
-    await act(async () => screen.getByRole('menuitemcheckbox', { name: 'Reviews' }).click());
     expect(screen.queryByRole('menuitemcheckbox', { name: 'Reviews' })).toBeNull();
-    expect(store.get(accountSettingsAtom)?.shownPluginRailTabs).toEqual([]);
+    expect(store.get(accountSettingsAtom)?.shownPluginRailTabs).toEqual(['example/reviews']);
+    act(() => store.set(reviewsVisible, true));
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Reviews', checked: true })).toBeTruthy();
   });
 
   it('shows Mark as Read only for Direct Messages inside the rail and preserves standalone fallback', () => {
