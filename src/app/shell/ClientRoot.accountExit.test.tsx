@@ -232,9 +232,10 @@ describe('ClientRoot when an account session ends', () => {
     const threadId = '$thread';
     const composerContext = { roomId: ROOM_ID, threadId };
     const replyDraft = { userId: '@carol:example.org', eventId: '$question', body: 'Question' };
+    const replyAtom = roomIdToReplyDraftAtomFamily(ROOM_ID);
+    store.set(replyAtom, replyDraft);
     const startSendSession = vi.fn(async () => undefined);
     const restoreText = vi.fn();
-    const restoreReplyDraft = vi.fn();
     startDetachedDictationSend({
       store,
       mx: createClient() as never,
@@ -284,7 +285,7 @@ describe('ClientRoot when an account session ends', () => {
         subscribe: () => vi.fn(),
       },
       sessions: { startSendSession, restoreText },
-      restoreReplyDraft,
+      restoreReplyDraft: (reply) => store.set(replyAtom, reply),
     });
     await flush();
     expect(startSendSession).not.toHaveBeenCalled();
@@ -297,7 +298,7 @@ describe('ClientRoot when an account session ends', () => {
     expect(restoreText).toHaveBeenCalledWith(composerContext, [
       { type: 'paragraph', children: [{ text: 'Explain this with examples' }] },
     ]);
-    expect(restoreReplyDraft).toHaveBeenCalledWith(replyDraft);
+    expect(store.get(replyAtom)).toEqual(replyDraft);
     expect(leave()).toBe(true);
   });
 

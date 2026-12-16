@@ -272,7 +272,8 @@ export const handoffComposerDictationSend = (
   const tracksEnrollment =
     stagedSnapshot.length > 0 &&
     attachments.snapshot(roomId).enrolled.some((entry) => entry.file === stagedSnapshot[0]!.file);
-  if (replyDraft) params.clearReplyDraft({ roomId, replyDraft });
+  // A model wait can outlive this account's composer. Leave the reply kept until delivery.
+  if (replyDraft && !params.modelChange) params.clearReplyDraft({ roomId, replyDraft });
   params.resetComposer();
   params.stopTyping();
   ask?.onSendingChange?.(true);
@@ -402,7 +403,7 @@ export const startDetachedDictationSend = (
     try {
       if (hasDocContent(fragment)) restoreTextFragment(fragment);
       const owner = getMountedOwner(store, ownerKey);
-      if (replyDraft) {
+      if (replyDraft && !modelChange) {
         if (owner) owner.restoreReplyDraft(replyDraft);
         else input.restoreReplyDraft(replyDraft);
       }
@@ -776,10 +777,7 @@ export const startDetachedDictationSend = (
         if (textOutcome === 'consumed') releaseEmptyDraftDestination();
       }
       settleJournal();
-      if (restoredDraft && refusedForModel && isLive()) {
-        if (replyDraft) input.restoreReplyDraft(replyDraft);
-        reportUnconfirmedModelChange();
-      }
+      if (restoredDraft && refusedForModel && isLive()) reportUnconfirmedModelChange();
     };
     // After handoff the send controller, not account-switch cleanup, owns draft restoration.
     sendSessionOwnsDraft = true;

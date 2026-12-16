@@ -537,6 +537,8 @@ export function RoomInput({
   });
   const { settlePastes, dismissLostPastes } = attachments;
 
+  // A detached delivery may finish after another account opens the same room.
+  const [ownsReplyDraft] = useState(() => captureAccountGuard(store));
   const clearReplyDraft = useCallback(
     ({
       roomId: replyRoomId,
@@ -545,6 +547,7 @@ export function RoomInput({
       roomId: string;
       replyDraft?: IReplyDraft;
     }) => {
+      if (!ownsReplyDraft()) return;
       const replyAtom = composerReplyDraftAtom(replyRoomId, view);
       // A reply chosen after this send started stays for the next message.
       if (consumed && hasMatchingReplyDraft(consumed, store.get(replyAtom))) {
@@ -553,7 +556,7 @@ export function RoomInput({
         if (userId && view === undefined) keepReplyDraft(userId, replyRoomId, undefined);
       }
     },
-    [store, userId, view]
+    [ownsReplyDraft, store, userId, view]
   );
 
   const restoreReplyDraft = useCallback(

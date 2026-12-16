@@ -39,6 +39,8 @@ import { hasSendableStagedFiles } from './roomInputAttachmentAccess';
 import {
   detachedDictationErrorAtom,
   detachedDictationSendsAtom,
+  forgetComposerStateOfSession,
+  restoreKeptReplyDraft,
   roomIdToMsgDraftAtomFamily,
   roomIdToReplyDraftAtomFamily,
   roomUploadAtomFamily,
@@ -265,6 +267,8 @@ vi.mock('./useRoomInputAttachments', () => ({
       protectPasteItems: () => () => {},
       enroll: () => {},
       clearEnrollment: () => {},
+      release: () => {},
+      append: () => {},
       subscribe: () => () => {},
     },
     board: state.staged.length > 0 ? <div data-testid="upload-board" /> : null,
@@ -343,6 +347,7 @@ afterEach(() => {
   state.isPreparing = false;
   state.sendAtPress.mockReset();
   state.sendAtPress.mockReturnValue(undefined);
+  vi.unstubAllGlobals();
 });
 
 /** Another conversation view than the room page, as a plugin's thread view. */
@@ -955,16 +960,28 @@ describe('sending after a thread model pick', () => {
   it.each([
     'transcript first',
     'confirmation first',
+    'confirmed after remount',
+    'new reply while waiting',
+    'account exit before confirmation',
+    'account exit before delivery resolves',
     'rejected',
     'rejected away',
     'rejected after remount',
     'superseded',
     'cancelled',
+    'cancelled after dismissing the reply',
   ])(
     'finishes dictation at the press and waits for the picked model before delivery (%s)',
     async (order) => {
       const rejected = order.startsWith('rejected');
       const detached = order === 'rejected away' || order === 'rejected after remount';
+      const cancelled = order.startsWith('cancelled');
+      const storage = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      });
       const { room, controller, send, ack } = await setupModelChange();
       vi.spyOn(state.client!, 'getRoom').mockReturnValue(room);
       const store = createStore();
@@ -975,8 +992,22 @@ describe('sending after a thread model pick', () => {
         body: 'Earlier reply',
         relation: { rel_type: RelationType.Thread, event_id: modelThread },
       };
+      const nextReply = { ...reply, eventId: '$another-reply' };
       const replyAtom = roomIdToReplyDraftAtomFamily(room.roomId);
-      store.set(replyAtom, reply);
+      const readKeptReply = () => {
+        const reloaded = createStore();
+        restoreKeptReplyDraft(reloaded, '@alice:example.org', room.roomId);
+        return reloaded.get(roomIdToReplyDraftAtomFamily(room.roomId));
+      };
+      const leaveAccount = () => {
+        act(() => renderer!.unmount());
+        renderer = undefined;
+        forgetComposerStateOfSession(store);
+        // The next account can choose the very same reply in a shared room.
+        const incomingReply = roomIdToReplyDraftAtomFamily(room.roomId);
+        store.set(incomingReply, reply);
+        return incomingReply;
+      };
       const editor = createEditor();
       editor.children = structuredClone(followUpDraft);
       const { resetEditor, restoreEditorContent } =
@@ -990,6 +1021,7 @@ describe('sending after a thread model pick', () => {
       const session = {
         finish: vi.fn(() => transcript),
         discard: vi.fn(async () => undefined),
+        reset: vi.fn(),
         getSnapshot: () => ({ elapsedMs: 1000 }),
         getJournalId: () => undefined,
       };
@@ -999,6 +1031,8 @@ describe('sending after a thread model pick', () => {
         return { session: session as unknown as DictationSession, savedSelection: null };
       });
       await mountComposer(undefined, { editor, store, room });
+      act(() => store.set(replyAtom, reply));
+      expect(readKeptReply()).toEqual(reply);
       controller.selectModel(room, modelThread, 'new', 'high');
       expect(renderer!.root.findByType(ComposerSendButton).props.label).toBe('Finish and send');
       await pressSend();
@@ -1019,11 +1053,42 @@ describe('sending after a thread model pick', () => {
       await act(async () => {
         finish({ status: 'completed', text: 'with examples' });
       });
-      if (order === 'cancelled') await act(() => pending!.discard());
-      if (detached) {
+      if (order === 'account exit before confirmation') {
+        const incomingReply = leaveAccount();
+        await act(async () => {
+          ack();
+        });
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(store.get(incomingReply)).toEqual(reply);
+        expect(readKeptReply()).toEqual(reply);
+        return;
+      }
+      if (order === 'account exit before delivery resolves') {
+        let deliver!: (event: { event_id: string }) => void;
+        send.mockReturnValueOnce(
+          new Promise((resolve) => {
+            deliver = resolve;
+          })
+        );
+        await act(async () => {
+          ack();
+        });
+        expect(send).toHaveBeenCalledTimes(2);
+        const incomingReply = leaveAccount();
+        await act(async () => deliver({ event_id: '$sent' }));
+        expect(store.get(incomingReply)).toEqual(reply);
+        return;
+      }
+      if (order === 'new reply while waiting') act(() => store.set(replyAtom, nextReply));
+      if (order === 'cancelled after dismissing the reply')
+        act(() => store.set(replyAtom, undefined));
+      if (cancelled) await act(() => pending!.discard());
+      if (detached || order === 'confirmed after remount') {
         act(() => renderer!.unmount());
         renderer = undefined;
         if (order === 'rejected after remount') await mountComposer(undefined, { room, store });
+        if (order === 'confirmed after remount')
+          await mountComposer(undefined, { editor, room, store });
       }
       if (order !== 'confirmation first' && order !== 'superseded') {
         expect(send).toHaveBeenCalledTimes(1);
@@ -1034,9 +1099,11 @@ describe('sending after a thread model pick', () => {
       }
       expect(store.get(detachedDictationSendsAtom).size).toBe(0);
       const merged = `${modelFollowUp} with examples`;
-      if (rejected || order === 'superseded' || order === 'cancelled') {
+      if (rejected || order === 'superseded' || cancelled) {
         expect(send).toHaveBeenCalledTimes(order === 'superseded' ? 2 : 1);
-        expect(store.get(replyAtom)).toEqual(reply);
+        expect(store.get(replyAtom)).toEqual(
+          order === 'cancelled after dismissing the reply' ? undefined : reply
+        );
         if (detached) {
           const draft = store.get(roomIdToMsgDraftAtomFamily(pending!.ownerKey));
           expect(draft.map((node) => Node.string(node))).toEqual([merged]);
@@ -1050,16 +1117,23 @@ describe('sending after a thread model pick', () => {
             state.plainText = merged;
             await pressSend();
             expect(send).toHaveBeenCalledTimes(2);
+            expect(send.mock.lastCall?.[1]).toMatchObject({
+              'm.relates_to': {
+                event_id: modelThread,
+                'm.in_reply_to': { event_id: reply.eventId },
+              },
+            });
+            expect(readKeptReply()).toBeUndefined();
             expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
           }
           return;
         }
         expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
         expect(editor.children.map((node) => Node.string(node))).toEqual([
-          order === 'cancelled' ? modelFollowUp : merged,
+          cancelled ? modelFollowUp : merged,
           laterText,
         ]);
-        if (order !== 'cancelled') {
+        if (!cancelled) {
           expect(renderer!.root.findByProps({ role: 'alert' }).props.children).toContain(
             'wasn’t confirmed'
           );
@@ -1077,6 +1151,9 @@ describe('sending after a thread model pick', () => {
           }),
           expect.any(String)
         );
+        const expectedReply = order === 'new reply while waiting' ? nextReply : undefined;
+        expect(store.get(replyAtom)).toEqual(expectedReply);
+        expect(readKeptReply()).toEqual(expectedReply);
         expect(Editor.string(editor, [])).toBe(laterText);
       }
     }
