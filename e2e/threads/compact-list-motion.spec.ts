@@ -17,7 +17,7 @@ import {
 
 // The Compact cards show what a change does to them (src/app/ui/listMotion.tsx): a card whose
 // thread got a reply glides to the top, a new thread's card fades in there, and a card that left
-// (a thread resolved while the filter hides resolved ones) fades where it stood while the cards
+// (a thread resolved while the filter hides resolved ones) gets a check and folds while the cards
 // under it close the gap. Each card moves by the element inside the one the scroll position is
 // measured on, so that one stays at rest. The card of a thread that just got a reply also tints
 // once, and hiding the filter bar glides every card up to where that leaves it. A row that plays
@@ -38,6 +38,7 @@ type Play = {
   card: string;
   left: boolean;
   hidden: boolean;
+  hasIds?: boolean;
   anchor: boolean;
   raised: boolean;
   property?: string;
@@ -53,6 +54,7 @@ const threadRelation = (rootId: string) => ({
 });
 
 const CARDS = '[data-compact-room-view] [data-motion-row] [data-thread-root-id]';
+const DEPARTURE = '[data-resolve-return-departure]';
 
 /** The root IDs of the cards, top to bottom. */
 const cardOrder = (page: Page) =>
@@ -62,25 +64,42 @@ const cardOrder = (page: Page) =>
 
 /** Records browser events even when a short transition ends before the next Playwright call. */
 const recordPlays = (page: Page) =>
-  page.addInitScript(() => {
+  page.addInitScript((departureSelector) => {
     const plays: Play[] = [];
     Object.assign(window, { listMotionPlays: plays });
     const record = (event: AnimationEvent | TransitionEvent) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement) || !target.closest('[data-compact-room-view]')) return;
+      if (!(target instanceof HTMLElement)) return;
+      const copy = target.closest(departureSelector);
+      if (!copy && !target.closest('[data-compact-room-view]')) return;
       const anchor = target.hasAttribute('data-scroll-anchor');
-      const left = target.hasAttribute('inert');
-      const property = 'propertyName' in event ? event.propertyName : undefined;
+      const source = copy ?? target;
+      const left = source.hasAttribute('inert');
+      let property = 'propertyName' in event ? event.propertyName : undefined;
       const tint = target.hasAttribute('data-thread-root-id') && event.pseudoElement === '::after';
-      if (!anchor && !left && !tint && !target.hasAttribute('data-motion-row')) return;
-      const card =
-        target.getAttribute('data-thread-root-id') ??
-        target.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id');
+      if (copy) {
+        if (!('animationName' in event)) return;
+        const check =
+          event.pseudoElement === '::before' &&
+          getComputedStyle(target, '::before').maskImage.startsWith('url(');
+        const fold =
+          !event.pseudoElement &&
+          target.parentElement === copy &&
+          getComputedStyle(target).clipPath.startsWith('inset(');
+        if (!check && !fold) return;
+        property = check ? 'check' : 'fold';
+      } else if (!anchor && !left && !tint && !target.hasAttribute('data-motion-row')) return;
+      const card = copy
+        ? copy.textContent
+        : (target.getAttribute('data-thread-root-id') ??
+          target.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id'));
       if (!card) return;
+      const ids = '[id], [data-thread-root-id]';
       plays.push({
         card,
         left,
-        hidden: target.getAttribute('aria-hidden') === 'true',
+        hidden: source.getAttribute('aria-hidden') === 'true',
+        hasIds: copy ? copy.matches(ids) || !!copy.querySelector(ids) : undefined,
         anchor,
         raised: Number(target.style.zIndex) > 0,
         property,
@@ -89,7 +108,7 @@ const recordPlays = (page: Page) =>
     };
     document.addEventListener('transitionrun', record);
     document.addEventListener('animationstart', record);
-  });
+  }, DEPARTURE);
 
 const motionPlays = (page: Page, clear = false) =>
   page.evaluate((reset) => {
@@ -108,7 +127,7 @@ test.describe('the Compact cards in motion', () => {
     test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
   });
 
-  test('a card glides to the top, a new one fades in, one that left fades out @webkit', async ({
+  test('a card glides up, one fades in, a resolved one checks and folds @webkit', async ({
     page,
     browserName,
   }) => {
@@ -256,9 +275,10 @@ test.describe('the Compact cards in motion', () => {
     }).toPass({ timeout: 10_000 });
     await shot('2-new-card-enters');
 
-    // 3. A resolved thread leaves: its card fades where it stood, then is gone.
+    // 3. A resolved thread leaves: its card gets a check, folds, then is gone.
     await motionPlays(page, true);
     const resolved = (await cardOrder(page))[2] ?? '';
+    const ticket = `Ticket ${500 + rootIds.indexOf(resolved)}:`;
     const shell = page.locator(`[data-scroll-anchor="${resolved}"]`);
     await shell.hover();
     await shell.locator('[data-compact-thread-resolve="true"]').click();
@@ -266,15 +286,15 @@ test.describe('the Compact cards in motion', () => {
       timeout: 30_000,
     });
     await expect(async () => {
-      const left = await motionPlays(page);
-      expect(
-        playsOf(left, resolved, 'opacity'),
-        'the leaving card fades and is inaccessible'
-      ).toMatchObject([{ left: true, hidden: true }]);
-      expect(playsOf(left, resolved, 'scale'), 'the leaving card shrinks').toHaveLength(1);
+      const departure = (await motionPlays(page)).filter(({ card }) => card.includes(ticket));
+      expect(departure, 'the ID-free leaving card checks and folds').toMatchObject([
+        { property: 'check', left: true, hidden: true, hasIds: false },
+        { property: 'fold', left: true, hidden: true, hasIds: false },
+      ]);
     }).toPass({ timeout: 10_000 });
     await shot('3-resolved-card-leaves');
     await slow?.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await expect(page.locator(DEPARTURE)).toHaveCount(0);
     await expect(page.locator('[data-compact-room-view] [inert]')).toHaveCount(0);
     expect(await cardOrder(page)).not.toContain(resolved);
 
