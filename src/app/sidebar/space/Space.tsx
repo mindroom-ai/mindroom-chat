@@ -312,10 +312,7 @@ export function Space() {
   const spaceRoomPath = (roomId: string) =>
     getSpaceRoomPath(spaceIdOrAlias, getCanonicalAliasOrRoomId(client, roomId));
   const threadsPath = getSpaceThreadsPath(spaceIdOrAlias);
-  useRoomListShortcuts(shortcutRoomIds, selectedRoomId, spaceRoomPath, {
-    path: threadsPath,
-    selected: threadsSelected,
-  });
+  useRoomListShortcuts(shortcutRoomIds, selectedRoomId, spaceRoomPath, threadsPath);
 
   const rootNodes = sectionTree.filter((node) => node.section.isRoot);
   const subspaceNodes = sectionTree.filter((node) => !node.section.isRoot);

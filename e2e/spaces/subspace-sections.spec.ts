@@ -359,6 +359,10 @@ const checkKeyboard = async (browser: Browser, engine: string) => {
   await expect(page).toHaveURL(threadsUrl);
   await page.keyboard.press('Alt+ArrowDown');
   await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Field Interviews']!));
+  await allThreads.click();
+  await expect(page).toHaveURL(threadsUrl);
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(page).toHaveURL(roomPath(seeded.parent, seeded.roomIds['Reading List']!));
   await context.close();
 };
 

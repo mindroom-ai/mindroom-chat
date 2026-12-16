@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useAtomCallback } from 'jotai/utils';
 import { useNavigate } from 'react-router-dom';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { stepRoom, stepUnreadRoom } from '../shortcuts/roomSteps';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -14,9 +15,10 @@ export const useRoomListShortcuts = (
   roomIds: readonly string[],
   selectedRoomId: string | undefined,
   pathOf: (roomId: string) => string,
-  allThreads?: { path: string; selected?: boolean }
+  threadsPath?: string
 ): void => {
   const navigate = useNavigate();
+  const sessionId = useActiveSession()?.sessionId;
   // Read when a key asks, so the list does not render again for every unread change.
   const readUnread = useAtomCallback(useCallback((get) => get(roomToUnreadAtom), []));
   const open = (roomId: string | undefined): boolean => {
@@ -27,10 +29,11 @@ export const useRoomListShortcuts = (
   const isUnread = (roomId: string) => readUnread().has(roomId);
 
   useShortcut('previousRoom', () => {
-    if (allThreads?.selected) return false;
-    if (allThreads && selectedRoomId !== undefined && selectedRoomId === roomIds[0]) {
+    if (threadsPath && selectedRoomId !== undefined && selectedRoomId === roomIds[0]) {
       // The first room may disappear from the list when the overview clears its selection.
-      void navigate(allThreads.path, { state: { roomShortcutReturnPath: pathOf(selectedRoomId) } });
+      void navigate(threadsPath, {
+        state: { roomShortcutReturnPath: pathOf(selectedRoomId), roomShortcutSessionId: sessionId },
+      });
       return true;
     }
     return open(stepRoom(roomIds, selectedRoomId, -1));

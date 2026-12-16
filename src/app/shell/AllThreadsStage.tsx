@@ -69,19 +69,25 @@ export function AllThreadsStage({
   const sessionId = useActiveSession()?.sessionId;
   const active = isAllThreadsPage(location);
   const returnPath =
-    isRecord(location.state) && isThreadOverviewPage(location)
+    sessionId !== undefined &&
+    isRecord(location.state) &&
+    location.state.roomShortcutSessionId === sessionId &&
+    isThreadOverviewPage(location)
       ? location.state.roomShortcutReturnPath
       : undefined;
+  const fromRoomShortcut = typeof returnPath === 'string';
+  const shortcutOptions = { priority: 1 };
+  // The Space list stays mounted, but its first visible room may have changed.
+  useShortcut('previousRoom', () => fromRoomShortcut, fromRoomShortcut, shortcutOptions);
   useShortcut(
     'nextRoom',
     () => {
-      if (typeof returnPath !== 'string') return false;
+      if (!fromRoomShortcut) return false;
       void navigate(returnPath);
       return true;
     },
-    typeof returnPath === 'string',
-    // The Space list stays mounted, but its first visible room may have changed.
-    { priority: 1 }
+    fromRoomShortcut,
+    shortcutOptions
   );
   const [warm, setWarm] = useState(active);
   const [previous, setPrevious] = useState({ active, phone, sessionId });
