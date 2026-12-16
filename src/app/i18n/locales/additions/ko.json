@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "간결 보기",
+        "useRoomDefault": "방의 기본 보기 사용",
         "threadFiltersActive": "스레드 필터 (사용 중)",
         "mindroomSettings": "MindRoom 설정"
       },
@@ -2452,6 +2453,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "방의 모델 사용",
+        "currentChoiceUnknown": "이 스레드에서 현재 사용 중인 모델은 아직 알 수 없습니다.",
         "effort": "추론 수준",
         "effortFor": "{{model}}의 추론 수준",
         "effortLevel": "추론 수준: {{level}}",

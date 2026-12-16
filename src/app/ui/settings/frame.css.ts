@@ -7,6 +7,7 @@ import {
   style,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
 import { ClearButton, Field, textFieldInset } from '../kit/Fields.css';
@@ -28,7 +29,6 @@ export const SettingsDialog = style({
     '&&': {
       maxInlineSize: `min(${toRem(1136)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
       maxBlockSize: `min(${toRem(844)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
-      borderRadius: toRem(24),
       vars: {
         [surfaceContainer]: `color-mix(in srgb, ${color.Background.Container} 55%, ${color.SurfaceVariant.Container})`,
       },
@@ -412,7 +412,7 @@ const settingFound = keyframes({
 });
 
 globalStyle('[data-setting-id][data-settings-highlight]', {
-  borderRadius: config.radii.R300,
+  borderRadius: corner.row,
   animation: `${settingFound} 2s ease-out`,
   '@media': {
     '(prefers-reduced-motion: reduce)': {

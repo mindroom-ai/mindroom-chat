@@ -2258,6 +2258,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Vista compatta",
+        "useRoomDefault": "Usa la vista predefinita della stanza",
         "threadFiltersActive": "Filtri dei thread (attivi)",
         "mindroomSettings": "Impostazioni MindRoom"
       },
@@ -2634,6 +2635,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Usa il modello della stanza",
+        "currentChoiceUnknown": "Il modello attuale di questa discussione non è ancora noto.",
         "effort": "Impegno",
         "effortFor": "Impegno per {{model}}",
         "effortLevel": "Impegno: {{level}}",

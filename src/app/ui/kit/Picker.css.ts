@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { menuRadius } from '../glass/Surface.css';
 import { touchTarget } from '../styles/touchTarget';
 import { VerticalScrollFade } from '../verticalScrollFade.css';
 import { ControlFocus, TouchControl } from './Fields.css';
@@ -44,7 +45,9 @@ export const Menu = style({
   padding: config.space.S100,
   selectors: { '&:focus': { outline: 'none' } },
 });
+// Date and time pickers use dialog focus behavior but the compact menu surface radius.
 export const DialogPanel = style({
+  borderRadius: menuRadius,
   inlineSize: 'auto',
   maxInlineSize: 'min(26rem, calc(100vi - 2rem))',
   padding: 0,

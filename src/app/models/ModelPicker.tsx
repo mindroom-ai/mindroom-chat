@@ -134,7 +134,7 @@ const DEFAULT_LABELS = {
  * reasoning level it runs it at; no level without such a model, or while the agents' levels differ.
  */
 const currentChoice = (state: ModelPickerState) => {
-  if (!state.runtime) return { model: undefined, level: undefined };
+  if (!state.runtime || state.selectionUnknown) return { model: undefined, level: undefined };
   const model =
     state.override === null
       ? sharedRoomDefault(state)
@@ -212,9 +212,11 @@ function ModelPickerPanel({
   const listId = useId();
   const filterShown = state.models.length > FILTER_AFTER;
   // Discovery without models has no results or error to show until the wait ends.
-  const waitingForCatalog = state.loading && state.models.length === 0;
+  const waitingForCatalog = state.loading && !state.selectionUnknown && state.models.length === 0;
   const showLoading =
-    state.loading && (!state.canMutate || state.models.length === 0 || Boolean(state.error));
+    state.loading && (!state.canMutate || waitingForCatalog || Boolean(state.error));
+  const showUnknown =
+    !roomSetting && state.selectionUnknown && !showLoading && !state.pending && !state.error;
   // A catalog that shrinks under the field (another runtime, a refresh) takes its filter with it.
   const normalizedQuery = filterShown ? query.trim().toLocaleLowerCase() : '';
   // Found by its own words, not by the names of the models it falls back to.
@@ -242,8 +244,8 @@ function ModelPickerPanel({
   );
   const isCurrent = (item: PickerItem): boolean =>
     item.kind === 'default'
-      ? state.override === null && (!!roomSetting || !!state.runtime)
-      : !!state.runtime && state.override === item.model.key;
+      ? state.override === null && (!!roomSetting || (!!state.runtime && !state.selectionUnknown))
+      : !!state.runtime && !state.selectionUnknown && state.override === item.model.key;
   // Follow the current choice until the user moves. A filter edit or missing moved item starts at
   // the first result, while a moved item that is still listed keeps its highlight across refreshes.
   const [movedId, setMovedId] = useState<string | null>();
@@ -257,7 +259,7 @@ function ModelPickerPanel({
   const disabledItem = (item: PickerItem): boolean =>
     item.kind === 'default' && roomSetting ? !roomSetting.canReset : mutationsDisabled;
   const runtimeId = state.runtime?.id;
-  const columnShown = !!runtimeId && state.models.some((model) => model.reasoning_levels);
+  const hasEffort = !!runtimeId && state.models.some((model) => model.reasoning_levels);
   const current = currentChoice(state);
   // Only explicit activation retargets the levels. Resolve against the latest catalog, not the
   // entry that was clicked; don't revive a preview if its model or runtime goes away and returns.
@@ -468,7 +470,8 @@ function ModelPickerPanel({
     );
   };
 
-  const controls = filterShown || state.runtimes.length > 1 || showLoading || state.pending;
+  const controls =
+    filterShown || state.runtimes.length > 1 || showLoading || state.pending || showUnknown;
 
   // What the menu waits for and what went wrong, with Retry, shown over the models and the levels.
   const status = (
@@ -479,6 +482,12 @@ function ModelPickerPanel({
           {state.pending
             ? t('mindroomUi.models.modelPicker.pending')
             : t('mindroomUi.models.modelPicker.loading')}
+        </div>
+      )}
+
+      {showUnknown && (
+        <div className={css.StatusRow} role="status">
+          {t('mindroomUi.models.modelPicker.currentChoiceUnknown')}
         </div>
       )}
 
@@ -530,6 +539,7 @@ function ModelPickerPanel({
                 ariaLabel={t('mindroomUi.models.modelPicker.runtime')}
                 variant="field"
                 size="sm"
+                disabled={state.pending}
                 value={state.runtime?.id}
                 placeholder={t('mindroomUi.models.modelPicker.chooseRuntime')}
                 onChange={state.chooseRuntime}
@@ -631,11 +641,13 @@ function ModelPickerPanel({
       onLeave={mode === 'view' ? closeLevels : leaveColumn}
     />
   );
+  // Unknown selection has no current effort to show. An explicit preview can still open levels.
+  const showColumn = !stacked && (!state.selectionUnknown || !!previewModel);
   // On a phone the levels take the models' place, also accessible via the pinned Effort row.
-  const panes = columnShown && (
+  const panes = hasEffort && (
     <>
       <div className={css.Picker}>{picker}</div>
-      {!stacked && effort('column')}
+      {showColumn && effort('column')}
       {stacked && levels && (
         <ModelEffortEntry
           levels={levels}
@@ -660,7 +672,7 @@ function ModelPickerPanel({
             : 'mindroomUi.models.modelPicker.modelForThread'
         )
       }
-      className={panes && !stacked ? css.EffortPanel : css.Panel}
+      className={panes && showColumn ? css.EffortPanel : css.Panel}
       style={
         panes
           ? { height: `min(${limit}, ${room})` }
@@ -670,7 +682,7 @@ function ModelPickerPanel({
       {panes && levelsOpen ? (
         <>
           {effort('view')}
-          {(showLoading || state.pending || state.error) && (
+          {(showLoading || state.pending || state.error || showUnknown) && (
             // Retry here sits outside the levels' keys, so it takes the same way back.
             <div
               className={`${css.Controls} ${css.ViewStatus}`}
@@ -734,7 +746,8 @@ export function ModelPicker({
 }) {
   const { t } = useTranslation();
   const usage = useRuntimeProviderUsage(membersRoom?.roomId, state.runtime);
-  const [open, setOpen] = useState(false);
+  const [openedFor, setOpenedFor] = useState<string | null>();
+  const open = openedFor !== undefined;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const triggerId = useId();
   const triggerLabelId = useId();
@@ -749,8 +762,12 @@ export function ModelPicker({
     ({ entity, user_id: userId }) => (userId && membersRoom?.getMember(userId)?.name) || entity
   );
   const defaults: DefaultWords = {
-    label: t(`mindroomUi.models.modelPicker.${DEFAULT_LABELS[described.source]}`),
-    agents: described.agents,
+    label: t(
+      state.selectionUnknown
+        ? 'mindroomUi.models.modelPicker.useRoomModel'
+        : `mindroomUi.models.modelPicker.${DEFAULT_LABELS[described.source]}`
+    ),
+    agents: state.selectionUnknown ? '' : described.agents,
     description: newThread
       ? t('mindroomUi.models.modelPicker.nextThreadOnly')
       : described.roomOverride
@@ -776,7 +793,7 @@ export function ModelPicker({
         level: t(`mindroomUi.models.modelPicker.levels.${active}`),
       })
     : modelLabel;
-  const label = state.runtime ? modelAndLevel : undefined;
+  const label = state.runtime && !state.selectionUnknown ? modelAndLevel : undefined;
   const chooseModel = t(
     newThread
       ? 'mindroomUi.models.modelPicker.chooseNextThread'
@@ -784,10 +801,15 @@ export function ModelPicker({
   );
 
   const close = () => {
-    setOpen(false);
+    setOpenedFor(undefined);
     triggerRef.current?.focus();
   };
-  if (conversationHidden && open) setOpen(false);
+  const runtimeId = state.runtime?.id;
+  if (conversationHidden && open) setOpenedFor(undefined);
+  else if (!newThread && open && runtimeId && openedFor !== runtimeId) {
+    // Discovery can reveal a chooser, but a new automatic target needs a fresh opening.
+    setOpenedFor(openedFor ? undefined : runtimeId);
+  }
 
   // The page can change size under an open menu: the window resizes, or a phone's keyboard comes
   // up and useMobileKeyboardViewportFix shortens #root a frame later. Once the page has its new
@@ -816,7 +838,7 @@ export function ModelPicker({
   const openPicker = () => {
     commandStartedRef.current = false;
     sawPendingRef.current = false;
-    setOpen(true);
+    setOpenedFor(runtimeId ?? null);
     state.refresh();
     usage.ensureLoaded();
   };
@@ -839,13 +861,19 @@ export function ModelPicker({
       content={
         anchor ? (
           <TrappedModelPickerPanel
-            state={state}
+            state={{
+              ...state,
+              chooseRuntime: (id) => {
+                setOpenedFor(id);
+                state.chooseRuntime(id);
+              },
+            }}
             newThread={newThread}
             defaults={defaults}
             room={room}
             usageSnapshot={usage.snapshot}
             usageAvailable={usage.available}
-            onBeforeOpenUsage={() => setOpen(false)}
+            onBeforeOpenUsage={() => setOpenedFor(undefined)}
             requestClose={close}
             onCommand={() => {
               if (newThread) close();

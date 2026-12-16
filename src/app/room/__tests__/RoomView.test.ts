@@ -11,6 +11,8 @@ import {
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { RETURN_TO_ROOM_STATE } from '../../routes/historyStack';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
+import { createSessionId } from '../../matrix/session/sessions';
+import { getRoomViewModeStorageKey } from '../../navigation/roomViewMode';
 
 type MockThreadContextBannerProps = {
   onExitThread?: () => void;
@@ -453,14 +455,22 @@ vi.mock('../../event-store/threads/recentThreads', () => ({
   updateRecentThreadSummary: vi.fn(),
 }));
 
-const makeRoom = (roomId: string) => ({
-  roomId,
-  getThread: () => undefined,
-  findEventById: () => undefined,
-  getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
-  on: vi.fn(),
-  removeListener: vi.fn(),
-});
+// These standalone views exercise Compact unless a test deliberately selects another mode.
+const chooseCompact = (roomId: string) => {
+  const sessionId = createSessionId('https://mindroom.chat', '@alice:example.org');
+  localStorage.setItem(getRoomViewModeStorageKey(sessionId, roomId), JSON.stringify('compact'));
+};
+const makeRoom = (roomId: string) => {
+  chooseCompact(roomId);
+  return {
+    roomId,
+    getThread: () => undefined,
+    findEventById: () => undefined,
+    getUnfilteredTimelineSet: () => ({ findEventById: () => undefined }),
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  };
+};
 let roomIdSeed = 0;
 const nextRoomId = (label: string) => `!${label}-${roomIdSeed++}:example.org`;
 
@@ -2325,6 +2335,28 @@ describe('RoomView', { timeout: 30_000 }, () => {
     expect(navigateRoomThreadMock).toHaveBeenCalledWith(room.roomId, '$sent');
   });
 
+  it('keeps Compact sends in the room when its replies are chronological', async () => {
+    const { useRoomViewThreadState } = await import('../useRoomViewThreadState');
+    const ThreadStateHarness = createThreadStateHarness(useRoomViewThreadState);
+    const room = Object.assign(makeRoom(nextRoomId('room-a')), {
+      currentState: { getStateEvents: () => ({ getContent: () => ({ mode: 'room' }) }) },
+    });
+    let threadState: import('../useRoomViewThreadState').RoomViewThreadState | undefined;
+    await act(async () => {
+      create(
+        React.createElement(ThreadStateHarness, {
+          onState: (state) => {
+            threadState = state;
+          },
+          room,
+        })
+      );
+    });
+    expect(threadState?.viewMode).toBe('compact');
+    expect(threadState?.handleRoomMessageSent('$sent')).toBe(false);
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+  });
+
   it('does not open successful sends as new threads outside the compact room overview', async () => {
     const { useRoomViewThreadState } = await import('../useRoomViewThreadState');
     const ThreadStateHarness = createThreadStateHarness(useRoomViewThreadState);
@@ -2407,6 +2439,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
   const renderFailedLocalRoot = async () => {
     const { RoomView } = await import('../RoomView');
     const roomId = nextRoomId('room-a');
+    chooseCompact(roomId);
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
     const room = new Room(roomId, mx, '@alice:example.org', {
       pendingEventOrdering: PendingEventOrdering.Chronological,

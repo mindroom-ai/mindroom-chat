@@ -3,6 +3,7 @@ import { color, config, toRem } from 'folds';
 import { Button as kitButton } from '../ui/kit/Button.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
+import { composerGutter } from '../ui/styles/RoomOverlay.css';
 import { globalTouchTarget } from '../ui/styles/touchTarget';
 import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
 
@@ -15,7 +16,7 @@ export const Bar = style([
     justifyContent: 'space-between',
     gap: 8,
     padding: '8px 12px',
-    margin: `0 ${config.space.S400} ${config.space.S200}`,
+    margin: `0 ${composerGutter} ${config.space.S200}`,
     minWidth: 0,
     borderRadius: config.radii.R400,
     color: color.SurfaceVariant.OnContainer,

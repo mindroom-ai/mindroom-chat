@@ -51,13 +51,13 @@ describe('roomViewMode', () => {
     storageListeners.clear();
   });
 
-  it('defaults rooms to compact view', async () => {
+  it('keeps the choice unset until the reader chooses a view', async () => {
     const { roomViewModeAtomFamily } = await import('./roomViewMode');
     const atom = roomViewModeAtomFamily(sessionA, '!room-a:example.org');
     const store = createStore();
     const unmount = store.sub(atom, () => undefined);
 
-    expect(store.get(atom)).toBe('compact');
+    expect(store.get(atom)).toBeUndefined();
 
     unmount();
   });
@@ -82,8 +82,8 @@ describe('roomViewMode', () => {
 
     expect(storageState.get(`roomViewMode:${sessionA}:!room-a:example.org`)).toBe('"threaded"');
     expect(store.get(roomAAtom)).toBe('threaded');
-    expect(store.get(roomBAtom)).toBe('compact');
-    expect(store.get(otherAccountAtom)).toBe('compact');
+    expect(store.get(roomBAtom)).toBeUndefined();
+    expect(store.get(otherAccountAtom)).toBeUndefined();
 
     unmountRoomA();
     unmountRoomB();
@@ -99,7 +99,7 @@ describe('roomViewMode', () => {
     const unmountB = storeB.sub(atom, () => undefined);
 
     storeA.set(atom, 'threaded');
-    expect(storeB.get(atom)).toBe('compact');
+    expect(storeB.get(atom)).toBeUndefined();
 
     emitStorageEvent(`roomViewMode:${sessionA}:!room-a:example.org`);
 
@@ -107,6 +107,26 @@ describe('roomViewMode', () => {
 
     unmountA();
     unmountB();
+  });
+
+  it('removes the scoped choice and any old fallback, including in another tab', async () => {
+    const { roomViewModeAtomFamily } = await import('./roomViewMode');
+    const localKey = `roomViewMode:${sessionA}:!room-a:example.org`;
+    const legacyKey = 'roomViewMode:!room-a:example.org';
+    storageState.set(localKey, '"classic"');
+    storageState.set(legacyKey, '"compact"');
+    const atom = roomViewModeAtomFamily(sessionA, '!room-a:example.org');
+    const store = createStore();
+    const peer = createStore();
+    const unmount = peer.sub(atom, () => undefined);
+
+    store.set(atom, undefined);
+    emitStorageEvent(localKey);
+
+    expect(storageState.has(localKey)).toBe(false);
+    expect(storageState.has(legacyKey)).toBe(false);
+    expect(peer.get(atom)).toBeUndefined();
+    unmount();
   });
 
   it('migrates the old unscoped key to the first active account only', async () => {
@@ -119,7 +139,7 @@ describe('roomViewMode', () => {
     const unmountSecond = store.sub(secondAccountAtom, () => undefined);
 
     expect(store.get(firstAccountAtom)).toBe('threaded');
-    expect(store.get(secondAccountAtom)).toBe('compact');
+    expect(store.get(secondAccountAtom)).toBeUndefined();
     expect(storageState.has('roomViewMode:!room-a:example.org')).toBe(false);
     expect(storageState.get(`roomViewMode:${sessionA}:!room-a:example.org`)).toBe('"threaded"');
 
@@ -146,14 +166,14 @@ describe('roomViewMode', () => {
     unmount();
   });
 
-  it('treats stored legacy normal mode as unset and resolves the compact default', async () => {
+  it('treats stored legacy normal mode as unset', async () => {
     storageState.set('roomViewMode:!room-a:example.org', '"normal"');
     const { roomViewModeAtomFamily } = await import('./roomViewMode');
     const atom = roomViewModeAtomFamily(sessionA, '!room-a:example.org');
     const store = createStore();
     const unmount = store.sub(atom, () => undefined);
 
-    expect(store.get(atom)).toBe('compact');
+    expect(store.get(atom)).toBeUndefined();
 
     unmount();
   });
@@ -189,7 +209,7 @@ describe('roomViewMode', () => {
     expect(storageState.get('unrelated')).toBe('keep');
     const recreatedRoomA = roomViewModeAtomFamily(sessionA, '!room-a:example.org');
     expect(recreatedRoomA).not.toBe(roomA);
-    expect(store.get(recreatedRoomA)).toBe('compact');
+    expect(store.get(recreatedRoomA)).toBeUndefined();
     expect(roomViewModeAtomFamily(sessionB, '!room-a:example.org')).toBe(otherAccount);
   });
 });

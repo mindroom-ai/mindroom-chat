@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "紧凑视图",
+        "useRoomDefault": "使用房间默认视图",
         "threadFiltersActive": "讨论串过滤器（已启用）",
         "mindroomSettings": "MindRoom 设置"
       },
@@ -2452,6 +2453,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "使用房间模型",
+        "currentChoiceUnknown": "此讨论串当前使用的模型尚不明确。",
         "effort": "推理强度",
         "effortFor": "{{model}} 的推理强度",
         "effortLevel": "推理强度：{{level}}",

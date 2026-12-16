@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import { ErrorBoundary } from 'react-error-boundary';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Box, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
@@ -86,7 +87,7 @@ const NOTICE_STYLE: CSSProperties = {
   margin: `0 ${overlay.composerGutter} ${NOTICE_GAP}`,
   color: color.SurfaceVariant.OnContainer,
   padding: `${config.space.S300} ${NOTICE_GAP}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
 };
 
 const setInset = (area: HTMLElement, property: string, height: number) => {
@@ -224,7 +225,6 @@ export type ConversationLayoutProps = {
   /** The thread it shows; none for the room's own messages. */
   threadId?: string;
   threadOverview?: boolean;
-  compact?: boolean;
   /** The box: positions the header, dock and footer, measures their insets, takes `useInert`. */
   areaRef: RefObject<HTMLDivElement | null>;
   /** The floating header's contents, given the header's element (for the plugins' slot). */
@@ -325,7 +325,6 @@ export function ConversationLayout({
   room,
   threadId,
   threadOverview = false,
-  compact = false,
   areaRef,
   header,
   timeline,
@@ -411,7 +410,7 @@ export function ConversationLayout({
       <PassivePeekContext.Provider value={panePassive}>
         <div
           ref={areaRef}
-          className={classNames(css.RoomArea, compact && overlay.CardComposerGutter)}
+          className={classNames(css.RoomArea, overlay.ComposerInsets)}
           {...{ [ROOM_AREA_ATTRIBUTE]: '' }}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}

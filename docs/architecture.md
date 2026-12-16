@@ -262,6 +262,15 @@ annotation to that original event unless `show_stop_button` is false. Quiet prog
 change unread, notifications or activity. The writer retires the parent when the run settles,
 sending an ordinary message for a finding or a separate immutable audit for a no-report result.
 
+**Room presentation default:** `io.mindroom.default_view_mode` is room state with an empty state key
+and content `{"mode":"threaded"}` or `{"mode":"compact"}`. Missing, cleared, and invalid values
+(including `classic`) mean Automatic. Except for human DMs, a personal choice wins over this state.
+Automatic chooses Threads for room-mode replies or when there is no trusted responder (a router
+alone does not count), and Compact otherwise. The default samples the presentation setting and,
+in regular rooms, participants after initial sync and member loading. Late trust information can
+identify an existing responder. DM eligibility and reply mode stay live. **Use room default**
+clears the personal choice and reapplies the latest settings without writing room state.
+
 Chat adds `io.mindroom.run_error_action: {action, source_event_id, run_id?}` to the original
 `m.room.message` sent by a run error card's Retry, Continue, or Compact button. `source_event_id`
 is the failed reply's Matrix event ID (not its edit); `run_id` is included when the displayed run

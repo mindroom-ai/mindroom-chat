@@ -317,7 +317,7 @@ describe('AllThreadsList in a Space', () => {
   it('opens ThreadActionsMenu via ⋯, right-click, long-press, and Shift+F10, restores room-scoped focus, and closes when room disappears', async () => {
     vi.useFakeTimers();
     const roomA = makeRoom(ROOM_A, 'Engineering');
-    const roomB = makeRoom(ROOM_B, 'Design');
+    const roomB = makeRoom(ROOM_B, 'Design', { knownRootIds: ['$shared'] });
     const { shellOf, roomsById, onOpenThread, rerenderProps } = renderScenario({
       rooms: [roomA, roomB],
       entries: [

@@ -2204,6 +2204,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "কমপ্যাক্ট ভিউ",
+        "useRoomDefault": "রুমের ডিফল্ট ভিউ ব্যবহার করুন",
         "threadFiltersActive": "থ্রেড ফিল্টার (চালু)",
         "mindroomSettings": "MindRoom সেটিংস"
       },
@@ -2543,6 +2544,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "রুমের মডেল ব্যবহার করুন",
+        "currentChoiceUnknown": "এই থ্রেড এখন কোন মডেল ব্যবহার করছে, তা এখনও জানা যায়নি।",
         "effort": "প্রচেষ্টা",
         "effortFor": "{{model}}-এর প্রচেষ্টা",
         "effortLevel": "প্রচেষ্টা: {{level}}",

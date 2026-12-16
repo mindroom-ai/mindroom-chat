@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
+import { corner } from './styles/corners';
 import { noticeMotionFromAbove, noticeMotionFromBelow } from './noticeMotion.css';
 import { glassShadow } from './styles/Glass.css';
 
@@ -95,7 +96,7 @@ export const noticeCard = {
   gap: config.space.S300,
   padding: config.space.S300,
   pointerEvents: 'auto',
-  borderRadius: config.radii.R500,
+  borderRadius: corner.dialog,
 } as const;
 
 const listEndGap = `max(${config.space.S200}, var(--mr-panel-handle-inset, 0px))`;
@@ -137,7 +138,7 @@ export const noticeMark = {
   placeItems: 'center',
   inlineSize: toRem(28),
   blockSize: toRem(28),
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   backgroundColor: color.Primary.Container,
   color: color.Primary.Main,
 } as const;

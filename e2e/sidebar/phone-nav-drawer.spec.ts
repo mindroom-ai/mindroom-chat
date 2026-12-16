@@ -25,7 +25,7 @@ import {
 // menu button and a sideways swipe put it away. A room has no back chevron; the browser's back
 // returns to the list, which the drawer then holds out, and a swipe from a room's left edge brings
 // the drawer out over the room, also for a room opened from a space's lobby. The drawer rounds only
-// its lower corner over the page (28 px) with no border, and no line rules the top bar off from the
+// its lower corner over the page (20 px) with no border, and no line rules the top bar off from the
 // page. 390 by 844 (and 744 by 1133 for the corner and the bar) with touch, in Chromium with real
 // touches and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit. Set
 // PHONE_NAV_SHOTS=<directory> to save screenshots.
@@ -494,7 +494,7 @@ for (const engine of ENGINES) {
           await expectDrawer(page, false, `the room shows at ${viewport.width} px`);
           expect(await topBarRules(page), 'no line under the top bar').toEqual([]);
           await openDrawer(page);
-          // Only the lower corner over the page is round (28 px) and no edge carries a border
+          // Only the lower corner over the page is round (20 px) and no edge carries a border
           // against the borderless top bar: the top meets the bar and the other edges meet the
           // screen. What the drawer holds is clipped to the rounded corner.
           expect(await drawer(page).evaluate(cornersOf)).toEqual([0, 0, PHONE_SHEET_RADIUS, 0]);

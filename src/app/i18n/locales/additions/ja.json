@@ -2150,6 +2150,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "コンパクト表示",
+        "useRoomDefault": "ルームの既定の表示を使用",
         "threadFiltersActive": "スレッドフィルター（有効）",
         "mindroomSettings": "MindRoom設定"
       },
@@ -2452,6 +2453,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "ルームのモデルを使う",
+        "currentChoiceUnknown": "このスレッドで使用中のモデルはまだ分かりません。",
         "effort": "推論レベル",
         "effortFor": "{{model}} の推論レベル",
         "effortLevel": "推論レベル：{{level}}",

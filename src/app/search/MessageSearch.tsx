@@ -323,7 +323,7 @@ export function MessageSearch({
           className={css.SearchField}
           size="500"
           variant="SurfaceVariant"
-          radii="400"
+          radii="500"
           outlined
           type="search"
           autoFocus

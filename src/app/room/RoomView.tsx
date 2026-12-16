@@ -720,7 +720,6 @@ export function RoomView(props: RoomViewProps) {
       <ConversationLayout
         room={room}
         threadOverview={viewMode !== 'classic'}
-        compact={roomTimelineViewMode === 'compact'}
         areaRef={areaRef}
         // The plugins' slot shows under the header people see: the column's as it fills.
         header={(headerRef) => (
@@ -741,7 +740,11 @@ export function RoomView(props: RoomViewProps) {
               viewOverride={
                 roomTimelineViewMode === viewMode
                   ? stableHeaderProps.viewOverride
-                  : { viewMode: roomTimelineViewMode, setViewMode: NOOP }
+                  : {
+                      ...stableHeaderProps.viewOverride,
+                      viewMode: roomTimelineViewMode,
+                      setViewMode: NOOP,
+                    }
               }
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
@@ -756,7 +759,6 @@ export function RoomView(props: RoomViewProps) {
             <RoomInput
               room={room}
               roomId={roomId}
-              slim={viewMode !== 'compact'}
               threadingEnabled={viewMode !== 'classic'}
               editor={editor}
               fileDropContainerRef={areaRef}
