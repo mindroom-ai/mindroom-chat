@@ -1,9 +1,8 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
-import { approvalArgumentsArea, Expanded } from '../approvals/ApprovalArgumentFields.css';
-import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { corner } from '../ui/styles/corners';
+import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
+import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
 const { space, borderWidth } = config;
@@ -180,12 +179,6 @@ globalStyle(`${Body} > [data-approval-arguments]`, {
       paddingBlockEnd: `max(0px, ${ACTION_TOUCH_ROW_GAP} - ${bodyRowGap} - ${space.S200})`,
     },
   },
-});
-
-// The list supplies the width. Leave shared argument fields free to size other surfaces.
-globalStyle(`${Body} > [data-approval-arguments] > ${Expanded}`, {
-  containerName: approvalArgumentsArea,
-  containerType: 'inline-size',
 });
 
 export const Line = style({

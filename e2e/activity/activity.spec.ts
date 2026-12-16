@@ -180,7 +180,7 @@ test.describe('phone approval', () => {
   });
 });
 
-test('expanded approval values use the narrow Activity column at every level', async ({ page }) => {
+test('preview and expanded approval values use the narrow Activity column', async ({ page }) => {
   await signIn(page, fixture.person);
   const bell = page.getByRole('button', { name: /^Activity/ }).first();
   await bell.click();
@@ -189,21 +189,29 @@ test('expanded approval values use the narrow Activity column at every level', a
 
   const list = page.getByRole('navigation', { name: 'Activity' });
   const args = list.locator('[data-activity-row="approval"] [data-approval-arguments]');
-  await args.getByRole('button', { name: 'Show all arguments' }).click();
-  await expect(args.getByText(REPORT_HEADING, { exact: true })).toBeVisible();
-  for (const key of ['report_columns', 'comparison_period_column']) {
-    const geometry = await args.getByText(key, { exact: true }).evaluate((label) => {
-      const { left, bottom, width } = label.getBoundingClientRect();
-      const value = label.nextElementSibling!.getBoundingClientRect();
-      return {
-        indent: Math.abs(value.left - left),
-        gap: value.top - bottom,
-        widthDifference: Math.abs(width - value.width),
-      };
-    });
-    expect(geometry.indent, key).toBeLessThanOrEqual(1);
-    expect(geometry.gap, key).toBeGreaterThanOrEqual(0);
-    expect(geometry.widthDifference, key).toBeLessThanOrEqual(1);
+  const toggle = args.locator('button[aria-expanded]');
+  for (const state of ['preview', 'expanded']) {
+    const open = state === 'expanded';
+    if (open) await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(open));
+    await expect(args.getByText(REPORT_HEADING, { exact: true })).toHaveCSS(
+      '-webkit-line-clamp',
+      open ? 'none' : '3'
+    );
+    for (const key of ['report_columns', 'comparison_period_column']) {
+      const geometry = await args.getByText(key, { exact: true }).evaluate((label) => {
+        const { left, bottom, width } = label.getBoundingClientRect();
+        const value = label.nextElementSibling!.getBoundingClientRect();
+        return {
+          indent: Math.abs(value.left - left),
+          gap: value.top - bottom,
+          widthDifference: Math.abs(width - value.width),
+        };
+      });
+      expect(geometry.indent, `${state} ${key}`).toBeLessThanOrEqual(1);
+      expect(geometry.gap, `${state} ${key}`).toBeGreaterThanOrEqual(0);
+      expect(geometry.widthDifference, `${state} ${key}`).toBeLessThanOrEqual(1);
+    }
   }
 });
 

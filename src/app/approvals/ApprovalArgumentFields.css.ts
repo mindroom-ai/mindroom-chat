@@ -3,8 +3,8 @@ import { color, config, toRem } from 'folds';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
 
-export const approvalArgumentsArea = createContainer();
-const narrow = `${approvalArgumentsArea} (inline-size < ${toRem(360)})`;
+const argumentsArea = createContainer();
+const narrow = `${argumentsArea} (inline-size < ${toRem(360)})`;
 
 // Argument rows sit inside an approval or tool surface, which owns the glass.
 export const Fields = style({
@@ -103,6 +103,9 @@ export const Count = style({
 });
 
 export const Arguments = style({
+  // Measure the allotted row, not the fields that also render on their own in previews.
+  containerName: argumentsArea,
+  containerType: 'inline-size',
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
