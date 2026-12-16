@@ -2856,12 +2856,6 @@
         "jumpToMessage": "메시지로 이동",
         "message": "메시지"
       },
-      "message-rendering": {
-        "useTimelineMessageExpansion": {
-          "all": "[-전체]",
-          "all2": "[+전체]"
-        }
-      },
       "roomTimelineStateEventRenderers": {
         "changedRoomName": "<sender>{{sender}}</sender> 님이 방 이름을 변경했습니다",
         "changedRoomTopic": "<sender>{{sender}}</sender> 님이 방 주제를 변경했습니다",

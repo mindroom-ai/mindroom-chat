@@ -430,7 +430,7 @@ describe('message row estimation', () => {
       { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
     );
     const message = ev({ content });
-    const full = { expandAll: true, wrapChars: 38 };
+    const full = { manualExpanded: true, wrapChars: 38 };
     expect(roomH(message, above, full)).toBe(8 + 22);
     expect(roomH(message, above)).toBe(8 + 22);
 
@@ -595,7 +595,7 @@ describe('message row estimation', () => {
     ).toBe(8 + 28 + 22 + 60);
   });
 
-  it('folds finished work even with showToolCalls and opens pre-tool checklist only on expandAll', () => {
+  it('folds finished work even when tool calls are shown', () => {
     const checklist = seq(
       40,
       (i) => `<li>Check ${i + 1}: verify Service X shard ${i + 1}</li>`,
@@ -617,9 +617,6 @@ describe('message row estimation', () => {
       8 + 28 + 22 + 38
     );
     expect(threadH(reply, undefined, SHOW_TOOLS)).toBe(8 + 28 + 22 + 38);
-    expect(threadH(reply, undefined, { compact: false, expandAll: true })).toBeGreaterThan(
-      8 + 40 * 22 + 38
-    );
   });
 
   it('prices Reasoning, standalone ToolCallsFold cog, and consecutive vs separated visible tool runs', () => {
@@ -1117,7 +1114,7 @@ describe('cached URL preview estimates', () => {
       const warm = { ...opts, longTextCacheOwner };
       const expandedPx = 8 + Math.min(lines * 22 + 258, 240 * 22);
       expect(continuedH(message, warm)).toBe(8 + 176);
-      expect(continuedH(message, { ...warm, expandAll: true })).toBe(expandedPx);
+      expect(continuedH(message, { ...warm, manualExpanded: true })).toBe(expandedPx);
       expect(continuedH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
       expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 176 + 258);
       expect(continuedH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);

@@ -196,38 +196,6 @@ export const JumpToLatestLabel = style({
   },
 });
 
-/** "[+all]": 16 px of text in a 1 px rim, 18 px tall, as thread-light.png shows it. */
-const expandAllPillHeight = `calc(${toRem(16)} + 2px)`;
-
-/**
- * The button is the hit area and a layer behind its text paints the pill, so a touch screen
- * reserves a 44 px target in layout, below the pill, instead of raising a layer into the row below
- * or the floating controls. The button's inline `all: unset` requires important sizes.
- */
-export const ExpandAllToggle = style({
-  selectors: {
-    '&::before': {
-      content: '""',
-      position: 'absolute',
-      zIndex: -1,
-      insetBlockStart: -1,
-      insetInline: -1,
-      blockSize: expandAllPillHeight,
-      boxSizing: 'border-box',
-      borderRadius: config.radii.Pill,
-      border: `1px solid ${color.SurfaceVariant.ContainerLine}`,
-      backgroundColor: `color-mix(in srgb, ${color.Surface.Container} 72%, transparent)`,
-      pointerEvents: 'none',
-    },
-  },
-  '@media': {
-    '(pointer: coarse)': {
-      paddingBlockEnd: `calc(44px - ${expandAllPillHeight}) !important`,
-      minInlineSize: '44px !important',
-    },
-  },
-});
-
 /** Frames read-only parent messages shown above the fork divider in an unsent fork draft. */
 export const ForkDraftPrefixRow = style({
   marginInlineStart: config.space.S300,
