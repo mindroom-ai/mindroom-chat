@@ -261,7 +261,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     session.snapshot.history;
 
   // Scroll setup installs useFooterBottomPin BEFORE useTimelineScrollLedgerController.
-  const scroll = useTimelineScrollSetup();
+  const scroll = useTimelineScrollSetup({ threadViewport: true });
   const {
     scrollRef,
     contentRef,
@@ -1074,6 +1074,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     threadOpeningVisit: visit,
+    editingEventId: feature.editingEventId,
     suspendThreadHistoryAnchor: !!focusItem?.scrollTo || !!session.targets.getPending(),
     foldedRowKeys: threadHiddenIds,
     closedBreakKeys,
@@ -1123,9 +1124,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEventIndexMapRef,
     threadLeadingOffsetRef,
   });
-  const cancelThreadBottomSettle = useCallback(() => {
-    bottomFollow.disarm();
-  }, [bottomFollow]);
+  const cancelThreadBottomSettle = bottomFollow.disarm;
   const requestBottomPinAfterEdit = useCallback(() => {
     if (!atLiveEndRef.current || !bottomFollow.isFollowing(scrollRef.current)) return;
     if (

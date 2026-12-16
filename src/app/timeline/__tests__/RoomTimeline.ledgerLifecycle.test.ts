@@ -319,12 +319,13 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         await flushAsyncWork(10);
       });
       // Release A's read; neither that data nor later growth in B authorizes latest.
+      scrollToBottomMock.mockClear();
       await act(async () => {
         releaseThreadAOpen();
         await flushAsyncWork(10);
       });
+      expect(scrollToBottomMock.mock.calls).toEqual([]);
 
-      scrollToBottomMock.mockClear();
       await act(async () => {
         setThreadEvents([
           ...b.initialEvents,

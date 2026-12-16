@@ -22,6 +22,7 @@ import {
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import {
   appendMeasuredRow,
+  domRect,
   scrollGeometry,
   scrollInternals,
   stubUserAgent,
@@ -111,7 +112,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   const mountThread = async (
     initialScrollTop?: number,
     opensAtLatest = false,
-    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner'
+    coldStub?: 'hidden' | 'visible' | 'empty' | 'spinner',
+    reader?: 'link' | 'editor'
   ) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     const prevActEnv = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
@@ -131,6 +133,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       writes,
     } = scrollGeometry(() => HEADER_PX + renderedListHeight + COMPOSER_PX, VIEWPORT_HEIGHT);
     scrollElement.scrollTop = initialScrollTop ?? 0;
+    const controlRect = (node: HTMLElement | null, start: number) => {
+      if (node) node.getBoundingClientRect = () => domRect(HEADER_PX + start - scrollElement.scrollTop, 20);
+    };
 
     const root = createRoot(scrollElement);
     dispose = () => {
@@ -174,6 +179,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         threadId: visit,
         opensAtLatest,
         threadOpeningVisit: visit,
+        editingEventId: reader === 'editor' ? '$latest' : undefined,
         suspendThreadHistoryAnchor: false,
         anchorSkipLeading: paginatable || showLoadingSpinner ? 1 : 0,
         bottomFollow,
@@ -278,7 +284,25 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
             }
           }}
           style={{ height: renderedListHeight, visibility: hideRows ? 'hidden' : undefined }}
-        />
+        >
+          {reader &&
+            rows.map((row) => (
+              <div key={row.key} data-index={row.index} data-message-id={row.key}>
+                {row.key === '$latest' &&
+                  (reader === 'link' ? (
+                    <a href="#sample" ref={(node) => controlRect(node, row.start)}>
+                      Example link
+                    </a>
+                  ) : (
+                    <div
+                      contentEditable
+                      data-editable-name="MessageEditor"
+                      ref={(node) => controlRect(node, row.start)}
+                    />
+                  ))}
+              </div>
+            ))}
+        </div>
       );
     }
 
@@ -375,11 +399,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
     ['touch move', false, new Event('touchmove', { bubbles: true })],
     ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
-    [
-      'Shift+Tab',
-      false,
-      new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }),
-    ],
+    ['Shift+Tab without message focus', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true })],
   ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
     const { scrollElement, render } = await mountThread(undefined, true, 'visible');
     const header = document.createElement('div');
@@ -408,28 +428,52 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 
-  it('keeps a message in view after tabbing from the header while replies load', async () => {
-    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
-    const inner = scrollElement.firstElementChild;
-    if (!inner) throw new Error('Virtual inner element never mounted');
-    const header = document.createElement('div');
-    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
-    const bannerButton = document.createElement('button');
-    header.append(bannerButton);
-    scrollElement.prepend(header);
-    const message = document.createElement('button');
-    inner.append(message);
-
+  it.each(['link', 'editor'] as const)('preserves the focused %s and its visible reply through hydration', async (reader) => {
+    const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible', reader);
+    const sibling = document.createElement('button');
+    document.body.append(sibling);
+    sibling.focus();
+    const control = scrollElement.querySelector<HTMLElement>(reader === 'link' ? 'a' : '[contenteditable]')!;
+    if (reader === 'link') {
+      sibling.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }));
+    } else {
+      // The pencil and ArrowUp take over via onStartEdit before the inline editor receives focus.
+      bottomFollow.disarm();
+    }
+    control.focus(); // jsdom does not perform the browser's default focus navigation.
     expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
-    bannerButton.focus();
-    bannerButton.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
-    message.focus(); // jsdom does not run the default Tab focus navigation.
-    expect(document.activeElement).toBe(message);
-    expect(scrollElement.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(control);
+    const top = control.getBoundingClientRect().top;
+    expect(top).toBeLessThan(VIEWPORT_HEIGHT);
 
     render(['$root', ...PAGE_ONE, '$latest']);
     expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
+    expect(document.activeElement).toBe(control);
+    expect(control.isConnected).toBe(true);
+    expect(control.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  });
+
+  it.each([false, true])('holds a bare press through hydration with a collapsed caret (composer previously focused: %s)', async (withComposer) => {
+    const { scrollElement, render, scrollTo, writes } = await mountThread(undefined, true, 'visible');
+    const inner = scrollElement.firstElementChild!;
+    const reply = appendMeasuredRow(inner as HTMLElement, 1, ROW_HEIGHT);
+    reply.dataset.messageId = '$latest';
+    reply.textContent = 'Example reply text';
+    const composer = document.createElement('textarea');
+    document.body.append(composer);
+    if (withComposer) composer.focus();
+    reply.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
+    if (withComposer) composer.blur();
+    document.getSelection()!.collapse(reply.firstChild!, 0);
+    scrollTo.mockClear();
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(writes()).toEqual([]);
     expect(scrollElement.scrollTop).toBe(0);
+
+    document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+    await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
+    expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
   });
 
   it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {

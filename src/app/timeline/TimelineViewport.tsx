@@ -317,10 +317,12 @@ export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
  */
 export const useTimelineScrollSetup = ({
   latestAtTop = false,
+  threadViewport = false,
   scrollRef: externalScrollRef,
   scrollToBottomRef: externalScrollToBottomRef,
 }: {
   latestAtTop?: boolean;
+  threadViewport?: boolean;
   scrollRef?: MutableRefObject<HTMLDivElement | null>;
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
 } = {}) => {
@@ -351,7 +353,8 @@ export const useTimelineScrollSetup = ({
     widthReflowRef,
     bottomFollow,
     latestAtTop,
-    topSpacer
+    topSpacer,
+    threadViewport
   );
   return {
     ...scroll,

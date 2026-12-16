@@ -64,6 +64,14 @@ import { unshiftedListHeight, widthChangedFrom } from './widthReflowAnchor';
 export type { WidthReflowControl } from './useWidthReflowAnchor';
 
 type VirtualItemKey = VirtualItem['key'];
+
+const focusedReplyTile = (inner: Element | null, focus: Element | null, threadId: string) => {
+  const message = focus?.closest('[data-message-id]');
+  const tile = message?.closest('[data-index]');
+  return tile?.parentElement === inner && message?.getAttribute('data-message-id') !== threadId
+    ? tile
+    : undefined;
+};
 const EMPTY_KEYS: ReadonlySet<VirtualItemKey> = new Set();
 
 type RowReport = {
@@ -108,6 +116,7 @@ export type TimelineScrollLedgerControllerOptions = {
   opensAtLatest?: boolean;
   suspendThreadHistoryAnchor?: boolean;
   threadOpeningVisit?: string;
+  editingEventId?: string;
   explicitFoldIntent?: object;
   /** Keep thread virtual item 0 (Load Older) mounted while scrolled down. */
   pinThreadLeadingItem?: boolean;
@@ -176,8 +185,9 @@ export const useTimelineScrollLedgerController = ({
   roomId,
   threadId,
   opensAtLatest = false,
-  suspendThreadHistoryAnchor = opensAtLatest,
+  suspendThreadHistoryAnchor = false,
   threadOpeningVisit,
+  editingEventId,
   foldedRowKeys = EMPTY_KEYS,
   closedBreakKeys = EMPTY_KEYS,
   explicitFoldIntent,
@@ -194,14 +204,14 @@ export const useTimelineScrollLedgerController = ({
   const heldEndSpacerRef = useRef<HTMLDivElement>(null);
   const imperativeTilesRef = useRef(new Set<HTMLElement>());
   const imperativeSpacerRef = useRef(false);
-  const liveEndPinOwnersRef = useRef(new Set<DirectLiveEndPinFollow>());
+  const liveEndPinRef = useRef<DirectLiveEndPinFollow>(undefined);
   const registerLiveEndPin = useCallback((follow: DirectLiveEndPinFollow) => {
-    const owners = liveEndPinOwnersRef.current;
-    owners.add(follow);
+    liveEndPinRef.current = follow;
     return () => {
-      owners.delete(follow);
+      if (liveEndPinRef.current === follow) liveEndPinRef.current = undefined;
     };
   }, []);
+  const tabFocus = useRef<Element>(undefined);
   const latestAtTopRef = useRef(latestAtTop);
   const viewKey = `${roomId}|${threadId ?? ''}|${latestAtTop}`;
   const viewKeyRef = useRef(viewKey);
@@ -356,10 +366,11 @@ export const useTimelineScrollLedgerController = ({
     }
     placeDirectTiles(v);
     if (growDirectSpacer(readVirtualizerClampedDeficit(v))) retryVirtualizerClampedAdjustment(v);
+    const follow = liveEndPinRef.current;
     if (
       reflowOwns ||
       latestAtTopRef.current ||
-      liveEndPinOwnersRef.current.size === 0 ||
+      !follow ||
       !canWriteScroll(v) ||
       readVirtualizerHoldOffset(v) !== 0 ||
       hasPendingVirtualizerAnchor(v)
@@ -369,7 +380,7 @@ export const useTimelineScrollLedgerController = ({
     const scrollElement = getScrollElement();
     const virtualInner = virtualInnerRef.current;
     if (!scrollElement || !virtualInner) return;
-    const ctx = {
+    follow({
       scrollElement,
       virtualInner,
       measurements: readVirtualizerMeasurements(v),
@@ -380,10 +391,7 @@ export const useTimelineScrollLedgerController = ({
         v.scrollOffset = written;
         return written;
       },
-    };
-    for (const follow of liveEndPinOwnersRef.current) {
-      if (follow(ctx)) break;
-    }
+    });
   }, [getScrollElement, growDirectSpacer, placeDirectTiles, reflow, setDirectSpacerHeight]);
   // A row that changes size in view or wraps anew moves sibling rows or the list end, which
   // virtual-core renders in React's next task: place non-rewrap RO moves directly in the DOM so
@@ -596,7 +604,7 @@ export const useTimelineScrollLedgerController = ({
   const openingThread =
     threadOpeningVisit !== undefined &&
     bottomFollow?.isOpeningThread(threadOpeningVisit, opensAtLatest);
-  let selectedIndex: number | undefined;
+  let readerIndex: number | undefined;
   if (
     threadId &&
     !reflowRebuild &&
@@ -617,7 +625,8 @@ export const useTimelineScrollLedgerController = ({
     const lookupOffset =
       el && listTop != null ? baseOffset + readVisibleTopInset(el) - listTop : baseOffset;
     const firstIndex = prev.getVirtualItemForOffset(Math.max(0, lookupOffset))?.index ?? 0;
-    const selection = readSelectionRange(false);
+    const nativeSelection = el?.ownerDocument.getSelection();
+    const selection = nativeSelection?.isCollapsed === false ? readSelectionRange(false) : undefined;
     if (el && selection) {
       const index = Math.max(firstIndex, selection.start);
       const row = prev.measurementsCache[index];
@@ -629,10 +638,23 @@ export const useTimelineScrollLedgerController = ({
       ) {
         // Selection mounting alone is not a reading anchor. A selected row actually in view
         // stays put even when an underfilled preview has an unchanged root ahead of it.
-        selectedIndex = index;
+        readerIndex = index;
       }
     }
-    if (!openingThread || selectedIndex !== undefined)
+    if (el && readerIndex === undefined) {
+      const active = el.ownerDocument.activeElement;
+      if (active && (active === tabFocus.current ||
+          (editingEventId && active.closest('[data-editable-name="MessageEditor"]')))) {
+        const tile = focusedReplyTile(virtualInnerRef.current, active, threadId);
+        const rect = active.getBoundingClientRect();
+        const top = el.getBoundingClientRect().top;
+        if (tile && rect.height > 0 && rect.bottom > top + readVisibleTopInset(el) &&
+            rect.top < top + el.clientHeight) {
+          readerIndex = prev.indexFromElement(tile);
+        }
+      }
+    }
+    if (!openingThread || readerIndex !== undefined)
       historyPlan = planThreadHistoryAnchor({
         before,
         after: currentFolds,
@@ -642,7 +664,7 @@ export const useTimelineScrollLedgerController = ({
         getItemKey,
         estimateSize,
         firstIndex,
-        selectedIndex,
+        readerIndex,
         baseOffset,
         viewportHeight: el?.clientHeight ?? 0,
         scrollHeight: el?.scrollHeight ?? 0,
@@ -781,6 +803,37 @@ export const useTimelineScrollLedgerController = ({
     // Stable across scroll renders; row or estimate changes invalidate virtual-core's cache.
     getItemKey,
   });
+  useLayoutEffect(() => {
+    const el = getScrollElement();
+    if (!el || !threadId || threadOpeningVisit === undefined) return undefined;
+    const doc = el.ownerDocument;
+    const bindings = new AbortController();
+    const options = { capture: true, signal: bindings.signal };
+    let tab: KeyboardEvent | undefined;
+    doc.addEventListener('keydown', (event) => {
+      tab = event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey ? event : undefined;
+      // Keep the native default-action turn, not the last input modality.
+      if (tab) setTimeout(() => { if (tab === event) tab = undefined; }, 0);
+    }, options);
+    doc.addEventListener('pointerdown', () => { tab = undefined; }, options);
+    el.addEventListener('focusin', ({ target }) => {
+      if (!tab || tab.defaultPrevented || !(target instanceof Element) ||
+          !focusedReplyTile(virtualInnerRef.current, target, threadId)) return;
+      tab = undefined;
+      tabFocus.current = target;
+      if (bottomFollow?.isOpeningThread(threadOpeningVisit)) {
+        bottomFollow.disarm();
+        virtualizer.cancelScroll();
+      }
+    }, options);
+    el.addEventListener('focusout', ({ target }) => {
+      if (tabFocus.current === target) tabFocus.current = undefined;
+    }, options);
+    return () => {
+      tabFocus.current = undefined;
+      bindings.abort();
+    };
+  }, [bottomFollow, getScrollElement, threadId, threadOpeningVisit, virtualizer]);
   virtualizerRef.current = virtualizer;
   if (staleKeys?.size) {
     for (const key of staleKeys) virtualizer.itemSizeCache.delete(key);
@@ -1074,7 +1127,7 @@ export const useTimelineScrollLedgerController = ({
       resettingView ||
       explicitToggle ||
       suspendThreadHistoryAnchor ||
-      (openingThread && selectedIndex === undefined)
+      (openingThread && readerIndex === undefined)
     )
       clearHistoryAnchors();
     if (resettingView) {
@@ -1184,7 +1237,7 @@ export const useTimelineScrollLedgerController = ({
     staleKeys,
     suspendThreadHistoryAnchor,
     openingThread,
-    selectedIndex,
+    readerIndex,
     threadId,
     viewKey,
     virtualizer,

@@ -50,8 +50,6 @@ const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
     return false;
   if (type !== 'keydown') return true;
   const { key } = event as KeyboardEvent;
-  // Tab can focus an already visible message without emitting a scroll event.
-  if (key === 'Tab') return false;
   // Space activates buttons, but can scroll when the header itself is focused.
   if (key === ' ') return target.closest('button, [role="button"]') !== null;
   return !VERTICAL_SCROLL_KEYS.has(key);
@@ -503,12 +501,14 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     return registerLiveEndPin((ctx) => {
       const cur = latestRef.current;
       if (!cur.surface || cur.latestAtTop || cur.itemCount === 0) return false;
+      let readTargetSpacer = () => {
+        const height = directTargetSpacer(ctx, cur.contentRef?.current ?? null, cur.startAligned);
+        readTargetSpacer = () => height;
+        return height;
+      };
       const opening = readOpening(ctx.scrollElement);
       if (opening && openingPositionRef.current?.revision === opening.revision) {
-        const written = followDirectLiveEnd(
-          ctx,
-          directTargetSpacer(ctx, cur.contentRef?.current ?? null, cur.startAligned)
-        );
+        const written = followDirectLiveEnd(ctx, readTargetSpacer());
         if (written !== undefined) {
           openingPositionRef.current = {
             revision: opening.revision,
@@ -524,19 +524,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         pinRef.current = undefined;
         return false;
       }
-      let cachedTargetSpacer: number | undefined;
-      let hasTargetSpacer = false;
-      const readTargetSpacer = () => {
-        if (!hasTargetSpacer) {
-          hasTargetSpacer = true;
-          cachedTargetSpacer = directTargetSpacer(
-            ctx,
-            cur.contentRef?.current ?? null,
-            cur.startAligned
-          );
-        }
-        return cachedTargetSpacer;
-      };
       const pendingShrink = () => {
         const listShrink = listShrinkNotRendered(ctx.virtualInner, ctx.measurements);
         const targetSpacer = readTargetSpacer();
@@ -812,7 +799,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
           pointerId: number;
           touch: boolean;
           waitsForTouchEnd?: boolean;
-          revision: number;
           ending?: boolean;
           click?: MouseEvent;
         }
@@ -836,7 +822,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         const reconcile = () => {
           if (contact === active) contact = undefined;
           if (listeners.signal.aborted || !bottomFollow.endContact(active.token)) return;
-          if (bottomFollow.readRevision() !== active.revision || !isOpening()) return;
+          if (!isOpening()) return;
           if (hasSelection() || active.click?.defaultPrevented) release();
           else placeThreadOpening(scrollElement);
         };
@@ -876,7 +862,6 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
               token: bottomFollow.pauseForContact(),
               pointerId: (event as PointerEvent).pointerId,
               touch,
-              revision: bottomFollow.readRevision(),
             };
             latestRef.current.virtualizer?.cancelScroll();
             resetGrowthFollow();
@@ -898,7 +883,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             const scrolls =
               VERTICAL_SCROLL_KEYS.has(key) ||
               (key === ' ' && !target?.closest('button, [role="button"], [role="menuitem"]'));
-            if (key !== 'Tab' && (editable || !scrolls)) return;
+            if (editable || !scrolls) return; // The ledger qualifies the destination of Tab.
           }
         }
         const wheelNeedsRange =
@@ -924,7 +909,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
         doc?.addEventListener(type, endContact, capture);
       }
-      doc?.defaultView?.addEventListener('blur', endContact, capture);
+      doc?.defaultView?.addEventListener('blur', endContact, { signal: listeners.signal });
     }
     // Listen on document capture so reader intent releases pins before capture listeners on
     // scrollElement (such as timeline selection) can flush a synchronous React commit mid-click.
