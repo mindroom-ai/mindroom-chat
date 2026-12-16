@@ -14,8 +14,8 @@ import {
   type SendToDeviceContentMap,
   type IStateEventWithRoomId,
 } from 'matrix-js-sdk';
-import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
-import { CryptoEvent, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
+import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { CryptoEvent, DecryptionFailureCode, type CryptoApi } from 'matrix-js-sdk/lib/crypto-api';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -1650,6 +1650,33 @@ describe('shared model discovery', () => {
       expect(h.snapshot('$child')).toMatchObject({ pending: false });
     }
   );
+  it('does not send a room-offer pick to an encrypted event missing its key', async () => {
+    const h = setup();
+    await h.discover();
+    const target = '$encrypted';
+    const event = new MatrixEvent({
+      event_id: target,
+      room_id: h.room.roomId,
+      sender: viewer,
+      type: 'm.room.encrypted',
+      content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+    });
+    await event.attemptDecryption({
+      decryptEvent: vi
+        .fn()
+        .mockRejectedValue(
+          new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+        ),
+    } as unknown as CryptoBackend);
+    expect(event.getType()).toBe('m.room.message');
+    expect(event.getContent()).toMatchObject({ msgtype: 'm.bad.encrypted' });
+    h.room.addKnownEvent(event);
+
+    h.controller.selectModel(h.room, target, 'fast');
+    await flush();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.fetchEvent).not.toHaveBeenCalled();
+  });
   it.each(['root', 'reply', 'wrong room', 'wrong event', 'unavailable'])(
     'checks one unknown room-offer target on activation: %s',
     async (result) => {

@@ -13,6 +13,7 @@ import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
 import { isRecord } from '../lib/isRecord';
+import { isUnreadableYet } from '../matrix/decryptionWaits';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -155,6 +156,7 @@ const isModelThreadRoot = (event: MatrixEvent, roomId: string, threadId: string)
   event.getId() === threadId &&
   event.getRoomId() === roomId &&
   event.getType() === 'm.room.message' &&
+  !isUnreadableYet(event) &&
   !event.isState() &&
   !event.isRedacted() &&
   (!event.threadRootId || event.threadRootId === threadId) &&
