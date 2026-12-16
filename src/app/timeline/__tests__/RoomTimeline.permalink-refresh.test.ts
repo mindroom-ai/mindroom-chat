@@ -1137,6 +1137,8 @@ describe('RoomTimeline', () => {
 
       it('releases a clamped negative hold at the start of a detached permalink timeline', async () => {
         const { RoomTimeline } = await import('../RoomTimeline');
+        const { RenderMessageContent } =
+          await import('../../messages/content/RenderMessageContent');
         const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
         const ev = makeEvent('$old-target');
         const targetTimeline = makeTimeline([ev], {
@@ -1163,6 +1165,11 @@ describe('RoomTimeline', () => {
             await flushAsyncWork(5);
           });
           expect(getRenderedEventIds(renderer!)).toContain(ev.getId());
+          expect(
+            renderer!.root.findAllByType(RenderMessageContent).map((node) => node.props)
+          ).toContainEqual(
+            expect.objectContaining({ eventId: ev.getId(), recommendationShortcut: false })
+          );
 
           const instance = roomTimelineVirtualizerState.lastInstance as Record<string, unknown>;
           const notify = vi.fn();

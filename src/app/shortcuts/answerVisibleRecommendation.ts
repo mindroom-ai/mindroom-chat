@@ -1,20 +1,11 @@
 const PANE = '[data-conversation-pane]';
 const ACTIVE = '[data-conversation-pane="active"]';
 const CARD = '[data-question-answerable]';
-const RECOMMENDED = 'button[data-question-recommended]';
 const IDLE_EDITOR = '[data-question-composer="idle"] [data-slate-editor="true"]';
 const READING_ROW = '[data-message-reading-row]';
 const CONTROL =
   'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="link"], [tabindex]';
 const HIDDEN = '[inert], [hidden], [aria-hidden="true"]';
-
-const optionCard = (target: EventTarget | null) =>
-  target instanceof Element && target.matches('button:enabled[aria-pressed]')
-    ? target.closest('[data-question-card]')
-    : null;
-
-export const isOptionInRecommendedQuestion = (target: EventTarget | null) =>
-  !!optionCard(target)?.querySelector(RECOMMENDED);
 
 const onlyVisiblePane = () => {
   const [first, second] = [...document.querySelectorAll(ACTIVE)].filter(
@@ -41,7 +32,7 @@ export function answerVisibleRecommendation(
     pane.querySelector('[data-question-composer="busy"], [data-approvals-bar]')
   )
     return false;
-  const focusedCard = optionCard(focus);
+  const focusedCard = focus?.matches('button:enabled[aria-pressed]') ? focus.closest(CARD) : null;
   if (origin) {
     const control = origin.closest(CONTROL);
     const reading =
@@ -76,7 +67,9 @@ export function answerVisibleRecommendation(
     : cards.length === 1
       ? cards[0]
       : undefined;
-  const button = card?.querySelector<HTMLButtonElement>(`${RECOMMENDED}:enabled`);
+  const button = card?.querySelector<HTMLButtonElement>(
+    'button[data-question-recommended]:enabled'
+  );
   if (!card || !button || !visible(button)) return false;
   const rect = button.getBoundingClientRect();
   if (rect.left < left || rect.right > right || rect.top < top || rect.bottom > bottom)

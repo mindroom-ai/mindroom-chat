@@ -209,6 +209,7 @@ export function RoomRowsTimeline({
     editor: props.editor,
     scrollRef,
     showThreadRepliesInRoom,
+    recommendationShortcut: !showThreadRepliesInRoom || state.liveTimelineLinked,
     getReaderScrollWait,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
