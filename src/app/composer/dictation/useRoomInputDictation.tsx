@@ -197,12 +197,12 @@ const onDictationKey = (event: KeyboardEvent, action: 'toggle' | 'send'): void =
         hasOpenOverlay())
     )
       return;
+    // For Enter, a composer that can't send still owns its pane. Don't fall through to another.
     const candidates = visible.filter(
-      (entry) => entry.store === liveOwner.store && entry.showingLive()
+      (entry) => entry.store === liveOwner.store && (sending || entry.showingLive())
     );
     const winner = pickComposerTarget(candidates, focused);
     if (!winner) return;
-    // Account-wide capture shows in multiple composers. Never fall back after the winner declines.
     if (sending) {
       if (winner.sendFromKey(event)) event.preventDefault();
       return;
