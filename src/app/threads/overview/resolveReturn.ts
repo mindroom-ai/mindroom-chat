@@ -15,6 +15,24 @@ import {
   threadForResolveReturn,
 } from './resolveReturnVisit';
 
+// Child layout effects have restored these positions. The browser can deliver the scroll
+// notification later, but only movement away from these offsets invalidates the first frame.
+const watchScrollMovement = (host: HTMLElement, stop: () => void) => {
+  const viewports = host.querySelectorAll<HTMLElement>(
+    '[data-compact-room-view], [data-space-threads-list], [data-compact-columns-board], [data-compact-column-body]'
+  );
+  const offsets = new Map(
+    [host, ...viewports].map((view) => [view, { left: view.scrollLeft, top: view.scrollTop }])
+  );
+  const onScroll = ({ target }: Event) => {
+    if (!(target instanceof HTMLElement)) return;
+    const offset = offsets.get(target);
+    if (offset && (target.scrollLeft !== offset.left || target.scrollTop !== offset.top)) stop();
+  };
+  host.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return () => host.removeEventListener('scroll', onScroll, true);
+};
+
 export function useResolveReturn(
   host: RefObject<HTMLElement | null>,
   scope: string,
@@ -82,6 +100,8 @@ export function useResolveReturn(
         presentation.play();
       }
     };
+    const view = arrived && !paused ? host.current : null;
+    const unwatchScroll = view && watchScrollMovement(view, stop);
     frame.refresh = refresh;
     refreshRef.current = refresh;
     const unsubscribe = subscribePendingThreadTags((roomId, rootId) => {
@@ -91,16 +111,12 @@ export function useResolveReturn(
       if (document.visibilityState === 'hidden') stop();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    // The departure paints at the old host-relative position; any scroll in the active list
-    // (including the horizontal board or a nested column) invalidates that position.
-    const scrollingHost = arrived && !paused ? host.current : null;
-    scrollingHost?.addEventListener('scroll', stop, true);
     return () => {
       frame.refresh = undefined;
       refreshRef.current = undefined;
       unsubscribe();
       document.removeEventListener('visibilitychange', onVisibilityChange);
-      scrollingHost?.removeEventListener('scroll', stop, true);
+      unwatchScroll?.();
       presentation?.finish();
     };
   }, [departure, host, paused, route, scope]);
