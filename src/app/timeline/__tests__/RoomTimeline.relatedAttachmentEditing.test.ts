@@ -96,7 +96,7 @@ it.each(['room', 'thread'])(
       expect(key.preventDefault).toHaveBeenCalledOnce();
       expect(
         rows()
-          .filter((node) => node.props.edit)
+          .filter((node) => node.props.editDraft)
           .map((node) => node.props.mEvent)
       ).toEqual([detail]);
       expect(attached()).toEqual(['$answer', '$chart']);
