@@ -308,6 +308,7 @@ export function RoomInput({
   const store = useStore();
   const [isMarkdown] = useSetting(settingsAtom, 'isMarkdown');
   const [enterForNewline] = useSetting(settingsAtom, 'enterForNewline');
+  const sendHotkey = enterForNewline || mobileOrTablet() ? 'mod+enter' : 'enter';
   const [midTurnSend] = useSetting(settingsAtom, 'midTurnSend');
   const userId = mx.getUserId() ?? '';
   // A staged-draft composer (Home Ask, Space All threads) keeps text and files under one key
@@ -734,6 +735,11 @@ export function RoomInput({
     restoreAttachments: restoreDictationAttachments,
     restoreReplyDraft,
     saveDraft,
+    onSendKey: (event) => {
+      if (isComposing(event) || !matchesHotkey(sendHotkey, event)) return false;
+      void handleSend();
+      return true;
+    },
   });
 
   const prepareAttachmentsForSend = deferredDraft ? attachments.prepareForSend : undefined;
@@ -1253,13 +1259,12 @@ export function RoomInput({
         event.preventDefault();
         return;
       }
-      const sendKey = enterForNewline || mobileOrTablet() ? 'mod+enter' : 'enter';
-      if (matchesHotkey(sendKey, keyEvent)) {
+      if (matchesHotkey(sendHotkey, keyEvent)) {
         event.preventDefault();
         void handleSend();
       }
     },
-    [autocompleteMenuOpen, editor, enterForNewline, handleSend, isComposing, onAiEditKeyDown]
+    [autocompleteMenuOpen, editor, handleSend, isComposing, onAiEditKeyDown, sendHotkey]
   );
 
   const syncAutocompleteQuery = useCallback(() => {

@@ -26,7 +26,9 @@ import { computerOwnsKeyboardEvent, computerOwnsKeyboardFocus } from '../../comp
 import { isDeepTraceRecording, recordDeepTraceEvent } from '../../diagnostics/deepTrace';
 import { restoreEditorContent } from '../../editor/utils';
 import { isLocalEchoEventId } from '../../event-store/threads/threadRouteUtils';
+import { editableActiveElement } from '../../lib/dom';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { prepareNativeIOSSpeech, shouldUseNativeIOSMicrophone } from '../../native/nativeAudio';
 import type { TUploadItem } from '../../matrix/state/upload';
@@ -60,6 +62,7 @@ import {
   voiceAutoSendPendingAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { focusOwnsTyping } from '../typeToCompose';
 import { voiceDraftRestoresAtom } from '../voice/savedVoiceDraft';
 import { DictationClient } from './api';
 import {
@@ -114,6 +117,7 @@ export type UseRoomInputDictationOptions = {
   restoreAttachments?: (roomId: string, items: TUploadItem[]) => void;
   restoreReplyDraft?: (replyDraft: IReplyDraft) => void;
   saveDraft?: () => void;
+  onSendKey?: (event: KeyboardEvent) => boolean;
 };
 
 export type RoomInputDictationFeature = {
@@ -143,6 +147,7 @@ type DictationComposerEntry = {
   showingLive: () => boolean;
   startFromShortcut: () => boolean;
   finish: () => void;
+  sendFromKey: (event: KeyboardEvent) => boolean;
 };
 
 type DiscardTarget = { readonly session: DictationSession; readonly restoreFocus: boolean };
@@ -159,12 +164,19 @@ const mountedComposers = new Set<DictationComposerEntry>();
 const nativeMicrophoneBusy = (store: ReturnType<typeof createStore>): boolean =>
   shouldUseNativeIOSMicrophone() && isCallLive(store);
 
-const onDictationShortcutCapture = (event: KeyboardEvent): void => {
+const ENTER_CONTROL =
+  'button, a[href], summary, audio[controls], video[controls], [role="button"], [role="link"], [role="tab"], [role="treeitem"], [role="checkbox"], [role="radio"], [role="switch"]';
+
+const onDictationKey = (event: KeyboardEvent, action: 'toggle' | 'send'): void => {
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
-  if (!matchesShortcut(event, 'dictate')) return;
-  if (computerOwnsKeyboardEvent(event) || computerOwnsKeyboardFocus() || openOverlay() !== 'none') {
+  const sending = action === 'send';
+  if (!sending && !matchesShortcut(event, 'dictate')) return;
+  if (
+    computerOwnsKeyboardEvent(event) ||
+    computerOwnsKeyboardFocus() ||
+    (!sending && openOverlay() !== 'none')
+  )
     return;
-  }
 
   const visible = [...mountedComposers].reverse().filter((entry) => isComposerShown(entry.root()));
   if (visible.length === 0) return;
@@ -177,31 +189,54 @@ const onDictationShortcutCapture = (event: KeyboardEvent): void => {
     if (liveCapture.kind !== 'dictation') return;
     const { phase } = liveCapture.session.getSnapshot();
     if (phase !== 'recording' && phase !== 'paused') return;
+    if (
+      sending &&
+      (editableActiveElement() ||
+        focusOwnsTyping() ||
+        focused?.closest(ENTER_CONTROL) ||
+        hasOpenOverlay())
+    )
+      return;
+    // For Enter, a composer that can't send still owns its pane. Don't fall through to another.
     const candidates = visible.filter(
-      (entry) => entry.store === liveOwner.store && entry.showingLive()
+      (entry) => entry.store === liveOwner.store && (sending || entry.showingLive())
     );
     const winner = pickComposerTarget(candidates, focused);
     if (!winner) return;
+    if (sending) {
+      if (winner.sendFromKey(event)) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     winner.finish();
     return;
   }
 
+  if (sending) return;
   const winner = pickComposerTarget(visible, focused);
   if (!winner || !winner.confirmed()) return;
   event.preventDefault();
   winner.startFromShortcut();
 };
 
+const onDictationShortcutCapture = (event: KeyboardEvent) => onDictationKey(event, 'toggle');
+
+// Let focused widgets (including Slate/autocomplete) handle Enter before the fallback.
+const onDictationEnter = (event: KeyboardEvent): void => {
+  if (event.key === 'Enter') onDictationKey(event, 'send');
+};
+
 const registerDictationComposer = (entry: DictationComposerEntry): (() => void) => {
   if (mountedComposers.size === 0 && typeof window !== 'undefined') {
     window.addEventListener('keydown', onDictationShortcutCapture, true);
+    document.addEventListener('keydown', onDictationEnter);
   }
   mountedComposers.add(entry);
   return () => {
     mountedComposers.delete(entry);
     if (mountedComposers.size === 0 && typeof window !== 'undefined') {
       window.removeEventListener('keydown', onDictationShortcutCapture, true);
+      document.removeEventListener('keydown', onDictationEnter);
     }
   };
 };
@@ -242,6 +277,7 @@ export const useRoomInputDictation = ({
   restoreAttachments,
   restoreReplyDraft,
   saveDraft,
+  onSendKey,
 }: UseRoomInputDictationOptions): RoomInputDictationFeature => {
   const { t } = useTranslation();
   const store = useStore();
@@ -793,7 +829,7 @@ export const useRoomInputDictation = ({
     liveSession?.clearError();
   }, [liveSession]);
 
-  // Register this composer for single-winner Mod+Shift+D resolution.
+  // Register this composer for single-winner dictation shortcuts.
   const composerEntryRef = useRef<DictationComposerEntry>({} as DictationComposerEntry);
   Object.assign(composerEntryRef.current, {
     store,
@@ -806,6 +842,8 @@ export const useRoomInputDictation = ({
       store.get(liveCaptureAtom)?.kind === 'dictation',
     startFromShortcut: () => start('shortcut'),
     finish: handleFinish,
+    sendFromKey: (event: KeyboardEvent) =>
+      getLiveStatus() === 'sendable' && (onSendKey?.(event) ?? false),
   });
 
   useEffect(() => registerDictationComposer(composerEntryRef.current), []);
