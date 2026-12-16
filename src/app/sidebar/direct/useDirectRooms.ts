@@ -7,8 +7,6 @@ import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
 import { sortRoomIdsByActivity, useRoomActivityListener } from '../room-nav/roomActivity';
 
-const flatTree = { children: new Map<string, string[]>() };
-
 /**
  * The IDs of the joined direct rooms the user has not archived: what Direct Messages lists, and
  * what the rail's Direct Messages button counts and marks read.
@@ -43,11 +41,11 @@ export function useDirectRooms(): Room[] {
         showTimes: false,
         baseTop,
         orderedTop,
-        tree: flatTree,
         trackedRoomIds,
       },
     ],
-    bumpActivity
+    bumpActivity,
+    trackedRoomIds
   );
 
   return useMemo(

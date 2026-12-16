@@ -146,19 +146,6 @@ export const threadListGapReadyAtom = (room: Room) => {
 export const useThreadListGapReady = (room: Room): boolean =>
   useAtomValue(threadListGapReadyAtom(room), { store: appJotaiStore });
 
-type GapRepairListener = (roomId: string) => void;
-const gapRepairListeners = new WeakMap<MatrixClient, Set<GapRepairListener>>();
-
-/** Notifies once when a room finishes gap repair, even if it needed retries. */
-export const subscribeThreadListGapRepair = (mx: MatrixClient, listener: GapRepairListener) => {
-  const listeners = gapRepairListeners.get(mx) ?? new Set<GapRepairListener>();
-  listeners.add(listener);
-  gapRepairListeners.set(mx, listeners);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-
 /**
  * A loaded thread whose newest events came in a gap loads its latest page again, as the SDK loads
  * a thread's first page: in a new segment after the gap, the replies before the gap would stay in
@@ -365,10 +352,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           }
         }
         reading = false;
-        if (!stopped && pendingTs === undefined) {
-          appJotaiStore.set(ready, true);
-          gapRepairListeners.get(mx)?.forEach((notify) => notify(room.roomId));
-        }
+        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
       };
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
         if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {

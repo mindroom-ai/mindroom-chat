@@ -3,8 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createStore, Provider } from 'jotai';
 import {
-  ClientEvent,
-  ConnectionError,
   createClient,
   Direction,
   FeatureSupport,
@@ -12,11 +10,12 @@ import {
   RelationType,
   Room,
   RoomEvent,
-  SyncState,
   Thread,
+  ThreadEvent,
   type IEvent,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import titleLastSummary from '../../event-store/threads/fixtures/thread-summary-title-last.json';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from '../../matrix/client/threadListGaps';
@@ -55,14 +54,15 @@ const event = (...args: Parameters<typeof wireEvent>) => new MatrixEvent(wireEve
 const fakeRoom = (roomId: string, ts: number) => {
   const main = [event(roomId, ts)];
   const replies: MatrixEvent[] = [];
-  return {
+  return Object.assign(new EventEmitter(), {
     roomId,
     main,
     replies,
+    redactedBundledEdits: new Set<string>(),
     getLiveTimeline: () => ({ getEvents: () => main }),
     getThreads: () => [{ events: replies }],
     getLastActiveTimestamp: () => main.at(-1)?.getTs() ?? 0,
-  };
+  });
 };
 
 const related = (rel_type: RelationType, event_id: string) => ({
@@ -81,7 +81,7 @@ const sdkRooms = () => {
   const bo = new Room('!bo:example.org', mx, userId, { timelineSupport: true });
   for (const room of [ada, bo]) {
     mx.store.storeRoom(room);
-    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.Redaction]);
   }
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, ada, bo };
@@ -178,7 +178,7 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual(['!cy', '!ada', '!bo']);
   });
 
-  it.each(['unopened', 'retried'])('reorders when gap repair completes (%s)', async (kind) => {
+  it.each([false, true])('reorders after repairing replies (loaded: %s)', async (loaded) => {
     const { mx, ada, bo } = sdkRooms();
     vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
       chunk: [],
@@ -206,15 +206,11 @@ describe('useDirectRooms', () => {
       chunk: [before],
     });
     vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(before);
-    const failure = new ConnectionError('latest reply page failed');
-    const relations = vi.spyOn(mx, 'fetchRelations');
-    if (kind === 'retried') {
-      relations.mockRejectedValueOnce(failure).mockResolvedValueOnce({
+    if (loaded)
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValueOnce({
         chunk: [missed, prior],
         next_batch: 'older',
       });
-    }
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { hasServerSideListSupport, hasServerSideSupport } = Thread;
     Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
     const stop = relistThreadsAfterGaps(mx);
@@ -225,7 +221,7 @@ describe('useDirectRooms', () => {
       const existing = ada.getThread(rootId);
       if (!existing) throw new Error('Expected the initial thread to be listed');
       expect(existing.replyToEvent?.getId()).toBe(prior.event_id);
-      if (kind === 'retried') {
+      if (loaded) {
         existing.initialEventsFetched = true;
         await add(ada, new MatrixEvent(prior));
       }
@@ -234,26 +230,13 @@ describe('useDirectRooms', () => {
       const renders = snapshots.length;
       const onTimeline = vi.fn<RoomEventHandlerMap[RoomEvent.Timeline]>();
       mx.on(RoomEvent.Timeline, onTimeline);
-      list.mockImplementation(() =>
-        Promise.resolve({ start: 'after', chunk: [structuredClone(after)] })
-      );
+      list.mockResolvedValueOnce({ start: 'after', chunk: [after] });
       const ready = threadListGapReadyAtom(ada);
-      const waitForRepair = () => vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
       await act(async () => {
         ada.resetLiveTimeline('sync-back', 'sync-forward');
-        expect(appJotaiStore.get(ready)).toBe(false);
-        if (kind === 'retried')
-          await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.any(String), failure));
-        else await waitForRepair();
+        await vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
       });
-      if (kind === 'retried') {
-        expect(appJotaiStore.get(ready)).toBe(false);
-        expect(snapshots).toHaveLength(renders);
-        await act(async () => {
-          mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
-          await waitForRepair();
-        });
-        expect(relations).toHaveBeenCalledTimes(2);
+      if (loaded) {
         expect(existing.findEventById(missed.event_id)).toBeDefined();
       } else {
         expect(ada.getThread(rootId)).toBe(existing);
@@ -267,9 +250,14 @@ describe('useDirectRooms', () => {
       expect(liveReply).toBe(false);
       expect(snapshots).toHaveLength(renders + 1);
       expect(order()).toEqual([ada.roomId, bo.roomId]);
+      if (!loaded) {
+        const redaction = wireEvent(ada.roomId, 400, 'm.room.redaction');
+        await act(() => add(ada, new MatrixEvent({ ...redaction, redacts: missed.event_id })));
+        expect(existing.replyToEvent?.isRedacted()).toBe(true);
+        expect(order()).toEqual([bo.roomId, ada.roomId]);
+      }
     } finally {
       stop();
-      warn.mockRestore();
       Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });
@@ -292,6 +280,7 @@ describe('useDirectRooms', () => {
       ada.processListedThreadRoots([new MatrixEvent(raw)], false, [raw]);
       expect(thread.replyToEvent?.getId()).toBe(title.getId());
       await add(bo, event(bo.roomId, reply.origin_server_ts + 1));
+      const subscriptions = ada.listenerCount(ThreadEvent.Update);
       const { order, snapshots } = mount(mx, [ada.roomId, bo.roomId]);
       expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
       expect(order()).toEqual([bo.roomId, ada.roomId]);
@@ -300,7 +289,16 @@ describe('useDirectRooms', () => {
       await act(() => add(ada, title));
       expect(thread.events).toContain(title);
       expect(getRoomActivityTimestamp(ada)).toBe(reply.origin_server_ts);
+      const scans = vi.spyOn(ada, 'getThreads');
+      // Streamed edits can signal an update without changing the thread's activity evidence.
+      await act(async () => {
+        thread.emit(ThreadEvent.Update, thread);
+      });
+      expect(scans).not.toHaveBeenCalled();
       expect(snapshots).toHaveLength(renders);
+      act(() => renderer?.unmount());
+      renderer = undefined;
+      expect(ada.listenerCount(ThreadEvent.Update)).toBe(subscriptions);
 
       const retained = peekRetainedThreadSummaryReply(thread);
       expect(retained?.getId()).toBe(reply.event_id);
@@ -314,7 +312,7 @@ describe('useDirectRooms', () => {
     }
   });
 
-  it.each(['backward page', 'cached tail'])('reorders on live history (%s)', async (source) => {
+  it.each(['backfill', 'cached tail', 'cached thread'])('reorders on %s', async (source) => {
     const { mx, ada, bo } = sdkRooms();
     await add(bo, event(bo.roomId, 200));
     const live = ada.getLiveTimeline();
@@ -330,7 +328,13 @@ describe('useDirectRooms', () => {
     expect(order()).toEqual([bo.roomId, ada.roomId]);
     const renders = snapshots.length;
     await act(async () => {
-      if (cached) {
+      if (source === 'cached thread') {
+        const rootEvent = event(ada.roomId, 100);
+        const relation = related(RelationType.Thread, '$100');
+        const latestReply = event(ada.roomId, 300, 'm.room.message', relation);
+        restoreCachedRoomThreads(ada, [{ rootEvent, latestReply }]);
+        expect(live.getEvents().map((event) => event.getId())).not.toContain('$300');
+      } else if (cached) {
         await ada.addLiveEvents(
           page.toReversed().map((raw) => new MatrixEvent(raw)),
           {

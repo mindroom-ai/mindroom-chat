@@ -2,15 +2,17 @@ import { useEffect, useRef } from 'react';
 import {
   MatrixEventEvent,
   RoomEvent,
+  THREAD_RELATION_TYPE,
+  ThreadEvent,
   type MatrixClient,
   type MatrixEvent,
   type MatrixEventHandlerMap,
   type Room,
   type RoomEventHandlerMap,
+  type Thread,
 } from 'matrix-js-sdk';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
-import { subscribeThreadListGapRepair } from '../../matrix/client/threadListGaps';
 import { peekRetainedThreadSummaryReply } from '../../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -146,7 +148,7 @@ export type ActivityTrackedSection = {
   showTimes: boolean;
   baseTop: readonly string[];
   orderedTop: readonly string[];
-  tree: SubRoomChildrenTree;
+  tree?: SubRoomChildrenTree;
   trackedRoomIds: ReadonlySet<string>;
 };
 
@@ -154,13 +156,13 @@ export type ActivityTrackedSection = {
  * Subscribes to live timeline events (both main timeline and thread replies, which `matrix-js-sdk`
  * re-emits on the client as `RoomEvent.Timeline`), `RoomEvent.Redaction` (covering both remote
  * redactions and local-echo delete confirmations), `MatrixEventEvent.Decrypted`, and agent trust
- * changes while at least one tracked section uses Recent sorting or shows activity times. Also
- * refreshes after gap repair, which can recover replies without delivering a live event.
- * Batches backward pages and cached tail appends on the live room timeline. Ignores other history.
+ * changes while at least one tracked section uses Recent sorting or shows activity times.
+ * Batches history inserted into live timelines and detached summary changes for Direct rooms.
  */
 export const useRoomActivityListener = (
   sections: readonly ActivityTrackedSection[],
-  onChange: () => void
+  onChange: () => void,
+  threadRoomIds?: ReadonlySet<string>
 ): void => {
   const client = useMatrixClient();
   const enabled = sections.some((section) => section.recent || section.showTimes);
@@ -197,7 +199,18 @@ export const useRoomActivityListener = (
       }
     };
 
-    const pendingHistory = new Map<string, number>();
+    const pending = new Map<Room, number>();
+    const queueRefresh = (room: Room, ts = Infinity) => {
+      const previous = pending.get(room);
+      pending.set(room, Math.max(previous ?? 0, ts));
+      if (previous !== undefined) return;
+      queueMicrotask(() => {
+        const latest = pending.get(room);
+        pending.delete(room);
+        if (latest === Infinity || (latest && latest >= getRoomActivityTimestamp(room)))
+          refreshTrackedSections(room.roomId);
+      });
+    };
     const onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
       event,
       room,
@@ -205,25 +218,45 @@ export const useRoomActivityListener = (
       removed,
       data
     ) => {
-      if (!room) return;
-      const live = !toStartOfTimeline && data.liveEvent;
-      if (!live && (removed || !data.timeline || data.timeline !== room.getLiveTimeline())) return;
-      if (!isActivityMessageEvent(event, room)) return;
-      const { roomId } = room;
-      if (live) {
-        refreshTrackedSections(roomId);
+      if (!room || !isTrackedRoom(room.roomId) || !isActivityMessageEvent(event, room)) return;
+      if (!toStartOfTimeline && data.liveEvent) {
+        refreshTrackedSections(room.roomId);
         return;
       }
-      if (!isTrackedRoom(roomId)) return;
-      const previous = pendingHistory.get(roomId);
-      pendingHistory.set(roomId, Math.max(previous ?? 0, validTs(event.getTs())));
-      if (previous !== undefined) return;
-      queueMicrotask(() => {
-        const latest = pendingHistory.get(roomId);
-        pendingHistory.delete(roomId);
-        if (latest && latest >= getRoomActivityTimestamp(room)) refreshTrackedSections(roomId);
-      });
+      const { timeline } = data;
+      if (removed || !timeline) return;
+      if (
+        timeline === room.getLiveTimeline() ||
+        (threadRoomIds?.has(room.roomId) &&
+          timeline === timeline.getTimelineSet().thread?.liveTimeline)
+      )
+        queueRefresh(room, validTs(event.getTs()));
     };
+
+    // Timeline messages already invalidate above. Ignore ThreadEvent.Update for edits unless
+    // the SDK learned a new bundle or redacted a detached event without RoomEvent.Redaction.
+    const stops = Array.from(threadRoomIds ?? [], (id) => {
+      const room = client.getRoom(id);
+      if (!room) return undefined;
+      const bundleOf = (thread: Thread) =>
+        thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? null;
+      const bundles = new WeakMap(room.getThreads().map((thread) => [thread, bundleOf(thread)]));
+      let redactions = room.redactedBundledEdits.size;
+      const onThread = (thread: Thread) => {
+        const bundle = bundleOf(thread);
+        const count = room.redactedBundledEdits.size;
+        if (bundles.get(thread) === bundle && redactions === count) return;
+        bundles.set(thread, bundle);
+        redactions = count;
+        queueRefresh(room);
+      };
+      room.on(ThreadEvent.New, onThread);
+      room.on(ThreadEvent.Update, onThread);
+      return () => {
+        room.off(ThreadEvent.New, onThread);
+        room.off(ThreadEvent.Update, onThread);
+      };
+    });
 
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (_event, room) => {
       if (room) refreshTrackedSections(room.roomId);
@@ -243,14 +276,13 @@ export const useRoomActivityListener = (
     client.on(RoomEvent.Redaction, onRedaction);
     client.on(MatrixEventEvent.Decrypted, onDecrypted);
     const stopTrust = subscribeAgentTrust(refreshTrackedSections, client);
-    const stopGapRepair = subscribeThreadListGapRepair(client, refreshTrackedSections);
     return () => {
-      pendingHistory.clear();
+      pending.clear();
+      stops.forEach((stop) => stop?.());
       stopTrust();
-      stopGapRepair();
       client.off(RoomEvent.Timeline, onTimeline);
       client.off(RoomEvent.Redaction, onRedaction);
       client.off(MatrixEventEvent.Decrypted, onDecrypted);
     };
-  }, [client, enabled]);
+  }, [client, enabled, threadRoomIds]);
 };
