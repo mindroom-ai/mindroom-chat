@@ -125,7 +125,7 @@ function PastePreview({
           <button
             ref={opener}
             type="button"
-            data-message-disclosure-toggle={canPreview ? '' : undefined}
+            data-message-disclosure-toggle=""
             className={classNames(code.CodeBlockAction, css.Footer)}
             onClick={() => media.open(canPreview ? 'preview' : 'full', opener)}
           >

@@ -204,6 +204,7 @@ function OpenButton({
         radii="300"
         variant={failed ? 'Critical' : 'SurfaceVariant'}
         aria-label={t('sharedUi.fileContent.openValue1', { value1: revealDirectionControls(body) })}
+        data-message-disclosure-toggle=""
         disabled={busy}
         onClick={onOpen}
       >
@@ -223,6 +224,7 @@ function OpenButton({
       variant={failed ? 'Critical' : 'Secondary'}
       fill="Soft"
       before={icon}
+      data-message-disclosure-toggle=""
       disabled={busy}
       onClick={onOpen}
     >

@@ -45,6 +45,8 @@ const AT_HELD_LIST_END_PX = 2;
 
 const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 // Inspect the activated control, not an enclosing disclosure or a popup's aria-expanded state.
+// Mark row-owned viewer openers as disclosures so capture can anchor the row before it unmounts.
+// The timeline-owned image gallery outlives its row and does not need this handoff.
 const CLICK_CONTROL =
   'summary, button, a[href], input, select, textarea, [role="button"], [role="link"], [role="menuitem"]';
 

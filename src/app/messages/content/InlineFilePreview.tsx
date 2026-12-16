@@ -104,6 +104,7 @@ function TextFilePreview({
               title={fullViewLabel}
               aria-label={openLabel}
               aria-description={fullViewLabel}
+              data-message-disclosure-toggle=""
               variant={!request && failed === 'full' ? 'Critical' : 'SurfaceVariant'}
               disabled={!!request}
               onClick={() => media.open('full', openButton)}
