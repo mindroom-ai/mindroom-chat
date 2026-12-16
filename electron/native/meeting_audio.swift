@@ -162,6 +162,7 @@ final class MeetingSource {
     private let output: AVAudioPCMBuffer
     private var gate = MeetingStretcher()
     private(set) var hasSignal = false
+    var hasPendingSpeech: Bool { gate.hasPendingSpeech }
 
     init(_ format: AVAudioFormat) throws {
         guard format.sampleRate >= 8_000, format.sampleRate <= 384_000, (1...32).contains(format.channelCount),
@@ -279,9 +280,11 @@ final class MeetingAudio {
         try remote?.drain { emit("remote", $0) }
     }
 
-    func close(final: ((String, MeetingStretch) -> Void)? = nil) {
+    func close(final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
         mic?.inbox.seal(discard: final == nil)
         remote?.inbox.seal(discard: final == nil)
+        // A discarding close reports only already-qualified speech. It never drains PCM or emits a stretch.
+        let discardedSpeech = final == nil && (mic?.hasPendingSpeech == true || remote?.hasPendingSpeech == true)
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         if installedMic { engine.stop(); engine.inputNode.removeTap(onBus: 0); installedMic = false }
         if let io {
@@ -297,7 +300,8 @@ final class MeetingAudio {
         }
         mic = nil
         remote = nil
+        return discardedSpeech
     }
 
-    deinit { close() }
+    deinit { _ = close() }
 }

@@ -271,7 +271,7 @@ export function createMeetingController({ open, showLive, confirmDelivery, ...in
     if (event.type === 'session-paused') {
       item.native = { ...item.native, paused: event.paused };
       if (event.paused) {
-        const dropped = item.held.self.length || item.held.remote.length;
+        const dropped = event.discardedSpeech || item.held.self.length || item.held.remote.length;
         item.held = { self: [], remote: [] };
         if (dropped) update({ gap: true });
       }

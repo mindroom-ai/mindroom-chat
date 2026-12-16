@@ -282,6 +282,28 @@ const verifying = async (suggested = false) => {
   return { ...x, reply };
 };
 
+it.each(['checking', 'live', 'resumed'] as const)(
+  'keeps a native-only pause gap through Stop (%s)',
+  async (phase) => {
+    const x = await verifying();
+    if (phase !== 'checking') {
+      x.reply(shared);
+      await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
+    }
+    const paused = { type: 'session-paused', sessionId: 'native-1', paused: true } as const;
+    const discarded = { ...paused, discardedSpeech: true } as const;
+    x.emit(discarded);
+    expect(x.controller.get().gap).toBe(true);
+    if (phase === 'resumed') x.emit({ ...paused, paused: false });
+    x.controller.control('stop');
+    if (phase === 'checking') x.reply(shared);
+    await vi.waitFor(() => expect(x.controller.get().finishing).toBe(false));
+    expect(x.controller.get()).toMatchObject({ roomId: shared.id, gap: true, issue: undefined });
+    expect(x.send).not.toHaveBeenCalled();
+    expect(x.confirmDelivery).not.toHaveBeenCalled();
+  }
+);
+
 it.each(['user-stop', 'auto-end', 'app-exited'] as const)(
   'drains only verified buffered speech after early %s',
   async (reason) => {
@@ -1152,6 +1174,7 @@ it('keeps pending serialized and projects pause even during verification and adm
   x.consent();
   pause(true);
   expect(x.controller.get().recording).toMatchObject({ phase: 'checking', paused: true });
+  expect(x.controller.get().gap).toBe(false);
   await vi.waitFor(() => expect(x.request).toHaveBeenCalledTimes(2));
   // Keep admission pending while the native recorder toggles pause again.
   let admit!: () => void;

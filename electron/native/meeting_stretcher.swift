@@ -34,6 +34,7 @@ struct MeetingStretcher {
     private var start: Int64 = 0
     private var speechFrames = 0
     private var quietFrames = 0
+    var hasPendingSpeech: Bool { speechFrames >= 20 }
 
     mutating func append(_ input: [Int16], atMs: Int64) -> [MeetingStretch] {
         var ready = [MeetingStretch]()
@@ -84,7 +85,7 @@ struct MeetingStretcher {
 
     private mutating func cut() -> MeetingStretch? {
         defer { samples.removeAll(keepingCapacity: true); speechFrames = 0; quietFrames = 0 }
-        guard speechFrames >= 20 else { return nil }
+        guard hasPendingSpeech else { return nil }
         samples.removeLast(quietFrames * Self.frameSize)
         return MeetingStretch(startedAtMs: start, samples: samples)
     }

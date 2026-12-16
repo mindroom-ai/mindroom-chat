@@ -243,13 +243,15 @@ private final class MeetingHelper {
     private func pause(_ active: MeetingSession, _ paused: Bool) {
         guard active.paused != paused else { return }
         active.paused = paused
+        let discardedSpeech: Bool
         if paused {
-            active.closeAudio()
+            discardedSpeech = active.closeAudio()
             active.recoverBy = nil
         } else {
+            discardedSpeech = false
             recover(active, preserveAudio: false)
         }
-        emit("session-paused", ["sessionId": active.id, "paused": paused])
+        emit("session-paused", ["sessionId": active.id, "paused": paused, "discardedSpeech": discardedSpeech])
         updateSession(active)
     }
 

@@ -10,6 +10,7 @@ struct MeetingHelperTests {
         onlyWatcherAutoEndsWhenMuted()
         separateSpeechAndHardCap()
         try routeRebuildFlushesAuthorizedAudio()
+        try pauseDiscardsWithoutEmitting()
         sealedInboxesDropLateCallbacks()
         print("Meeting helper synthetic tests passed")
     }
@@ -196,6 +197,39 @@ struct MeetingHelperTests {
             mic.inbox.push(selfPCM.audioBufferList, hostTime: second)
             remote.inbox.push(remotePCM.audioBufferList, hostTime: second)
             precondition(mic.inbox.take().isEmpty && remote.inbox.take().isEmpty)
+        }
+    }
+
+    static func pauseDiscardsWithoutEmitting() throws {
+        let active = MeetingSession(app: .init(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example"),
+                                    destination: .init(id: "!test:example", label: "Test"), manual: true, usingMic: false)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        func pcm(_ level: Float) -> AVAudioPCMBuffer {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3_840)!
+            buffer.frameLength = 3_840
+            for i in 0..<3_840 { buffer.floatChannelData![0][i] = level }
+            return buffer
+        }
+        let voiced = pcm(0.125), silent = pcm(0)
+        let last = mach_absolute_time()
+        let stamps = [last - AVAudioTime.hostTime(forSeconds: 0.24), last]
+        for (local, other, count, expected) in [(voiced, silent, 2, true), (silent, voiced, 2, true),
+                                                (silent, silent, 2, false), (voiced, silent, 1, false)] {
+            let mic = try MeetingSource(format), remote = try MeetingSource(format)
+            let audio = MeetingAudio(mic: mic, remote: remote)
+            active.paused = false
+            active.audio = audio
+            for stamp in stamps.prefix(count) {
+                mic.inbox.push(local.audioBufferList, hostTime: stamp)
+                remote.inbox.push(other.audioBufferList, hostTime: stamp)
+                try audio.drain { _, _ in preconditionFailure("Not enough quiet to emit a stretch") }
+            }
+            active.paused = true
+            let discardedSpeech = active.closeAudio { _, _ in preconditionFailure("Pause must never emit audio") }
+            precondition(discardedSpeech == expected, "Report only speech long enough for Stop")
+            precondition(active.audio == nil)
+            let afterStop = active.closeAudio { _, _ in preconditionFailure("Stop while paused must never emit audio") }
+            precondition(!afterStop)
         }
     }
 }

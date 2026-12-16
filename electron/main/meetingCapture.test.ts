@@ -218,10 +218,12 @@ describe('meeting capture host', () => {
     helper.emitMessage(stretch);
     helper.emitMessage({ ...stretch, source: 'remote' });
     manager.control('pause', session.sessionId);
-    helper.emitMessage({ type: 'session-paused', sessionId: session.sessionId, paused: true });
+    const paused = { type: 'session-paused', sessionId: session.sessionId, paused: true };
+    helper.emitMessage({ ...paused, sessionId: 'wrong-session', discardedSpeech: true });
+    helper.emitMessage({ ...paused, discardedSpeech: true });
     helper.emitMessage(stretch);
     manager.control('resume', session.sessionId);
-    helper.emitMessage({ type: 'session-paused', sessionId: session.sessionId, paused: false });
+    helper.emitMessage({ ...paused, paused: false, discardedSpeech: true });
     manager.control('stop', session.sessionId);
     helper.emitMessage({ type: 'session-ended', sessionId: session.sessionId, reason: 'auto-end' });
     expect(helper.commands.slice(3)).toEqual(
@@ -234,6 +236,10 @@ describe('meeting capture host', () => {
       'session-paused',
       'session-paused',
       'session-ended',
+    ]);
+    expect(events.filter((e) => e.type === 'session-paused')).toEqual([
+      { ...paused, discardedSpeech: true },
+      { ...paused, paused: false },
     ]);
     expect(events.filter((e) => e.type === 'audio-stretch')).toEqual(
       ['self', 'remote'].map((source) => ({

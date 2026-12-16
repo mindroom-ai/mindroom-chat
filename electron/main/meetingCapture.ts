@@ -340,7 +340,12 @@ export class MeetingCaptureManager {
     if (!active || frame.sessionId !== active.sessionId) return;
     if (frame.type === 'session-paused' && typeof frame.paused === 'boolean') {
       this.active = { ...active, paused: frame.paused };
-      this.io.emit({ type: 'session-paused', sessionId: active.sessionId, paused: frame.paused });
+      this.io.emit({
+        type: 'session-paused',
+        sessionId: active.sessionId,
+        paused: frame.paused,
+        ...(frame.paused && frame.discardedSpeech === true ? { discardedSpeech: true } : {}),
+      });
     } else if (frame.type === 'audio-stretch' && !active.paused && !this.discarding) {
       const event = meetingStretch(frame, active);
       if (event) this.io.emit(event);

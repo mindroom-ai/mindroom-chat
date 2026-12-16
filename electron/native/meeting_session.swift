@@ -29,11 +29,13 @@ final class MeetingSession {
         return micEpisode.ended(now: now)
     }
 
+    @discardableResult
     func closeAudio(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                    final: ((String, MeetingStretch) -> Void)? = nil) {
+                    final: ((String, MeetingStretch) -> Void)? = nil) -> Bool {
         clock.setRecording(false, now: now)
-        audio?.close(final: paused ? nil : final)
+        let discardedSpeech = audio?.close(final: paused ? nil : final) ?? false
         audio = nil
+        return discardedSpeech
     }
 
     func rebuildRoute(now: TimeInterval, final: ((String, MeetingStretch) -> Void)?) {
