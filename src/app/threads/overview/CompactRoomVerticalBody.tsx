@@ -240,6 +240,8 @@ export function CompactRoomVerticalBody({
     !pinError &&
     !blocks.progress.placed &&
     !blocks.placeReady;
+  // Hide the measuring window without blocking scroll input on the viewport itself.
+  const placingResolve = blocks.restoreOffset && !blocks.placeReady;
 
   return (
     <Box
@@ -251,7 +253,12 @@ export function CompactRoomVerticalBody({
       data-compact-card-count={blocks.ids.length}
       data-cards-pending={!blocks.extentComplete || undefined}
       tabIndex={-1}
-      style={placingCheckpoint ? { opacity: 0, pointerEvents: 'none' } : undefined}
+      style={{
+        // Native anchoring would follow a surviving card when the staged card is removed above it.
+        overflowAnchor: variant === 'room' && blocks.restoreOffset ? 'none' : undefined,
+        opacity: placingCheckpoint || placingResolve ? 0 : undefined,
+        pointerEvents: placingCheckpoint ? 'none' : undefined,
+      }}
       inert={placingCheckpoint || undefined}
     >
       {focusSnapshot}
@@ -261,6 +268,7 @@ export function CompactRoomVerticalBody({
         liveIds={blocks.liveIds}
         className={centerEmptyContent ? css.CardsEmpty : undefined}
         {...listProps}
+        inert={placingResolve || listProps?.inert}
       >
         {listMotion}
         {pinError && <PinFailedAlert />}

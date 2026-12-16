@@ -141,10 +141,11 @@ export function useResolveReturn(
   const armed = useArmedResolveReturn(enabled ? scope : undefined);
   const arrivedBack =
     !!armed && !!route && isResolveReturnOrigin(armed, route.location, route.navigationType);
-  const back =
+  const returning =
     armed && (arrivedBack || paused) && getRoom(armed.room.roomId) === armed.room
       ? armed
       : undefined;
+  const back = returning?.write?.stillResolved() ? returning : undefined;
   const preparedRef = useRef<{ frame: ReturnFrame; peek: boolean; show?: Captured }>(undefined);
   const prepared =
     preparedRef.current?.frame === back && preparedRef.current?.peek === paused
@@ -165,7 +166,6 @@ export function useResolveReturn(
     !back.clearsSnooze &&
     !prepared &&
     beforeResolve?.id === back.id &&
-    back.write?.stillResolved() &&
     !yieldToFocus(back, keyboardBack)
       ? beforeResolve
       : undefined;
@@ -203,8 +203,15 @@ export function useResolveReturn(
   useLayoutEffect(() => {
     if (!armed || !route) return undefined;
     const forget = () => {
-      if (resolveReturnFrame() === armed) rememberResolveReturn(undefined);
+      if (resolveReturnFrame() !== armed) return;
+      rememberResolveReturn(undefined);
+      render();
     };
+    if (returning && !back) {
+      // Undo/Reopen can invalidate the receipt before the list projects a departure.
+      forget();
+      return undefined;
+    }
     if (!paused && !arrivedBack && !threadForResolveReturn(armed, route.location)?.returnToOrigin) {
       // Show beside exposed the real list without returning to its route.
       forget();

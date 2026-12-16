@@ -325,4 +325,75 @@ test.describe('the Compact cards in motion', () => {
       .toBe(1);
     await shot('4-filter-bar-hides');
   });
+
+  test('keeps the saved scroll when Resolve Back removes a card that moved above it', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const reader = await registerDisposableUser(`clm_back_${RUN}`, PASSWORD);
+    const agent = await registerAgentAccount(HOMESERVER, 'helper_back');
+    const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+      name: 'Resolve Back queue',
+      invite: [agent.userId],
+    });
+    await joinRoom(HOMESERVER, agent.accessToken, roomId);
+    const count = 22;
+    for (let index = 0; index < count; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `Resolve Back ticket ${index}`,
+      });
+    }
+    await recordPlays(page);
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+    });
+    await seedRoomOverviewState({
+      page,
+      roomId,
+      userId: reader.userId,
+      viewMode: 'compact',
+      filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+    const view = page.locator('[data-compact-room-view]');
+    await expect(view).toHaveAttribute('data-compact-card-count', String(count), {
+      timeout: 60_000,
+    });
+    const middle = page.locator(CARDS).nth(11);
+    const rootId = (await middle.getAttribute('data-thread-root-id'))!;
+    const card = view.locator(`[data-thread-root-id="${rootId}"]`);
+    await card.scrollIntoViewIfNeeded();
+    const saved = await view.evaluate((el) => el.scrollTop);
+    expect(saved).toBeGreaterThan(300);
+    await card.click();
+    const banner = page.locator('[data-thread-context-banner]');
+    await expect(banner).toBeVisible();
+    const reply = 'New activity moves this thread to the top.';
+    await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: reply,
+      'm.relates_to': threadRelation(rootId),
+    });
+    await expect(page.getByText(reply, { exact: true }).first()).toBeVisible();
+    await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
+    await expect(banner.getByRole('button', { name: 'Resolved', exact: true })).toBeVisible();
+    await motionPlays(page, true);
+    await page.goBack();
+    await expect(page).not.toHaveURL(/threadId=/);
+    await expect(view).toHaveAttribute('data-compact-card-count', String(count - 1));
+    await expect(card).toHaveCount(0);
+    const { top, max } = await view.evaluate(async (el) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
+    });
+    expect(max).toBeGreaterThan(saved + 100); // No browser clamp is needed.
+    expect(Math.abs(top - saved)).toBeLessThanOrEqual(1);
+    await expect(view).toHaveCSS('overflow-anchor', 'auto');
+    expect((await motionPlays(page)).filter(({ left }) => left)).toEqual([]);
+  });
 });

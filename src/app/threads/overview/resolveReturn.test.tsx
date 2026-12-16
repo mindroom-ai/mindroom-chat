@@ -203,8 +203,8 @@ function ReturningList({
     <ResolveControls
       resolve={() => {
         acknowledge = prepareResolveReturn(location, room, '$a', true, stillResolved)!;
-        state.resolved = !undo;
-        setResolved(!undo);
+        state.resolved = true;
+        setResolved(true);
         if (!delayed) acknowledge(true);
       }}
       leave={leave}
@@ -215,6 +215,17 @@ function ReturningList({
     return (
       <div ref={areaRef}>
         {inThread && controls}
+        {inThread && undo && (
+          <button
+            type="button"
+            onClick={() => {
+              state.resolved = false;
+              setResolved(false);
+            }}
+          >
+            Reopen
+          </button>
+        )}
         {inThread && activityOrder && (
           <button
             type="button"
@@ -269,6 +280,7 @@ it.each([
   ['list', 'new card', true, ['$new', '$c', '$a']],
   ['group', 'new card', true, ['$new', '$c', '$a']],
   ['list', 'new card', false, ['$d', '$c', '$b']],
+  ['list', 'unmeasured prefix', true, ['$c', '$a', '$b']],
 ] as const)(
   'shows current %s order at the saved offset (%s, source visible: %s)',
   async (mode, arrival, visible, order) => {
@@ -295,6 +307,8 @@ it.each([
       ...suffix,
     ];
     if (arrival === 'new card') activityOrder.splice(prefix.length + 1, 0, '$new');
+    if (arrival === 'unmeasured prefix')
+      activityOrder.splice(0, prefix.length, ...prefix.map((id) => `${id}-new`));
     const page = render(
       <MemoryRouter initialEntries={[ROOM_PATH]}>
         <ReturningList activityOrder={activityOrder} layout={mode} />
@@ -309,9 +323,17 @@ it.each([
     fireEvent.click(viewportBefore.querySelector('[data-thread-root-id="$a"]')!);
     click(page, 'Receive activity');
     resolveAndBack(page);
-    await act(() => vi.advanceTimersByTimeAsync(32));
 
     const viewport = page.container.querySelector<HTMLElement>(view)!;
+    // Inspect the initial return and each discovery frame, not just the eventual placement.
+    for (let frame = 0; frame < 8; frame += 1) {
+      if (viewport.scrollTop !== 2500) {
+        expect(viewport.style.opacity).toBe('0');
+        expect(viewport.querySelector('[data-motion-row]')?.closest('[inert]')).toBeTruthy();
+      }
+      tickFrames(1);
+    }
+    expect(viewport.style.opacity).not.toBe('0');
     const cue = page.container.querySelector<HTMLElement>(PLAYING);
     const painted = [...viewport.querySelectorAll<HTMLElement>('[data-motion-row]')]
       .filter((row) => row.getBoundingClientRect().height > 0)
@@ -569,12 +591,22 @@ it('holds a static acknowledgement, then puts the live neighbor in its final slo
 
 it('does not replay a receipt after Undo or an ordinary Back', async () => {
   const page = startReturn({ undo: true });
-  resolveAndBack(page);
+  click(page, 'Resolve');
+  click(page, 'Reopen');
+  click(page, 'Back');
   await waitFor(() =>
     expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull()
   );
   await act(() => new Promise<void>((next) => requestAnimationFrame(() => next())));
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
+  state.working = ['$b', '$a'];
+  page.rerender(
+    <MemoryRouter initialEntries={[ROOM_PATH]}>
+      <ReturningList undo />
+    </MemoryRouter>
+  );
+  expect(motion.glided()).toContain('$b');
+
   fireEvent.click(page.container.querySelector('[data-thread-root-id="$a"]')!);
   fireEvent.click(page.getByRole('button', { name: 'Back' }));
   expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
