@@ -1,13 +1,15 @@
 import {
   ClientEvent,
   createClient,
+  EventType,
   KnownMembership,
   MatrixEvent,
+  MemoryStore,
   Room,
   RoomEvent,
   type IEvent,
 } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../../threads/open/test-utils/deferred';
 import { discoverThreadLinks } from './threadLinkHistory';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
@@ -165,6 +167,136 @@ it('loads a cold local half and seeks its counterpart only in bounded recent mar
     expect(path).toMatch(/\/messages$/);
     expect(query?.filter).toBe('{"types":["io.mindroom.thread.link"]}');
   }
+});
+
+it('keeps readable encrypted markers in both history pages when another reference lacks a key', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => vi.useRealTimers());
+  const { mx, work, notes, index } = setup();
+  for (const room of [work, notes]) {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomEncryption,
+        state_key: '',
+        room_id: room.roomId,
+        content: { algorithm: 'm.megolm.v1.aes-sha2' },
+      }),
+    ]);
+  }
+  const wire = (raw: typeof a, id = raw.event_id) => ({
+    ...raw,
+    event_id: id,
+    type: EventType.RoomMessageEncrypted,
+    content: { ciphertext: 'opaque', 'm.relates_to': raw.content['m.relates_to'] },
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    const clear = [a, b].find((raw) => raw.event_id === event.getId());
+    if (clear) event['setClearData']({ clearEvent: { type: clear.type, content: clear.content } });
+  });
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(a), wire(a, '$noLocalKey')] });
+  vi.spyOn(mx.http, 'authedRequest').mockImplementation(async (_method, path) => ({
+    chunk: path.includes(encodeURIComponent(b.room_id)) ? [wire(b), wire(b, '$noRemoteKey')] : [],
+  }));
+
+  const loading = discoverThreadLinks(mx, work, source.threadId, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(9_000);
+  await loading;
+
+  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+});
+
+it('removes a detached history half when its author redacts it over sync', async () => {
+  const member = (sender: string) => ({
+    event_id: `$member-${sender}`,
+    sender,
+    type: EventType.RoomMember,
+    state_key: sender,
+    origin_server_ts: 1,
+    content: { membership: KnownMembership.Join },
+  });
+  const visitor = '@visitor:elsewhere.org';
+  const joined = {
+    timeline: { events: [], limited: false },
+    state: { events: [member(a.sender), member(visitor)] },
+  };
+  const redactions = deferred<Response>();
+  const json = (value: unknown) =>
+    new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+  const mx = createClient({
+    baseUrl: 'https://example.org',
+    userId: a.sender,
+    store: new MemoryStore(),
+    fetchFn: async (input) => {
+      const url = new URL(String(input));
+      const path = url.pathname;
+      if (path.endsWith('/versions')) return json({ versions: ['v1.11'] });
+      if (path.includes('/pushrules')) return json({ global: {} });
+      if (path.endsWith('/filter')) return json({ filter_id: 'filter' });
+      if (path.includes('/relations/')) return json({ chunk: [a] });
+      if (path.endsWith('/messages')) {
+        return json({ chunk: path.includes(encodeURIComponent(b.room_id)) ? [b] : [] });
+      }
+      if (!path.endsWith('/sync')) return json({});
+      const since = url.searchParams.get('since');
+      if (!since) {
+        return json({
+          next_batch: 'joined',
+          rooms: { join: { [a.room_id]: joined, [b.room_id]: joined } },
+        });
+      }
+      if (since === 'joined') return redactions.promise;
+      return new Promise<Response>(() => {});
+    },
+  });
+  const stop = observeThreadLinks(mx);
+  onTestFinished(() => {
+    stop();
+    mx.stopClient();
+  });
+  await mx.startClient({ initialSyncLimit: 1 });
+  await vi.waitFor(() =>
+    expect(mx.getRoom(b.room_id)?.getMyMembership()).toBe(KnownMembership.Join)
+  );
+  const index = threadLinkIndex(mx);
+  await discoverThreadLinks(
+    mx,
+    mx.getRoom(a.room_id)!,
+    source.threadId,
+    new AbortController().signal
+  );
+  expect(index.connections(source)).toEqual([{ other, ids: [a.content.id] }]);
+  expect(mx.getRoom(b.room_id)?.findEventById(b.event_id)).toBeUndefined();
+
+  const sdkRedaction = vi.fn();
+  mx.on(RoomEvent.Redaction, sdkRedaction);
+  const received = vi.fn();
+  mx.on(ClientEvent.Event, (event) => {
+    if (event.isRedaction()) received();
+  });
+  const redact = (eventId: string, target: string, sender: string) => ({
+    event_id: eventId,
+    sender,
+    origin_server_ts: 2,
+    type: EventType.RoomRedaction,
+    redacts: target,
+    content: {},
+  });
+  redactions.resolve(
+    json({
+      next_batch: 'redacted',
+      rooms: {
+        join: {
+          [a.room_id]: { timeline: { events: [redact('$denied', a.event_id, visitor)] } },
+          [b.room_id]: { timeline: { events: [redact('$deleted', b.event_id, b.sender)] } },
+        },
+      },
+    })
+  );
+  await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(2));
+
+  expect(sdkRedaction).not.toHaveBeenCalled();
+  expect(index.connections(source)).toEqual([]);
+  expect(index.unpairedIds(source)).toEqual(new Set([a.content.id]));
 });
 
 it('does not search other rooms for an ordinary thread without markers', async () => {

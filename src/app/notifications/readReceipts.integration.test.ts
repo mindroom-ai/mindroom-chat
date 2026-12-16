@@ -1,9 +1,21 @@
-import { createClient, MatrixEvent, Method, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  EventType,
+  MatrixEvent,
+  Method,
+  PendingEventOrdering,
+  ReceiptType,
+  RelationType,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
 import * as roomUnread from '../matrix/state/roomToUnread';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
@@ -40,10 +52,10 @@ const editReply = (id: string, ts: number, target: string, status?: string) =>
     },
   });
 
-const setupRoom = async () => {
+const setupRoom = async (pendingEventOrdering = PendingEventOrdering.Chronological) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
-  const room = new Room(ROOM_ID, mx, USER_ID);
+  const room = new Room(ROOM_ID, mx, USER_ID, { pendingEventOrdering });
   mx.store.storeRoom(room);
   const requests = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({});
   const root = message('$root', 1000);
@@ -140,6 +152,47 @@ describe('thread receipt unread state with SDK models', () => {
       { thread_id: 'main' }
     );
   });
+
+  it.each([false, true])(
+    'keeps an unopened destination unread when a link echo enters the thread (encrypted: %s)',
+    async (encrypted) => {
+      const { room, thread } = await setupRoom(PendingEventOrdering.Detached);
+      const unread = message('$unread', 3500);
+      room.getUnfilteredTimelineSet().addLiveEvent(unread, { addToState: false });
+      expect(getThreadUnread(thread, USER_ID)).toBe(true);
+      expect(room.hasUserReadEvent(USER_ID, '$unread')).toBe(false);
+      const receipt = vi.fn();
+      room.on(RoomEvent.Receipt, receipt);
+
+      const content = linkRecordContent({ op: 'link', id: 'a'.repeat(64), threadId: thread.id });
+      const local = new MatrixEvent({
+        ...message('~link', 4000).event,
+        sender: USER_ID,
+        type: encrypted ? EventType.RoomMessageEncrypted : MINDROOM_THREAD_LINK,
+        content: encrypted
+          ? {
+              ciphertext: 'opaque',
+              [SUPPRESS_PUSH_KEY]: true,
+              'm.relates_to': content['m.relates_to'],
+            }
+          : content,
+      });
+      local.setStatus(EventStatus.SENDING);
+      room.addPendingEvent(local, 'link');
+      const remote = new MatrixEvent({
+        ...local.event,
+        event_id: '$linked',
+        unsigned: { transaction_id: 'link' },
+      });
+
+      await room.addLiveEvents([remote], { addToState: false });
+
+      expect(thread.findEventById('$linked')).toBe(local);
+      expect(receipt).not.toHaveBeenCalled();
+      expect(getThreadUnread(thread, USER_ID)).toBe(true);
+      expect(room.hasUserReadEvent(USER_ID, '$unread')).toBe(false);
+    }
+  );
 
   it.each([false, true])(
     'clears a summary-only thread when marked read (private: %s)',

@@ -2,10 +2,10 @@ import {
   ClientEvent,
   EventStatus,
   EventType,
+  MatrixEvent,
   MatrixEventEvent,
   RoomEvent,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
@@ -136,6 +136,27 @@ function createIndex(mx: MatrixClient) {
   return {
     record,
     redact,
+    redactDetached: (event: MatrixEvent) => {
+      if (event.status || event.isState() || !isEventId(event.getId())) return;
+      const roomId = event.getRoomId();
+      const id = event.getAssociatedId() ?? event.getWireContent().redacts;
+      const sender = event.getSender();
+      if (!roomId || !isEventId(id) || !sender) return;
+      const marker = rooms.get(roomId)?.markers.get(id);
+      const room = mx.getRoom(roomId);
+      if (!marker || !room || !isJoinedRoom(room) || room.findEventById(id)) return;
+      // The SDK cannot authorize a redaction of a target it never saw. Check the
+      // original author or room moderation power using only the projected sender.
+      if (
+        sender === marker.sender ||
+        room.currentState.maySendRedactionForEvent(
+          new MatrixEvent({ sender: marker.sender }),
+          sender
+        )
+      ) {
+        redact(roomId, id);
+      }
+    },
     refresh,
     forget,
     clear: () => [...rooms.keys()].forEach(forget),
@@ -170,7 +191,11 @@ export function observeThreadLinks(mx: MatrixClient) {
   };
   const onRedaction = (event: MatrixEvent, room: Room) => {
     const id = event.getAssociatedId();
-    if (id) index.redact(room.roomId, id);
+    if (!event.status && isEventId(id)) index.redact(room.roomId, id);
+  };
+  const onSyncEvent = (event: MatrixEvent) => {
+    if (matchesEnum(event.getWireType(), EventType.RoomRedaction)) index.redactDetached(event);
+    else record(event);
   };
   const membership = (room: Room) => {
     if (!isJoinedRoom(room)) forget(room.roomId);
@@ -178,7 +203,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   const accountData = (event: MatrixEvent) => {
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
   };
-  mx.on(ClientEvent.Event, record);
+  mx.on(ClientEvent.Event, onSyncEvent);
   mx.on(RoomEvent.Timeline, onTimeline);
   mx.on(RoomEvent.Redaction, onRedaction);
   mx.on(RoomEvent.MyMembership, membership);
@@ -186,7 +211,7 @@ export function observeThreadLinks(mx: MatrixClient) {
   mx.on(ClientEvent.AccountData, accountData);
   mx.on(MatrixEventEvent.Decrypted, record);
   const stop = () => {
-    mx.removeListener(ClientEvent.Event, record);
+    mx.removeListener(ClientEvent.Event, onSyncEvent);
     mx.removeListener(RoomEvent.Timeline, onTimeline);
     mx.removeListener(RoomEvent.Redaction, onRedaction);
     mx.removeListener(RoomEvent.MyMembership, membership);
