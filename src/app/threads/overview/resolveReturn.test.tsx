@@ -62,6 +62,7 @@ type ReturnOptions = {
   includeDone?: boolean;
   measureColumns?: boolean;
   changedFilter?: boolean;
+  filterScopeKey?: string;
   activityOrder?: string[];
   stillResolved?: () => boolean;
 };
@@ -138,6 +139,7 @@ function ReturningList({
   includeDone,
   measureColumns,
   changedFilter,
+  filterScopeKey,
   activityOrder,
   stillResolved = () => state.resolved,
 }: ReturnOptions) {
@@ -190,7 +192,7 @@ function ReturningList({
       {
         columnsMode,
         expandDone: !!state.done.length,
-        filterScopeKey: changedFilter && resolved ? 'last-week' : '',
+        filterScopeKey: changedFilter && resolved ? 'last-week' : filterScopeKey,
         orderBeforeResolve: resolved && !changedFilter ? { id: '$a', itemIds: ids } : undefined,
       }
     );
@@ -610,6 +612,21 @@ it('does not replay a receipt after Undo or an ordinary Back', async () => {
   fireEvent.click(page.container.querySelector('[data-thread-root-id="$a"]')!);
   fireEvent.click(page.getByRole('button', { name: 'Back' }));
   expect(page.container.querySelector('[data-motion-row="$a"]')).not.toBeNull();
+  expect(page.container.querySelector(DEPARTURE)).toBeNull();
+});
+
+it('does not replay the departure when the filter changes during the fold', async () => {
+  vi.useFakeTimers();
+  const page = startReturn();
+  resolveAndBack(page);
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(page.container.querySelector(PLAYING)).not.toBeNull();
+  page.rerender(
+    <MemoryRouter initialEntries={[ROOM_PATH]}>
+      <ReturningList filterScopeKey="new-filter" />
+    </MemoryRouter>
+  );
+  await act(() => vi.advanceTimersByTimeAsync(32));
   expect(page.container.querySelector(DEPARTURE)).toBeNull();
 });
 
