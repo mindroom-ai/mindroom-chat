@@ -22,15 +22,16 @@ function ConnectionRow({
   source,
   other,
   room,
-  onJump,
+  onClose,
 }: {
   source: ThreadEndpoint;
   other: ThreadEndpoint;
   room: Room;
-  onJump: () => void;
+  onClose: () => void;
 }) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const { navigateRoomThread } = useRoomNavigate();
   const title = useThreadTitle(room, other.threadId, undefined, undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -48,7 +49,17 @@ function ConnectionRow({
   return (
     <div>
       <div className={SheetRow}>
-        <KitButton size="sm" fill="None" className={css.TitleButton} onClick={onJump}>
+        <KitButton
+          size="sm"
+          fill="None"
+          className={css.TitleButton}
+          onClick={() => {
+            onClose();
+            navigateRoomThread(other.roomId, other.threadId, undefined, {
+              preserveOverviewOrigin: true,
+            });
+          }}
+        >
           <span className={css.Title}>
             <Text as="span" size="T300" truncate {...ownDirectionLine}>
               {revealDirectionControls(title)}
@@ -90,7 +101,6 @@ export function LinkedThreadsChip(props: { room: Room; threadId: string }) {
 function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: string }) {
   const { t, i18n } = useTranslation();
   const mx = useMatrixClient();
-  const { navigateRoomThread } = useRoomNavigate();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const source = { roomId: room.roomId, threadId };
   const links = useThreadLinks(room, threadId, true);
@@ -126,12 +136,7 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
               room={targetRoom}
               source={source}
               other={other}
-              onJump={() => {
-                close();
-                navigateRoomThread(other.roomId, other.threadId, undefined, {
-                  preserveOverviewOrigin: true,
-                });
-              }}
+              onClose={close}
             />
           )
         );

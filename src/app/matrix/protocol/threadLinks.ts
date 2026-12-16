@@ -43,8 +43,8 @@ export const linkRecordContent = (record: LinkRecord): Record<string, unknown> =
 
 /** Known marker types or the quiet encrypted reference envelope, before decryption. */
 export const isThreadLinkMarker = (event: MatrixEvent): boolean => {
-  if (event.getType() === MINDROOM_THREAD_LINK) return true;
-  if (!event.isEncrypted()) return false;
+  if (event.getType?.() === MINDROOM_THREAD_LINK) return true;
+  if (!event.isEncrypted?.()) return false;
   const wire = event.getWireContent();
   return (
     wire[SUPPRESS_PUSH_KEY] === true && wire['m.relates_to']?.rel_type === RelationType.Reference

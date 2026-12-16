@@ -185,13 +185,13 @@ export function observeThreadLinks(mx: MatrixClient) {
   mx.on(ClientEvent.AccountData, accountData);
   mx.on(MatrixEventEvent.Decrypted, record);
   const stop = () => {
-    mx.off(ClientEvent.Event, record);
-    mx.off(RoomEvent.Timeline, onTimeline);
-    mx.off(RoomEvent.Redaction, onRedaction);
-    mx.off(RoomEvent.MyMembership, membership);
-    mx.off(ClientEvent.DeleteRoom, forget);
-    mx.off(ClientEvent.AccountData, accountData);
-    mx.off(MatrixEventEvent.Decrypted, record);
+    mx.removeListener(ClientEvent.Event, record);
+    mx.removeListener(RoomEvent.Timeline, onTimeline);
+    mx.removeListener(RoomEvent.Redaction, onRedaction);
+    mx.removeListener(RoomEvent.MyMembership, membership);
+    mx.removeListener(ClientEvent.DeleteRoom, forget);
+    mx.removeListener(ClientEvent.AccountData, accountData);
+    mx.removeListener(MatrixEventEvent.Decrypted, record);
     index.clear();
   };
   const unregister = onClientClose(mx, stop);
