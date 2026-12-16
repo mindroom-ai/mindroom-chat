@@ -875,7 +875,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         ({ target }) => {
           const destination = tab && !tab.defaultPrevented ? target : null;
           tab = undefined;
-          if (latestRef.current.recordReaderChoice?.(destination, true) && isOpening()) release(true);
+          if (latestRef.current.recordReaderChoice?.(destination, true) && isOpening())
+            release(true);
         },
         capture
       );
@@ -891,8 +892,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             (control.matches('details > summary:first-of-type') ||
               (control.matches('button[aria-expanded]:not([aria-haspopup])') &&
                 control.closest('[data-message-disclosure], [data-turn-break]'))) &&
-            latestRef.current.recordReaderChoice?.(control) && isOpening()
-          ) release(true);
+            latestRef.current.recordReaderChoice?.(control) &&
+            isOpening()
+          )
+            release(true);
         },
         capture
       );

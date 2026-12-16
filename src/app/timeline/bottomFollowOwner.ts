@@ -37,12 +37,11 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   };
   return {
     commitThreadVisit: (visit: string, opensAtLatest: boolean) => {
-      if (threadVisit === visit) return false;
+      if (threadVisit === visit) return;
       threadVisit = visit;
       cancelPins();
       opening = opensAtLatest;
       contact = undefined;
-      return true;
     },
     // Only the render planning the next visit can use the route's initial destination.
     isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>

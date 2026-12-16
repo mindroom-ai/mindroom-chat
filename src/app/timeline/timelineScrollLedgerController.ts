@@ -218,7 +218,7 @@ export const useTimelineScrollLedgerController = ({
   const virtualizerRef = useRef<ReactVirtualizer<HTMLDivElement, Element>>(null!);
   const readerChoice = useRef<{ key: VirtualItemKey; visit: string; focus?: Element }>(undefined);
   const recordReaderChoice = (target: EventTarget | null, viaTab = false) => {
-    if (threadOpeningVisit !== undefined && target instanceof Element) {
+    if (threadOpeningVisit !== undefined && target && target instanceof Element) {
       const origin = viaTab ? target.closest('[data-message-id]') : target;
       const tile = origin?.closest('[data-index]');
       const v = virtualizerRef.current;

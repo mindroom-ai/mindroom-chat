@@ -120,6 +120,7 @@ const renderCollapsibleMessage = (
   act(() => {
     renderer = create(tree, {
       createNodeMock: (element: React.ReactElement<any>) => {
+        if (element.type === 'button') return { click: () => element.props.onClick() };
         if (
           element.type === 'div' &&
           typeof element.props.className === 'string' &&

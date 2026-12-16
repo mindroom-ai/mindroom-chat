@@ -96,13 +96,9 @@ export type ThreadSession = {
   targets: ThreadTargetCommands;
 };
 
-export type ThreadPaginationRequest = Readonly<{
-  lease: ThreadOpenLease;
-}>;
 export type ThreadPrependViewportPort = {
-  begin(request: ThreadPaginationRequest): boolean;
-  waitForQuiescence(request: ThreadPaginationRequest): Promise<void>;
-  finish(request: ThreadPaginationRequest): void;
+  onAccepted(): void;
+  waitForQuiescence(): Promise<void>;
 };
 export type ThreadPagination = {
   paginateBack(): Promise<void>;

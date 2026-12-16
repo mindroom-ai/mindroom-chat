@@ -6,7 +6,6 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useThreadPagination } from './useThreadPagination';
 import { createBottomFollowOwner, requestBottomPin } from '../../timeline/bottomFollowOwner';
 import { useThreadPrependViewport } from '../../timeline/useThreadPrependViewport';
-import { useThreadBackPaginationController } from '../../timeline/threadBackPaginationController';
 import { loadThreadCachedPaginationSnapshot } from '../../event-store/cache/eventRepository';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
 import { useThreadSession } from './useThreadSession';
@@ -84,7 +83,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     const currentRoom = roomId === room.roomId ? room : otherRoom;
     const route = { roomId, threadId, eventId };
     const session = useThreadSession(route);
-    const controller = useThreadBackPaginationController();
     const openRuntime = useMemo<ThreadOpenRuntime>(
       () => ({
         ...runtime,
@@ -95,11 +93,11 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     const visit = JSON.stringify([roomId, threadId, eventId, undefined]);
     useLayoutEffect(() => {
       committedVisit = visit;
-      if (bottomFollow.commitThreadVisit(visit, !eventId)) controller.reset();
-    }, [controller, visit, eventId]);
+      bottomFollow.commitThreadVisit(visit, !eventId);
+    }, [visit, eventId]);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);
-    const viewport = useThreadPrependViewport({ controller, scrollRef, bottomFollow, virtualizer });
+    const viewport = useThreadPrependViewport({ scrollRef, bottomFollow, virtualizer });
     const pagination = useThreadPagination(session.commands, route, {
       mx,
       room: currentRoom,
@@ -636,7 +634,9 @@ describe('pagination boundaries and commit ordering', () => {
   });
   it('keeps same-thread pagination across event-target-only opens', async () => {
     const cached = deferred<Page>();
+    const quiet = deferred<void>();
     vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(cached.promise);
+    vi.mocked(waitForScrollQuiescence).mockReturnValueOnce(quiet.promise);
     const f = fixture();
     let request!: Promise<void>;
     act(() => {
@@ -650,6 +650,11 @@ describe('pagination boundaries and commit ordering', () => {
     const cachedPage = page('$cached');
     await act(async () => {
       cached.resolve(cachedPage);
+    });
+    expect(waitForScrollQuiescence).toHaveBeenCalledExactlyOnceWith(scrollRoot);
+    expect(f.runtime.render.append).not.toHaveBeenCalled();
+    await act(async () => {
+      quiet.resolve();
       await request;
     });
     expect(f.runtime.render.append).toHaveBeenCalledWith('$a', cachedPage.events);

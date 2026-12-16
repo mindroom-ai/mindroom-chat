@@ -58,7 +58,6 @@ import type {
   ThreadRenderPort,
   ThreadRoute,
 } from '../threads/open/threadSessionTypes';
-import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
 import { useThreadOpenLifecycleController } from '../threads/open/threadOpenLifecycleController';
 import { useThreadGapRecovery } from '../threads/open/useThreadGapRecovery';
@@ -194,7 +193,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const session = useThreadSession(route);
   const { notifyEventsChanged } = session.commands;
-  const backController = useThreadBackPaginationController();
 
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
@@ -292,8 +290,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
 
   const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
   useLayoutEffect(() => {
-    if (bottomFollow.commitThreadVisit(visit, opensThreadAtLatest)) backController.reset();
-  }, [backController, bottomFollow, opensThreadAtLatest, visit]);
+    bottomFollow.commitThreadVisit(visit, opensThreadAtLatest);
+  }, [bottomFollow, opensThreadAtLatest, visit]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -1094,7 +1092,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset } = list;
   const prependViewport = useThreadPrependViewport({
-    controller: backController,
     scrollRef,
     bottomFollow,
     virtualizer,

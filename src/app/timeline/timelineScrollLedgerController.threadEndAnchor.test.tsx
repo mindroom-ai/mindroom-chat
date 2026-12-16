@@ -9,7 +9,6 @@ import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
-import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useReaderGestureNotification } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
@@ -30,10 +29,7 @@ import {
   visualTopOf,
 } from './test-utils/virtualizerScrollFixture';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
-import type {
-  ThreadPaginationRequest,
-  ThreadTargetCommands,
-} from '../threads/open/threadSessionTypes';
+import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 
 const ROW_HEIGHT = 100;
 const VIEWPORT_HEIGHT = 600;
@@ -122,7 +118,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const mounted: {
       virtualizer?: ReturnType<typeof useTimelineScrollLedgerController>['virtualizer'];
       prepend?: ReturnType<typeof useThreadPrependViewport>;
-      back?: ReturnType<typeof useThreadBackPaginationController>;
     } = {};
     let renderedListHeight = 0;
     let nextRefCommit: (() => void) | undefined;
@@ -163,12 +158,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
       const alive = useCallback(() => true, []);
       const getScrollElement = useCallback(() => scrollElement, []);
-      const backController = useThreadBackPaginationController();
       const readerScrolledRef = useViewScopedFlag(visit);
       const [, forceRender] = useReducer((v: number) => v + 1, 0);
       useLayoutEffect(() => {
-        if (bottomFollow.commitThreadVisit(visit, true)) backController.reset();
-      }, [backController, visit]);
+        bottomFollow.commitThreadVisit(visit, true);
+      }, [visit]);
 
       const showLoadingSpinner = coldStub === 'spinner' && keys.length === 0;
       const itemCount = keys.length + Number(showLoadingSpinner);
@@ -187,9 +181,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
-      mounted.back = backController;
       mounted.prepend = useThreadPrependViewport({
-        controller: backController,
         scrollRef,
         bottomFollow,
         virtualizer: controller.virtualizer,
@@ -305,7 +297,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
                   ) : (
                     <div
                       contentEditable
-                      data-editable-name={reader === 'editor' ? 'MessageEditor' : 'MediaMessageEditor'}
+                      data-editable-name={
+                        reader === 'editor' ? 'MessageEditor' : 'MediaMessageEditor'
+                      }
                       ref={(node) => controlRect(node, row.start)}
                     />
                   ))}
@@ -345,8 +339,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       initialKeys,
       firstRows,
       render,
-      beginPage: (request: ThreadPaginationRequest) => mounted.prepend?.begin(request),
-      lockPage: (request: ThreadPaginationRequest) => mounted.back?.begin(request),
+      acceptPage: () => mounted.prepend?.onAccepted(),
       target: (eventId: string) => {
         pendingTargets.current = {
           ...noTargets,
@@ -512,11 +505,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       await Promise.resolve();
       flushSync(() => {
         if (choice === 'fade') {
-          target.dispatchEvent(new MouseEvent('click', {
-            bubbles: true,
-            cancelable: true,
-            clientY: HEADER_PX + 2 * ROW_HEIGHT - 5,
-          }));
+          target.dispatchEvent(
+            new MouseEvent('click', {
+              bubbles: true,
+              cancelable: true,
+              clientY: HEADER_PX + 2 * ROW_HEIGHT - 5,
+            })
+          );
         } else target.click();
       });
       expect(scrollElement.querySelector('details[open], [data-expanded="true"]')).not.toBeNull();
@@ -532,9 +527,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     'continues opening after a neutral %s opens from a reply',
     async (choice) => {
       const { scrollElement, render, bottomFollow } = await mountThread(undefined, true, 'visible');
-      const message = appendMeasuredRow(scrollElement.firstElementChild as HTMLElement, 1, ROW_HEIGHT);
+      const inner = scrollElement.firstElementChild as HTMLElement;
+      const message = appendMeasuredRow(inner, 1, ROW_HEIGHT);
       message.dataset.messageId = '$latest';
-      const control = message.appendChild(document.createElement(choice === 'audio menu' ? 'button' : 'a'));
+      const control = message.appendChild(
+        document.createElement(choice === 'audio menu' ? 'button' : 'a')
+      );
       if (choice === 'audio menu') {
         control.setAttribute('aria-haspopup', 'dialog');
         control.setAttribute('aria-expanded', 'false');
@@ -551,7 +549,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       await Promise.resolve();
       control.click();
       expect(open).toHaveBeenCalledOnce();
-      await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
 
       expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
       expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
@@ -935,23 +935,20 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   it.each([false, true])(
     'only an accepted Load Older click supersedes opening (accepted: %s)',
     async (accepted) => {
-      const { scrollElement, initialKeys, render, beginPage, lockPage, bottomFollow } =
-        await mountThread();
-      const request = {
-        lease: { roomId: '!room:example.org', threadId: '$thread-1', generation: 1 },
-      };
-      if (!accepted) expect(lockPage(request)).toBe(true);
+      const { scrollElement, initialKeys, render, acceptPage, bottomFollow } = await mountThread();
       const inner = scrollElement.firstElementChild!;
       const loadOlder = inner.appendChild(document.createElement('button'));
       loadOlder.textContent = 'Load older';
-      const onClick = vi.fn(() => beginPage(request));
+      const onClick = vi.fn(() => {
+        if (accepted) acceptPage();
+      });
       loadOlder.addEventListener('click', onClick);
       loadOlder.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1 }));
       loadOlder.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
       await Promise.resolve(); // A real click can be dispatched after the pointerup microtasks.
       expect(bottomFollow.isOpeningThread('$thread-1')).toBe(true);
       loadOlder.click();
-      expect(onClick).toHaveReturnedWith(accepted);
+      expect(onClick).toHaveBeenCalledOnce();
 
       render([...initialKeys, '$growth']);
       await new Promise<void>((resolve) => {
@@ -965,7 +962,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const { scrollElement, getVirtualizer, render } = await mountThread();
     expect(scrollElement.scrollTop).toBe(4640);
 
-    const message = appendMeasuredRow(scrollElement.firstElementChild as HTMLElement, 49, ROW_HEIGHT);
+    const inner = scrollElement.firstElementChild as HTMLElement;
+    const message = appendMeasuredRow(inner, 49, ROW_HEIGHT);
     message.dataset.messageId = '$m-49';
     const details = document.createElement('details');
     const summary = document.createElement('summary');
