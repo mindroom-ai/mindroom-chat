@@ -114,7 +114,7 @@ const renderPage = (
   act(() => {
     root.render(
       <ScreenSizeProvider value={screenSize}>
-        <UsagePage personal={personal} />
+        <UsagePage renderPersonal={() => personal} />
       </ScreenSizeProvider>
     );
   });

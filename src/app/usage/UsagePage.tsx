@@ -119,11 +119,11 @@ function SubscriptionAccountCard({
 }
 
 export function UsagePage({
-  personal,
+  renderPersonal,
   personalLoading,
   retryPersonal,
 }: {
-  personal?: ReactNode;
+  renderPersonal?: (retryOrganization: () => void) => ReactNode;
   personalLoading?: boolean;
   retryPersonal?: () => void;
 }) {
@@ -132,6 +132,9 @@ export function UsagePage({
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const usage = useProviderUsage();
   const { ensureLoaded, snapshot } = usage;
+  const personal = renderPersonal?.(() => {
+    if (!snapshot && !usage.available && !usage.loading) usage.refresh(true);
+  });
 
   useEffect(() => {
     ensureLoaded();

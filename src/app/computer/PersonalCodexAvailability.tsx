@@ -12,11 +12,12 @@ import {
 import { isClientDeactivated, onClientClose } from '../matrix/client/closeClient';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import type { MindroomTransport } from './mindroomTransport';
-import { useAccountMindroomTransports } from './useAccountMindroomTransports';
+import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 
 export type PersonalCodexServer = { route: MindroomTransport; targetKey: string; label: string };
 const scopes = new WeakMap<MatrixClient, number>();
 let lastScope = 0;
+const UNSUPPORTED_CACHE_MS = 5 * 60_000;
 const Availability = createContext<{
   servers: PersonalCodexServer[];
   pending?: boolean;
@@ -57,16 +58,10 @@ function probeOptions(
         },
         () => !isClientDeactivated(mx)
       ),
-    // A different room may now supply the HTTPS carrier. It is still the same pinned origin.
-    structuralSharing: (previous, next) =>
-      isRecord(previous) && isRecord(next) && previous.targetKey === next.targetKey
-        ? previous
-        : next,
-    staleTime: 60_000,
-    // Only negative or failed capability checks tick, only while the app is focused.
-    // Reports have no connection to this cadence.
+    staleTime: ({ state }) => (state.data === null ? UNSUPPORTED_CACHE_MS : 60_000),
+    // Only negative or failed capability checks tick while the app is focused.
     refetchInterval: ({ state }) =>
-      state.data === null || state.status === 'error' ? 60_000 : false,
+      state.data === null || state.status === 'error' ? UNSUPPORTED_CACHE_MS : false,
     gcTime: 0,
     retry: carrier === 'matrix' ? 1 : false,
   });
@@ -80,30 +75,22 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
     (notify) => onClientClose(mx, notify),
     () => isClientDeactivated(mx)
   );
-  const { candidates, discoveryPending } = useAccountMindroomTransports(!closed, true);
-  const byOrigin = new Map<string, MindroomTransport>();
-  const matrix = new Map<string, MindroomTransport>();
-  for (const route of candidates) {
-    const origin = route.directOrigin;
-    if (origin?.startsWith('https:') && !byOrigin.has(origin)) byOrigin.set(origin, route);
-    if (route.hasMatrix) matrix.set(route.key, route);
-  }
+  const { directRoutes, matrixRoutes, discoveryPending } = usePersonalCodexTransports(!closed);
   const direct = useQueries({
-    queries: [...byOrigin.values()].map((route) => probeOptions(mx, scope, route, 'direct')),
+    queries: directRoutes.map((route) => probeOptions(mx, scope, route, 'direct')),
   });
-  const https = new Map([...byOrigin.keys()].map((origin, i) => [origin, direct[i]]));
-  const matrixRoutes = [...matrix.values()];
+  const https = new Map(directRoutes.map((route, i) => [route.directOrigin, direct[i]]));
   const encrypted = useQueries({
     queries: matrixRoutes.map((route) => {
-      // Account discovery gives a hybrid an origin only if the peer published that trusted URL.
-      // A negative HTTPS answer says nothing about the encrypted peer's support.
+      // A hybrid origin here was explicitly published by its peers. Only wait for the
+      // selected HTTPS probe or skip a known healthy overlap, never infer support from a URL.
       const primary = route.directOrigin ? https.get(route.directOrigin) : undefined;
       return probeOptions(
         mx,
         scope,
         route,
         'matrix',
-        !primary || (!primary.isPending && !primary.data)
+        !primary || primary.isError || (!primary.isPending && !primary.data)
       );
     }),
   });
@@ -119,7 +106,8 @@ export function PersonalCodexAvailability({ children }: { children: ReactNode })
       value={{
         servers: [...servers.values()],
         pending:
-          !closed && (discoveryPending || probes.some((probe) => !probe.data && probe.isFetching)),
+          !closed &&
+          (discoveryPending || probes.some((probe) => !probe.isFetched && probe.isLoading)),
         retry: () => {
           for (const probe of probes)
             if (probe.isEnabled) void probe.refetch({ cancelRefetch: false });

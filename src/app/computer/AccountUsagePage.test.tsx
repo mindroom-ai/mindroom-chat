@@ -17,15 +17,16 @@ import {
   usePersonalCodexAvailability,
 } from './PersonalCodexAvailability';
 import { MindroomTransport } from './mindroomTransport';
-import { useAccountMindroomTransports } from './useAccountMindroomTransports';
+import { usePersonalCodexTransports } from './useAccountMindroomTransports';
 
-vi.mock('./useAccountMindroomTransports', () => ({ useAccountMindroomTransports: vi.fn() }));
+vi.mock('./useAccountMindroomTransports', () => ({ usePersonalCodexTransports: vi.fn() }));
+const { refreshOrg } = vi.hoisted(() => ({ refreshOrg: vi.fn() }));
 vi.mock('../usage/useProviderUsage', () => ({
   useProviderUsage: () => ({
     available: false,
     runtimes: [],
     ensureLoaded: () => undefined,
-    refresh: () => undefined,
+    refresh: refreshOrg,
   }),
 }));
 vi.mock('../i18n/useAppLanguageCode', () => ({ useAppLanguageCode: () => 'en' }));
@@ -36,6 +37,7 @@ vi.mock('react-i18next', async () => {
 
 afterEach(() => {
   cleanup();
+  refreshOrg.mockClear();
   onlineManager.setOnline(true);
   vi.useRealTimers();
 });
@@ -49,7 +51,7 @@ function route(
     probeStatus = () => 200,
     direct,
   }: {
-    available?: boolean | (() => boolean);
+    available?: boolean | (() => boolean | Promise<boolean>);
     report?: () => unknown;
     probeStatus?: () => number;
     direct?: ClientSessions;
@@ -61,7 +63,7 @@ function route(
     const response =
       url === `${path}/available`
         ? Response.json(
-            { available: typeof available === 'function' ? available() : available },
+            { available: typeof available === 'function' ? await available() : available },
             { status: probeStatus() }
           )
         : Response.json(await report());
@@ -81,12 +83,20 @@ function route(
 }
 
 function AvailabilityEcho() {
-  const { servers } = usePersonalCodexAvailability();
-  return <span>{servers.length ? 'Personal usage offered' : 'No personal usage'}</span>;
+  const { servers, pending } = usePersonalCodexAvailability();
+  return (
+    <span data-pending={pending || undefined}>
+      {servers.length ? 'Personal usage offered' : 'No personal usage'}
+    </span>
+  );
 }
 
-function app(candidates: MindroomTransport[]) {
-  vi.mocked(useAccountMindroomTransports).mockReturnValue({ candidates, discoveryPending: false });
+function app(matrixRoutes: MindroomTransport[], directRoutes: MindroomTransport[] = []) {
+  vi.mocked(usePersonalCodexTransports).mockReturnValue({
+    matrixRoutes,
+    directRoutes,
+    discoveryPending: false,
+  });
   const query = new QueryClient();
   const client = {} as MatrixClient;
   const tree = (open: boolean, mx = client) => (
@@ -108,7 +118,7 @@ function app(candidates: MindroomTransport[]) {
 
 it('shares an encrypted capability probe and shows a non-admin breakdown only after opening Usage', async () => {
   const { server, send, target } = route('one.test');
-  const view = app([server, server]);
+  const view = app([server]);
   await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
   expect(send.mock.calls).toEqual([
     [`${path}/available`, expect.objectContaining({ method: 'GET' })],
@@ -128,6 +138,18 @@ it('shares an encrypted capability probe and shows a non-admin breakdown only af
   expect(within(card).getByText('fictional-codex')).toBeTruthy();
   expect(within(card).getByText('Research')).toBeTruthy();
   expect(within(card).getByText('Quota readings (UTC)')).toBeTruthy();
+});
+
+it('can retry initially unavailable organization usage from personal Refresh', async () => {
+  const backend = route('personal.test');
+  const view = app([backend.server]);
+  view.open();
+  await screen.findByRole('article', { name: 'fictional-work' });
+  expect(screen.queryByTestId('usage-unavailable')).toBeNull();
+  expect(refreshOrg).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh my Codex accounts' }));
+  expect(refreshOrg).toHaveBeenCalledExactlyOnceWith(true);
+  await waitFor(() => expect(backend.send).toHaveBeenCalledTimes(3));
 });
 
 it('does not read a report from an unsupported server', async () => {
@@ -160,8 +182,9 @@ it('pins the chosen server and drops late results after changing route and clien
   await act(async () => finish(fixture));
   expect(screen.queryByRole('article', { name: 'fictional-work' })).toBeNull();
   const newIdentity = route('two.test', { available: false });
-  vi.mocked(useAccountMindroomTransports).mockReturnValue({
-    candidates: [newIdentity.server],
+  vi.mocked(usePersonalCodexTransports).mockReturnValue({
+    matrixRoutes: [newIdentity.server],
+    directRoutes: [],
     discoveryPending: false,
   });
   act(() => markClientClosed(view.client));
@@ -259,7 +282,7 @@ it('tries distinct Matrix peers sharing an offline origin without retrying HTTPS
   } as unknown as ClientSessions;
   const unsupported = route('one.test', { direct, available: false });
   const supported = route('two.test', { direct });
-  const view = app([unsupported.server, supported.server]);
+  const view = app([unsupported.server, supported.server], [unsupported.server]);
   await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
   expect(send).toHaveBeenCalledTimes(1);
   expect(unsupported.send).toHaveBeenCalledOnce();
@@ -279,7 +302,7 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   });
   const direct = { send } as unknown as ClientSessions;
   const linked = route('published.test', { direct });
-  const view = app([linked.server]);
+  const view = app([linked.server], [linked.server]);
   await act(async () => vi.advanceTimersByTimeAsync(10));
   await act(async () => view.open());
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
@@ -287,7 +310,7 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   expect(linked.send).toHaveBeenCalledTimes(2);
 
   reachable = true;
-  await act(async () => vi.advanceTimersByTimeAsync(60_100));
+  await act(async () => vi.advanceTimersByTimeAsync(300_100));
   expect(send).toHaveBeenCalledTimes(2);
   expect(linked.send).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
@@ -303,16 +326,55 @@ it('keeps the open Matrix report pinned and refreshable after HTTPS recovers', a
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('offers Matrix after a cached HTTPS success begins failing, without switching the open report', async () => {
+  vi.useFakeTimers();
+  let reachable = true;
+  const send = vi.fn(async (url: string) => {
+    if (!reachable) throw new MindroomServerError('Offline', 0);
+    return Response.json(url === `${path}/available` ? { available: true } : fixture);
+  });
+  const linked = route('published.test', { direct: { send } as unknown as ClientSessions });
+  const view = app([linked.server], [linked.server]);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  await act(async () => view.open());
+  expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
+  expect(linked.send).not.toHaveBeenCalled();
+
+  await act(async () => vi.advanceTimersByTimeAsync(300_100));
+  reachable = false;
+  act(() => onlineManager.setOnline(false));
+  act(() => onlineManager.setOnline(true));
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(linked.send.mock.calls).toEqual([
+    [`${path}/available`, expect.objectContaining({ method: 'GET' })],
+  ]);
+  expect(screen.getByRole('article', { name: 'fictional-work' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Server' })).toBeTruthy();
+});
+
 it('discovers newly enabled support while focused without reading the report off-page', async () => {
   vi.useFakeTimers();
-  let available = false;
+  let finish: (available: boolean) => void = () => undefined;
+  const next = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  let available: boolean | Promise<boolean> = false;
   const backend = route('hot-reload.test', { available: () => available });
   app([backend.server]);
   await act(async () => vi.advanceTimersByTimeAsync(10));
   expect(screen.getAllByText('No personal usage')).toHaveLength(2);
   expect(backend.send).toHaveBeenCalledOnce();
-  available = true;
-  await act(async () => vi.advanceTimersByTimeAsync(310_000));
+  available = next;
+  await act(async () => vi.advanceTimersByTimeAsync(299_000));
+  expect(backend.send).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  for (const consumer of screen.getAllByText('No personal usage'))
+    expect(consumer.hasAttribute('data-pending')).toBe(false);
+  await act(async () => {
+    finish(true);
+    await vi.advanceTimersByTimeAsync(10);
+  });
   expect(screen.getAllByText('Personal usage offered')).toHaveLength(2);
   expect(backend.send).toHaveBeenCalledTimes(2);
   expect(backend.send.mock.calls.every(([url]) => url === `${path}/available`)).toBe(true);
@@ -327,7 +389,7 @@ it.each([true, false, null])(
     const direct = { send } as unknown as ClientSessions;
     const linked = route('published.test', { direct, available: false });
     const independent = route('matrix-only.test');
-    app([linked.server, independent.server]);
+    app([linked.server, independent.server], [linked.server]);
     await waitFor(() => expect(independent.send).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.getAllByText('Personal usage offered')).toHaveLength(2));
     expect(send).toHaveBeenCalledOnce();

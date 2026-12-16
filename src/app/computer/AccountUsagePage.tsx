@@ -21,11 +21,15 @@ export function AccountUsagePage() {
     <UsagePage
       personalLoading={pending}
       retryPersonal={retry}
-      personal={
+      renderPersonal={(retryOrganization) =>
         servers.length || selected ? (
           <PersonalCodexSection
             {...usage}
-            refresh={server ? usage.refresh : (retry ?? usage.refresh)}
+            refresh={() => {
+              retryOrganization();
+              if (server) usage.refresh();
+              else retry?.();
+            }}
             selected={selected}
             select={(key) => setChoice({ client: mx, key })}
             options={servers.map(({ label, targetKey }) => ({

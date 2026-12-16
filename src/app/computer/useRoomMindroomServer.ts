@@ -193,9 +193,10 @@ export const useRoomMindroomServerMap = (
   const routes = useMemo((): ReadonlyMap<string, MindroomTransport> => {
     void version;
     if (bindingState === 'pending' || accountScanPaused) return EMPTY_ROUTES;
-    const directs = deploymentUrl
-      ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
-      : undefined;
+    const directs =
+      deploymentUrl && !distinctAccountPeers
+        ? mx.getAccountData(EventType.Direct)?.getContent<MDirectContent>()
+        : undefined;
     const agentDirects = Object.entries(directs ?? {}).filter(
       ([userId, roomIds]) =>
         isMindroomAgentUserIdForViewer(userId, mx.getUserId()) && Array.isArray(roomIds)
@@ -209,6 +210,7 @@ export const useRoomMindroomServerMap = (
       const members = room.getJoinedMembers();
       const publishedUrl = publishedServerUrl(published, bindingState, trusted);
       const useDeployment =
+        !distinctAccountPeers &&
         deploymentUrl &&
         (published.length > 0 ||
           hasJoinedAgent(members, room.myUserId) ||

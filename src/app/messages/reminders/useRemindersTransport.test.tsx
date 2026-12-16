@@ -15,7 +15,7 @@ import { useRoomMindroomServerMap } from '../../computer/useRoomMindroomServer';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { makeUiRoom } from '../../ui-actions/testUtils';
 import { useRemindersTransports } from './useRemindersTransport';
-import { useAccountMindroomTransports } from '../../computer/useAccountMindroomTransports';
+import { usePersonalCodexTransports } from '../../computer/useAccountMindroomTransports';
 
 declare const jsdom: JSDOM;
 const lanOrigin = 'http://[fd12:3456::1]:8765';
@@ -38,24 +38,20 @@ function fixture(urls: string[], discovered = false) {
     discovered,
   });
   vi.mocked(useRoomMindroomServerMap).mockReturnValue({ routes: map, pending: false });
-  const render = (enabled = true, personal = false) =>
-    renderHook(
-      personal ? (active) => useAccountMindroomTransports(active, true) : useRemindersTransports,
-      {
-        initialProps: enabled,
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <MatrixClientProvider value={mx}>
-            <QueryClientProvider client={client}>{children}</QueryClientProvider>
-          </MatrixClientProvider>
-        ),
-      }
-    );
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <MatrixClientProvider value={mx}>
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    </MatrixClientProvider>
+  );
+  const render = (enabled = true) =>
+    renderHook(useRemindersTransports, { initialProps: enabled, wrapper });
+  const renderPersonal = () => renderHook(() => usePersonalCodexTransports(true), { wrapper });
   const add = (roomId: string, directOrigin?: string) => {
     const route = mindroomTransport(mx, { directOrigin, matrix: { scope: 'room', roomId } });
     map.set(roomId, route);
     return route;
   };
-  return { mx, render, add, map };
+  return { mx, render, renderPersonal, add, map };
 }
 
 it('uses only the configured direct backend when no hybrid matches', () => {
@@ -167,12 +163,13 @@ it('distinguishes routes withheld by OpenID binding from settled or disabled dis
   expect(result.current).toEqual({ candidates: [route], discoveryPending: false });
 });
 
-it('keeps an independent encrypted installation beside a configured HTTPS origin for personal usage', () => {
+it('keeps all encrypted routes but only the configured HTTPS origin for personal usage', () => {
   const origin = 'https://preferred.example.org';
-  const { mx, render, add } = fixture([origin]);
+  const { mx, renderPersonal, add } = fixture([origin]);
+  const hybrid = add('!hybrid:x', 'https://other.example.org');
   const matrix = add('!independent:x');
-  expect(render(true, true).result.current.candidates).toEqual([
-    directMindroomTransport(mx, origin),
-    matrix,
-  ]);
+  expect(renderPersonal().result.current).toMatchObject({
+    directRoutes: [directMindroomTransport(mx, origin)],
+    matrixRoutes: [hybrid, matrix],
+  });
 });
