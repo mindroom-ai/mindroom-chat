@@ -108,7 +108,7 @@ it('rejects a malformed original relation even when the content guard drops it',
   installEventContentGuard();
   match.mockReturnValue(true);
   const { read } = reader();
-  const row = event({ content: { ...archived, 'm.relates_to': null } });
+  const row = event({ content: { ...archived, 'm.relates_to': null as never } });
   expect(row.getWireContent()).toEqual(archived);
   expect(read(row)).toBeUndefined();
   expect(match).not.toHaveBeenCalled();
