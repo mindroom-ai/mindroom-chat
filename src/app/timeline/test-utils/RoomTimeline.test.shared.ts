@@ -735,6 +735,8 @@ vi.mock('../../matrix/room', async (importOriginal) => ({
   canEditEvent: () => false,
   decryptAllTimelineEvent: vi.fn(),
   getEditedEvent: (_eventId: string, event: { __editedEvent?: unknown }) => event.__editedEvent,
+  collectMessageEdits: (await importOriginal<typeof import('../../matrix/room')>())
+    .collectMessageEdits,
   getEditStreamFinishTs: (edit: { getTs: () => number }) => edit.getTs(),
   getEventReactions: (
     timelineSet?: {

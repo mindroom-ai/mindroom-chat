@@ -43,6 +43,7 @@ export type TimelineFindEntry = {
   event: MatrixEvent;
   timelineSet?: EventTimelineSet;
   senderName?: string;
+  historicalActivityBody?: string;
   voiceTranscript?: string;
   chronologicalRoom?: boolean;
   sanitizeOptions?: Pick<SanitizeCustomHtmlOptions, 'additionalAllowedUriSchemes'>;
@@ -164,6 +165,8 @@ export function extractSearchableFields(
   )
     return [];
 
+  if (entry.historicalActivityBody !== undefined)
+    return [{ field: 'body', text: entry.historicalActivityBody }];
   const content = getLatestMessageContent(
     event,
     getEditedEvent(event.getId() ?? '', event, timelineSet)

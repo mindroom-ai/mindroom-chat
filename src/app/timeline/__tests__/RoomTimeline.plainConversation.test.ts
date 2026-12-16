@@ -21,6 +21,18 @@ import {
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 
+vi.mock('../../plugins/pluginEntries', () => ({
+  pluginEntries: [
+    {
+      id: 'example-archive',
+      version: '1.0.0',
+      plugin: {
+        matchHistoricalActivity: ({ eventId }: { eventId: string }) => eventId === '$activity',
+      },
+    },
+  ],
+}));
+
 const ignoredGardenThreads = vi.hoisted(() => ({
   $lavender: { ignored_at: 3, watermark_ts: 1 },
 }));
@@ -121,6 +133,48 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
   });
+
+  it.each(['threaded', 'classic'] as const)(
+    'renders a historical notice between two ordinary messages in %s',
+    async (viewMode) => {
+      const stored = (id: string, ts: number, body: string) =>
+        new MatrixEvent({
+          event_id: id,
+          room_id: '!room:example.org',
+          sender: '@alice:example.org',
+          origin_server_ts: ts,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body },
+        }) as unknown as ReturnType<typeof makeEvent>;
+      stateEventsByTypeMock.set('m.room.create', [
+        new MatrixEvent({
+          event_id: '$create',
+          room_id: '!room:example.org',
+          sender: '@alice:example.org',
+          origin_server_ts: 10,
+          type: 'm.room.create',
+          state_key: '',
+          content: { 'org.example.archive': true },
+        }),
+      ]);
+      const room = makeRoom({
+        liveEvents: [
+          stored('$before', 1, 'Before'),
+          stored('$activity', 2, 'Archive opened'),
+          stored('$after', 3, 'After'),
+        ],
+      });
+      const renderer = await renderThreadedView(false, undefined, { room, viewMode });
+      try {
+        const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
+        const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
+        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(after?.props.collapse).toBe(false);
+      } finally {
+        act(() => renderer.unmount());
+      }
+    }
+  );
 
   it('hides ignored roots in plain Threads, but keeps a linked root and Classic visible', async () => {
     const lavender = Object.assign(makeEvent('$lavender', { isThreadRoot: true, ts: 1 }), {

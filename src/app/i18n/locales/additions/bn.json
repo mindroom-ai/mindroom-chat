@@ -1806,6 +1806,7 @@
       "messageReactionActions": {
         "reactionFailed": "আপনার প্রতিক্রিয়া পরিবর্তন করা যায়নি। আবার চেষ্টা করুন।"
       },
+      "historicalActivity": "ঐতিহাসিক কার্যকলাপ",
       "pinHistory": {
         "pinnedBy": "{{name}} একটি বার্তা পিন করেছেন",
         "pinned": "একটি বার্তা পিন করা হয়েছে",

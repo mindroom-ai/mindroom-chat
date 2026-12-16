@@ -1806,6 +1806,7 @@
       "messageReactionActions": {
         "reactionFailed": "Tepkiniz değiştirilemedi. Tekrar deneyin."
       },
+      "historicalActivity": "Geçmiş etkinlik",
       "pinHistory": {
         "pinnedBy": "{{name}} bir mesaj sabitledi",
         "pinned": "Bir mesaj sabitlendi",

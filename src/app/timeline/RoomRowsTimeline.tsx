@@ -1,5 +1,6 @@
 import { useImportHistory, usePinHistoryRows, hiddenRoomHistoryIds } from './usePinHistoryRows';
 import { requestBottomPin } from './bottomFollowOwner';
+import { useHistoricalActivity } from '../plugins/historicalActivity';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -224,7 +225,8 @@ export function RoomRowsTimeline({
 
   const rowTimelineSet = room.getUnfilteredTimelineSet();
   const { setTimeline } = state;
-  const groupRenderersEnabled = hasGroupRenderers(usePluginClientConfig());
+  const pluginConfig = usePluginClientConfig();
+  const groupRenderersEnabled = hasGroupRenderers(pluginConfig);
   const wasGroupingRef = useRef(groupRenderersEnabled);
   useEffect(() => {
     const wasGrouping = wasGroupingRef.current;
@@ -271,6 +273,12 @@ export function RoomRowsTimeline({
     focusEventId
   );
   const { trustedAccountIds, viewerId, membershipRevision, trustVersion } = trusted;
+  const readHistoricalActivity = useHistoricalActivity(
+    room,
+    rowTimelineSet,
+    compactViewRequested ? undefined : viewerId,
+    pluginConfig
+  );
   const { threadReplyCountMap, pinnedEventIds, relatedAttachments } = threadIndex;
   // The feature revision includes trust changes that can affect grouping without changing a row.
   const rowDataRevision = useMemo(
@@ -401,6 +409,7 @@ export function RoomRowsTimeline({
       includeNativeChildren: !showThreadRepliesInRoom,
       isHidden: (event) =>
         isHiddenWithoutPastes(event) ||
+        readHistoricalActivity?.(event) !== undefined ||
         voiceTranscripts.byVoiceId.has(event.getId() ?? '') ||
         voiceTranscripts.pendingVoiceIds.has(event.getId() ?? ''),
       editingEventId: attachmentEditId,
@@ -414,6 +423,7 @@ export function RoomRowsTimeline({
     findSearching,
     isHiddenWithoutPastes,
     membershipPinnedIds,
+    readHistoricalActivity,
     relatedAttachments,
     renderableEvents,
     room,
@@ -460,7 +470,8 @@ export function RoomRowsTimeline({
       events: state.loadedWindowRows,
       viewerId,
       timelineSetFor: timelineSetForRow,
-      isHidden: isHiddenBeforeFolding,
+      isHidden: (event: MatrixEvent) =>
+        isHiddenBeforeFolding(event) || readHistoricalActivity?.(event) !== undefined,
       pinnedIds: membershipPinnedIds,
       findResultId,
       hasThreadReplies: (id: string) =>
@@ -482,6 +493,7 @@ export function RoomRowsTimeline({
     viewerId,
     timelineSetForRow,
     isHiddenBeforeFolding,
+    readHistoricalActivity,
     membershipPinnedIds,
     findResultId,
     showThreadRepliesInRoom,
@@ -689,6 +701,7 @@ export function RoomRowsTimeline({
         isHiddenBeforeFolding(event) ||
         !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
       renderedRoomRowsRef,
+      readHistoricalActivity,
       wrapChars,
       foldedBodyPx: env.foldedBodyPx,
       readingLayout,
@@ -733,6 +746,7 @@ export function RoomRowsTimeline({
     pasteAttachments,
     groupedTailIds,
     readingLayout,
+    readHistoricalActivity,
     rowDataRevision,
     roomRows,
     roomRowsRef,
@@ -1036,6 +1050,7 @@ export function RoomRowsTimeline({
       attachmentSends,
       workflowRunShelves,
       pluginGroups,
+      readHistoricalActivity,
       handleOpenReply,
     }),
     [
@@ -1046,6 +1061,7 @@ export function RoomRowsTimeline({
       attachmentSends,
       workflowRunShelves,
       pluginGroups,
+      readHistoricalActivity,
       handleOpenReply,
     ]
   );
@@ -1057,6 +1073,7 @@ export function RoomRowsTimeline({
     return timelineFindEntries({
       events: roomRows,
       hasContentAfter: hasContentAfterRoomRow,
+      readHistoricalActivity,
       isSkipped: isHiddenBeforeFolding,
       isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
       roomFor: () => room,
@@ -1079,6 +1096,7 @@ export function RoomRowsTimeline({
     room,
     roomProjection.entries,
     roomRows,
+    readHistoricalActivity,
     rowDataRevision,
     sanitizeOptions,
     settings.messageLayout,

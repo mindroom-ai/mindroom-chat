@@ -1776,6 +1776,7 @@
       "messageReactionActions": {
         "reactionFailed": "Reaksi Anda tidak dapat diubah. Coba lagi."
       },
+      "historicalActivity": "Aktivitas historis",
       "pinHistory": {
         "pinnedBy": "{{name}} menyematkan pesan",
         "pinned": "Sebuah pesan disematkan",

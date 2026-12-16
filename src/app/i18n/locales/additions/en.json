@@ -1806,6 +1806,7 @@
       "messageReactionActions": {
         "reactionFailed": "Couldn't change your reaction. Try again."
       },
+      "historicalActivity": "Historical activity",
       "pinHistory": {
         "pinnedBy": "{{name}} pinned a message",
         "pinned": "A message was pinned",

@@ -14,6 +14,12 @@ export const MessageBase = style({
   outline: 'none',
 });
 
+export const HistoricalActivity = style({
+  color: color.SurfaceVariant.OnContainer,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+});
+
 const readingIdentityMax = 'min(100%, var(--reading-identity-width, 100%))';
 /**
  * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied

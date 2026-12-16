@@ -1776,6 +1776,7 @@
       "messageReactionActions": {
         "reactionFailed": "반응을 변경하지 못했습니다. 다시 시도하세요."
       },
+      "historicalActivity": "과거 활동",
       "pinHistory": {
         "pinnedBy": "{{name}} 님이 메시지를 고정했습니다",
         "pinned": "메시지가 고정되었습니다",

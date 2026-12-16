@@ -682,6 +682,8 @@ export const useTimelineMessageFeature = ({
       if (!kind) return null;
       const attachmentSend = data.attachmentSends?.byAnchor.get(eventId);
       const editing = editingEventId === (attachmentSend?.caption?.getId() ?? eventId);
+      const historicalActivityBody =
+        !threadId && !editing ? data.readHistoricalActivity?.(event) : undefined;
 
       // A fork shows its parent's messages before its own. They stay the parent's: read-only
       // here, their cards answer in the parent's thread and their reactions are read there.
@@ -1018,6 +1020,7 @@ export const useTimelineMessageFeature = ({
             room={eventRoom}
             mEvent={event}
             collapse={collapse}
+            historicalActivityBody={historicalActivityBody}
             embedded={Boolean(shelved)}
             highlight={highlighted}
             edit={editable && editing ? true : undefined}

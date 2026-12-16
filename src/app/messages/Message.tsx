@@ -530,6 +530,8 @@ type MessageAbilities = Partial<Record<'canDelete' | 'canPinEvent' | 'canSendRea
 type MessageAppearance = {
   /** Continues the previous sender's group: no avatar or name header. */
   collapse: boolean;
+  /** Original literal text shown without author or bubble chrome in the room timeline. */
+  historicalActivityBody?: string;
   /** The surrounding shelf supplies the timeline layout. */
   embedded?: boolean;
   /** IDs of all group members, including the anchor. A group has no single-event controls. */
@@ -963,6 +965,7 @@ export function Message({
   room,
   mEvent,
   collapse,
+  historicalActivityBody,
   embedded,
   groupedEventIds,
   midTurnStatusEventIds,
@@ -1007,7 +1010,7 @@ export function Message({
   const client = useMatrixClient();
   const { t } = useTranslation();
   const grouped = Boolean(groupedEventIds?.length);
-  const reading = usePhoneReadingLayout(messageLayout) && !embedded;
+  const reading = usePhoneReadingLayout(messageLayout) && !embedded && !historicalActivityBody;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
   const readingToolbar = reading && !edit && !grouped && !!phoneTap;
@@ -1488,7 +1491,7 @@ export function Message({
     const body = (
       <>
         {reply}
-        {forwardSource && <ForwardSourceLabel source={forwardSource} />}
+        {forwardSource && !historicalActivityBody && <ForwardSourceLabel source={forwardSource} />}
         {onEditId && edit && !inlineCaption ? (
           <MessageEditor
             room={room}
@@ -1496,6 +1499,13 @@ export function Message({
             onDone={editDraft?.onDone ?? (() => onEditId(undefined))}
             draft={editDraft}
           />
+        ) : historicalActivityBody ? (
+          <Text as="div" size="T300" className={css.HistoricalActivity} data-historical-activity="">
+            <span title={revealDirectionControls(senderId)}>
+              {t('mindroomUi.messages.historicalActivity')} ·{' '}
+            </span>
+            <bdi data-find-searchable="body">{historicalActivityBody}</bdi>
+          </Text>
         ) : (
           children
         )}
@@ -1506,7 +1516,7 @@ export function Message({
       </>
     );
     // Follow-ups have no header unless the timing identifies a separate agent run.
-    const showHeader = !collapse || !!aiRunInfo || !!replyTiming;
+    const showHeader = !historicalActivityBody && (!collapse || !!aiRunInfo || !!replyTiming);
     const menuPopOut = !edit && menuAnchor && (
       <MessageMenu
         anchor={menuAnchor}
@@ -1596,7 +1606,7 @@ export function Message({
     );
     const obstructedToolbar = !readingToolbar && clearance?.placement === 'obstructed';
     const toolbarAnchorClass =
-      reading || embedded || messageLayout !== MessageLayout.Modern
+      reading || embedded || historicalActivityBody || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
@@ -1626,7 +1636,7 @@ export function Message({
           data-message-toolbar=""
         >
           <Box className={css.MessageOptionsRow}>
-            {embedded && (
+            {(embedded || historicalActivityBody) && (
               <>
                 <Time
                   ts={mEvent.getTs()}
@@ -1736,28 +1746,29 @@ export function Message({
           />
         </div>
       ) : undefined;
-    const layout = embedded ? (
-      body
-    ) : messageLayout === MessageLayout.Compact ? (
-      <CompactLayout before={renderHeader()}>{body}</CompactLayout>
-    ) : messageLayout === MessageLayout.Bubble ? (
-      <BubbleLayout
-        before={renderAvatar()}
-        header={showHeader && renderHeader()}
-        own={senderId === client.getUserId()}
-      >
-        {body}
-      </BubbleLayout>
-    ) : (
-      <ModernLayout
-        reading={reading}
-        before={showHeader ? renderAvatar() : !reading && collapsedTime}
-        header={showHeader && renderHeader()}
-      >
-        {body}
-        {reading && collapsedTime}
-      </ModernLayout>
-    );
+    const layout =
+      embedded || historicalActivityBody ? (
+        body
+      ) : messageLayout === MessageLayout.Compact ? (
+        <CompactLayout before={renderHeader()}>{body}</CompactLayout>
+      ) : messageLayout === MessageLayout.Bubble ? (
+        <BubbleLayout
+          before={renderAvatar()}
+          header={showHeader && renderHeader()}
+          own={senderId === client.getUserId()}
+        >
+          {body}
+        </BubbleLayout>
+      ) : (
+        <ModernLayout
+          reading={reading}
+          before={showHeader ? renderAvatar() : !reading && collapsedTime}
+          header={showHeader && renderHeader()}
+        >
+          {body}
+          {reading && collapsedTime}
+        </ModernLayout>
+      );
 
     return (
       <MessageBase
@@ -1815,9 +1826,11 @@ export function Message({
             }}
           />
         )}
-        {!grouped && confirmed && (embedded || (!showHeader && !compactLayout)) && (
-          <SavedIndicator eventId={eventId} floating />
-        )}
+        {!grouped &&
+          confirmed &&
+          (embedded || historicalActivityBody || (!showHeader && !compactLayout)) && (
+            <SavedIndicator eventId={eventId} floating />
+          )}
         <MessageInlineCanvasContext value={setInlineCanvasCount}>
           {layout}
         </MessageInlineCanvasContext>

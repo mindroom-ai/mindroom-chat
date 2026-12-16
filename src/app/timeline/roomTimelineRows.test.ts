@@ -5,6 +5,7 @@ import { createPasteMarker } from '../matrix/protocol/pasteAttachmentMarker';
 import { SUBMISSION_CONTENT_KEY } from '../matrix/protocol/submission';
 import { planPasteAttachments } from '../messages/pasteAttachments';
 import { fetchUrlPreview } from '../messages/url-preview/urlPreviewCache';
+import { foldMountedTimelineRowContexts } from './timelineRowFold';
 import { attachmentSendRows } from './attachmentSendRows';
 import {
   roomTimelineRowSizing,
@@ -23,6 +24,32 @@ const message = (body: string, id = '$first', extra: Record<string, unknown> = {
   });
 
 describe('timeline row sizing', () => {
+  it('keeps the following author and prices a notice without speech chrome', () => {
+    const rows = [
+      message('Before'),
+      message('Archive opened', '$activity'),
+      message('After', '$after'),
+    ];
+    const readHistoricalActivity = (event: MatrixEvent) =>
+      event === rows[1] ? 'Archive opened' : undefined;
+    const opts = { compactLayout: false, chronologicalRoom: true, roomRowsRef: { current: rows } };
+    const normal = roomTimelineRowSizing(opts);
+    const notices = roomTimelineRowSizing({ ...opts, readHistoricalActivity });
+    expect(notices.estimateSize(1)).toBeLessThan(normal.estimateSize(1));
+    expect(notices.estimateSize(2)).toBeGreaterThan(normal.estimateSize(2));
+
+    for (const indexes of [[0, 1, 2], [2]]) {
+      const context = foldMountedTimelineRowContexts({
+        indexes,
+        getEvent: (index) => rows[index],
+        isSkipped: () => false,
+        breaksAuthorGroup: (event) => readHistoricalActivity(event) !== undefined,
+      });
+      expect(context.get(2)?.collapse).toBe(false);
+      expect(context.get(2)?.dayDivider).toBe(false);
+    }
+  });
+
   it.each([
     { readingLayout: false, headerPx: 60 },
     { readingLayout: true, headerPx: 68 },
