@@ -899,6 +899,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         <PreviewPlayer
           player={{ url: 'https://example.org/watch', embed: 'https://example.org/embed' }}
           title="Example video"
+          className="example-preview"
         />
       </MatrixClientProvider>
     );
