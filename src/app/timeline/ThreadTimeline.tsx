@@ -22,6 +22,7 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { useServerSyncApplied } from '../matrix/hooks/useServerSyncApplied';
 import { markThreadFinishAsRead } from '../notifications/readReceipts';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../matrix/room';
 import { scheduleReconcile } from '../event-store/engine';
@@ -880,11 +881,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenBeforeFolding(event),
     [isHiddenBeforeFolding, silentRuns, threadSummaryTimeline, workflowRunShelves.hiddenEventIds]
   );
+  const serverSyncApplied = useServerSyncApplied(mx);
   const decideOpening = (deadline = false) => {
     if (!bottomFollow.isOpeningThread(visit) || bottomFollow.threadDestination(visit) !== 'pending')
       return false;
     const { open, history } = session.snapshot;
-    if (!deadline && (!open.settled || open.firstPaintHeld)) return false;
+    // A replayed sync can be missing a receipt this device just sent before a reload.
+    if (!deadline && (!serverSyncApplied || !open.settled || open.firstPaintHeld)) return false;
     const choice =
       viewerId && threadEvents.length
         ? resolveThreadOpening({
@@ -894,7 +897,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
             viewerId,
             events: ownThreadEvents,
             complete:
-              history.backwardBoundaryConfirmed && timelineAtLiveEnd && !open.firstPaintHeld,
+              serverSyncApplied &&
+              history.backwardBoundaryConfirmed &&
+              timelineAtLiveEnd &&
+              !open.firstPaintHeld,
             tailComplete: timelineAtLiveEnd && !open.firstPaintHeld,
             visibleRow: (id, event) => {
               const anchor = attachmentSends.anchorByTail.get(id);

@@ -222,7 +222,8 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
     firstParagraph,
     ...Array.from(
       { length: 52 },
-      (_, i) => `Step ${i + 1}. Compare this result against the independent record before moving on.`
+      (_, i) =>
+        `Step ${i + 1}. Compare this result against the independent record before moving on.`
     ),
     lastParagraph,
   ];
@@ -279,8 +280,7 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       const url = input instanceof Request ? input.url : String(input);
       const target = /\/receipt\/[^/]+\/([^/?]+)/.exec(url)?.[1];
       const read = Reflect.get(window, 'readThreadFrame') as
-        | ((receiptId: string) => Frame | null)
-        | undefined;
+        ((receiptId: string) => Frame | null) | undefined;
       if (target) {
         const id = decodeURIComponent(target);
         dispatched.push({ id, view: read?.(id) ?? null });
@@ -309,12 +309,10 @@ const threadOpenLandings = async (page: Page, browserName: string) => {
       writeFileSync(`${SHOTS}/landing-${browserName}-${label}.json`, JSON.stringify(data));
       await page.screenshot({ path: `${SHOTS}/unread-thread-open-${browserName}-${label}.png` });
     }
-    await test
-      .info()
-      .attach(`landing-${label}.json`, {
-        body: JSON.stringify(data),
-        contentType: 'application/json',
-      });
+    await test.info().attach(`landing-${label}.json`, {
+      body: JSON.stringify(data),
+      contentType: 'application/json',
+    });
     return data;
   };
   const checkStart = async (label: string) => {

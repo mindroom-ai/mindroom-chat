@@ -166,16 +166,28 @@ const readRoomOnNextFrame = (
  * loading render, and it has a row. Its rendered replies (`threadEvents`) are the receipt
  * candidates: the tail can count as loaded while only the root is rendered.
  */
-const readThreadOnceLanded = (context: ReadContext, stillReading: StillReading): void => {
-  const { hideActivity, mx, room, threadId } = context;
-  if (!threadId || !context.threadTailLoaded) return;
+const readThreadOnceLanded = (
+  contextRef: MutableRefObject<ReadContext>,
+  stillReading: StillReading
+): void => {
+  const context = contextRef.current;
+  const { room, threadId } = context;
+  if (!threadId || !context.threadTailLoaded || context.canReadThreadEnd?.() === false) return;
   if (context.threadInitialRenderMode === 'loading' || !context.threadEventsLength) return;
   const { roomId } = room;
-  const threadEvents = context.threadEvents ?? EMPTY_EVENTS;
   const read = () => {
     requestAnimationFrame(() => {
       if (!stillReading(roomId, threadId)) return;
-      void markThreadAsRead(mx, roomId, threadId, hideActivity, undefined, threadEvents);
+      const shown = contextRef.current;
+      if (!shown.threadTailLoaded || shown.threadInitialRenderMode === 'loading') return;
+      void markThreadAsRead(
+        shown.mx,
+        roomId,
+        threadId,
+        shown.hideActivity,
+        undefined,
+        shown.threadEvents ?? EMPTY_EVENTS
+      );
     });
   };
   // The first frame can still measure rows and correct the position after its callbacks run,
@@ -301,7 +313,7 @@ export const useTimelineReadReceiptController = (
     const report = getIntersectionObserverEntry(atBottomAnchorRef.current, entries);
     if (!report || !report.isIntersecting || !atLiveEndRef.current || !readerSees()) return;
     const context = contextRef.current;
-    if (context.threadId) readThreadOnceLanded(context, stillReading);
+    if (context.threadId) readThreadOnceLanded(contextRef, stillReading);
     else readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
@@ -330,7 +342,7 @@ export const useTimelineReadReceiptController = (
       if (!inFocus || !readerSees() || !atBottomRef.current) return;
       const context = contextRef.current;
       if (context.threadId) {
-        if (atLiveEndRef.current) readThreadOnceLanded(context, stillReading);
+        if (atLiveEndRef.current) readThreadOnceLanded(contextRef, stillReading);
         return;
       }
       if (context.readsMainTimeline === false) return;
@@ -380,7 +392,7 @@ export const useTimelineReadReceiptController = (
   // bottom with the window focused, is read.
   useEffect(() => {
     if (!threadId || !atBottom || !timelineAtLiveEnd || !readerSees()) return;
-    readThreadOnceLanded(contextRef.current, stillReading);
+    readThreadOnceLanded(contextRef, stillReading);
   }, [
     atBottom,
     canReadThreadEnd,

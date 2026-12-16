@@ -769,6 +769,27 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     });
 
+    it('only acknowledges the rows reached after an unread opening settles', () => {
+      const rows = [{ getId: () => '$reply' }] as unknown as MatrixEvent[];
+      const options = optionsWith({ ...openThread, threadEvents: rows });
+      mount({ ...options, canReadThreadEnd: () => false });
+      reportAnchor(true);
+      runFrames();
+      expect(markThreadAsRead).not.toHaveBeenCalled();
+
+      const latest = [...rows, { getId: () => '$new' } as unknown as MatrixEvent];
+      rerender({ ...options, threadEvents: latest, canReadThreadEnd: () => true });
+      runFrames();
+      expect(markThreadAsRead).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        room.roomId,
+        '$thread',
+        false,
+        undefined,
+        latest
+      );
+    });
+
     it('is not read when the reader left the thread before the frame comes', () => {
       const options = optionsWith(openThread);
       mount(options);

@@ -100,7 +100,16 @@ describe('ordinary thread opening evidence', () => {
 
   it('excludes hidden and redacted rows, but uses the row that actually shows grouped content', () => {
     const redacted = message('$redacted', 15);
-    redacted.event.unsigned = { redacted_because: { type: 'm.room.redaction' } };
+    redacted.event.unsigned = {
+      redacted_because: {
+        event_id: '$redaction',
+        type: 'm.room.redaction',
+        sender: writer,
+        origin_server_ts: 16,
+        content: {},
+        unsigned: {},
+      },
+    };
     expect(
       open([root, redacted, first, later], {
         visibleRow: (id) => (id === '$first' ? undefined : id === '$later' ? '$group' : id),
