@@ -421,24 +421,32 @@ test.describe('the Compact cards in motion', () => {
     );
   }
 
-  for (const scope of ['All Threads', 'Space'] as const) {
-    test(`shows a newly synced standalone in the first phone Resolve Back to ${scope}`, async ({
+  for (const { width, scope, peek, offscreen } of [
+    { width: 1280, scope: 'All Threads', peek: false, offscreen: false },
+    { width: 390, scope: 'Space', peek: false, offscreen: true },
+    { width: 390, scope: 'All Threads', peek: true, offscreen: false },
+  ]) {
+    const mode = peek ? 'slide' : width === 390 ? 'phone POP' : 'desktop POP';
+    test(`places newly synced standalones before the Resolve Back cue in ${scope} (${mode})`, async ({
       page,
     }) => {
       test.setTimeout(90_000);
-      await page.setViewportSize({ width: 390, height: 844 });
-      const reader = await registerDisposableUser(
-        `clm_peek_${scope === 'Space' ? 's' : 'a'}_${RUN}`,
-        PASSWORD
-      );
-      const agent = await registerAgentAccount(HOMESERVER, 'helper_peek');
-      const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: 'Resolve queue' });
+      await page.setViewportSize({ width, height: 844 });
+      await recordPlays(page);
+      const reader = await registerDisposableUser(`clm_return_${width}_${Number(peek)}_${RUN}`, PASSWORD);
+      const agent = await registerAgentAccount(HOMESERVER, 'helper_return');
+      const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+        name: 'Resolve queue',
+        invite: [agent.userId],
+      });
       const otherId = await createRoom(HOMESERVER, reader.accessToken, {
         name: 'Fresh messages',
         invite: [agent.userId],
       });
+      await joinRoom(HOMESERVER, agent.accessToken, roomId);
       await joinRoom(HOMESERVER, agent.accessToken, otherId);
       let overview = '/threads/';
+      let scopeKey = 'all-threads';
       if (scope === 'Space') {
         const space = await createRoom(HOMESERVER, reader.accessToken, {
           name: 'Workspace',
@@ -447,22 +455,44 @@ test.describe('the Compact cards in motion', () => {
         await addRoomToSpace(HOMESERVER, reader.accessToken, space, roomId);
         await addRoomToSpace(HOMESERVER, reader.accessToken, space, otherId);
         overview = `/${encodeURIComponent(space)}/threads/`;
+        scopeKey = space;
       }
+      const title = 'Resolve this older thread.';
       const root = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
         msgtype: 'm.text',
-        body: 'Resolve this older thread.',
+        body: title,
+      });
+      await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: 'Reply to index this thread.',
+        'm.relates_to': threadRelation(root),
       });
       await loginWithPassword(page, {
         homeserver: HOMESERVER,
         username: reader.username,
         password: PASSWORD,
       });
+      await seedRoomOverviewState({
+        page,
+        roomId: scopeKey,
+        userId: reader.userId,
+        filterState: { ...createDefaultThreadFilterState(), resolved: 'exclude' },
+      });
       await page.goto(overview);
       const list = page.locator('[data-space-threads-list]');
-      await list.locator(`[data-thread-root-id="${root}"]`).click();
+      const source = list.locator(`[data-thread-root-id="${root}"]`);
+      await expect(source).toBeInViewport();
+      const saved = await list.evaluate((el) => el.scrollTop);
+      await source.click();
       const banner = page.locator('[data-thread-context-banner]');
       await expect(banner).toBeVisible();
-      const body = 'This room has a newly synced message with no replies.';
+      // Enough new rows to put the old top card out of view in the phone POP case.
+      for (let i = 0; i < (offscreen ? 12 : 0); i += 1)
+        await sendRoomMessage(HOMESERVER, agent.accessToken, otherId, {
+          msgtype: 'm.text',
+          body: `Another message ${i}`,
+        });
+      const body = 'The latest message has no replies.';
       const synced = page.waitForResponse(
         async (response) =>
           response.url().includes('/sync?') &&
@@ -477,15 +507,42 @@ test.describe('the Compact cards in motion', () => {
       await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
       await expect(banner.getByRole('button', { name: 'Resolved', exact: true })).toBeVisible();
 
-      // Clicking Back synchronously reveals the real parked page before the route commits.
-      const first = await banner.evaluate((el) => {
-        el.querySelector('button')?.click();
-        const under = document.querySelector('[data-swipe-under-thread] [data-space-threads-list]');
-        return under?.querySelector('[data-thread-root-id]')?.getAttribute('data-thread-root-id');
-      });
-      expect(first).toBe(fresh);
+      // Read painted positions, including translations and the inert departure copy, on the
+      // first visible frame. A settling locator assertion would miss the stale captured slot.
+      const firstFrame = page.evaluate(({ overview, fresh, root, peek, departureSelector }) => {
+        return new Promise<{ top: number; first: string | null; cueAboveLatest: boolean; cue: boolean }>(
+          (resolve) => {
+            const sample = () => {
+              const under = document.querySelector('[data-swipe-under-thread] [data-space-threads-list]');
+              const view = under ?? (location.pathname === overview && document.querySelector('[data-space-threads-list]'));
+              if (view && view.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+                const { top, bottom } = view.getBoundingClientRect();
+                const cards = [...view.querySelectorAll('[data-thread-root-id]')]
+                  .map((card) => ({ id: card.getAttribute('data-thread-root-id'), rect: card.getBoundingClientRect() }))
+                  .filter(({ rect }) => rect.bottom > top && rect.top < bottom && rect.width > 0)
+                  .sort((a, b) => a.rect.top - b.rect.top);
+                const latest = cards.find(({ id }) => id === fresh);
+                const copy = view.parentElement?.querySelector(departureSelector);
+                const cue = copy?.getBoundingClientRect() ?? cards.find(({ id }) => id === root)?.rect;
+                if (cards.length || cue) {
+                  resolve({ top: view.scrollTop, first: cards[0]?.id ?? null, cueAboveLatest: !!cue && !!latest && cue.top < latest.rect.bottom - 1, cue: !!cue });
+                  return;
+                }
+              }
+              requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+            if (peek) document.querySelector<HTMLButtonElement>('[data-thread-context-banner] button')?.click();
+            else history.back();
+          }
+        );
+      }, { overview, fresh, root, peek, departureSelector: DEPARTURE });
+      expect(await firstFrame).toEqual({ top: saved, first: fresh, cueAboveLatest: false, cue: !offscreen });
       await expect(page).toHaveURL(/\/threads\/?$/);
-      await expect(list.locator(`[data-thread-root-id="${fresh}"]`)).toBeVisible();
+      await expect(source).toHaveCount(0);
+      if (!offscreen) await expect.poll(async () => (await motionPlays(page)).filter(({ left, property }) => left && property === 'check').length).toBe(1);
+      await expect(page.locator(DEPARTURE)).toHaveCount(0);
+      expect((await motionPlays(page)).filter(({ left, property }) => left && property === 'check')).toHaveLength(offscreen ? 0 : 1);
     });
   }
 });
