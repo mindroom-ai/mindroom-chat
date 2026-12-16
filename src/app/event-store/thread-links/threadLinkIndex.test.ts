@@ -335,7 +335,7 @@ it('decrypts a quiet cached-sync marker even without its root or a timeline plac
   ]);
 });
 
-it('rechecks the counterpart after a limited sync skips a one-sided unlink', async () => {
+it('rechecks the counterpart across gaps without forgetting an observed unlink', async () => {
   const gap = deferred<Response>();
   const encrypted = {
     ...b,
@@ -416,6 +416,18 @@ it('rechecks the counterpart after a limited sync skips a one-sided unlink', asy
   expect(lookups.some((path) => path.endsWith(counterpart))).toBe(true);
   expect(index.connections(source)).toEqual([]);
   expect(index.unpairedIds(source).size).toBe(0);
+
+  // Following another gap, the server withholds the previously observed unlink.
+  mx.store.storeAccountDataEvents([
+    new MatrixEvent({
+      type: EventType.IgnoredUserList,
+      content: { ignored_users: { [fixture.unlink.sender]: {} } },
+    }),
+  ]);
+  recent = [b];
+  notes.resetLiveTimeline('after-ignore', null);
+  await visit();
+  expect(index.connections(source)).toEqual([]);
 });
 
 it('removes a detached history half when its author redacts it over sync', async () => {

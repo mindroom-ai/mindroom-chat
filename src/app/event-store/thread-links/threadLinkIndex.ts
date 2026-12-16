@@ -186,7 +186,10 @@ function createIndex(mx: MatrixClient) {
     invalidate: (roomId: string) => {
       const data = rooms.get(roomId);
       if (!data) return;
-      data.markers.clear();
+      // A gap can hide an unlink, but isn't evidence that an observed unlink was redacted.
+      for (const [id, marker] of data.markers) {
+        if (marker.op === 'link') data.markers.delete(id);
+      }
       // SDK key retries can emit after the timeline and its evidence are gone.
       data.pending = new WeakSet();
       // Even an empty room projection can have a discovery request in flight.
@@ -233,7 +236,6 @@ export function observeThreadLinks(mx: MatrixClient) {
     if (!event.status && isEventId(id)) index.redact(room.roomId, id);
   };
   const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (room, timelineSet) => {
-    // A gap can hide an unlink. The old halves are no longer evidence of a current pair.
     if (room && timelineSet === room.getUnfilteredTimelineSet()) index.invalidate(room.roomId);
   };
   const onSyncEvent = (event: MatrixEvent) => {
