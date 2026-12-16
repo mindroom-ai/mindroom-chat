@@ -21,6 +21,8 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 import { RunErrorCard } from '../messages/agent-run/RunErrorCard';
 import { PasteInlinePreview } from '../messages/content/PasteInlinePreview';
+import { VoiceAudioContent } from '../messages/content/VoiceAudioContent';
+import { voiceAudioPlayback } from '../messages/content/voice/voiceAudioPlayback';
 import { InlineImage } from '../messages/html/InlineImage';
 import { getReactCustomHtmlParser } from '../messages/html/react-custom-html-parser';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -933,6 +935,36 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     expect(scrollElement.scrollTop).toBe(0);
     expect(scrollElement.querySelector('iframe')?.title).toBe('Example video');
+  });
+
+  it('keeps voice playback controls in view when the rest of the thread arrives', async () => {
+    const client = createClient({ baseUrl: 'https://example.org' });
+    const startPlayback = vi
+      .spyOn(voiceAudioPlayback, 'togglePlay')
+      .mockImplementation(() => undefined);
+    const { scrollElement, render } = await mountThread(
+      undefined,
+      true,
+      'visible',
+      <MatrixClientProvider value={client}>
+        <VoiceAudioContent
+          mimeType="audio/ogg"
+          url="mxc://example.org/voice"
+          info={{ duration: 1000 }}
+        />
+      </MatrixClientProvider>
+    );
+    const play = within(scrollElement).getByRole('button', { name: 'Play voice message' });
+    fireEvent.pointerDown(play, { pointerId: 1 });
+    fireEvent.pointerUp(play, { pointerId: 1 });
+    await Promise.resolve();
+    flushSync(() => play.click());
+    expect(startPlayback).toHaveBeenCalledOnce();
+
+    render(['$root', '$latest', ...PAGE_ONE]);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(scrollElement.scrollTop).toBe(0);
+    expect(play.isConnected).toBe(true);
   });
 
   it('keeps an inline image viewer and its return focus through hydration', async () => {
