@@ -31,6 +31,7 @@ import {
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 
@@ -324,6 +325,36 @@ describe('Thread Peek on message links', () => {
       expect(f.request).not.toHaveBeenCalled();
     }
   );
+
+  it.each([ROOT, '$south'])('shows the grouped attachment preview for %s', async (id) => {
+    vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+    const part = { version: 2, id: 'photos', total: 2, role: 'attachment' };
+    const photos = ['north', 'south'].map((side, index) =>
+      event(`$${side}`, `${side}.png`, {
+        root: ROOT,
+        ts: 30 + index,
+        content: {
+          msgtype: 'm.image',
+          url: `mxc://example.org/${side}`,
+          'io.mindroom.submission': { ...part, more: index === 0, index },
+        },
+      })
+    );
+    await act(async () => {
+      for (const reply of [f.first, ...photos]) {
+        f.thread.timelineSet.addLiveEvent(reply, { addToState: false });
+      }
+    });
+    vi.spyOn(f.thread, 'length', 'get').mockReturnValue(3);
+    render(f.view(renderMatrixMention(f.mx, SOURCE, href(id), props, 'Read update')));
+    const card = openPeek();
+    expect(card.getByText(id === ROOT ? 'north.png' : 'south.png')).toBeTruthy();
+    expect(card.queryByRole('img')).toBeNull();
+    expect(card.getByText('2 replies')).toBeTruthy();
+    expect(card.getByRole('link', { name: 'Open thread' }).getAttribute('href')).toBe(
+      withSearchParam(getHomeRoomPath(TARGET, id === ROOT ? undefined : id), { threadId: ROOT })
+    );
+  });
 
   it('keeps a non-thread link’s title after a miss until the pointer leaves', () => {
     const lookUp = vi.spyOn(f.room, 'getThreads');

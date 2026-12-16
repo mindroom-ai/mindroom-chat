@@ -208,7 +208,7 @@ export function ThreadPeek({
   let selected: ReturnType<typeof resolveReply>;
   if (linkedReplyId) {
     const linked = cachedCopies.find((event) => event.getId() === linkedReplyId);
-    selected = linked && resolveReply(linked);
+    selected = linked && resolveVisibleReply(linked);
   } else {
     let newestActivity = -Infinity;
     // Retention can fill in for an ineligible SDK summary, or revise the same ID, not both.
