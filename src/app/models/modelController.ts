@@ -1146,7 +1146,7 @@ export class ModelController {
     const eventId = event.getId();
     const { typedCommands } = scope;
     if (eventId && typeof body === 'string' && /^[!/]model(\s|$)/i.test(body.trim())) {
-      if (!scope.listeners.size) return;
+      if (!scope.listeners.size && !this.currentRoomOffer(scope)) return;
       typedCommands.add(eventId);
       if (typedCommands.size > 4) {
         const [oldest] = typedCommands;

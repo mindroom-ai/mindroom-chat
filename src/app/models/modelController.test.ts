@@ -3018,8 +3018,10 @@ describe('model mutation acknowledgement', () => {
   it.each([
     ['!model', 'open'],
     ['/model', 'open'],
-    ['!model', 'away'],
-    ['/model', 'away'],
+    ['!model', 'away after command'],
+    ['/model', 'away after command'],
+    ['!model', 'away before command'],
+    ['/model', 'away before command'],
   ])('drops an offer pick after a %s reply while %s', async (command, view) => {
     const h = setup();
     const { roomId } = h.room;
@@ -3057,8 +3059,9 @@ describe('model mutation acknowledgement', () => {
     expect(badges()).toEqual([{ provider: 'openai', id: 'a' }]);
 
     const previousQuery = h.request().request_id;
+    if (view === 'away before command') leave();
     h.message(viewer, `${command} deep`, '$typed');
-    if (view === 'away') leave();
+    if (view === 'away after command') leave();
     if (command === '!model') {
       h.ack(
         { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
@@ -3070,7 +3073,7 @@ describe('model mutation acknowledgement', () => {
         isFallback: false,
       });
     }
-    if (view === 'away') {
+    if (view !== 'open') {
       await flush();
       expect(h.request().request_id).toBe(previousQuery);
       h.controller.subscribe(h.room, '$root', () => {});
