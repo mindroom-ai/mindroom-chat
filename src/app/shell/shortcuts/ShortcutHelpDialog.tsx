@@ -92,6 +92,8 @@ const COMMAND_ICONS = {
   settingsSearch: Icons.Search,
 } satisfies Record<ShortcutId, IconSrc>;
 
+const DIRECTIONAL: ShortcutId[] = ['roomList', 'leaveThread', 'undoResolve', 'send', 'newLine'];
+
 function KeyCaps({ caps }: { caps: readonly string[] }) {
   return (
     <span dir="ltr" className={css.KeyCaps}>
@@ -118,10 +120,10 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
   const voiceSwitchId = useId();
   const [voiceKeyOn, setVoiceKeyOn] = useSetting(settingsAtom, 'voiceHoldShortcut');
   // With Enter for new lines, ⌘ or Ctrl and Enter sends.
-  const enterForNewline = useSettingValue(settingsAtom, 'enterForNewline');
+  const enterAddsNewline = useSettingValue(settingsAtom, 'enterForNewline') || mobileOrTablet();
   const capsOf = (id: ShortcutId): string[] => {
-    if (enterForNewline && id === 'send') return keyCapsOf('mod+enter', apple);
-    if (enterForNewline && id === 'newLine') return keyCapsOf('enter', apple);
+    if (enterAddsNewline && id === 'send') return keyCapsOf('mod+enter', apple);
+    if (enterAddsNewline && id === 'newLine') return keyCapsOf('enter', apple);
     return shortcutKeyCaps(id, apple);
   };
 
@@ -181,6 +183,12 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
             spellCheck={false}
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && query !== '') {
+                event.preventDefault();
+                setQuery('');
+              }
+            }}
           />
         </div>
         <SheetScrollArea id={resultsId} scrollRef={scrollRef} tabIndex={0}>
@@ -205,6 +213,7 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
                           size="100"
                           src={COMMAND_ICONS[id]}
                           className={css.HelpRowIcon}
+                          data-directional={DIRECTIONAL.includes(id) || undefined}
                           aria-hidden
                         />
                         <div className={css.HelpBinding}>

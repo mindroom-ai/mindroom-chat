@@ -62,9 +62,22 @@ it('focuses and filters on narrow desktops, then restores focus on dismissal', a
   expect(search.value).toBe('');
   expect(help.getAllByRole('heading', { level: 3 })).toHaveLength(4);
 
+  fireEvent.change(search, { target: { value: 'Find next' } });
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(search.value).toBe('');
+  expect(document.activeElement).toBe(search);
+
   fireEvent.keyDown(search, { key: 'Escape' });
   expect(onClose).toHaveBeenCalledOnce();
   await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+it.each(['roomList', 'send'])('marks the %s icon as directional, not its keys', (id) => {
+  render(<ShortcutHelpDialog onClose={vi.fn()} />);
+  const row = screen.getByRole('dialog').querySelector(`[data-shortcut-row="${id}"]`);
+  expect(row?.querySelector('[data-directional] svg, svg[data-directional]')).toBeTruthy();
+  expect(row?.querySelector('[dir="ltr"] kbd')?.closest('[data-directional]')).toBeNull();
 });
 
 it.each([
@@ -75,7 +88,7 @@ it.each([
     platform: 'MacIntel',
     layout: ScreenSize.Tablet,
   },
-])('does not autofocus search on $device', ({ userAgent, platform, layout }) => {
+])('shows composer keys without autofocus on $device', ({ userAgent, platform, layout }) => {
   vi.stubGlobal('navigator', { userAgent, platform, maxTouchPoints: 5 });
   render(
     <ScreenSizeProvider value={layout}>
@@ -84,4 +97,9 @@ it.each([
   );
   const search = screen.getByRole('searchbox');
   expect(document.activeElement).not.toBe(search);
+  const help = screen.getByRole('dialog');
+  const caps = (id: string) =>
+    Array.from(help.querySelectorAll(`[data-shortcut-row="${id}"] kbd`), (key) => key.textContent);
+  expect(caps('send')).toEqual(['⌘', '↵']);
+  expect(caps('newLine')).toEqual(['↵']);
 });
