@@ -684,6 +684,7 @@ describe('useThemePalette', () => {
     apply('#006B00');
     const { result } = renderHook(() => ({ name: useThemeName(), palette: useThemePalette() }));
     expect(result.current.name).toBe('light');
+    expect(result.current.palette.surfaceVariant).toBe('#EAEAEA');
     expect(result.current.palette.primary).toBe('#006b00');
     expect(readCanvasTheme('light').accent).toBe(result.current.palette.primary);
     act(() => apply('#800000'));

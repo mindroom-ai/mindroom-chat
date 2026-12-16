@@ -11,6 +11,7 @@ import {
   inDarkTheme,
 } from '../preferences/themeNames';
 import { DEFAULT_SETTINGS } from '../preferences/settings';
+import { themePaletteField } from './themePalette';
 
 // Read the actual rules and resolved palette values, not a second table of expected colors.
 const rules = new Map<string, StyleRule>();
@@ -126,27 +127,65 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
   }
 });
 
-it.each(['light', 'dark'] as const)(
-  'keeps any workspace accent readable in %s conversations',
-  async (kind) => {
+it.each([
+  [
+    'light',
+    [
+      ['#F8F8F8', '#EDEDEE', '#E1E1E1', '#E4E4E4', '#1D1C1D'],
+      ['#FFFFFF', '#F4F4F4', '#E7E7E7', '#EAEAEA', '#1D1C1D'],
+      ['#EAEAEA', '#E0E0E0', '#D5D5D5', '#D8D8D8', '#1D1C1D'],
+    ],
+  ],
+  [
+    'dark',
+    [
+      ['#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8'],
+      ['#1A1D21', '#2B2E32', '#424548', '#373A3E', '#F8F8F8'],
+      ['#212428', '#323538', '#484A4E', '#3C3F43', '#F8F8F8'],
+    ],
+  ],
+] as const)(
+  'uses Slack neutrals with readable workspace accents in %s conversations',
+  async (kind, expected) => {
     const { THEMES, resolveAppTheme, resolveDeploymentThemes } = await import('./useTheme');
-    const { readingSurfaces, themePalettes } = await import('./colors.css');
     const deployment = resolveDeploymentThemes({
       customTheme: { palette: { Primary: { Main: '#777' } } },
     });
+    const groups = ['Background', 'Surface', 'SurfaceVariant'] as const;
+    const tokens = [
+      'Container',
+      'ContainerHover',
+      'ContainerActive',
+      'ContainerLine',
+      'OnContainer',
+    ] as const;
     for (const workspace of [...THEMES, deployment.customTheme!]) {
       const reading = resolveAppTheme(
-        { ...DEFAULT_SETTINGS, conversationAppearance: kind },
+        { ...DEFAULT_SETTINGS, applyThemeToConversations: false, conversationAppearance: kind },
         deployment,
         kind,
         workspace.id
       );
       expect(reading.kind).toBe(kind);
-      expect(reading.workspace ?? reading).toBe(workspace);
-      const palette = reading.themePalette ?? themePalettes[kind];
-      expect(palette.surface).toBe(themePalettes[kind].surface);
-      for (const group of readingSurfaces[kind]) {
-        for (const surface of [group.Container, group.ContainerHover, group.ContainerActive]) {
+      expect(reading.workspace).toBe(workspace);
+      expect(reading.pageColor).toBe(expected[0][0]);
+      expect(reading.classNames).not.toContain(themeClasses[kind]);
+      const palette = reading.themePalette;
+      const vars = reading.classNames
+        .map((selector) => (rules.get(selector) ?? rules.get(`.${selector}`))?.vars)
+        .find(Boolean);
+      if (!palette || !vars) throw new Error(`Missing ${kind} conversation palette`);
+
+      for (const [index, name] of groups.entries()) {
+        const shades = tokens.map((token) => {
+          const ref = color[name][token];
+          const value = vars[ref] ?? vars[ref.slice(4, -1)] ?? '';
+          const field = themePaletteField(name, token);
+          if (field) expect(palette[field]).toBe(value);
+          return value;
+        });
+        expect(shades, name).toEqual(expected[index]);
+        for (const surface of shades.slice(0, 3)) {
           contrast(palette.primary, surface, workspace.name);
         }
       }
