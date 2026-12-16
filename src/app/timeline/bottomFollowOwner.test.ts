@@ -40,21 +40,48 @@ describe('bottom follow requests', () => {
     const choice = { eventId: '$first', incomplete: true };
     expect(owner.resolveThreadOpening('a', choice)).toBe(true);
     owner.disarm(); // Load Older takes over.
-    expect(owner.hasThreadOpeningGap('a')).toBe(true);
+    expect(owner.threadReadProtection('a')).toBe('gap');
     expect(owner.reachRecoveredThreadEdge('a')).toBe(false);
     expect(owner.isFollowing(edge)).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('b')).toBe(false);
     expect(owner.confirmThreadOpeningCoverage('a')).toBe(true);
-    expect(owner.hasThreadOpeningGap('a')).toBe(false);
     expect(owner.threadDestination('a')).toBe(choice);
     expect(owner.isOpeningThread('a')).toBe(false);
-    expect(owner.blocksThreadOpeningRead('a')).toBe(true);
+    expect(owner.threadReadProtection('a')).toBe('unreached');
     expect(owner.isFollowing(edge)).toBe(false);
     expect(owner.reachRecoveredThreadEdge('b')).toBe(false);
     expect(owner.reachRecoveredThreadEdge('a')).toBe(true);
-    expect(owner.blocksThreadOpeningRead('a')).toBe(false);
+    expect(owner.threadReadProtection('a')).toBe('end');
     expect(owner.isFollowing({ ...edge, scrollTop: 0 })).toBe(false);
     expect(owner.isFollowing(edge)).toBe(true);
+  });
+
+  it('continues an explicit Latest only into its intended permalink replacement', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('permalink', 'target');
+    owner.carryLatestTo('bare');
+    owner.arm();
+    expect(owner.isOpeningThreadAtLatest('bare', 'pending')).toBe(true);
+    expect(owner.threadDestination('other', 'pending')).toBe('pending');
+    owner.commitThreadVisit('bare', 'pending');
+    expect(owner.isOpeningThreadAtLatest('bare')).toBe(true);
+    expect(owner.allowsThreadGapRead()).toBe(true);
+    expect(owner.resolveThreadOpening('bare', 'gap')).toBe(false);
+    owner.commitThreadVisit('other', 'pending');
+    expect(owner.allowsThreadGapRead()).toBe(false);
+    owner.commitThreadVisit('bare', 'pending');
+    expect(owner.threadDestination('bare')).toBe('pending');
+  });
+
+  it('restores unread receipt protection without starting another placement', () => {
+    const owner = createBottomFollowOwner();
+    owner.commitThreadVisit('a', 'restore', 'end');
+    owner.commitThreadVisit('a', 'pending'); // Restore offset completed.
+    expect(owner.threadDestination('a')).toBe('restore');
+    expect(owner.threadReadProtection('a')).toBe('end');
+    expect(owner.isOpeningThread('a')).toBe(false);
+    owner.commitThreadVisit('b', 'target', 'end');
+    expect(owner.threadReadProtection('b')).toBeUndefined();
   });
 
   it.each(['target', 'restore'] as const)('does not upgrade a %s visit to Latest', (place) => {

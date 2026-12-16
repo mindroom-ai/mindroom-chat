@@ -324,7 +324,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
-  const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
+  const visit = JSON.stringify([viewKey, eventId, forkAt]);
   // Completing a restored place does not open the same visit at the bottom. Fork previews
   // can place their last row, but do not seed the parent viewport at the end.
   const openingAtLatest = bottomFollow.isOpeningThreadAtLatest(visit, initialDestination);
@@ -332,14 +332,15 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const unreadOpening = typeof openingDestination === 'object' ? openingDestination : undefined;
   const unreadMarkerRef = useRef<HTMLDivElement>(null);
   const unreadIndex = unreadOpening && threadEventIndexMap.get(unreadOpening.eventId);
-  const incompleteOpening = bottomFollow.hasThreadOpeningGap(visit);
-  const blocksOpeningRead = bottomFollow.blocksThreadOpeningRead(visit);
-  const mayHaveOpeningUnread =
-    !!unreadOpening || openingDestination === 'pending' || openingDestination === 'gap';
+  const restoredProtection = restore?.readProtection;
+  const readProtection = bottomFollow.threadReadProtection(visit, restoredProtection);
+  const incompleteOpening = readProtection === 'gap';
+  const blocksOpeningRead = incompleteOpening || readProtection === 'unreached';
+  const mayHaveOpeningUnread = !!readProtection || openingDestination === 'pending';
   const opensAtLatest = openingAtLatest && !forkAt;
   useLayoutEffect(() => {
-    bottomFollow.commitThreadVisit(visit, initialDestination);
-  }, [bottomFollow, visit, initialDestination]);
+    bottomFollow.commitThreadVisit(visit, initialDestination, restoredProtection);
+  }, [bottomFollow, visit, initialDestination, restoredProtection]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -911,7 +912,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       events: ownThreadEvents,
       complete,
       tailComplete,
-      connectedTail: thread && threadTailLoaded && !complete ? getThreadTimelineEvents(thread) : [],
+      connectedTail:
+        thread && threadTailLoaded && !threadState.canPaginateThreadFront
+          ? getThreadTimelineEvents(thread)
+          : [],
     };
   }, [
     history.backwardBoundaryConfirmed,
@@ -923,6 +927,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents.length,
     threadId,
     thread,
+    threadState.canPaginateThreadFront,
     threadTailLoaded,
     timelineAtLiveEnd,
     viewerId,
@@ -932,9 +937,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     if (!bottomFollow.isOpeningThread(visit) || bottomFollow.threadDestination(visit) !== 'pending')
       return false;
     // A replayed sync can be missing a receipt this device just sent before a reload.
-    if (!openingHistory || (!deadline && (!serverSyncApplied || !open.settled))) return false;
+    if (!openingHistory || (!deadline && !serverSyncApplied)) return false;
     const choice = resolveThreadOpening({
       ...openingHistory,
+      requireReceiptInTail: !deadline && !open.settled,
       visibleRow: (id, event) => {
         const anchor = attachmentSends.anchorByTail.get(id);
         if (anchor && threadEventIndexMap.has(anchor)) return anchor;
@@ -945,7 +951,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           : undefined;
       },
     });
-    if (!bottomFollow.resolveThreadOpening(visit, choice)) return false;
+    if (!choice || !bottomFollow.resolveThreadOpening(visit, choice)) return false;
     forceLayoutRender();
     return true;
   };
@@ -1090,7 +1096,13 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => (coldUnread ? subscribeLongTextHydration(mx, forceLayoutRender) : undefined),
     [coldUnread, mx]
   );
-  useThreadReadingPlace(threadReadingMemory, scrollElement, restoring, atLiveEndRef);
+  useThreadReadingPlace(
+    threadReadingMemory,
+    scrollElement,
+    restoring,
+    atLiveEndRef,
+    bottomFollow.allowsThreadGapRead() ? undefined : readProtection
+  );
   const itemCount = threadEvents.length + threadLeadingOffset;
   const threadHiddenIds = useMemo(() => {
     const extra = [
@@ -1359,7 +1371,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           // A choice made in this commit still needs its own render to place the viewport.
           if (openingDestination === 'pending')
             return bottomFollow.threadDestination(visit) !== 'pending' || decideOpening(true);
-          if (!openingAtLatest && bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
+          if (openingAtLatest) return true; // Latest still needs its mounted last tile.
+          if (bottomFollow.isOpeningThread(visit)) bottomFollow.disarm();
           return false;
         },
     rows: threadEvents,
@@ -1784,6 +1797,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         const target = session.targets.getPending();
         if (target?.restoreOffset !== undefined) session.targets.discard(target.requestId);
         readingPlace.current?.finish();
+        if (eventId && !forkAt) bottomFollow.carryLatestTo(JSON.stringify([viewKey, undefined, forkAt]));
         handleJumpToLatestTap();
         forceLayoutRender();
       }}

@@ -20,6 +20,20 @@ vi.mock('../../threads/open/threadOpenCacheFirst', async (importOriginal) => {
   };
 });
 
+const refreshGates = new Map<string, Promise<void>>();
+vi.mock('../../threads/open/threadOpenCacheController', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../threads/open/threadOpenCacheController')>();
+  return {
+    ...actual,
+    refreshLatestThreadSlice: async (
+      ...args: Parameters<typeof actual.refreshLatestThreadSlice>
+    ) => {
+      await refreshGates.get(args[1]);
+      return actual.refreshLatestThreadSlice(...args);
+    },
+  };
+});
+
 import {
   create,
   createControlledRoomTimelineHarness,
@@ -151,7 +165,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     });
 
     let releaseOpen!: () => void;
-    threadOpenGates.set(
+    refreshGates.set(
       threadId,
       new Promise<void>((resolve) => {
         releaseOpen = resolve;
@@ -175,8 +189,9 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
         await flushAsyncWork(5);
       });
 
-      // With history still parked, the ordinary open must not assume a Latest destination.
-      expect(scrollToBottomMock).not.toHaveBeenCalled();
+      // The verified live receipt is enough to place the warm preview before refresh completes.
+      expect(scrollToBottomMock).toHaveBeenCalled();
+      scrollToBottomMock.mockClear();
       scrollElement.setNativeScrollTop(3400);
       scrollElement.dispatch(Object.assign(new Event('wheel'), { deltaY: -80 }));
       scrollElement.setNativeScrollTop(3320);
@@ -203,7 +218,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
       expect(scrollToBottomMock.mock.calls).toEqual([]);
     } finally {
       releaseOpen();
-      threadOpenGates.delete(threadId);
+      refreshGates.delete(threadId);
       act(() => {
         renderer?.unmount();
       });

@@ -23,8 +23,9 @@ export const requestBottomPin = (
 
 type Geometry = Parameters<typeof isAtLatestEdge>[0];
 type InitialDestination = 'latest' | 'target' | 'restore' | 'none' | 'pending';
+export type ThreadReadProtection = 'end' | 'gap' | 'unreached';
 type ThreadOpeningDestination = InitialDestination | ThreadOpeningChoice;
-const automaticallyPlaced = (destination: InitialDestination) =>
+const automaticallyPlaced = (destination: ThreadOpeningDestination) =>
   destination === 'latest' || destination === 'pending';
 
 /** Explicit intent may cross a gap; otherwise only the actual latest edge follows. */
@@ -35,8 +36,9 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let threadVisit: string | undefined;
   let destination: ThreadOpeningDestination = 'none';
   let opening = false;
-  let threadReadBlock: 'gap' | 'unreached' | undefined;
-  let deliberateLatest = false;
+  let readProtection: ThreadReadProtection | undefined;
+  // A permalink replacement can carry this explicit choice to exactly one visit.
+  let deliberateLatest: boolean | string = false;
   let contact: object | undefined;
   const rowLayers = new Set<object>();
   let onRowLayersClosed: (() => void) | undefined;
@@ -48,26 +50,33 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     revision += 1;
   };
   const threadDestination = (visit: string, nextVisit: InitialDestination = 'none') =>
-    threadVisit === visit ? destination : nextVisit;
+    threadVisit === visit ? destination : deliberateLatest === visit ? 'latest' : nextVisit;
   // Only the render planning the next visit can use the route's initial destination.
   const isOpeningThread = (visit: string, nextVisit: InitialDestination = 'none') =>
-    threadVisit === visit ? opening : automaticallyPlaced(nextVisit);
-  const allowsThreadGapRead = () => deliberateLatest;
+    threadVisit === visit ? opening : automaticallyPlaced(threadDestination(visit, nextVisit));
+  const allowsThreadGapRead = () => deliberateLatest !== false;
   const mayFollowThreadEdge = () =>
-    deliberateLatest ||
-    (!threadReadBlock &&
+    allowsThreadGapRead() ||
+    ((readProtection === undefined || readProtection === 'end') &&
       !(opening && (typeof destination === 'object' || destination === 'pending')));
   return {
-    commitThreadVisit: (visit: string, initialDestination: InitialDestination) => {
+    commitThreadVisit: (
+      visit: string,
+      initialDestination: InitialDestination,
+      restoredProtection?: ThreadReadProtection
+    ) => {
       if (threadVisit === visit) return;
+      destination = threadDestination(visit, initialDestination);
       threadVisit = visit;
       cancelPins();
-      destination = initialDestination;
-      opening = automaticallyPlaced(initialDestination);
-      threadReadBlock = undefined;
-      deliberateLatest = false;
+      opening = automaticallyPlaced(destination);
+      readProtection = destination === 'restore' ? restoredProtection : undefined;
+      deliberateLatest = deliberateLatest === visit;
       contact = undefined;
       rowLayers.clear();
+    },
+    carryLatestTo: (visit: string) => {
+      deliberateLatest = visit;
     },
     isOpeningThread,
     isOpeningThreadAtLatest: (visit: string, nextVisit: InitialDestination = 'none') =>
@@ -76,21 +85,25 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     resolveThreadOpening: (visit: string, choice: ThreadOpeningChoice) => {
       if (threadVisit !== visit || !opening || destination !== 'pending') return false;
       destination = choice;
-      if (choice === 'gap' || (typeof choice === 'object' && choice.incomplete))
-        threadReadBlock = 'gap';
+      readProtection =
+        choice === 'gap' || (typeof choice === 'object' && choice.incomplete)
+          ? 'gap'
+          : typeof choice === 'object'
+            ? 'end'
+            : undefined;
       return true;
     },
-    hasThreadOpeningGap: (visit: string) => threadVisit === visit && threadReadBlock === 'gap',
-    blocksThreadOpeningRead: (visit: string) => threadVisit === visit && !!threadReadBlock,
+    threadReadProtection: (visit: string, restoredProtection?: ThreadReadProtection) =>
+      threadVisit === visit ? readProtection : restoredProtection,
     confirmThreadOpeningCoverage: (visit: string) => {
-      if (threadVisit !== visit || opening || threadReadBlock !== 'gap') return false;
+      if (threadVisit !== visit || opening || readProtection !== 'gap') return false;
       // A prepend can preserve the fallback's edge, leaving recovered unread rows above it.
-      threadReadBlock = 'unreached';
+      readProtection = 'unreached';
       return true;
     },
     reachRecoveredThreadEdge: (visit: string) => {
-      if (threadVisit !== visit || threadReadBlock !== 'unreached') return false;
-      threadReadBlock = undefined;
+      if (threadVisit !== visit || readProtection !== 'unreached') return false;
+      readProtection = 'end';
       return true;
     },
     completeUnreadPlacement: (visit: string) => {
@@ -131,7 +144,7 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
     hasActiveRowLayer,
     arm: (kind?: 'own-send') => {
       opening = false;
-      deliberateLatest = true;
+      deliberateLatest ||= true;
       if (kind !== 'own-send') contact = undefined;
       rowLayers.clear();
       intent = kind === 'own-send' ? 'own-send' : 'explicit';

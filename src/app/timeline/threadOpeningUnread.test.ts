@@ -31,12 +31,14 @@ const open = (
     threadReceipt,
     rootRead = true,
     complete = true,
+    requireReceiptInTail = false,
     connectedTail = events,
     visibleRow = (id: string) => id,
   }: {
     threadReceipt?: string;
     rootRead?: boolean;
     complete?: boolean;
+    requireReceiptInTail?: boolean;
     connectedTail?: MatrixEvent[];
     visibleRow?: (id: string) => string | undefined;
   } = {}
@@ -65,6 +67,7 @@ const open = (
     events,
     complete,
     tailComplete: true,
+    requireReceiptInTail,
     connectedTail,
     visibleRow,
   });
@@ -128,6 +131,18 @@ describe('ordinary thread opening evidence', () => {
     expect(
       open(events, { complete: false, threadReceipt: '$first', connectedTail: [later, newest] })
     ).toEqual(unread('$later', true));
+  });
+
+  it('can decide before refresh only with a verified receipt in the connected tail', () => {
+    const events = [root, first, later];
+    const early = { complete: false, requireReceiptInTail: true };
+    expect(open(events, { ...early, threadReceipt: '$later' })).toBe('latest');
+    expect(open(events, { ...early, threadReceipt: '$first' })).toEqual(unread('$later'));
+    expect(open(events, { ...early, threadReceipt: '$missing' })).toBeUndefined();
+    expect(open(events, { ...early, complete: true })).toBeUndefined();
+    expect(
+      open(events, { ...early, threadReceipt: '$later', connectedTail: [first] })
+    ).toBeUndefined();
   });
 
   it('distinguishes a verified gap candidate, an unknown receipt, and no receipt', () => {

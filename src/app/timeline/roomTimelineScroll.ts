@@ -1,4 +1,4 @@
-import type { ScrollToBottomState } from './bottomFollowOwner';
+import type { ScrollToBottomState, ThreadReadProtection } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -137,7 +137,11 @@ const readRoomRowsPlace = (
   return place;
 };
 
-export type ThreadReadingPlace = { eventId: string; offset: number };
+export type ThreadReadingPlace = {
+  eventId: string;
+  offset: number;
+  readProtection?: ThreadReadProtection;
+};
 export type ThreadReadingMemory = { place?: ThreadReadingPlace; capture?: () => void };
 
 /** A handoff target is read once per conversation view. A permalink or Latest supersedes it. */
@@ -158,8 +162,10 @@ export const useThreadReadingPlace = (
   memory: ThreadReadingMemory | undefined,
   scrollElement: HTMLElement | null,
   suspended: boolean,
-  atLiveEndRef: MutableRefObject<boolean>
+  atLiveEndRef: MutableRefObject<boolean>,
+  readProtection?: ThreadReadProtection
 ) => {
+  const protectionRef = useLatestRef(readProtection);
   useLayoutEffect(() => {
     if (!memory || !scrollElement || suspended) return undefined;
     const capture = () => {
@@ -175,7 +181,12 @@ export const useThreadReadingPlace = (
         if (!eventId?.startsWith('$')) continue;
         const box = row.getBoundingClientRect();
         if (box.bottom > top && box.top < view.bottom) {
-          memory.place = { eventId, offset: box.top - top };
+          const protection = protectionRef.current;
+          memory.place = {
+            eventId,
+            offset: box.top - top,
+            ...(protection && { readProtection: protection }),
+          };
           return;
         }
       }
@@ -192,7 +203,7 @@ export const useThreadReadingPlace = (
       if (memory.capture === forMove) memory.capture = undefined;
       scrollElement.removeEventListener('scroll', capture);
     };
-  }, [atLiveEndRef, memory, scrollElement, suspended]);
+  }, [atLiveEndRef, memory, protectionRef, scrollElement, suspended]);
 };
 
 /**

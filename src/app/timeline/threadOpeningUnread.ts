@@ -52,22 +52,36 @@ export const readThreadOpeningEvidence = ({
   });
   // A verified reply/receipt target in the connected live window proves the rest of the
   // unread range is loaded, even if older pages (or a detached target) are still missing.
-  const coversUnreadRange =
-    complete ||
-    (tailComplete &&
-      connectedTail.some((event) => {
-        const id = event.getId();
-        return id !== undefined && id !== threadId && evidence.readPositions.has(id);
-      }));
-  return { replies, evidence, incomplete: unresolved || !coversUnreadRange, unresolved };
+  const receiptInTail =
+    tailComplete &&
+    connectedTail.some((event) => {
+      const id = event.getId();
+      return id !== undefined && id !== threadId && evidence.readPositions.has(id);
+    });
+  return {
+    replies,
+    evidence,
+    incomplete: unresolved || !(complete || receiptInTail),
+    unresolved,
+    receiptInTail,
+  };
 };
 
 /** Choose the anchor once, from renderable history rather than detached permalink previews. */
-export const resolveThreadOpening = (
-  history: OpeningHistory & { visibleRow: (id: string, event: MatrixEvent) => string | undefined }
-): ThreadOpeningChoice => {
-  const { room, threadId, viewerId, events, tailComplete, visibleRow } = history;
-  const { replies, evidence, incomplete, unresolved } = readThreadOpeningEvidence(history);
+export const resolveThreadOpening = ({
+  visibleRow,
+  requireReceiptInTail = false,
+  ...history
+}: OpeningHistory & {
+  visibleRow: (id: string, event: MatrixEvent) => string | undefined;
+  requireReceiptInTail?: boolean;
+}): ThreadOpeningChoice | undefined => {
+  const { room, threadId, viewerId, events, tailComplete } = history;
+  const { replies, evidence, incomplete, unresolved, receiptInTail } =
+    readThreadOpeningEvidence(history);
+  // While older history is still loading, only a verified position in the live window
+  // can establish the opening before the session settles.
+  if (requireReceiptInTail && (!receiptInTail || unresolved)) return undefined;
   const root = events.find((event) => event.getId() === threadId);
   if (root && !isRowlessTimelineEvent(root) && isMainTimelineMessageUnread(room, root, viewerId)) {
     const eventId = visibleRow(threadId, root);

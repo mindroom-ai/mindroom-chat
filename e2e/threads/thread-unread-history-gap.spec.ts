@@ -24,7 +24,7 @@ test.use({
   serviceWorkers: 'block',
 });
 
-const seed = async (page: Page, receipt: 'recent' | 'older') => {
+const seed = async (page: Page, receipt: 'recent' | 'older' | 'latest') => {
   const tag = `${receipt}_${Date.now().toString(36)}`;
   const password = 'thread-gap-fixture-password';
   const reader = await registerDisposableUser(`gap_reader_${tag}`, password);
@@ -50,7 +50,8 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     // eslint-disable-next-line no-await-in-loop
     replies.push(await send(`Release note ${i + 1}`));
   }
-  const read = receipt === 'recent' ? replies.at(-3)! : replies[1]!;
+  const read =
+    receipt === 'latest' ? replies.at(-1)! : receipt === 'recent' ? replies.at(-3)! : replies[1]!;
   await matrixFetch(
     homeserver,
     `/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(read)}`,
@@ -92,7 +93,7 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
     const id = receiptTarget(response.request());
     if (id && response.ok()) acknowledged.push(id);
   });
-  if (receipt === 'recent') {
+  if (receipt !== 'older') {
     await page.addInitScript(
       ([first, last]) => {
         const sample = () => {
@@ -137,13 +138,15 @@ const seed = async (page: Page, receipt: 'recent' | 'older') => {
   const rows = page.locator('[data-thread-count]');
   const row = (id: string) => rows.locator(`[data-message-id=${JSON.stringify(id)}]`);
   return {
-    async open() {
+    async open(target?: string) {
       await loginWithPassword(page, { homeserver, ...reader });
       await expect(page.getByRole('link', { name }).first()).toBeVisible({ timeout: 30_000 });
-      await page.goto(threadPath(room, root));
-      await expect.poll(() => olderRequested).toBe(true);
+      await page.goto(threadPath(room, root, target));
+      if (!target) await expect.poll(() => olderRequested).toBe(true);
     },
     send,
+    permalinkTarget: replies.at(-25)!,
+    root,
     releaseOlder,
     acknowledged,
     dispatched,
@@ -252,6 +255,50 @@ test('recovering history at the fallback edge does not read it for the reader', 
     expect(thread.dispatched).toEqual([]);
     await page.mouse.wheel(0, 10_000);
     await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+  } finally {
+    thread.releaseOlder();
+  }
+});
+
+test('a caught-up thread paints its newest reply without waiting for older history', async ({
+  page,
+}) => {
+  const thread = await seed(page, 'latest');
+  try {
+    await thread.open();
+    await expect(thread.row(thread.newest)).toBeInViewport();
+    await expect(thread.loadOlder).toBeVisible();
+    await expect(thread.warning).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => Reflect.get(window, 'firstUnreadFrame') as unknown))
+      .toMatchObject({ atEdge: true, divider: false, last: true });
+    expect(thread.dispatched).toEqual([]);
+  } finally {
+    thread.releaseOlder();
+  }
+});
+
+test('Jump to Latest replaces a reply permalink without returning to unread', async ({ page }) => {
+  const thread = await seed(page, 'older');
+  try {
+    await thread.open(thread.permalinkTarget);
+    await expect(thread.row(thread.permalinkTarget)).toBeInViewport();
+    await expect(thread.row(thread.newest)).not.toBeInViewport();
+    expect(thread.dispatched).toEqual([]);
+
+    await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.searchParams.get('threadId') === thread.root &&
+        !decodeURIComponent(url.pathname).includes(thread.permalinkTarget)
+    );
+    await expect(thread.row(thread.newest)).toBeInViewport();
+    thread.releaseOlder();
+    await expect.poll(() => thread.acknowledged).toEqual([thread.newest]);
+    await expect(thread.row(thread.newest)).toBeInViewport();
+    await expect.poll(() => gapBelow(page)).toBeLessThanOrEqual(2);
+    await expect(thread.warning).toHaveCount(0);
+    await expect(thread.rows.getByRole('separator', { name: 'New Messages' })).toHaveCount(0);
   } finally {
     thread.releaseOlder();
   }
