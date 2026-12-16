@@ -131,6 +131,37 @@ const swipe = (toX: number, toY = 200, fromX = 300, pointerType = 'touch') => {
   fireEvent.pointerUp(area, { ...pointer, clientX: toX, clientY: toY });
 };
 
+it('restores hidden controls on a blank tap after panning the zoomed picture out of view', () => {
+  const requestClose = vi.fn();
+  render(<ImageViewer src="blob:a" alt="a.png" requestClose={requestClose} />);
+  openMenu();
+  zoomIn(5);
+  const controls = imageArea();
+  fireEvent.click(controls); // Keyboard activation hides chrome and dismisses More on focus.
+  expect(controls.getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByRole('menu')).toBeNull();
+  swipe(2300, 220, 300, 'mouse');
+  expect(screen.getByRole('img').style.transform).toBe('translate(1000px, 10px) scale(2)');
+
+  const blank = controls.parentElement!.parentElement!;
+  const tapBlank = () => {
+    const pointer = { pointerId: 1, pointerType: 'mouse', button: 0 };
+    fireEvent.pointerDown(blank, pointer);
+    fireEvent.pointerUp(blank, pointer);
+    fireEvent.click(blank, { detail: 1 });
+  };
+  tapBlank();
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(controls.getAttribute('aria-pressed')).toBe('true');
+  openMenu();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image (200%)' }));
+  expect(screen.getByRole('img').style.transform).toContain('scale(1)');
+
+  fireEvent.click(controls);
+  tapBlank();
+  expect(requestClose).toHaveBeenCalledOnce();
+});
+
 it.each(['loading', 'retry'])('drops pinch and ignores zoom without a picture (%s)', (state) => {
   const props = {
     alt: 'a.png',
@@ -589,6 +620,60 @@ describe('ImageViewer download', () => {
 
     rerender(<ImageViewer src="blob:b" alt="b.png" requestClose={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+  });
+
+  const mountUncapped = (load: () => Promise<Blob>) => {
+    const requestClose = vi.fn();
+    const large = (
+      <ImageViewer
+        alt="large.png"
+        onRetry={vi.fn()}
+        uncappedDownload={{ key: 'large', load }}
+        requestClose={requestClose}
+      />
+    );
+    const { rerender } = render(large);
+    return {
+      leave: () => rerender(<ImageViewer alt="b.png" src="blob:b" requestClose={requestClose} />),
+      returnToLarge: () => rerender(large),
+    };
+  };
+
+  it.each(['success', 'failure'])(
+    'discards uncapped bytes on paging after save %s',
+    async (outcome) => {
+      const load = vi.fn(async () => new Blob(['uncapped']));
+      if (outcome === 'failure') saveFile.mockRejectedValueOnce(new Error('disk full'));
+      const { leave, returnToLarge } = mountUncapped(load);
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await screen.findByRole('button', {
+        name: outcome === 'failure' ? 'Retry Download' : 'Download',
+      });
+
+      leave();
+      returnToLarge();
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+      await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+      expect(load).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('does not restore retry bytes from a late uncapped load on a previous visit', async () => {
+    let finishLoad!: (blob: Blob) => void;
+    const pending = new Promise<Blob>((resolve) => {
+      finishLoad = resolve;
+    });
+    const load = vi.fn(async () => new Blob(['fresh'])).mockReturnValueOnce(pending);
+    const { leave, returnToLarge } = mountUncapped(load);
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    leave();
+    returnToLarge();
+
+    saveFile.mockRejectedValueOnce(new Error('disk full'));
+    await act(async () => finishLoad(new Blob(['old'])));
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(2));
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it.each([

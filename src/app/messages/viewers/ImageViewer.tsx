@@ -37,9 +37,8 @@ const MAX_DOTS = 10;
 type UncappedDownload = { key: string; load: () => Promise<Blob> };
 
 /**
- * Downloads `src` once and saves it using `fileName`. A failed save keeps the downloaded blob, so
- * Retry only saves again. The state belongs to the picture it was for: another picture starts
- * at a plain Download.
+ * Saves the picture as `fileName`. A failed save keeps its bytes for Retry while that picture
+ * is still active. Successful saves and paging both release the retry data.
  */
 const useSaveMedia = (
   src: string | undefined,
@@ -49,29 +48,28 @@ const useSaveMedia = (
   uncappedDownload?: UncappedDownload
 ) => {
   const mediaKey: string | Blob | undefined = downloadBlob ?? src ?? uncappedDownload?.key;
-  const [saved, setSaved] = useState<{ key: string | Blob; state: DownloadState }>();
-  const blobRef = useRef<{ key: string | Blob; blob: Blob }>(undefined);
-  const state = mediaKey !== undefined && saved?.key === mediaKey ? saved.state : 'idle';
+  const [saved, setSaved] = useState<{
+    key: string | Blob;
+    state: DownloadState;
+    retryBlob?: Blob;
+  }>();
+  if (saved && saved.key !== mediaKey) setSaved(undefined);
+  const state = saved?.state ?? 'idle';
 
   const save = async () => {
     if (!mediaKey || state === 'saving') return;
-    // A save that ends after another picture's started leaves that one's state alone.
-    const finish = (next: DownloadState) =>
-      setSaved((prev) => (prev?.key === mediaKey ? { key: mediaKey, state: next } : prev));
-    setSaved({ key: mediaKey, state: 'saving' });
+    const saving = { key: mediaKey, state: 'saving' } as const;
+    // Compare attempts, not keys: the viewer may have left and returned to the same picture.
+    const finish = (next: typeof saved) => setSaved((prev) => (prev === saving ? next : prev));
+    setSaved(saving);
+    let blob = saved?.retryBlob;
     try {
-      if (blobRef.current?.key !== mediaKey) {
-        blobRef.current = {
-          key: mediaKey,
-          blob: downloadBlob ?? (await (uncappedDownload?.load() ?? downloadMedia(src ?? ''))),
-        };
-      }
-      const { blob } = blobRef.current;
+      blob ??= downloadBlob ?? (await (uncappedDownload?.load() ?? downloadMedia(src ?? '')));
       const name = inferDownloadExtension ? getImageDownloadName(fileName, blob.type) : fileName;
       await saveFile(new Blob([blob], { type: DOWNLOAD_MIME_TYPE }), name);
-      finish('idle');
+      finish(undefined);
     } catch {
-      finish('failed');
+      finish({ key: mediaKey, state: 'failed', retryBlob: blob });
     }
   };
 
@@ -109,6 +107,8 @@ export type ImageViewerProps = {
   edgeSwipeArea?: RefObject<Element | null>;
   /** On phones, the overlay surface wrapping the viewer and backdrop so pinches spanning the exposed strip still zoom the image. */
   pinchSurfaceRef?: RefObject<HTMLElement | null>;
+  /** The whole dialog, including the More shield, receives modifier-wheel zoom. */
+  wheelSurfaceRef?: RefObject<HTMLElement | null>;
 };
 
 // Keys typed into a field, or into another dialog over the viewer (Settings), are not for it.
@@ -153,6 +153,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       onStep,
       edgeSwipeArea,
       pinchSurfaceRef,
+      wheelSurfaceRef,
       className,
       ...props
     },
@@ -188,7 +189,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
           );
         },
-        { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
+        { touchTarget: pinchSurfaceRef, wheelTarget: wheelSurfaceRef ?? gestureAreaRef }
       );
     // Suspended through a pinch: with its second finger on the backdrop strip a close drag
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.
@@ -210,6 +211,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       atFit,
       phone: !!edgeSwipeArea,
       close: requestClose,
+      onBackdropTap: quiet && zoom !== 1 ? () => setQuiet(false) : undefined,
       toggleChrome: () => {
         // Keep focus in the dialog if hiding the chrome removes the focused button.
         pictureRef.current?.focus({ preventScroll: true });

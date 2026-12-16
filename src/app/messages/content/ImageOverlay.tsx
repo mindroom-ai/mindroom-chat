@@ -84,7 +84,7 @@ const useImageViewerOpenFlag = (open: boolean) => {
 
 type ImageOverlayProps = Omit<
   ImageViewerProps,
-  'dismissMenuRef' | 'edgeSwipeArea' | 'pinchSurfaceRef'
+  'dismissMenuRef' | 'edgeSwipeArea' | 'pinchSurfaceRef' | 'wheelSurfaceRef'
 > & {
   /** Opens before `src` is there, with the viewer's spinner; otherwise nothing opens until it is. */
   openWhileLoading?: boolean;
@@ -152,6 +152,7 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
             dismissMenuRef={dismissMenuRef}
             edgeSwipeArea={phone ? screenRef : undefined}
             pinchSurfaceRef={phone ? overlayRef : undefined}
+            wheelSurfaceRef={screenRef}
           />
         </DialogFrame>
       </FocusTrap>

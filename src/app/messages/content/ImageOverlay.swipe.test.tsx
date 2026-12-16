@@ -12,6 +12,7 @@ import {
   finishSwipeTransitions,
 } from '../../navigation/__tests__/swipeTransitions';
 import { usePinchToZoom } from '../../theme/usePinchToZoom';
+import { MenuShield } from '../viewers/ImageViewer.css';
 import { ImageOverlay } from './ImageOverlay';
 
 // Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
@@ -253,6 +254,52 @@ describe('ImageOverlay interactive edge close', () => {
     fireEvent.keyDown(more, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('zooms the picture exactly one step per modifier-wheel over the More shield', () => {
+    const { modal } = mountViewer();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const shield = modal.querySelector(`.${MenuShield}`)!;
+    const wheel = (modifiers: WheelEventInit = {}) => {
+      const event = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaY: -100,
+        ...modifiers,
+      });
+      fireEvent(shield, event);
+      return event.defaultPrevented;
+    };
+
+    expect(wheel()).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' })).toBeTruthy();
+    expect(wheel({ ctrlKey: true })).toBe(true);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (120%)' })).toBeTruthy();
+    expect(wheel({ metaKey: true })).toBe(true);
+    expect(screen.getByRole('menuitem', { name: 'Fit image (140%)' })).toBeTruthy();
+  });
+
+  it.each(['loading', 'retry'])('blocks browser zoom on the dialog while %s', (state) => {
+    render(
+      <ImageOverlay
+        openWhileLoading
+        alt="harbor.jpg"
+        onRetry={state === 'retry' ? vi.fn() : undefined}
+        requestClose={vi.fn()}
+      />
+    );
+    const target =
+      state === 'retry'
+        ? screen.getByRole('button', { name: 'Retry' })
+        : screen.getByRole('dialog');
+    const event = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -100,
+    });
+    fireEvent(target, event);
+    expect(event.defaultPrevented).toBe(true);
   });
 
   it('translates the modal and fades the backdrop proportionally during a left-edge drag, and restores cleanly on cancel', async () => {

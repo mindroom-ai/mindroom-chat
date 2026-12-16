@@ -28,6 +28,7 @@ export function useImageViewerPress({
   atFit,
   phone,
   close,
+  onBackdropTap = close,
   toggleChrome,
   toggleZoom,
   onSwipe,
@@ -37,6 +38,7 @@ export function useImageViewerPress({
   atFit: boolean;
   phone: boolean;
   close: () => void;
+  onBackdropTap?: () => void;
   toggleChrome: () => void;
   toggleZoom: (at: Point) => void;
   onSwipe?: (leftward: boolean) => void;
@@ -122,7 +124,11 @@ export function useImageViewerPress({
       const area =
         event.detail === 0 ? (isPicture(event.target) ? 'image' : undefined) : click.current;
       click.current = undefined;
-      if (area === 'backdrop') close();
+      if (area === 'backdrop') {
+        cancelTap();
+        onBackdropTap();
+        return;
+      }
       if (area !== 'image') return;
       // A mouse/touch tap on the spinner does nothing; Space still controls the chrome.
       if (!src && event.detail !== 0) return;
