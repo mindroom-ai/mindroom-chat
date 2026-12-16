@@ -23,9 +23,9 @@ final class MeetingSession {
         micEpisode.update(input: usingMic, now: ProcessInfo.processInfo.systemUptime)
     }
 
-    func shouldAutoEnd(snapshot: MeetingProcesses.Snapshot, now: TimeInterval) -> Bool {
-        guard !manual, snapshot.streams != nil else { return false }
-        micEpisode.update(input: snapshot.usingMic(app), now: now)
+    func shouldAutoEnd(snapshot: MeetingSnapshot, now: TimeInterval) -> Bool {
+        guard !manual, let input = snapshot.usingMic(app) else { return false }
+        micEpisode.update(input: input, now: now)
         return micEpisode.ended(now: now)
     }
 

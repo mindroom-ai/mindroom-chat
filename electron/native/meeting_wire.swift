@@ -156,11 +156,13 @@ struct MeetingEpisodes {
 
     subscript(id: MeetingProcessID) -> MeetingEpisode { tracked[id] ?? MeetingEpisode() }
 
-    mutating func update(users: Set<MeetingProcessID>, now: TimeInterval) {
+    mutating func update(users: Set<MeetingProcessID>, unknown: Set<MeetingProcessID> = [], now: TimeInterval) {
         guard tracking else { return }
         for id in Set(tracked.keys).union(users) {
+            let input = users.contains(id)
+            guard input || !unknown.contains(id) else { continue }
             var episode = self[id]
-            episode.update(input: users.contains(id), now: now)
+            episode.update(input: input, now: now)
             tracked[id] = episode.ended(now: now) ? nil : episode
         }
     }

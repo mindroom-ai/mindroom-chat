@@ -127,7 +127,7 @@ private final class MeetingHelper {
     }
 
     @discardableResult
-    private func showPrompt(_ app: MeetingApp?, manual: Bool, snapshot: MeetingProcesses.Snapshot) -> Bool {
+    private func showPrompt(_ app: MeetingApp?, manual: Bool, snapshot: MeetingSnapshot) -> Bool {
         // Dismiss suppresses the passive episode, not an explicit later manual request.
         let micUsers = manual ? snapshot.micUsers : []
         let choices = manual ? manualMeetingApps(snapshot.apps, micUsers: micUsers)
@@ -159,9 +159,10 @@ private final class MeetingHelper {
               let destination = config.destination(id), !config.ignored.contains(app.bundle) else { return }
         if micPermission() == "not-determined" {
             let snapshot = process.snapshot(ignoring: config.ignored)
-            guard snapshot.apps.contains(app), snapshot.hasConsentTrigger(for: app, manual: prompt.manual)
-            else { cancelPrompt(); return }
-            panel.hide()
+            guard snapshot.apps.contains(app) else { cancelPrompt(); return }
+            guard let trigger = snapshot.consentTrigger(for: app, manual: prompt.manual) else { return }
+            guard trigger else { cancelPrompt(); return }
+            panel.setPromptVisible(false)
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
@@ -179,14 +180,18 @@ private final class MeetingHelper {
         // No fallback to a different process if the selected target disappeared while TCC was open.
         let snapshot = process.snapshot(ignoring: config.ignored)
         // The mic trigger can disappear while the system permission sheet is open, before the next tick.
-        guard snapshot.hasConsentTrigger(for: app, manual: prompt.manual) else { cancelPrompt(); return }
+        guard let trigger = snapshot.consentTrigger(for: app, manual: prompt.manual) else {
+            panel.setPromptVisible(true)
+            return
+        }
+        guard trigger else { cancelPrompt(); return }
         dismissPrompt()
         suppress(app)
         do {
             guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
             guard snapshot.apps.contains(app) else { throw MeetingAudioError.app }
             let next = MeetingSession(app: app, destination: destination, manual: prompt.manual,
-                                      usingMic: snapshot.usingMic(app))
+                                      usingMic: snapshot.usingMic(app) == true)
             try startAudio(next, scope: snapshot.scope(app) ?? [])
             episodes.captureStarted()
             session = next
@@ -262,8 +267,8 @@ private final class MeetingHelper {
         guard episodes.tracking || session != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let snapshot = process.snapshot(ignoring: config.ignored)
-        let users = snapshot.micUsers
-        if snapshot.streams != nil { episodes.update(users: users, now: now) }
+        let inputs = snapshot.micInputs
+        if let inputs { episodes.update(users: inputs.users, unknown: inputs.unknown, now: now) }
         if let active = session {
             guard microphone == "granted" else {
                 finish(active, reason: "permission-revoked", error: .microphone, flush: false); return
@@ -277,12 +282,12 @@ private final class MeetingHelper {
         if let current = prompt {
             // An unknown input sample is not a mic-off sample, but it can't authorize a start.
             if let app = current.app, !process.alive(app) ||
-                (snapshot.streams != nil && !snapshot.hasConsentTrigger(for: app, manual: current.manual)) {
+                (!current.manual && inputs?[app.identity] == false) {
                 cancelPrompt()
             }
             return
         }
-        guard !panel.showingToast, snapshot.streams != nil else { return }
+        guard !panel.showingToast, let users = inputs?.users else { return }
         let qualified = snapshot.apps.filter { users.contains($0.identity) && episodes.ready($0.identity, now: now) }
         guard !qualified.isEmpty, let target = automaticMeetingApp(qualified, foreground: process.foregroundIdentity()) else { return }
         showPrompt(target, manual: false, snapshot: snapshot)

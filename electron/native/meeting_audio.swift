@@ -48,36 +48,6 @@ private func ancestry(_ pid: pid_t) -> [MeetingProcessID] {
 
 @MainActor
 final class MeetingProcesses {
-    struct Stream {
-        let object: AudioObjectID
-        let lineage: [MeetingProcessID]
-        let input: Bool
-    }
-
-    struct Snapshot {
-        let apps: [MeetingApp]
-        let streams: [Stream]?
-
-        var micUsers: Set<MeetingProcessID> {
-            let appIDs = Set(apps.map(\.identity))
-            return Set((streams ?? []).compactMap { stream in
-                stream.input ? stream.lineage.first(where: appIDs.contains) : nil
-            })
-        }
-
-        func hasConsentTrigger(for app: MeetingApp, manual: Bool) -> Bool {
-            manual || micUsers.contains(app.identity)
-        }
-
-        func scope(_ app: MeetingApp) -> [AudioObjectID]? {
-            streams?.filter { $0.lineage.contains(app.identity) }.map(\.object).sorted()
-        }
-
-        func usingMic(_ app: MeetingApp) -> Bool {
-            streams?.contains { $0.input && $0.lineage.contains(app.identity) } == true
-        }
-    }
-
     private let parent: pid_t
     private let ownBundle: String?
     init(parent: pid_t) {
@@ -89,7 +59,7 @@ final class MeetingProcesses {
         lineage.contains { $0.pid == parent || $0.pid == getpid() }
     }
 
-    func snapshot(ignoring: Set<String>) -> Snapshot {
+    func snapshot(ignoring: Set<String>) -> MeetingSnapshot {
         let apps = NSWorkspace.shared.runningApplications.compactMap { app -> MeetingApp? in
             guard app.activationPolicy == .regular || app.activationPolicy == .accessory,
                   let bundle = app.bundleIdentifier, bundle != ownBundle, !ignoring.contains(bundle) else { return nil }
@@ -97,14 +67,14 @@ final class MeetingProcesses {
             guard let identity = line.first, !excluded(line) else { return nil }
             return MeetingApp(identity: identity, bundle: bundle, name: String((app.localizedName ?? bundle).prefix(80)))
         }
-        let streams = objects(kAudioHardwarePropertyProcessObjectList)?.compactMap { object -> Stream? in
+        let streams = objects(kAudioHardwarePropertyProcessObjectList)?.compactMap { object -> MeetingSnapshot.Stream? in
             guard let pid = property(object, kAudioProcessPropertyPID, pid_t(0)) else { return nil }
             let line = ancestry(pid)
             guard !line.isEmpty, !excluded(line) else { return nil }
-            let input = property(object, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1
-            return Stream(object: object, lineage: line, input: input)
+            let input = property(object, kAudioProcessPropertyIsRunningInput, UInt32(0)).map { $0 == 1 }
+            return .init(object: object, lineage: line, input: input)
         }
-        return Snapshot(apps: apps, streams: streams)
+        return MeetingSnapshot(apps: apps, streams: streams)
     }
 
     func alive(_ app: MeetingApp) -> Bool { process(app.pid)?.id == app.identity }

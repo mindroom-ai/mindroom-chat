@@ -63,7 +63,9 @@ struct MeetingEpisodesTests {
         candidateOrder()
         captureClock()
         consentDefault()
+        unreadableInput()
         print("Meeting candidate order and capture clock passed (synthetic)")
+        print("Meeting unreadable input passed (synthetic)")
     }
 
     static func manualObservation(_ app: MeetingProcessID, automatic: MeetingConfig) {
@@ -145,5 +147,39 @@ struct MeetingEpisodesTests {
             let config = MeetingConfig(destinations: destinations, defaultID: room.id)
             precondition(config.defaultID == (room.personal == true ? room.id : nil), "Only verified personal choices can default")
         }
+    }
+
+    static func unreadableInput() {
+        let app = MeetingApp(identity: .init(pid: 40, birth: 1), bundle: "app.example", name: "Example")
+        let other = MeetingApp(identity: .init(pid: 50, birth: 1), bundle: app.bundle, name: app.name)
+        let unreadable = MeetingSnapshot.Stream(object: 1, lineage: [.init(pid: 41, birth: 2), app.identity], input: nil)
+        let active = MeetingSnapshot.Stream(object: 2, lineage: [app.identity], input: true)
+        let idle = MeetingSnapshot.Stream(object: 3, lineage: [other.identity], input: false)
+        let playback = MeetingSnapshot.Stream(object: 4, lineage: [app.identity], input: false)
+        let apps = [app, other]
+        for streams in [[unreadable, active, idle], [active, unreadable, idle]] {
+            let snapshot = MeetingSnapshot(apps: apps, streams: streams)
+            precondition(snapshot.micUsers == [app.identity] && snapshot.usingMic(app) == true, "Known on wins in either order")
+        }
+        let snapshot = MeetingSnapshot(apps: apps, streams: [unreadable, idle, playback])
+        precondition(snapshot.micUsers.isEmpty && snapshot.usingMic(app) == nil)
+        precondition(snapshot.consentTrigger(for: app, manual: false) == nil && snapshot.consentTrigger(for: app, manual: true) == true)
+        precondition(snapshot.consentTrigger(for: other, manual: false) == false && snapshot.usingMic(other) == false)
+        precondition(snapshot.scope(app) == [1, 4], "Unknown input does not remove a playback stream")
+        precondition(MeetingSnapshot(apps: apps, streams: nil).consentTrigger(for: app, manual: false) == nil)
+
+        var episodes = MeetingEpisodes()
+        episodes.configure(.init(enabled: true, destinations: [.init(id: "!room:example", label: "Test")]), idle: true)
+        episodes.update(users: [app.identity, other.identity], now: 1)
+        precondition(episodes.ready(app.identity, now: 4))
+        episodes.suppress(app.identity)
+        let inputs = snapshot.micInputs!
+        for now in [5.0, 14.0] {
+            episodes.update(users: inputs.users, unknown: inputs.unknown, now: now)
+        }
+        precondition(episodes[app.identity].dismissed, "Unreadable input cannot clear suppression")
+        precondition(!episodes[other.identity].usingMic, "The unrelated known-off app still updates")
+        episodes.update(users: [app.identity], now: 15)
+        precondition(!episodes.ready(app.identity, now: 18), "Do not reoffer on recovery from unreadable input")
     }
 }

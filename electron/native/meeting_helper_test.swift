@@ -58,7 +58,7 @@ struct MeetingHelperTests {
         func node(_ pid: Int32, _ birth: UInt64) -> MeetingProcessID { .init(pid: pid, birth: birth) }
         let browser = MeetingApp(identity: target, bundle: "org.example.browser", name: "Browser")
         let otherInstance = MeetingApp(identity: unrelated, bundle: browser.bundle, name: browser.name)
-        let snapshot = MeetingProcesses.Snapshot(apps: [browser, otherInstance], streams: [
+        let snapshot = MeetingSnapshot(apps: [browser, otherInstance], streams: [
             .init(object: 10, lineage: [target], input: false),
             .init(object: 11, lineage: [node(41, 120), target], input: true),
             .init(object: 12, lineage: [unrelated], input: false),
@@ -66,33 +66,33 @@ struct MeetingHelperTests {
             .init(object: 14, lineage: [reuse], input: true),
         ])
         precondition(snapshot.scope(browser) == [10, 11] && snapshot.scope(otherInstance) == [12, 13])
-        precondition(snapshot.micUsers == [target] && snapshot.usingMic(browser) && !snapshot.usingMic(otherInstance))
-        precondition(snapshot.hasConsentTrigger(for: browser, manual: false))
+        precondition(snapshot.micUsers == [target] && snapshot.usingMic(browser) == true && snapshot.usingMic(otherInstance) == false)
+        precondition(snapshot.consentTrigger(for: browser, manual: false) == true)
         // A pending automatic consent must still see the same app using the mic when TCC returns.
-        let listenOnly = MeetingProcesses.Snapshot(apps: [browser, otherInstance], streams: [
+        let listenOnly = MeetingSnapshot(apps: [browser, otherInstance], streams: [
             .init(object: 10, lineage: [target], input: false),
             .init(object: 12, lineage: [unrelated], input: true),
             .init(object: 14, lineage: [reuse], input: true),
         ])
-        precondition(!listenOnly.hasConsentTrigger(for: browser, manual: false))
-        precondition(listenOnly.hasConsentTrigger(for: browser, manual: true) && listenOnly.scope(browser) == [10])
-        let unknown = MeetingProcesses.Snapshot(apps: [browser], streams: nil)
-        precondition(unknown.scope(browser) == nil && !unknown.hasConsentTrigger(for: browser, manual: false))
-        precondition(MeetingProcesses.Snapshot(apps: [browser], streams: []).scope(browser) == [])
+        precondition(listenOnly.consentTrigger(for: browser, manual: false) == false)
+        precondition(listenOnly.consentTrigger(for: browser, manual: true) == true && listenOnly.scope(browser) == [10])
+        let unknown = MeetingSnapshot(apps: [browser], streams: nil)
+        precondition(unknown.scope(browser) == nil && unknown.consentTrigger(for: browser, manual: false) == nil)
+        precondition(MeetingSnapshot(apps: [browser], streams: []).scope(browser) == [])
     }
 
     @MainActor static func onlyWatcherAutoEndsWhenMuted() {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.browser", name: "Browser")
         let id = app.identity
         let destination = MeetingDestination(id: "!test:example", label: "Test")
-        func snapshot(input: Bool) -> MeetingProcesses.Snapshot {
+        func snapshot(input: Bool?) -> MeetingSnapshot {
             .init(apps: [app], streams: [.init(object: 10, lineage: [id], input: input)])
         }
         let speaking = snapshot(input: true), muted = snapshot(input: false)
         precondition(speaking.scope(app) == [10] && muted.scope(app) == [10]) // Playback remains scoped while muted.
-        let watched = MeetingSession(app: app, destination: destination, manual: false, usingMic: speaking.usingMic(app))
-        let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app))
-        let start = max(watched.uptime, manual.uptime)
+        let watched = MeetingSession(app: app, destination: destination, manual: false, usingMic: speaking.usingMic(app) == true)
+        let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app) == true)
+        let start = ProcessInfo.processInfo.systemUptime
         var episodes = MeetingEpisodes()
         episodes.configure(.init(enabled: true, destinations: [destination]), idle: true)
         episodes.update(users: speaking.micUsers, now: start - 3)
@@ -100,6 +100,7 @@ struct MeetingHelperTests {
         episodes.suppress(id)
         for (offset, autoEnd) in [(1.0, false), (8.99, false), (9.0, true)] {
             let now = start + offset
+            precondition(!watched.shouldAutoEnd(snapshot: snapshot(input: nil), now: now), "Unreadable input cannot auto-end")
             episodes.update(users: muted.micUsers, now: now)
             precondition(watched.shouldAutoEnd(snapshot: muted, now: now) == autoEnd)
             precondition(!manual.shouldAutoEnd(snapshot: muted, now: now), "Muting must not end manual capture")

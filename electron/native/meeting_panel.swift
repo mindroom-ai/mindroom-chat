@@ -87,6 +87,12 @@ final class MeetingPanel {
         panel.contentView = nil
     }
 
+    // Keep the same consent controls and choices if the trigger is unreadable after permission returns.
+    func setPromptVisible(_ visible: Bool) {
+        if visible && !panel.isVisible { panel.orderFrontRegardless() }
+        if !visible { panel.orderOut(nil) }
+    }
+
     func prompt(app: MeetingApp?, choices: [MeetingApp], micUsers: Set<MeetingProcessID>, config: MeetingConfig, manual: Bool,
                 transcribe: @escaping (MeetingApp, String) -> Void, dismiss: @escaping (MeetingApp?) -> Void) {
         hide()
