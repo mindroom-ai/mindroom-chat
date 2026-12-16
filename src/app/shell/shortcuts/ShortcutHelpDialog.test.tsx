@@ -18,14 +18,21 @@ vi.mock('focus-trap-react', async (original) => {
   };
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
-it('filters by action and group, clears the filter, and returns focus on dismissal', async () => {
+it('focuses and filters on narrow desktops, then restores focus on dismissal', async () => {
   const onClose = vi.fn();
   render(<button type="button">Shortcuts</button>);
   const opener = screen.getByRole('button', { name: 'Shortcuts' });
   opener.focus();
-  render(<ShortcutHelpDialog onClose={onClose} />);
+  render(
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <ShortcutHelpDialog onClose={onClose} />
+    </ScreenSizeProvider>
+  );
   const help = within(screen.getByRole('dialog', { name: 'Keyboard shortcuts' }));
   const search = help.getByRole<HTMLInputElement>('searchbox', { name: 'Search shortcuts' });
   expect(document.activeElement).toBe(search);
@@ -60,9 +67,18 @@ it('filters by action and group, clears the filter, and returns focus on dismiss
   await waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
-it('does not focus the search on phones', () => {
+it.each([
+  { device: 'a phone', userAgent: 'iPhone', platform: 'iPhone', layout: ScreenSize.Mobile },
+  {
+    device: 'an iPad in desktop mode',
+    userAgent: 'Macintosh',
+    platform: 'MacIntel',
+    layout: ScreenSize.Tablet,
+  },
+])('does not autofocus search on $device', ({ userAgent, platform, layout }) => {
+  vi.stubGlobal('navigator', { userAgent, platform, maxTouchPoints: 5 });
   render(
-    <ScreenSizeProvider value={ScreenSize.Mobile}>
+    <ScreenSizeProvider value={layout}>
       <ShortcutHelpDialog onClose={vi.fn()} />
     </ScreenSizeProvider>
   );

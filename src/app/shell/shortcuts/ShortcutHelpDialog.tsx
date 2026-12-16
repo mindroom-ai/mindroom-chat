@@ -19,7 +19,6 @@ import {
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Switch, Text, type IconSrc } from 'folds';
-import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { isBundledApp } from '../../lib/nativeShell';
 import { mobileOrTablet } from '../../lib/user-agent';
 import { Line } from '../../ui/glass/GlassPrimitives';
@@ -108,8 +107,6 @@ function KeyCaps({ caps }: { caps: readonly string[] }) {
 /** Searchable shortcut reference and the switches for shortcut hints and the voice key. */
 export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
-  const screenSize = useScreenSizeContext();
-  const [focusSearch] = useState(() => screenSize !== ScreenSize.Mobile && !mobileOrTablet());
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -130,8 +127,8 @@ export function ShortcutHelpDialog({ onClose }: { onClose: () => void }) {
 
   // Let Modal500's focus trap capture the opener before focusing the input.
   useEffect(() => {
-    if (focusSearch) searchRef.current?.focus({ preventScroll: true });
-  }, [focusSearch]);
+    if (!mobileOrTablet()) searchRef.current?.focus({ preventScroll: true });
+  }, []);
   useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [query]);
