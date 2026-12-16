@@ -367,12 +367,6 @@ export function RoomInput({
   const pendingUpload = useAtomValue(pendingUploadSendsAtom).get(textKey);
   const liveDraftKey = useLatestRef(textKey);
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
-  // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
-  // It changes only as it flips, so typing renders nothing more.
-  const parseCommands = !ask;
-  const [noText, setNoText] = useState(() => holdsNoText(editor, parseCommands));
-  // Whether it shows nothing typed, for its layout: a lone `/me` is no text to send but shows.
-  const [empty, setEmpty] = useState(() => isEmptyEditor(editor));
   // The board and the autocomplete menu, whose Tab the window takes, close as the conversation
   // hides, under a plugin's cover or behind a side panel.
   const conversationHidden = useConversationHidden();
@@ -418,7 +412,15 @@ export function RoomInput({
     userId,
     onConfirmedRef: rootConfirmedRef,
   });
-  const saveDraft = useRoomInputDraft(editor, textKey);
+  // Whether the editor holds no text to send, blank lines at most, for the Send button's menu.
+  // It changes only as it flips, so typing renders nothing more.
+  const parseCommands = !ask;
+  const { initialValue, saveDraft } = useRoomInputDraft(editor, textKey);
+  const [noText, setNoText] = useState(() =>
+    holdsNoText({ children: initialValue }, parseCommands)
+  );
+  // Whether it shows nothing typed, for its layout: a lone `/me` is no text to send but shows.
+  const [empty, setEmpty] = useState(() => isEmptyEditor({ children: initialValue }));
   const { lostFileNames, dismissLostFiles } = useKeptComposerState(userId, roomId, stagedDraftKey);
   const linkSchemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const mindroomCommands = useRoomMindroomCommands(room, { paused: pauseModelDiscovery });
@@ -1445,6 +1447,7 @@ export function RoomInput({
       />
       <CustomEditor
         editor={editor}
+        initialValue={initialValue}
         editableName="RoomInput"
         layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}

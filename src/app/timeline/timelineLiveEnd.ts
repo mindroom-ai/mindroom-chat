@@ -287,8 +287,6 @@ export interface TimelineLiveEndOptions {
   focusItem?: RoomTimelineFocusItem;
   /** Runs at each gesture or scroll that hands the position to the reader. */
   onReaderGesture?: () => void;
-  /** While opening, a wheel only takes over if the viewport can scroll vertically. */
-  openingWheelNeedsRange?: boolean;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow: BottomFollowOwner;
@@ -904,9 +902,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions) => {
             VERTICAL_SCROLL_KEYS.has(key) || (key === ' ' && !target?.closest(button));
           if (editable || !scrolls) return; // The ledger qualifies the actual destination of Tab.
         }
-        const wheelNeedsRange =
-          event.type === 'wheel' && threadIsOpening && latestRef.current.openingWheelNeedsRange;
-        if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
+        if (isThread && event.type === 'wheel') {
+          const { ctrlKey, deltaY } = event as WheelEvent;
+          if (ctrlKey) return; // Pinch zoom is not reader scroll intent.
+          if (
+            threadIsOpening &&
+            (!deltaY || scrollElement.scrollHeight <= scrollElement.clientHeight)
+          )
+            return;
+        }
       }
       release();
     };

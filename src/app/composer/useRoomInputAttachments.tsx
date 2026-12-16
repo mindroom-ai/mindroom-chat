@@ -10,7 +10,9 @@ import {
 } from 'react';
 import { atom, useAtomValue, useStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { Transforms, type Descendant, type Editor } from 'slate';
+import { Text, Transforms, type Descendant, type Editor } from 'slate';
+import type { InlineContent } from '../editor/slate';
+import { BlockType } from '../editor/types';
 import { moveCursor } from '../editor/utils';
 import { toMatrixCustomHTML, toPlainText } from '../editor/output';
 import { insertLinkPaste, insertSmartPaste } from '../editor/smartPaste';
@@ -155,9 +157,13 @@ const useStableList = <T,>(items: T[]): T[] => {
   return previous.current;
 };
 
-const appendToDraft = (draft: Descendant[], node: Descendant | { text: string }): Descendant[] => [
+const appendToDraft = (draft: Descendant[], node: InlineContent): Descendant[] => [
   ...draft,
-  { type: 'paragraph', children: [node] } as unknown as Descendant,
+  // This write bypasses Slate normalization; a lone inline needs text leaves on both sides.
+  {
+    type: BlockType.Paragraph,
+    children: Text.isText(node) ? [node] : [{ text: '' }, node, { text: '' }],
+  },
 ];
 
 /**
@@ -873,7 +879,7 @@ export const useRoomInputAttachments = ({
       if (!mounted.current) return;
       const [item] = items;
       if (!item) return;
-      const node: Descendant | { text: string } = item.prepError
+      const node = item.prepError
         ? { text }
         : createRoomInputPasteMarkerElement({
             ...marker,

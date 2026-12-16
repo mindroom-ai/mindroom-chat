@@ -1,6 +1,7 @@
 import type { MouseEventHandler } from 'react';
 import type { EventTimelineSet, MatrixEvent } from 'matrix-js-sdk';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import type { HistoricalActivityReader } from '../../plugins/historicalActivity';
 import type { useThreadApprovalTimeline } from '../../approvals/useThreadApprovalTimeline';
 import type { ThreadSummaryTimelinePlan } from '../../event-store/threads/threadSummaryTimeline';
 import type { PasteAttachmentPlan } from '../../messages/pasteAttachments';
@@ -35,8 +36,8 @@ export type TimelineMessageData = {
   attachmentSends?: AttachmentSendRows;
   workflowRunShelves?: WorkflowRunShelfPlan;
   pluginGroups?: PluginMessageGroupPlan;
-  /** An enabled import plugin's literal text notice, in the room timeline only. */
-  readHistoricalActivity?: (event: MatrixEvent) => string | undefined;
+  /** An enabled plugin's historical notice or join line, in the room timeline only. */
+  readHistoricalActivity?: HistoricalActivityReader;
   /** The open thread's canvases and reminders drawn as cards under their replies; rows hide. */
   replyCards?: ReplyCardPlan;
   /** Applied model changes: one line at the acknowledgement, the command's row hidden. */

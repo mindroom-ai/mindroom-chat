@@ -2,6 +2,7 @@ import { ReactNode, useCallback } from 'react';
 import { IconSrc, Icons } from 'folds';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { Trans, useTranslation } from 'react-i18next';
+import { MEMBER_JOIN_KEY } from '../i18n/memberJoinSentence';
 import { Membership } from '../matrix/types/room';
 import { revealDirectionControls } from '../ui/directional';
 import { getMxIdLocalPart } from '../matrix/matrix';
@@ -65,7 +66,7 @@ export type MemberEventKind =
   | 'broken';
 
 const KEYS = {
-  joined: 'sharedUi.memberEvents.joined',
+  joined: MEMBER_JOIN_KEY,
   invited: 'sharedUi.memberEvents.invited',
   acceptedRequest: 'sharedUi.memberEvents.acceptedRequest',
   requested: 'sharedUi.memberEvents.requested',
@@ -85,8 +86,10 @@ const KEYS = {
   broken: 'sharedUi.memberEvents.broken',
 } as const satisfies Record<MemberEventKind, string>;
 
+export const MEMBER_JOIN_ICON = Icons.ArrowGoRight;
+
 const ICONS: Record<MemberEventKind, IconSrc> = {
-  joined: Icons.ArrowGoRight,
+  joined: MEMBER_JOIN_ICON,
   invited: Icons.ArrowGoRightPlus,
   acceptedRequest: Icons.ArrowGoRightPlus,
   requested: Icons.ArrowGoRightPlus,

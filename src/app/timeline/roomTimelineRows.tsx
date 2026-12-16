@@ -13,6 +13,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { captionShowsHiddenPaste } from '../messages/pasteAttachments';
+import { historicalActivityText } from '../plugins/historicalActivity';
 import {
   InlineSecretRequestsContext,
   SecretRequestRowScopeContext,
@@ -393,7 +394,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.timelineSet, !o.compactLayout);
     const extraPx = breakPx + pastePx + (o.chronologicalRoom && !skipsDate(event) ? dayPx() : 0);
-    const historicalActivityBody = o.readHistoricalActivity?.(event);
+    const historicalActivityBody = historicalActivityText(o.readHistoricalActivity?.(event));
     if (o.compactLayout && !historicalActivityBody) return ROOM_ROW_ESTIMATE_PX.compact + extraPx;
     const above = rows[position - 1];
     const threadBadge =

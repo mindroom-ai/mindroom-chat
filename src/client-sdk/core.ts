@@ -19,7 +19,10 @@ export type { ClientPlugin, ThreadHeaderSlotComponent } from '../app/plugins/reg
 export type { CallTranscriptActionProps } from '../app/plugins/callTranscriptActions';
 export type { CallTranscript } from '../app/matrix/protocol/callTranscript';
 export type { PluginRailTab, PluginRailTabState } from '../app/plugins/railTabs';
-export type { HistoricalActivityEvent } from '../app/plugins/historicalActivity';
+export type {
+  HistoricalActivityEvent,
+  HistoricalActivityMatch,
+} from '../app/plugins/historicalActivity';
 export type { MessageBodyFormatter } from '../app/plugins/messageBodyFormatters';
 export type { MessageLink, MessageLinkCardProps } from '../app/plugins/messageLinks';
 export type { MessageLinkHoverCardProps } from '../app/plugins/messageLinks';

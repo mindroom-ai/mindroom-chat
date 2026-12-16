@@ -543,8 +543,9 @@ describe('thread session opening', () => {
 
   it('waits for the refresh before completing a latest open with an SDK forward gap', async () => {
     const fixture = openFixture();
-    const cache = deferred<ReturnType<typeof fixture.cache>>();
+    const cache = deferred<undefined>();
     const olderPage = deferred<boolean>();
+    fixture.thread.initialEventsFetched = true;
     vi.mocked(loadThreadCachedSnapshot).mockReturnValue(cache.promise);
     fixture.runtime.room
       .getUnfilteredTimelineSet()
@@ -556,12 +557,21 @@ describe('thread session opening', () => {
     try {
       await act(async () => undefined);
       expect(view.session.snapshot.open.sdkReady).toBe(true);
-      await act(async () => cache.resolve(fixture.cache()));
-      expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+      await act(async () => cache.resolve(undefined));
+      expect(view.session.snapshot.open).toMatchObject({
+        initialCacheHydrated: true,
+        settled: false,
+      });
+      expect(fixture.bootstrap).toHaveBeenCalledExactlyOnceWith(fixture.timeline, {
+        backwards: true,
+        limit: expect.any(Number),
+      });
+      expect(view.session.snapshot.history.initialBackwardLoading).toBe(false);
       expect(view.session.snapshot.history.tailLoaded).toBe(false);
 
       fixture.timeline.setPaginationToken(null, Direction.Forward);
       await act(async () => olderPage.resolve(false));
+      expect(view.session.snapshot.open.settled).toBe(true);
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
     } finally {
       view.unmount();
@@ -684,6 +694,9 @@ describe('thread session opening', () => {
       await act(async () => undefined);
       expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      expect(view.session.snapshot.open.settled).toBe(false);
+      await act(async () => pending.resolve(fixture.cache()));
+      expect(view.session.snapshot.open.settled).toBe(true);
     } finally {
       view.unmount();
       await act(async () => pending.resolve(fixture.cache()));

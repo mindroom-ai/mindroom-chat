@@ -31,7 +31,8 @@ vi.mock('../../plugins/pluginEntries', () => ({
       id: 'example-archive',
       version: '1.0.0',
       plugin: {
-        matchHistoricalActivity: ({ eventId }: { eventId: string }) => eventId === '$activity',
+        matchHistoricalActivity: ({ eventId }: { eventId: string }) =>
+          eventId === '$join' ? { kind: 'join', handle: 'river' } : eventId === '$activity',
       },
     },
   ],
@@ -153,7 +154,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   });
 
   it.each(['threaded', 'classic', 'compact'] as const)(
-    'renders a historical notice between two ordinary messages in %s',
+    'renders historical notices and ends the sender group in %s',
     async (viewMode) => {
       const stored = (id: string, ts: number, body: string) =>
         new MatrixEvent({
@@ -169,8 +170,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
       // Pre-epoch timestamps keep these plain messages out of Compact's standalone cards.
       const room = makeRoom({
         liveEvents: [
-          stored('$before', -3, 'Before'),
-          stored('$activity', -2, 'Archive opened'),
+          stored('$before', -4, 'Before'),
+          stored('$activity', -3, 'Archive opened'),
+          stored('$join', -2, 'A historical record'),
           stored('$after', -1, 'After'),
         ],
       });
@@ -184,7 +186,12 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         expect(renderer.root.findAllByType(RoomRowsTimeline)).toHaveLength(1);
         const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
         const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
-        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(activity?.props.historicalActivity).toBe('Archive opened');
+        const join = renderer.root.findAllByProps({ 'data-message-id': '$join' })[0];
+        expect(join?.props.historicalActivity).toEqual({
+          kind: 'join',
+          sentence: ['', 'river', ' joined the room'],
+        });
         expect(after?.props.collapse).toBe(false);
       } finally {
         act(() => renderer.unmount());
@@ -239,7 +246,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         expect(getRenderedEventIds(renderer)).toEqual(['$before', '$activity', '$after']);
         const activity = renderer.root.findAllByProps({ 'data-message-id': '$activity' })[0];
         const after = renderer.root.findAllByProps({ 'data-message-id': '$after' })[0];
-        expect(activity?.props.historicalActivityBody).toBe('Archive opened');
+        expect(activity?.props.historicalActivity).toBe('Archive opened');
         expect(after?.props.collapse).toBe(false);
 
         // The relation reaches sync without adding a visible row or replacing the target object.
@@ -278,7 +285,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     try {
       const caption = renderer.root.findAllByProps({ 'data-message-id': captionId })[0];
       const historicalBody = captionId === '$activity' ? body : undefined;
-      expect(caption?.props.historicalActivityBody).toBe(historicalBody);
+      expect(caption?.props.historicalActivity).toBe(historicalBody);
       expect(getRenderedEventIds(renderer)).toEqual(expectedRows);
     } finally {
       act(() => renderer.unmount());

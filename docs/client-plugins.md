@@ -255,7 +255,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 87), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 88), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -346,6 +346,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
 - version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
 - version 87 `ClientPlugin.matchHistoricalActivity` and `HistoricalActivityEvent` in `core`
+- version 88 `HistoricalActivityMatch` in `core` adds a structured join result to `matchHistoricalActivity`
 
 ## Page zoom
 
@@ -445,7 +446,7 @@ The first enabled key with a non-blank string value identifies a send only among
 
 ## Historical activity notices (API v87)
 
-An import plugin can provide `matchHistoricalActivity(event: HistoricalActivityEvent): boolean` on its default `ClientPlugin` export, for example:
+A plugin can provide `matchHistoricalActivity(event: HistoricalActivityEvent): HistoricalActivityMatch` on its default `ClientPlugin` export, for example:
 
 ```ts
 import type { ClientPlugin } from '@mindroom/client-sdk/core';
@@ -459,9 +460,11 @@ export default {
 
 Use a marker from original room creation and validate the exact source stamp according to the import format; do not infer an activity record from its body. The predicate is pure and synchronous. It receives `eventId`, `roomId`, `sender`, `type`, `originServerTs` and original `content`, plus `roomCreate.originServerTs` and original `roomCreate.content`. Plugins must not mutate either content object or its nested values; the host does not freeze them at runtime. The timestamps come from the server events, not their message content or `unsigned` metadata.
 
-The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown predicate, or a result other than `true` leaves the normal rendering unless another enabled plugin matches.
+The host only asks enabled plugins about persisted, unencrypted `m.room.message` / `m.text` from the viewer's homeserver, in the same room and strictly older than that room's creation. It skips state events, redactions, known edits, replacements, relations and messages with formatted content. Missing or invalid data, a thrown matcher, or an unsupported result leaves the normal rendering unless another enabled plugin matches.
 
-A match shows the original text as a muted **Historical activity** notice, not plugin HTML or a state change, in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Compact thread cards do not show notices. The event still has its original sender, source and message actions. The thread view, permissions and notifications are unchanged.
+Returning `true` shows the original text as a muted **Historical activity** notice. Since API v88, returning `{ kind: 'join', handle: 'river' }` instead shows the native localized join line, with the handle as literal text. Pass a non-blank handle exactly as it should appear: the client does not add `@` or look up a user. Find matches the displayed sentence rather than the original body.
+
+Both forms appear only in the room timeline (including chronological rooms, Classic, and Compact when it falls back to timeline rows). Neither produces plugin HTML or a state change. The event keeps its original sender, source and message actions. Compact thread cards, the thread view, permissions and notifications are unchanged.
 
 ## Message body formatters
 

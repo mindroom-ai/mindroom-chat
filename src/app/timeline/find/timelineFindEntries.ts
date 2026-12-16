@@ -1,4 +1,8 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  historicalActivityText,
+  type HistoricalActivityReader,
+} from '../../plugins/historicalActivity';
 import { getEditedEvent, getLatestMessageContent, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getAiRunInfo } from '../../matrix/protocol/aiRun';
@@ -15,7 +19,7 @@ type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
   hasContentAfter?: (event: MatrixEvent) => boolean;
-  readHistoricalActivity?: (event: MatrixEvent) => string | undefined;
+  readHistoricalActivity?: HistoricalActivityReader;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   isFoldBreak?: (event: MatrixEvent) => boolean;
   roomFor: (event: MatrixEvent) => Room;
@@ -90,7 +94,7 @@ export function timelineFindEntries({
     )
       return [];
     const timelineSet = timelineSetFor(event);
-    const historicalActivityBody = readHistoricalActivity?.(event);
+    const historicalActivityBody = historicalActivityText(readHistoricalActivity?.(event));
     if (historicalActivityBody !== undefined) return [{ event, historicalActivityBody }];
     const edited = getEditedEvent(id, event, timelineSet);
     const content = getLatestMessageContent(event, edited);

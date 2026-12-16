@@ -113,6 +113,8 @@ const mount = (thread = false, leading = thread ? ['load'] : [], canLoadOlder = 
       paginatingBack: false,
       showLoadOlder: true,
       hasUserScrollIntent: true,
+      readerTookOver: () => true,
+      allowShortWheel: false,
       leadingOffset,
       paginateBack,
     });
