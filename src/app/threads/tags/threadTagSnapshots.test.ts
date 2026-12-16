@@ -1,24 +1,39 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk';
 import { buildThreadTagSnapshotMap, getRoomThreadTagSnapshotMap } from './threadTagSnapshots';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+
+const { viewer } = vi.hoisted(() => ({ viewer: '@alice:example.org' }));
+vi.mock('../../matrix/session/sessions', () => ({
+  getActiveSession: () => ({ userId: viewer }),
+}));
 
 const ISO_1 = '2026-04-04T18:00:00.000Z';
 const ISO_2 = '2026-04-04T18:05:00.000Z';
 
+const resolved = { set_by: '@bob:example.org', set_at: ISO_1 };
+const resolvedKey = '["$root","Resolved"]';
+const originalTsKey = 'io.mindroom.original_ts';
+const agent = '@mindroom_helper:example.org';
+
 let nextEventNumber = 0;
 
 // Each state change is a new event with its own id, as in the SDK.
-const makeTagEvent = (stateKey: string, content: Record<string, unknown>, ts = 1): MatrixEvent => {
+const makeTagEvent = (
+  stateKey: string,
+  content: Record<string, unknown>,
+  ts = 1,
+  sender = typeof content.set_by === 'string' ? content.set_by : '@alice:example.org'
+): MatrixEvent => {
   nextEventNumber += 1;
   return new MatrixEvent({
     content,
     event_id: `$tags-${nextEventNumber}`,
     origin_server_ts: ts,
     room_id: '!room:example.org',
-    // The person a tag names sent it.
-    sender: typeof content.set_by === 'string' ? content.set_by : '@alice:example.org',
+    sender,
     state_key: stateKey,
     type: MINDROOM_THREAD_TAGS_EVENT,
   });
@@ -40,6 +55,7 @@ const makeRoom = (initialEvents: MatrixEvent[]) => {
   let events = initialEvents;
   const roomState = { getStateEvents: () => [...events] };
   const room = {
+    roomId: '!room:example.org',
     getLiveTimeline: () => ({ getState: () => roomState }),
   } as unknown as Room;
   return {
@@ -101,6 +117,66 @@ describe('buildThreadTagSnapshotMap', () => {
 });
 
 describe('getRoomThreadTagSnapshotMap', () => {
+  it('keeps news after resolution visible when a trusted agent republishes the tag', () => {
+    const publisher = '@helper:example.org';
+    const legacy = makeTagEvent('$root', { tags: { resolved } }, 1000, resolved.set_by);
+    const { room, setEvents } = makeRoom([legacy]);
+    const before = getRoomThreadTagSnapshotMap(room).get('$root');
+    expect(before?.resolvedTs).toBe(1000);
+    expect(before?.resolvedTs).toBeLessThan(2000); // News between resolution and republication.
+
+    setKnownMindroomAgents(viewer, new Set([publisher]));
+    try {
+      setEvents([
+        makeTagEvent(resolvedKey, { ...resolved, [originalTsKey]: 1000 }, 3000, publisher),
+      ]);
+      const after = getRoomThreadTagSnapshotMap(room);
+      expect(after.get('$root')).toEqual(before);
+      expect(getRoomThreadTagSnapshotMap(room)).toBe(after);
+    } finally {
+      setKnownMindroomAgents(viewer, new Set());
+    }
+    expect(getRoomThreadTagSnapshotMap(room).get('$root')?.resolvedTs).toBe(3000);
+  });
+
+  it.each([
+    [undefined, 3000],
+    ['1000', 3000],
+    [1000.5, 3000],
+    [-1, 3000],
+    [3001, 3000],
+    [Number.MAX_SAFE_INTEGER + 1, 3000],
+    [0, 0],
+  ])('reads original_ts %s from a trusted publisher as %i', (originalTs, expected) => {
+    const provenance = originalTs === undefined ? {} : { [originalTsKey]: originalTs };
+    const event = makeTagEvent(resolvedKey, { ...resolved, ...provenance }, 3000, agent);
+    expect(getRoomThreadTagSnapshotMap(makeRoom([event]).room).get('$root')?.resolvedTs).toBe(
+      expected
+    );
+  });
+
+  it('does not trust a forged timestamp even when set_by names a trusted agent', () => {
+    const event = makeTagEvent(
+      resolvedKey,
+      { ...resolved, set_by: agent, [originalTsKey]: 1000 },
+      3000,
+      '@mindroom_helper:foreign.example'
+    );
+    expect(getRoomThreadTagSnapshotMap(makeRoom([event]).room).get('$root')?.resolvedTs).toBe(3000);
+  });
+
+  it('keeps the surviving legacy resolution clock when canonical content is malformed', () => {
+    const legacy = makeTagEvent('$root', { tags: { resolved } }, 1000);
+    const malformed = makeTagEvent(
+      resolvedKey,
+      { ...resolved, set_at: 'bad', [originalTsKey]: 500 },
+      3000,
+      agent
+    );
+    const { room } = makeRoom([legacy, malformed]);
+    expect(getRoomThreadTagSnapshotMap(room).get('$root')?.resolvedTs).toBe(1000);
+  });
+
   it('reuses the snapshot map while the room tag state is unchanged', () => {
     const { room } = makeRoom([blocked(), urgent()]);
     const first = getRoomThreadTagSnapshotMap(room);
