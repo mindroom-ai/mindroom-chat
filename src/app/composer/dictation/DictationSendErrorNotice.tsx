@@ -30,6 +30,12 @@ import { PageSlot } from '../../ui/noticeSlots.css';
 import { detachedDictationErrorAtom, type DetachedDictationError } from '../roomInputDrafts';
 import * as css from './DictationSendErrorNotice.css';
 
+const HEADLINE_KEYS = {
+  failed: 'composer.dictation.noticeFailed',
+  noSpeech: 'composer.dictation.noticeNoSpeech',
+  modelChangeNotConfirmed: 'composer.modelChangeNotConfirmed',
+} as const;
+
 function ErrorCard({ failure }: { failure: DetachedDictationError }) {
   const headlineId = useId();
   const destinationId = useId();
@@ -38,11 +44,7 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
   const client = useMatrixClient();
   const { navigateRoomThread, navigatePath, navigateRoom, roomPath } = useRoomNavigate();
   const { target, roomName } = failure;
-  const headline = t(
-    failure.kind === 'noSpeech'
-      ? 'composer.dictation.noticeNoSpeech'
-      : 'composer.dictation.noticeFailed'
-  );
+  const headline = t(HEADLINE_KEYS[failure.kind]);
   let name: string | undefined;
   switch (target.kind) {
     case 'home':
@@ -157,7 +159,7 @@ function ErrorCard({ failure }: { failure: DetachedDictationError }) {
   );
 }
 
-/** Non-blocking notice when a detached Finish & Send dictation fails or hears no speech elsewhere. */
+/** Non-blocking notice when a detached Finish & Send dictation cannot be sent. */
 export function DictationSendErrorNotice() {
   const failure = useAtomValue(detachedDictationErrorAtom);
   const sheetSlot = useAtomValue(sheetNoticeSlotAtom);

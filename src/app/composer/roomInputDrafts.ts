@@ -603,6 +603,8 @@ export type DetachedDictationSend = {
   readonly elapsedMs: number;
   /** False once the Matrix send controller owns the handoff. */
   readonly canCancel?: boolean;
+  /** The model-change handoff holds a draft and reply that the capture journal cannot restore. */
+  readonly warnBeforeUnload?: true;
   readonly errorMessage?: string;
   readonly session: DictationSession;
   readonly retryAndSend: () => void;
@@ -620,11 +622,11 @@ export type DetachedDictationErrorTarget =
   | { kind: 'spaceThreads'; spaceId: string; spaceName?: string }
   | { kind: 'home' };
 
-/** Non-blocking shell notice when a detached dictation send fails or detects no speech elsewhere. */
+/** Non-blocking shell notice for a detached dictation send problem. */
 export type DetachedDictationError = {
   readonly ownerKey: string;
   readonly roomName: string;
-  readonly kind: 'failed' | 'noSpeech';
+  readonly kind: 'failed' | 'noSpeech' | 'modelChangeNotConfirmed';
   readonly target: DetachedDictationErrorTarget;
 };
 

@@ -454,7 +454,9 @@ export const useRoomInputDictation = ({
   // Register this mounted composer so background Finish (✓) and Finish & Send reach a live view.
   useEffect(() => {
     setLocalNotice(undefined);
-    if (store.get(detachedDictationErrorAtom)?.ownerKey === sendKey) {
+    const failure = store.get(detachedDictationErrorAtom);
+    // A restored draft has no inline retry controls to explain an unconfirmed model change.
+    if (failure?.ownerKey === sendKey && failure.kind !== 'modelChangeNotConfirmed') {
       store.set(detachedDictationErrorAtom, undefined);
     }
     const unregister = registerMountedDictationOwner(store, sendKey, {
