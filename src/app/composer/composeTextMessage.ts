@@ -26,7 +26,7 @@ const isBlankLine = (node: Descendant): boolean =>
  * `composeTextMessage` makes no message of. It stops at the first line that holds anything, so
  * it is cheap enough to ask at every change, which composing the message is not.
  */
-export const holdsNoText = (editor: Editor, parseCommands = true): boolean =>
+export const holdsNoText = (editor: Pick<Editor, 'children'>, parseCommands = true): boolean =>
   (parseCommands ? takeMessageCommand(editor.children).document : editor.children).every(
     isBlankLine
   );

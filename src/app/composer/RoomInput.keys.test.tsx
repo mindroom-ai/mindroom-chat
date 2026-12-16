@@ -1,6 +1,7 @@
 import React, { createRef, useEffect } from 'react';
 import { Button } from 'folds';
 import { Provider, createStore } from 'jotai';
+import type { Editor } from 'slate';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventStatus, type IContent, type Room } from 'matrix-js-sdk';
@@ -232,7 +233,9 @@ vi.mock('./useRoomInputAttachments', () => ({
     prepareForSend: vi.fn(async (_room: unknown, items: unknown[] = []) => items),
   }),
 }));
-vi.mock('./useRoomInputDraft', () => ({ useRoomInputDraft: () => vi.fn() }));
+vi.mock('./useRoomInputDraft', () => ({
+  useRoomInputDraft: (editor: Editor) => ({ initialValue: editor.children, saveDraft: vi.fn() }),
+}));
 vi.mock('./useRoomInputUploadTransport', () => ({
   getVoiceMessageContentOptions: () => ({}),
   useRoomInputUploadTransport: () => ({}),
