@@ -298,6 +298,7 @@ export const useTimelineScrollLedgerController = ({
     anchoringRoomRows && !resettingView
       ? planRoomLedgerRender(roomLedgerAnchorRef.current, roomRowKeys, priceRoomRowForAnchor)
       : 0;
+  const beforeShrinkTop = roomAnchorDeltaPx < 0 ? getScrollElement()?.scrollTop : undefined;
 
   // A rewrap or height-only resize can change the pixel buffer without changing the visible indexes.
   const [viewportResizeTick, setViewportResizeTick] = useState(0);
@@ -984,14 +985,29 @@ export const useTimelineScrollLedgerController = ({
     const scrollElement = getScrollElement();
     if (!scrollElement) return;
     const v = virtualizerRef.current;
-    // While writes are held, let virtual-core bank the adjustment instead of writing scrollTop.
-    if (canWriteScroll(v) || applyVirtualizerScrollAdjustment(v, roomAnchorDeltaPx) === undefined) {
-      const nextTop = Math.max(0, scrollElement.scrollTop + roomAnchorDeltaPx);
-      scrollElement.scrollTop = nextTop;
-      virtualizerRef.current.scrollOffset = nextTop;
+    const top = scrollElement.scrollTop;
+    // A shorter commit may have clamped the DOM to its new end before this effect.
+    const clampedPx =
+      beforeShrinkTop !== undefined &&
+      Math.ceil(top) >= scrollElement.scrollHeight - scrollElement.clientHeight
+        ? Math.max(0, beforeShrinkTop - top)
+        : 0;
+    const delta = roomAnchorDeltaPx + clampedPx;
+    if (clampedPx) v.scrollOffset = top + readVirtualizerHoldOffset(v);
+    // While writes are held, let virtual-core bank the remaining adjustment.
+    if (canWriteScroll(v) || applyVirtualizerScrollAdjustment(v, delta) === undefined) {
+      scrollElement.scrollTop = Math.max(0, top + delta);
+      v.scrollOffset = scrollElement.scrollTop;
     }
     requestCommit();
-  }, [anchoringRoomRows, getScrollElement, reflowOwnsOffset, requestCommit, roomAnchorDeltaPx]);
+  }, [
+    anchoringRoomRows,
+    beforeShrinkTop,
+    getScrollElement,
+    reflowOwnsOffset,
+    requestCommit,
+    roomAnchorDeltaPx,
+  ]);
   useLayoutEffect(() => {
     const scrollElement = getScrollElement();
     const inner = virtualInnerRef.current;

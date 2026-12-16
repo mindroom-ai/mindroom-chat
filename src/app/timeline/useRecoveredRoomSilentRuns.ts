@@ -85,6 +85,7 @@ export function useRecoveredRoomSilentRuns(
         );
         if (!isEventOrderedAfter(edit, oldest.edit)) return;
         forget(oldestId);
+        publish();
       }
       const lookup: Lookup = { edit };
       byId.set(id, lookup);

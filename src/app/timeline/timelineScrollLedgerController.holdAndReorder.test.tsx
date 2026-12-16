@@ -54,6 +54,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     thread = false,
     shortHistory = false,
     initialCanLoadOlder = false,
+    clampOnCommit = false,
     list = { top: 0, width: 390 },
   }: {
     initialKeys?: string[];
@@ -63,6 +64,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     thread?: boolean;
     shortHistory?: boolean;
     initialCanLoadOlder?: boolean;
+    clampOnCommit?: boolean;
     list?: { top: number; width: number };
   } = {}) => {
     const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -183,6 +185,11 @@ describe('oldest-first room anchoring with real virtualizer', () => {
         <div
           ref={(node) => {
             controller.virtualInnerRef.current = node;
+            if (node && clampOnCommit)
+              scrollElement.scrollTop = Math.min(
+                scrollElement.scrollTop,
+                Math.max(0, totalHeight - VIEWPORT_HEIGHT)
+              );
             if (node)
               node.getBoundingClientRect = () =>
                 new DOMRect(0, list.top - scrollElement.scrollTop, list.width, totalHeight);
@@ -350,6 +357,29 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       expect(getVirtualizer().itemSizeCache.get(`$ev-${row}`)).toBe(100);
       fireRowBatch([{ target, height: 240 }]);
       expect(scrollElement.scrollTop).toBe(adjusts ? 1340 : 1200);
+    }
+  );
+
+  it.each([0, 20])(
+    'preserves the last room row at %dpx from End after a clamp',
+    async (fromEnd) => {
+      const rows = Array.from({ length: 40 }, (_, index) => `$ev-${index}`);
+      const { scrollElement, render, getTileTop } = await mountRoom({
+        initialKeys: [ROOM_INTRO_KEY, ...rows],
+        initialScrollTop: 0,
+        latestAtTop: true,
+        clampOnCommit: true,
+      });
+      const readerTop = () => scrollElement.scrollHeight - VIEWPORT_HEIGHT - fromEnd;
+      scrollElement.scrollTop = readerTop();
+      scrollElement.dispatchEvent(new Event('scroll'));
+      render();
+      const lastRowY = () => getTileTop('$ev-39')! - scrollElement.scrollTop;
+      const before = lastRowY();
+
+      render(rows);
+      expect(scrollElement.scrollTop).toBe(readerTop());
+      expect(lastRowY()).toBe(before);
     }
   );
 

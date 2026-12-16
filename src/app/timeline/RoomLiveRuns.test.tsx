@@ -152,19 +152,38 @@ it.each([false, true])(
   }
 );
 
-it('reads at most the newest distinct eligible missing parents', async () => {
-  const { mx, room, event, renderCards } = fixture();
+it('reads at most the newest distinct eligible missing parents and removes an evicted card', async () => {
+  const { mx, room, event, parent, renderCards } = fixture();
   const cap = STARTUP_SYNC_TIMELINE_LIMIT;
   const ids = Array.from({ length: cap + 1 }, (_, i) => `$missing-${i}`);
-  const checkpoint = (target: string, id: string) =>
-    event(RUN, id, { 'm.relates_to': { rel_type: 'm.replace', event_id: target } });
+  const checkpoint = (target: string, id: string, offset: number) =>
+    event(RUN, id, { 'm.relates_to': { rel_type: 'm.replace', event_id: target } }, offset);
   await room.addLiveEvents(
-    [...ids.map((id) => checkpoint(id, `${id}-edit`)), checkpoint(ids[cap]!, '$duplicate')],
+    [
+      ...ids.map((id, i) => checkpoint(id, `${id}-edit`, i)),
+      checkpoint(ids[cap]!, '$duplicate', cap + 1),
+    ],
     { addToState: false }
   );
-  const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Missing'));
+  const pending = new Promise<IEvent>(() => undefined);
+  const fetchEvent = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockImplementation((_room, id) =>
+      id === ids[1] ? Promise.resolve({ ...parent.event, event_id: id }) : pending
+    );
+  vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
   renderCards();
   expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(ids.slice(1).reverse());
+  expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+
+  fetchEvent.mockRejectedValueOnce(new Error('Unavailable'));
+  const arrival = checkpoint('$new-parent', '$new-checkpoint', cap + 2);
+  await act(async () => {
+    await room.addLiveEvents([arrival], { addToState: false });
+    mx.emit(ClientEvent.Event, arrival);
+  });
+  expect(fetchEvent).toHaveBeenCalledTimes(cap + 1);
+  expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
 });
 
 it('withholds a detached checkpoint when a redaction cannot be revalidated', async () => {
