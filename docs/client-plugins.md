@@ -27,7 +27,7 @@ Each subpath is a module of its own, so a plugin's entry, which loads with the a
 
 ### `desktop` (version 87)
 
-`useMeetingCapture()` passively reads the signed-in Chat account's meeting recorder and returns `{ state, controller }`. Both are undefined without a desktop capture owner. Read `state.status?.supported` before offering controls. The status includes support, permission states and whether the watcher is enabled. System audio permission can remain `unknown` until the user starts a capture.
+`useMeetingCapture()` passively reads the signed-in Chat account's meeting recorder and returns `{ state, controller }`. Both are undefined without a desktop capture owner. Read `state?.status?.supported` before offering controls. The status includes support, permission states and whether the watcher is enabled. System audio permission can remain `unknown` until the user starts a capture.
 
 `controller.start(roomId)` asks for native consent to transcribe into that exact conversation. `controller.start()` offers the native chooser for verified watcher suggestions, even with automatic prompts turned off. Without verified choices, nothing starts. A shared destination is never preselected. The native prompt explains who can read the transcript and which microphone and app audio will be used. After consent, Chat rechecks the destination with the same deployment and account. A plugin cannot start a transport, handle audio, or retarget a recording.
 
@@ -517,7 +517,7 @@ A plugin's module runs once, before the strings of the language in use have load
 
 ## Account slot
 
-`accountSlot` (since version 87) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions and native configuration when the component unmounts or its account changes.
+`accountSlot` (since version 87) mounts components for the enabled plugin and signed-in account, independently of the room, page, or rail. Use it for account-scoped effects that render nothing, such as a subscription controller. The components can use the app's Matrix, router, and query contexts. Each has its own error and Suspense boundary; clean up subscriptions when the component unmounts or its account changes. Chat owns native meeting capture configuration; plugins using `useMeetingWatcher` supply hints, not native configuration.
 
 ## Room header slot
 

@@ -417,7 +417,8 @@ it('does not let a late OFF reply clear a subsequent recording', async () => {
   x.consent(shared.id, 'native-2');
   await vi.waitFor(() => expect(x.controller.get().recording?.phase).toBe('live'));
   resolveOff(await x.host.getStatus());
-  await Promise.resolve();
+  // Let the OFF promise and its rejection handler settle before checking the new session.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(x.controller.get().recording?.phase).toBe('live');
   expect(x.controller.get().issue).toBeUndefined();
 });

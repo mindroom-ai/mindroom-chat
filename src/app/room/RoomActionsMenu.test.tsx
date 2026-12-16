@@ -67,13 +67,10 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => state.client,
 }));
 vi.mock('../calls/transcription/meetingCaptureState', () => ({
-  useMeetingCapture: () =>
-    state.meetingSupported
-      ? {
-          state: { status: { supported: true } },
-          controller: { start: state.startMeeting },
-        }
-      : {},
+  useMeetingCapture: () => ({
+    state: { status: { supported: state.meetingSupported } },
+    controller: { start: state.startMeeting },
+  }),
 }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({ usePowerLevels: () => ({}) }));
 vi.mock('../matrix/hooks/useRoomCreators', () => ({ useRoomCreators: () => new Set() }));
@@ -288,16 +285,22 @@ describe('standalone meeting transcription', () => {
     expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
   });
 
-  it('never offers transcription in an encrypted room or on an unsupported host', () => {
-    render(<Harness />);
-    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
-    cleanup();
+  it('only offers transcription with a supported host and an unencrypted room, even with a joined agent', () => {
     vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
-    state.meetingSupported = true;
     state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
+    const { rerender } = render(<Harness />);
+    const entry = () => screen.queryByRole('menuitem', { name: 'Transcribe a meeting' });
+    expect(entry()).toBeNull();
+    state.meetingSupported = true;
+    rerender(<Harness />);
+    expect(entry()).not.toBeNull();
     state.encrypted = true;
-    render(<Harness />);
-    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
+    rerender(<Harness />);
+    expect(entry()).toBeNull();
+    state.encrypted = false;
+    vi.unstubAllGlobals();
+    rerender(<Harness />);
+    expect(entry()).toBeNull();
   });
 });
 
