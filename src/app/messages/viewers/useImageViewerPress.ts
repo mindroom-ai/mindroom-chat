@@ -37,7 +37,7 @@ export function useImageViewerPress({
   phone: boolean;
   close: () => void;
   toggleChrome: () => void;
-  toggleZoom: (offset: Point) => void;
+  toggleZoom: (at: Point) => void;
   onSwipe?: (leftward: boolean) => void;
 }) {
   const start = useRef<
@@ -132,8 +132,7 @@ export function useImageViewerPress({
         toggleChrome();
       } else if (tap.current && distance(at, tap.current.point) < 32) {
         cancelTap();
-        const rect = event.currentTarget.getBoundingClientRect();
-        toggleZoom({ x: at.x - rect.x - rect.width / 2, y: at.y - rect.y - rect.height / 2 });
+        toggleZoom(at);
       } else {
         cancelTap();
         tap.current = {

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type FocusEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Icon, Icons, Spinner, Text } from 'folds';
@@ -70,29 +70,23 @@ export function ImageViewerControls({
     closeMenu();
     return true;
   });
+  const dismissOnBlur = ({ relatedTarget }: FocusEvent<HTMLElement>) => {
+    // Only exit to another control. WebKit can focus the dialog itself before delivering a tap.
+    if (
+      relatedTarget instanceof HTMLButtonElement &&
+      relatedTarget !== moreRef.current &&
+      menuRef.current &&
+      !menuRef.current.contains(relatedTarget)
+    ) {
+      setMenuOpen(false);
+    }
+  };
   useEffect(() => {
-    const menu = menuRef.current;
-    const trigger = moreRef.current;
-    if (!menuOpen || !menu || !trigger) return undefined;
-    const firstItem = menu.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
-    (firstItem ?? trigger).focus();
-
-    // Close on focus leaving More, except while the clipboard fallback briefly borrows focus.
-    // Copy Link needs to stay mounted so it can report a failed copy.
-    const dismissOnFocusOutside = (event: FocusEvent) => {
-      const next = event.target;
-      if (
-        next instanceof Element &&
-        !next.hasAttribute('data-clipboard-fallback') &&
-        !trigger.contains(next) &&
-        !menu.contains(next)
-      ) {
-        setMenuOpen(false);
-      }
-    };
-    const { ownerDocument } = menu;
-    ownerDocument.addEventListener('focusin', dismissOnFocusOutside, true);
-    return () => ownerDocument.removeEventListener('focusin', dismissOnFocusOutside, true);
+    if (!menuOpen) return;
+    const firstItem = menuRef.current?.querySelector<HTMLElement>(
+      '[role="menuitem"]:not(:disabled)'
+    );
+    (firstItem ?? moreRef.current)?.focus();
   }, [menuOpen]);
 
   return (
@@ -139,6 +133,7 @@ export function ImageViewerControls({
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         ref={moreRef}
+        onBlur={dismissOnBlur}
         onClick={() => setMenuOpen(!menuOpen)}
       >
         <Icon size="100" src={Icons.HorizontalDots} aria-hidden />
@@ -150,6 +145,7 @@ export function ImageViewerControls({
             className={classNames(ScrollableMenu, css.ActionsMenu)}
             ref={menuRef}
             aria-label={more}
+            onBlur={dismissOnBlur}
           >
             <div className={ScrollableMenuRows}>
               <Text as="div" size="T300" className={css.Filename} {...ownDirectionBlock}>

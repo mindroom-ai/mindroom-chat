@@ -171,21 +171,21 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const shownAlt = revealDirectionControls(alt);
     const imageRef = useRef<HTMLImageElement>(null);
     const gestureAreaRef = useRef<HTMLDivElement>(null);
-    // A wheel or pinch zoom keeps the picture under the cursor or fingers still. Only events
-    // call it, so `panning` is set by then.
-    const { zoom, zoomIn, zoomOut, setZoom, zoomTargetRef, isZooming, aimed } = useZoom(
-      ZOOM_STEP,
-      undefined,
-      maxZoom,
-      (step) => {
-        const image = imageRef.current;
-        panning.zoomAround(
-          step,
-          image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
-        );
-      },
-      { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
-    );
+    // Zoom around the cursor or fingers. Only events call this, so `panning` is set by then.
+    const { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed } =
+      useZoom(
+        ZOOM_STEP,
+        undefined,
+        maxZoom,
+        (step) => {
+          const image = imageRef.current;
+          panning.zoomAround(
+            step,
+            image ? { width: image.offsetWidth, height: image.offsetHeight } : undefined
+          );
+        },
+        { touchTarget: pinchSurfaceRef, wheelTarget: gestureAreaRef }
+      );
     // Suspended through a pinch: with its second finger on the backdrop strip a close drag
     // exposed, the image area sees one pointer, whose drag would pan on top of `zoomAround`.
     const panning = usePan(zoom !== 1, isZooming);
@@ -211,7 +211,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         imageRef.current?.parentElement?.focus({ preventScroll: true });
         setQuiet((hidden) => !hidden);
       },
-      toggleZoom: (offset) => setZoom(zoom === 1 ? CLOSE_LOOK_ZOOM : 1, offset),
+      toggleZoom: ({ x, y }) => zoomAtPoint(zoom === 1 ? CLOSE_LOOK_ZOOM : 1, x, y),
       onSwipe: paging ? (leftward) => stepRef.current?.(arrowStep(leftward)) : undefined,
     });
     const { cancelTap } = press;

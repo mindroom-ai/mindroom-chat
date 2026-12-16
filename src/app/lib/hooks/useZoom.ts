@@ -16,6 +16,7 @@ export const touchDistance = (touches: TouchList): number => {
 
 /** A point as its offset from the zoomed element's centre, where its scale is anchored. */
 export type ZoomOffset = { x: number; y: number };
+type ZoomValue = number | ((current: number) => number);
 
 /**
  * A wheel or pinch zoom from `from` to `to`: the content at `before` should end up at `at`. They
@@ -60,7 +61,7 @@ export const useZoom = (
   zoomAroundRef.current = onZoomAround;
 
   const setZoom = useCallback(
-    (next: number | ((current: number) => number), at?: ZoomOffset, before = at) => {
+    (next: ZoomValue, at?: ZoomOffset, before = at) => {
       const from = zoomRef.current;
       const wanted = clampZoom(typeof next === 'function' ? next(from) : next, min, max);
       // Rounded, so steps back from 2 land on exactly 1 (fit), not 1.0000000000000002.
@@ -78,6 +79,11 @@ export const useZoom = (
 
   const zoomIn = useCallback(() => setZoom((current) => current + step), [setZoom, step]);
   const zoomOut = useCallback(() => setZoom((current) => current - step), [setZoom, step]);
+  const zoomAtPoint = useCallback(
+    (next: ZoomValue, clientX: number, clientY: number) =>
+      setZoom(next, target ? offsetFromCentre(target, clientX, clientY) : undefined),
+    [setZoom, target]
+  );
 
   const zoomTargetRef = useCallback((element: HTMLElement | null) => setTarget(element), []);
 
@@ -120,9 +126,10 @@ export const useZoom = (
     const handleWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      setZoom(
+      zoomAtPoint(
         (current) => (event.deltaY < 0 ? current + step : current - step),
-        offsetFromCentre(target, event.clientX, event.clientY)
+        event.clientX,
+        event.clientY
       );
     };
 
@@ -138,7 +145,7 @@ export const useZoom = (
       touchListenerTarget.removeEventListener('touchcancel', handleTouchEnd);
       wheelListenerTarget.removeEventListener('wheel', handleWheel);
     };
-  }, [target, touchTarget, wheelTarget, setZoom, step]);
+  }, [target, touchTarget, wheelTarget, setZoom, zoomAtPoint, step]);
 
-  return { zoom, zoomIn, zoomOut, setZoom, zoomTargetRef, isZooming, aimed };
+  return { zoom, zoomIn, zoomOut, setZoom, zoomAtPoint, zoomTargetRef, isZooming, aimed };
 };

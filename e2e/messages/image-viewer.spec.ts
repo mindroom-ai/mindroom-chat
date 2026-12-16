@@ -307,11 +307,26 @@ for (const dir of ['ltr', 'rtl']) {
     const image = page.getByRole('img', { name: 'Test image' });
     await image.evaluate((element: HTMLImageElement) => element.decode());
     const imageBounds = (await image.boundingBox())!;
-    for (const action of [close(page), more(page), page.getByRole('button', { name: 'Download' })]) {
+    for (const action of [
+      close(page),
+      more(page),
+      page.getByRole('button', { name: 'Download' }),
+    ]) {
       const box = (await action.boundingBox())!;
       expect(box.y).toBeGreaterThanOrEqual(36);
       expect(imageBounds.y).toBeGreaterThanOrEqual(box.y + box.height);
     }
+
+    // The picture is centred in the inset stage, not the full-screen gesture surface.
+    const centre = {
+      x: imageBounds.x + imageBounds.width / 2,
+      y: imageBounds.y + imageBounds.height / 2,
+    };
+    await page.mouse.dblclick(centre.x, centre.y);
+    await expect.poll(async () => (await transform(image)).scale).toBe(2);
+    const zoomed = (await image.boundingBox())!;
+    expect(Math.abs(zoomed.y + zoomed.height / 2 - centre.y)).toBeLessThan(1);
+
     await more(page).click();
     const menu = (await page.getByRole('menu').boundingBox())!;
     const trigger = (await more(page).boundingBox())!;
