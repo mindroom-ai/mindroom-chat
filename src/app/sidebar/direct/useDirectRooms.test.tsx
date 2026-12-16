@@ -284,6 +284,8 @@ describe('useDirectRooms', () => {
       ...raw,
       unsigned: { 'm.relations': { 'm.thread': { ...summary, latest_event: reply } } },
     });
+    const { hasServerSideSupport } = Thread;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
     const thread = ada.createThread(raw.event_id, earlier, [], false);
     const stop = keepUnopenedThreadEditsShown(mx);
     try {
@@ -308,6 +310,7 @@ describe('useDirectRooms', () => {
       expect(getRoomActivityTimestamp(ada)).toBeLessThan(reply.origin_server_ts);
     } finally {
       stop();
+      Thread.hasServerSideSupport = hasServerSideSupport;
     }
   });
 
@@ -328,10 +331,13 @@ describe('useDirectRooms', () => {
     const renders = snapshots.length;
     await act(async () => {
       if (cached) {
-        await ada.addLiveEvents(page.toReversed().map((raw) => new MatrixEvent(raw)), {
-          addToState: false,
-          fromCache: true,
-        });
+        await ada.addLiveEvents(
+          page.toReversed().map((raw) => new MatrixEvent(raw)),
+          {
+            addToState: false,
+            fromCache: true,
+          }
+        );
       } else {
         await mx.paginateEventTimeline(live, { backwards: true });
       }
