@@ -166,6 +166,9 @@ export const selectableTextNear = (
   return false;
 };
 
+/** Sent from a resolved destination before an in-message navigation moves focus or scroll. */
+export const IN_MESSAGE_NAVIGATION_EVENT = 'mindroom:in-message-navigation';
+
 /** Scrolls to the end of the content; instantly unless asked to animate. */
 export const scrollToBottom = (
   scrollElement: HTMLElement,

@@ -16,7 +16,7 @@ export const getMainTimelineReadTs = (
   userId: string,
   lookup?: RoomReceiptLookup
 ): number => {
-  let readTs = contextReceiptReadTs(room, userId, room, lookup) ?? Number.NEGATIVE_INFINITY;
+  let readTs = contextReceiptReadTs(room, userId, lookup) ?? Number.NEGATIVE_INFINITY;
   [ReceiptType.Read, ReceiptType.ReadPrivate].forEach((type) => {
     [false, true].forEach((ignoreSynthesized) => {
       // Optional call: room stand-ins in tests often have no receipts.
@@ -24,7 +24,7 @@ export const getMainTimelineReadTs = (
       if (receipt) {
         readTs = Math.max(
           readTs,
-          receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup)
+          receiptReadTs(room, room, receipt.eventId, receipt.data.ts, lookup, userId)
         );
       }
     });

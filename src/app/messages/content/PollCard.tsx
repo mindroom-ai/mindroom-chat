@@ -273,6 +273,7 @@ export function PollCard({
             <button
               className={css.Button}
               type="button"
+              data-message-disclosure-toggle=""
               aria-expanded={votersOpen}
               aria-controls={votersId}
               onClick={() => setVotersOpen((value) => !value)}

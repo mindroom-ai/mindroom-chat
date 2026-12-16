@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useCallback, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, type ReactNode, type Ref } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
 import { toRem } from 'folds';
@@ -9,7 +9,7 @@ import { usePluginClientConfig } from '../plugins/pluginConfig';
 import { pluginFailure } from '../plugins/pluginFailure';
 import { registeredPlugins } from '../plugins/registry';
 import { usePluginRoomActions, type PluginRoomDialog } from '../plugins/roomActions';
-import { ROOM_ACTIONS, type RoomActionDialog, type RoomActionProps } from './roomActions';
+import { ROOM_ACTIONS, type RoomActionProps } from './roomActions';
 import * as scrollableMenuCss from '../ui/ScrollableMenu.css';
 
 type RoomActionsMenuProps = RoomActionProps & {
@@ -115,15 +115,3 @@ export function RoomActionsMenu({ roomEntries, ref, ...actionProps }: RoomAction
     </Menu>
   );
 }
-
-/**
- * The dialog a room menu's entry opened (invite, Jump to Time, leave and the like), which stays
- * after the menu closes: render `dialog` where the menu's button is.
- */
-export const useRoomActionDialog = () => {
-  const [render, setRender] = useState<{ dialog: RoomActionDialog }>();
-  const close = useCallback(() => setRender(undefined), []);
-  const showDialog = useCallback((dialog: RoomActionDialog) => setRender({ dialog }), []);
-  const dialog = render && <Suspense fallback={null}>{render.dialog(close)}</Suspense>;
-  return { dialog, showDialog };
-};

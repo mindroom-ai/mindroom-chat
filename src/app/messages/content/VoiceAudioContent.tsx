@@ -13,6 +13,7 @@ import { FocusTrap } from 'focus-trap-react';
 import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import { Icon, IconButton, Icons, RectCords, Spinner, Text } from 'folds';
 import { PopOut, revealDirectionControls } from '../../ui/directional';
+import { useRowInteraction } from '../../ui/rowInteraction';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import type { IAudioInfo } from '../../matrix/types/common';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
@@ -186,6 +187,7 @@ export function VoiceAudioContent({
   const rate = useAtomValue(voiceMessagePlaybackRateAtom);
   const volume = useAtomValue(voiceMessageVolumeAtom);
   const [moreAnchor, setMoreAnchor] = useState<RectCords>();
+  useRowInteraction(!!moreAnchor);
   const identityRef = useRef(mediaIdentity);
 
   const matrixDuration = validSeconds(
@@ -279,6 +281,7 @@ export function VoiceAudioContent({
                   ? t('sharedUi.voiceAudioContent.pauseValue1', { value1: subject })
                   : t('sharedUi.voiceAudioContent.playValue1', { value1: subject })
               }
+              data-message-disclosure-toggle=""
               onClick={handlePlay}
             >
               {loadingSource ? (

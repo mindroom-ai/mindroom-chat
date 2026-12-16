@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect } from 'react';
 import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 import type { BottomFollowOwner } from './bottomFollowOwner';
+import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import type { WidthReflowControl } from './useWidthReflowAnchor';
 
 /**
@@ -18,7 +19,8 @@ export function useFooterBottomPin(
   widthReflowRef?: RefObject<WidthReflowControl>,
   bottomFollow?: BottomFollowOwner,
   latestAtTop = false,
-  topSpacer: HTMLElement | null = null
+  topSpacer: HTMLElement | null = null,
+  threadViewport = false
 ): void {
   useLayoutEffect(() => {
     const probe = probeRef.current;
@@ -66,6 +68,11 @@ export function useFooterBottomPin(
       inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
+      if (
+        bottomFollow?.canAutoWrite() === false ||
+        (threadViewport && isDisclosureRevealActive(scroll))
+      )
+        return;
       // Capture before an inset-first report moves the scroller. A late top spacer report
       // also yields to an active reading or click anchor when the width is unchanged.
       const pinBottom =
@@ -98,5 +105,14 @@ export function useFooterBottomPin(
       scroll.removeEventListener('scroll', onScroll);
       observer.disconnect();
     };
-  }, [bottomFollow, followLatestRows, latestAtTop, probeRef, scroll, topSpacer, widthReflowRef]);
+  }, [
+    bottomFollow,
+    followLatestRows,
+    latestAtTop,
+    probeRef,
+    scroll,
+    threadViewport,
+    topSpacer,
+    widthReflowRef,
+  ]);
 }

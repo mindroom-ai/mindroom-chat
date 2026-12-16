@@ -18,6 +18,7 @@ import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { onReceiptProofHydrated } from '../../matrix/receiptReadTs';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import {
   hasActiveRoomMindroomAgent,
@@ -298,9 +299,17 @@ export const useAllThreadsRooms = (
 
     // Checkpoint-only rows also hear thread receipts and encryption changes while parked.
     if (!indexOnly) mx.on(RoomEvent.Receipt, onReceipt);
+    const stopReceiptProof = indexOnly
+      ? undefined
+      : onReceiptProofHydrated(mx, (roomId) => {
+          if (!latest.current.roomById.has(roomId)) return;
+          refreshCheckpoint(roomId);
+          if (!passive) dirtyRoom(roomId);
+        });
     mx.on(RoomStateEvent.Events, onState);
     const stopReadEvents = () => {
       if (!indexOnly) mx.removeListener(RoomEvent.Receipt, onReceipt);
+      stopReceiptProof?.();
       mx.removeListener(RoomStateEvent.Events, onState);
     };
     if (passive) return stopReadEvents;

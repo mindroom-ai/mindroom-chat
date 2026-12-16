@@ -9,10 +9,12 @@ import {
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { SAVED_RECEIPT_EVENT_TS_KEY } from './client/savedSyncReceipts';
+import { clearThreadReceiptTargets, getRoomReceiptTargetTs } from './threadReceiptTargets';
 import {
   contextReceiptReadTs,
+  exactThreadReceiptState,
   keepUnthreadedReceiptEvents,
   receiptEventsVersion,
   receiptReadTs,
@@ -46,7 +48,31 @@ beforeEach(() => {
   room = new Room('!room:server', mx, '@me:server');
 });
 
+afterEach(() => clearThreadReceiptTargets(room.myUserId));
+
 describe('receiptReadTs', () => {
+  it('uses a replayed threaded receipt timestamp only when a later room receipt names its target', () => {
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    const userId = room.myUserId;
+    const receipt = (data: Record<string, unknown>) =>
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: room.roomId,
+        content: { $trimmed: { 'm.read': { [userId]: data } } },
+      });
+
+    room.addEphemeralEvents([
+      receipt({ ts: 5000, thread_id: '$root', [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 }),
+    ]);
+    expect(getRoomReceiptTargetTs(userId, room.roomId, '$trimmed')).toBeUndefined();
+    expect(exactThreadReceiptState(room, userId, '$root').readUpToTs).toBeUndefined();
+
+    room.addReceipt(receipt({ ts: 5100 }));
+    expect(unthreadedReceiptReadTs(room, userId)).toBe(1200);
+    expect(exactThreadReceiptState(room, userId, '$other-thread').readUpToTs).toBe(1200);
+  });
+
   it('reuses room lookups, including misses, but prefers the thread and keeps per-receipt fallbacks', async () => {
     await room.addLiveEvents([message('$named', 1000)], { addToState: false });
     const find = vi.spyOn(room, 'findEventById');
@@ -66,7 +92,20 @@ describe('receiptReadTs', () => {
 });
 
 describe('receiptEventsVersion', () => {
+  beforeEach(() => {
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+  });
+  const receive = (id: string, thread_id?: string) =>
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { [id]: { 'm.read': { '@me:server': { ts: 5000, thread_id } } } },
+      }),
+      room
+    );
   it('counts a change when a timeline takes an event a receipt was read for', async () => {
+    receive('$late');
     expect(receiptReadTs(room, room, '$late', 5000)).toBe(5000);
     const before = receiptEventsVersion(room);
 
@@ -83,6 +122,7 @@ describe('receiptEventsVersion', () => {
     const echo = message('~local', 1000);
     echo.setStatus(EventStatus.SENDING);
     room.addPendingEvent(echo, 'txn');
+    receive('$sent');
     expect(receiptReadTs(room, room, '$sent', 5000)).toBe(5000);
     const before = receiptEventsVersion(room);
 
@@ -97,6 +137,7 @@ describe('receiptEventsVersion', () => {
     echo.setStatus(EventStatus.SENDING);
     room.addPendingEvent(echo, 'txn');
     const other = new Room('!other:server', mx, '@me:server');
+    receive('$sent');
     expect(receiptReadTs(room, room, '$sent', 5000)).toBe(1000);
     expect(receiptReadTs(other, other, '$sent', 5000)).toBe(5000);
     const before = [receiptEventsVersion(room), receiptEventsVersion(other)];
@@ -109,11 +150,11 @@ describe('receiptEventsVersion', () => {
     expect(receiptEventsVersion(other)).toBe(before[1]);
   });
 
-  it('counts a change when the room loses events, from its first lookup on', async () => {
+  it('counts receipt-relevant timeline and thread changes', async () => {
     const named = message('$named', 1000);
     await room.addLiveEvents([named], { addToState: false });
     const thread = { findEventById: () => named } as unknown as Thread;
-    // Answered by the thread: the room is listened to all the same.
+    receive('$other');
     expect(receiptReadTs(room, thread, '$other', 5000)).toBe(1000);
     const before = receiptEventsVersion(room);
 
@@ -121,15 +162,15 @@ describe('receiptEventsVersion', () => {
       timeline: room.getLiveTimeline(),
     });
     expect(receiptEventsVersion(room)).toBe(before + 1);
-    // Only the thread stand-in holds `$other`: the room cannot find it after any reset.
     room.getUnfilteredTimelineSet().resetLiveTimeline();
-    expect(receiptEventsVersion(room)).toBe(before + 2);
+    expect(receiptEventsVersion(room)).toBe(before + 1);
     room.emit(ThreadEvent.Delete, thread);
-    expect(receiptEventsVersion(room)).toBe(before + 3);
+    expect(receiptEventsVersion(room)).toBe(before + 2);
   });
 
   it('counts no change when a timeline drops an event no receipt was read for', async () => {
     await room.addLiveEvents([message('$named', 1000)], { addToState: false });
+    receive('$named');
     expect(receiptReadTs(room, room, '$named', 5000)).toBe(1000);
     const before = receiptEventsVersion(room);
 
@@ -144,6 +185,7 @@ describe('receiptEventsVersion', () => {
   it('counts a change when a timeline drops an event a receipt was read for', async () => {
     const named = message('$named', 1000);
     await room.addLiveEvents([named], { addToState: false });
+    receive('$named');
     expect(receiptReadTs(room, room, '$named', 5000)).toBe(1000);
     const before = receiptEventsVersion(room);
 
@@ -156,6 +198,7 @@ describe('receiptEventsVersion', () => {
   it("counts no change for what the room's lists of threads take or drop", async () => {
     const named = message('$named', 1000);
     await room.addLiveEvents([named], { addToState: false });
+    receive('$named');
     expect(receiptReadTs(room, room, '$named', 5000)).toBe(1000);
     const before = receiptEventsVersion(room);
     const threadList = new EventTimelineSet(room, {});
@@ -196,6 +239,8 @@ describe('receiptEventsVersion', () => {
       room = new Room('!room:server', mx, '@me:server', { timelineSupport: true });
       await room.addLiveEvents([message('$main', 1000)], { addToState: false });
       thread = threadOf('$root', message('$reply', 2000, '$root'));
+      receive('$main');
+      receive('$reply', '$root');
       expect(receiptReadTs(room, room, '$main', 5000)).toBe(1000);
       expect(receiptReadTs(room, thread, '$reply', 5000)).toBe(2000);
     });
@@ -209,6 +254,8 @@ describe('receiptEventsVersion', () => {
       // Both started over, and the receipts still read up to their events.
       expect(room.getLiveTimeline().getEvents()).toEqual([]);
       expect(thread.events).toEqual([]);
+      receive('$main');
+      receive('$reply', '$root');
       expect(receiptReadTs(room, room, '$main', 5000)).toBe(1000);
       expect(receiptReadTs(room, thread, '$reply', 5000)).toBe(2000);
       expect(receiptEventsVersion(room)).toBe(before);
@@ -219,7 +266,8 @@ describe('receiptEventsVersion', () => {
 
       thread.timelineSet.resetLiveTimeline();
 
-      expect(receiptReadTs(room, thread, '$reply', 5000)).toBe(5000);
+      expect(thread.findEventById('$reply')).toBeUndefined();
+      expect(exactThreadReceiptState(room, room.myUserId, thread.id).readUpToTs).toBe(2000);
       expect(receiptEventsVersion(room)).toBe(before + 1);
     });
 
@@ -248,6 +296,7 @@ describe('receiptEventsVersion', () => {
 
     it('counts a change when a timeline drops a named event it took after the lookup', () => {
       const other = threadOf('$other');
+      receive('$late', '$other');
       expect(receiptReadTs(room, other, '$late', 5000)).toBe(5000);
       addReply(other, message('$late', 3000, '$other'));
       const before = receiptEventsVersion(room);
@@ -288,29 +337,28 @@ describe('receiptEventsVersion', () => {
     mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
     const stop = keepUnthreadedReceiptEvents(mx);
     try {
-      room.addReceipt(
-        new MatrixEvent({
-          type: 'm.receipt',
-          room_id: room.roomId,
-          content: {
-            '$trimmed-main': {
-              'm.read': {
-                '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
-              },
-            },
-            '$trimmed-unthreaded': {
-              'm.read': {
-                '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
-              },
+      const saved = {
+        type: 'm.receipt',
+        room_id: room.roomId,
+        content: {
+          '$trimmed-main': {
+            'm.read': {
+              '@me:server': { ts: 5000, thread_id: 'main', [SAVED_RECEIPT_EVENT_TS_KEY]: 1300 },
             },
           },
-        })
-      );
+          '$trimmed-unthreaded': {
+            'm.read': {
+              '@me:server': { ts: 4900, [SAVED_RECEIPT_EVENT_TS_KEY]: 1200 },
+            },
+          },
+        },
+      };
+      room.addReceipt(new MatrixEvent(saved));
 
       const lookup: RoomReceiptLookup = { room, targets: new Map() };
       expect(receiptReadTs(room, room, '$trimmed-main', 5000, lookup)).toBe(1300);
       expect(receiptReadTs(room, room, '$trimmed-main', 5100, lookup)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1300);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
       expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
 
       // A server repeat omits the local saved key; the preserved event timestamp stays intact.
@@ -330,14 +378,14 @@ describe('receiptEventsVersion', () => {
       );
 
       expect(receiptReadTs(room, room, '$trimmed-main', 5100)).toBe(1300);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1300);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1300);
       expect(unthreadedReceiptReadTs(room, '@me:server', room)).toBe(1200);
 
       // Once the named event is held in the room, its live timestamp takes precedence.
       await room.addLiveEvents([message('$trimmed-main', 1350)], { addToState: false });
       const freshLookup: RoomReceiptLookup = { room, targets: new Map() };
       expect(receiptReadTs(room, room, '$trimmed-main', 5100, freshLookup)).toBe(1350);
-      expect(contextReceiptReadTs(room, '@me:server', room)).toBe(1350);
+      expect(contextReceiptReadTs(room, '@me:server')).toBe(1350);
     } finally {
       stop();
     }

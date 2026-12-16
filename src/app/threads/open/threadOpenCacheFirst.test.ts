@@ -30,7 +30,6 @@ const makeDefaultOptions = () => {
     notifyEventsChanged: vi.fn(),
     hydrateThreadFromCache: vi.fn(),
     isCurrentThreadOpen: vi.fn(() => true),
-    pinThreadToBottomOnOpen: vi.fn(),
     scheduleReconcile: vi.fn<ScheduleReconcileFn>(async () => ({
       repaired: false,
       fetchedCount: 0,
@@ -97,7 +96,6 @@ describe('runThreadOpenCacheFirst', () => {
         cachedPage,
       })
     );
-    expect(opts.pinThreadToBottomOnOpen).toHaveBeenCalledTimes(1);
   });
 
   it('returns and reconciles a partial cached page without requesting a pin', async () => {
@@ -125,7 +123,6 @@ describe('runThreadOpenCacheFirst', () => {
 
     expect(result).toBe(cachedPage);
     expect(opts.onCacheHydrated).toHaveBeenCalledWith(false);
-    expect(opts.pinThreadToBottomOnOpen).not.toHaveBeenCalled();
     expect(opts.scheduleReconcile).toHaveBeenCalledTimes(1);
     const [reconcileArgs] = opts.scheduleReconcile.mock.calls[0]!;
     expect(reconcileArgs.threadId).toBe('$root');

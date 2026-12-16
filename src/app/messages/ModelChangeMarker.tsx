@@ -98,6 +98,7 @@ export function ModelChangeMarker({ change, room, ts }: ModelChangeMarkerProps) 
       <button
         type="button"
         className={css.Trigger}
+        data-message-disclosure-toggle=""
         aria-expanded={expanded}
         aria-controls={expanded ? panelId : undefined}
         onClick={() => setExpanded((value) => !value)}

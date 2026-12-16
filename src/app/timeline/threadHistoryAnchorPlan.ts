@@ -18,6 +18,7 @@ type Options = {
   getItemKey: (index: number) => RowKey;
   estimateSize: (index: number) => number;
   firstIndex: number;
+  readerIndex?: number;
   baseOffset: number;
   viewportHeight: number;
   scrollHeight: number;
@@ -115,6 +116,7 @@ export const planThreadHistoryAnchor = (options: Options) => {
     itemCount,
     getItemKey,
     firstIndex,
+    readerIndex,
     baseOffset,
     viewportHeight,
     scrollHeight,
@@ -132,8 +134,9 @@ export const planThreadHistoryAnchor = (options: Options) => {
     scrollHeight <= viewportHeight &&
     (measurements.at(-1)?.end ?? 0) <= viewportHeight + 0.5 &&
     holdOffset === 0;
-  let defaultIndex = firstIndex;
+  let defaultIndex = readerIndex ?? firstIndex;
   while (
+    readerIndex === undefined &&
     !underfilled &&
     defaultIndex < itemCount &&
     defaultIndex < anchorSkipLeading &&
@@ -220,6 +223,7 @@ export const planThreadHistoryAnchor = (options: Options) => {
   const replaceCoreAnchor =
     !!survivingAnchor &&
     (relatedFold ||
+      (readerIndex !== undefined && survivingAnchor.newIndex !== survivingAnchor.oldIndex) ||
       staleKeys.size > 0 ||
       (!!defaultAnchor &&
         (collapsing(defaultAnchor.key) || reheaderedKeys.has(defaultAnchor.key))));

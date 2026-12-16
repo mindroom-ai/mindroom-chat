@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { observeLayerHost } from '../lib/overlayFocus';
+import { useRowInteraction } from './rowInteraction';
 
 /** Keep the press that dismissed a nested menu from also dismissing the layer that hosts it. */
 export function useNestedMenuHost(active = true) {
+  useRowInteraction(active);
   const [menus, setMenus] = useState<HTMLDivElement | null>(null);
   const menusRef = useRef<HTMLDivElement | null>(null);
   const mountMenus = useCallback((node: HTMLDivElement | null) => {

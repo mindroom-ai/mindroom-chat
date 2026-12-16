@@ -275,6 +275,10 @@ export const createEngineWriteThrough = (
 
   const handleTimelineLive = (event: MatrixEvent, room: Room) => {
     const relation = event.getRelation();
+    // Confirmed echoes are redispatched. Until then, a replace must not displace a queued
+    // confirmed edit or reach cache replay, which can reapply it to the live target.
+    if (relation?.rel_type === RelationType.Replace && event.status) return;
+
     const relationTargetId = relation?.event_id;
     const threadCacheTargetId = getThreadCacheTargetId(room, event);
 

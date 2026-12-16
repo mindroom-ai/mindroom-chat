@@ -116,11 +116,7 @@ export const renderAttachmentSendContent = ({
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
-    if (editDraft) {
-      return (
-        <MessageEditor room={room} mEvent={event} onDone={editDraft.onDone} draft={editDraft} />
-      );
-    }
+    if (editDraft) return <MessageEditor room={room} mEvent={event} draft={editDraft} />;
     if (pastes) return body(true);
     const mode = getCollapsibleMessageMode(id, content, liveExpansionIds, isAgentReply);
     return (

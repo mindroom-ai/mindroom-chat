@@ -6,9 +6,14 @@ const activePathContext = createContext<NavToActivePathAtom | undefined>(undefin
 
 export const NavToActivePathProvider = activePathContext;
 
+/** The navigation store, if the signed-in shell provided one. */
+export function useOptionalNavToActivePathAtom(): NavToActivePathAtom | undefined {
+  return useContext(activePathContext);
+}
+
 /** The last-route-per-section atom from the nearest `NavToActivePathProvider`. */
 export function useNavToActivePathAtom(): NavToActivePathAtom {
-  const navToActivePathAtom = useContext(activePathContext);
+  const navToActivePathAtom = useOptionalNavToActivePathAtom();
   if (!navToActivePathAtom) {
     throw new Error('NavToActivePathAtom is missing; render inside NavToActivePathProvider.');
   }

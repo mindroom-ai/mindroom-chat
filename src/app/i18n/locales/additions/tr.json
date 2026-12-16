@@ -344,7 +344,12 @@
     "leaveRoomPrompt": {
       "close": "Kapat",
       "forget": "Bu odayı unut",
-      "forgetDescription": "Odayı geçmişiyle birlikte hesabınızdan da kaldırır. Oda izin verirse daha sonra yeniden katılabilirsiniz."
+      "forgetDescription": "Bu odayı ve geçmişini hesabınızdan kaldırın. Bu işlem başkalarının mesajlarını silmez.",
+      "personalDescription": "Yalnızca hesabınız bu odadan ayrılır. Diğer üyeler odada kalır.",
+      "listingRemains": "Oda başka bir odanın altında listeleniyorsa listede kalır.",
+      "leaveAndForget": "Ayrıl ve unut",
+      "partialFailure": "Odadan ayrıldınız ancak oda unutulamadı.",
+      "retryForget": "Unutmayı yeniden dene"
     },
     "memberFilters": {
       "label": "Üyeleri göster"
@@ -359,7 +364,11 @@
     },
     "roomCard": {
       "forget": "Odayı unut",
-      "banned": "Bu odadan yasaklandınız."
+      "banned": "Bu odadan yasaklandınız.",
+      "unavailableTitle": "Oda kullanılamıyor",
+      "unavailableDescription": "Oda özel olabilir, artık mevcut olmayabilir veya bilgileri yüklenememiş olabilir. Yeniden deneyebilir veya geri dönebilirsiniz.",
+      "unnamedRoom": "Oda",
+      "forgetFailed": "Bu oda unutulamadı. Yeniden deneyebilirsiniz."
     },
     "userRoomProfile": {
       "editProfile": "Profili düzenle"
@@ -1030,7 +1039,10 @@
       "newSubRoom": "Yeni alt oda",
       "description": "{{name}} üyeleri katılabilir; {{name}} içindeki ajanlar kendiliğinden katılır.",
       "noPermission": "{{name}} altında listelenen odaları değiştiremezsiniz",
-      "takeOff": "{{name}} içinden kaldır"
+      "takeOff": "{{name}} içinden kaldır",
+      "removeDescription": "Bu işlem odayı herkes için listeden kaldırır. Oda silinmez ve kişiler odada kalır. Otomatik olarak katılan ajanlar odadan ayrılabilir.",
+      "removeFailed": "Oda listeden kaldırılamadı. Yeniden deneyebilirsiniz.",
+      "removeListing": "Kaldır"
     },
     "quickCapture": {
       "title": "Hızlı Yakalama",
@@ -2798,6 +2810,7 @@
       "settingDescription": "Tek bir mesaj için seçmek üzere Gönder'e basılı tutun."
     },
     "replyInThread": "Konuda yanıtla…",
+    "newThread": "Yeni konu…",
     "newThreadIn": "{{room}} içinde yeni konu…",
     "newThreadWith": "{{name}} ile yeni konu…",
     "aiEdit": {

@@ -12,7 +12,7 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   markRoomAndThreadsAsRead,
   markThreadAsRead,
@@ -25,6 +25,8 @@ import {
   unignoreThread,
 } from '../../preferences/roamingIgnoredThreads';
 import { clearSeenThreadRoots, isSeenThreadRoot, rememberSeenThreadRoot } from '../seenThreadRoots';
+import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import { clearThreadReceiptTargets } from '../threadReceiptTargets';
 import { roomToParentsAtom } from './roomToParents';
 import { roomToUnreadAtom, sendOwnReceipt, useBindRoomToUnreadAtom } from './roomToUnread';
 
@@ -34,7 +36,10 @@ const USER_ID = '@reader:example.org';
 const THREAD_ID = '$root';
 const IGNORE = { ignored_at: 2, watermark_ts: 1 };
 
-afterEach(() => clearSeenThreadRoots(USER_ID));
+afterEach(() => {
+  clearSeenThreadRoots(USER_ID);
+  clearThreadReceiptTargets(USER_ID);
+});
 
 const message = (eventId: string, roomId: string) =>
   new MatrixEvent({
@@ -380,6 +385,40 @@ describe('useBindRoomToUnreadAtom', () => {
     const event = message('$new', room.roomId);
     room.state.events = [event];
     mx.emit(RoomEvent.Timeline, event, room, false, false, { liveEvent: true });
+    expect(entry()).toEqual({ total: 0, highlight: 0 });
+  });
+
+  it('restores the zero-count unread dot when another tab learns a receipt target', async () => {
+    const room = makeRoom();
+    const newer = message('$newer', room.roomId);
+    newer.event.origin_server_ts = 2000;
+    room.state.events = [newer];
+    const { mx, entry, unmount } = setUp(room);
+    onTestFinished(keepUnthreadedReceiptEvents(mx as never));
+    expect(entry()).toEqual({ total: 0, highlight: 0 });
+
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: room.roomId,
+        content: { $offTimeline: { [ReceiptType.Read]: { [USER_ID]: { ts: 3000 } } } },
+      }),
+      room
+    );
+    expect(entry()).toBeUndefined();
+
+    const key = `mindroom.threadReceiptTargets:${encodeURIComponent(USER_ID)}`;
+    const newValue = JSON.stringify([[room.roomId, THREAD_ID, '$offTimeline', 1000]]);
+    localStorage.setItem(key, newValue);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+    await afterCounts();
+    expect(entry()).toEqual({ total: 0, highlight: 0 });
+
+    unmount();
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: null }));
+    await afterCounts();
     expect(entry()).toEqual({ total: 0, highlight: 0 });
   });
 

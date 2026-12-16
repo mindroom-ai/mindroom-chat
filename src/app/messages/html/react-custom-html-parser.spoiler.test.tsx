@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import parse from 'html-react-parser';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import type { MouseEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LINKIFY_OPTS, getReactCustomHtmlParser } from './react-custom-html-parser';
 
@@ -15,66 +17,54 @@ vi.mock('../../rich-text/ScrollableTable.css', () => ({}));
 vi.mock('./HtmlBlocks.css', () => ({}));
 vi.mock('../../approvals/ApprovalArgumentFields.css', () => ({}));
 
-let renderer: ReactTestRenderer | undefined;
-
-afterEach(() => {
-  act(() => renderer?.unmount());
-  renderer = undefined;
-});
+afterEach(cleanup);
 
 const renderHtml = (html: string) => {
   const opts = getReactCustomHtmlParser({} as MatrixClient, undefined, {
     linkifyOpts: LINKIFY_OPTS,
   });
-  act(() => {
-    renderer = create(<>{parse(html, opts)}</>);
-  });
-  return renderer!;
+  const click = vi.fn((event: MouseEvent) => event.preventDefault());
+  const keydown = vi.fn();
+  const { container } = render(
+    <div onClick={click} onKeyDown={keydown}>
+      {parse(html, opts)}
+    </div>
+  );
+  return { spoiler: container.querySelector<HTMLElement>('[data-mx-spoiler]')!, click, keydown };
 };
-
-const spoiler = () => renderer!.root.find((node) => node.props['data-mx-spoiler'] !== undefined);
-const clickEvent = () => ({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
 
 describe('message spoilers', () => {
   it('reveals on the first click without following a link or bubbling', () => {
-    renderHtml('<span data-mx-spoiler><a href="https://secret.example">secret</a></span>');
-    expect(spoiler().props['aria-pressed']).toBe(true);
-
-    const click = clickEvent();
-    act(() => {
-      spoiler().props.onClick(click);
-    });
-
-    expect(click.preventDefault).toHaveBeenCalled();
-    expect(click.stopPropagation).toHaveBeenCalled();
-    expect(spoiler().props['aria-pressed']).toBe(false);
-    expect(spoiler().props.className).toBe('Spoiler revealed');
-    // Once revealed, clicks reach the link again.
-    expect(spoiler().props.onClick).toBeUndefined();
+    const { spoiler, click } = renderHtml(
+      '<span data-mx-spoiler><a href="https://secret.example">secret</a></span>'
+    );
+    const link = spoiler.querySelector('a')!;
+    expect(spoiler.getAttribute('aria-pressed')).toBe('true');
+    expect(fireEvent.click(link)).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+    expect(spoiler.getAttribute('aria-pressed')).toBe('false');
+    expect(spoiler.className).toBe('Spoiler revealed');
+    // Once revealed, the next click reaches the surrounding message.
+    fireEvent.click(link);
+    expect(click).toHaveBeenCalledOnce();
   });
 
-  it('reveals with Enter or Space, and ignores other keys', () => {
-    renderHtml('<span data-mx-spoiler="plot">twist</span>');
-    expect(spoiler().props['aria-label']).toBe('plot');
+  it.each(['Enter', ' '])('reveals with %j and ignores other keys', (key) => {
+    const { spoiler, keydown } = renderHtml('<span data-mx-spoiler="plot">twist</span>');
+    expect(spoiler.getAttribute('aria-label')).toBe('plot');
+    spoiler.focus();
 
-    const tab = { key: 'Tab', ...clickEvent() };
-    act(() => {
-      spoiler().props.onKeyDown(tab);
-    });
-    expect(tab.preventDefault).not.toHaveBeenCalled();
-    expect(spoiler().props['aria-pressed']).toBe(true);
+    expect(fireEvent.keyDown(spoiler, { key: 'Tab' })).toBe(true);
+    expect(keydown).toHaveBeenCalledOnce();
+    expect(spoiler.getAttribute('aria-pressed')).toBe('true');
 
-    const enter = { key: 'Enter', ...clickEvent() };
-    act(() => {
-      spoiler().props.onKeyDown(enter);
-    });
-    expect(enter.preventDefault).toHaveBeenCalled();
-    expect(enter.stopPropagation).toHaveBeenCalled();
-    expect(spoiler().props['aria-pressed']).toBe(false);
+    expect(fireEvent.keyDown(spoiler, { key })).toBe(false);
+    expect(keydown).toHaveBeenCalledOnce();
+    expect(spoiler.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('names a spoiler without a reason', () => {
-    renderHtml('<span data-mx-spoiler>twist</span>');
-    expect(spoiler().props['aria-label']).toBe('Spoiler');
+    const { spoiler } = renderHtml('<span data-mx-spoiler>twist</span>');
+    expect(spoiler.getAttribute('aria-label')).toBe('Spoiler');
   });
 });

@@ -248,7 +248,7 @@ jobs:
         run: npx vite build
 
       - name: Agent contract specs
-        env:
+        env: &agent-contract-env
           E2E_SERVER_COMMAND: npx vite preview --host 127.0.0.1 --port 4200 --strictPort
           E2E_REUSE_EXISTING_SERVER: '0'
           E2E_REQUIRE_AGENT_STACK: '1'
@@ -269,6 +269,17 @@ jobs:
           e2e/background-jobs/agent-background-jobs.spec.ts
           e2e/messages/agent-stop-keeps-text.spec.ts
           e2e/messages/agent-thread-metadata.spec.ts
+
+      # Shard 4 has room for this check. Run it last to reuse the warm stack without
+      # letting the phone fixtures affect the contract specs.
+      - name: Check phone touch targets
+        if: >-
+          matrix.shard == 4 && github.repository == 'mindroom-ai/mindroom-chat'
+          && github.event_name == 'pull_request'
+        env: *agent-contract-env
+        run: >-
+          npx playwright test --project=chromium --grep-invert WebKit
+          e2e/ui/agent-phone-a11y.spec.ts
 
       # Upload before `stack.py 0 down`, which removes the slot directory including backend.log.
       # Never upload state.json or .env.

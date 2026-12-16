@@ -37,6 +37,13 @@ const makeEvent = ({
   ts?: number;
 }): MatrixEvent =>
   ({
+    event: {
+      event_id: eventId,
+      origin_server_ts: ts,
+      content: threadRootId
+        ? { 'm.relates_to': { rel_type: 'm.thread', event_id: threadRootId } }
+        : {},
+    },
     getId: () => eventId,
     threadRootId,
     getSender: () => sender,
@@ -899,7 +906,10 @@ describe('buildThreadRecord', () => {
         lastReply: () => latestReply,
         getEventReadUpTo: vi.fn(() => latestReply.getId()),
         getLastUnthreadedReceiptFor: vi.fn(() => undefined),
-        getReadReceiptForUserId: vi.fn(() => null),
+        getReadReceiptForUserId: () => ({
+          eventId: '$reply',
+          data: { ts: 5000, thread_id: '$root' },
+        }),
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => ({
             getEvents: () => [rootEvent, latestReply],

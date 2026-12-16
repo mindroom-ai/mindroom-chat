@@ -256,8 +256,10 @@ const cardRows = (c: ReplyCompaction, state: SeamState, context: RowContext): Ro
 export function CompactionSeam({ compaction, interrupted = false }: CompactionSeamProps) {
   const { t, i18n } = useTranslation();
   const [hour24Clock] = useHour24Clock();
-  const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } =
-    useAnchoredCard(HOVER_CLOSE_DELAY_MS);
+  const { open, triggerRef, cardRef, show, toggle, pin, hover, onFocusLeave } = useAnchoredCard(
+    HOVER_CLOSE_DELAY_MS,
+    true
+  );
   const cardId = useId();
   const seamRef = useRef<HTMLDivElement>(null);
   const state = seamState(compaction, interrupted);

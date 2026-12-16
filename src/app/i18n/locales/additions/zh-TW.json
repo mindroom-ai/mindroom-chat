@@ -335,7 +335,12 @@
     "leaveRoomPrompt": {
       "close": "關閉",
       "forget": "忘記這個房間",
-      "forgetDescription": "同時將它從您的帳戶中移除，包括聊天記錄。如果房間允許，您之後仍可重新加入。"
+      "forgetDescription": "從你的帳號中移除此聊天室及其歷史紀錄。這不會為其他任何人刪除訊息。",
+      "personalDescription": "只有你的帳號會離開此聊天室，其他成員仍會留在聊天室中。",
+      "listingRemains": "若此聊天室列在另一聊天室下，該清單項目會保留。",
+      "leaveAndForget": "離開並忘記",
+      "partialFailure": "你已離開聊天室，但無法忘記它。",
+      "retryForget": "重試忘記"
     },
     "memberFilters": {
       "label": "顯示成員"
@@ -350,7 +355,11 @@
     },
     "roomCard": {
       "forget": "忘記房間",
-      "banned": "你已被禁止進入此房間。"
+      "banned": "你已被禁止進入此房間。",
+      "unavailableTitle": "無法使用此聊天室",
+      "unavailableDescription": "此聊天室可能是私人聊天室、已不存在，或無法載入其資訊。你可以重試或返回。",
+      "unnamedRoom": "聊天室",
+      "forgetFailed": "無法忘記此聊天室。你可以重試。"
     },
     "userRoomProfile": {
       "editProfile": "編輯個人資料"
@@ -1010,7 +1019,10 @@
       "newSubRoom": "新增子房間",
       "description": "{{name}} 的成員可以加入，{{name}} 中的代理程式會自行加入。",
       "noPermission": "您無法變更 {{name}} 下列出的房間",
-      "takeOff": "從 {{name}} 移除"
+      "takeOff": "從 {{name}} 移除",
+      "removeDescription": "這會從所有人的清單中移除此聊天室。聊天室不會被刪除，使用者仍會留在聊天室裡。自動加入的代理程式可能會離開。",
+      "removeFailed": "無法移除此清單項目。你可以重試。",
+      "removeListing": "移除"
     },
     "quickCapture": {
       "title": "快速擷取",
@@ -2705,6 +2717,7 @@
       "settingDescription": "長按傳送可為單則訊息另選方式。"
     },
     "replyInThread": "在討論串中回覆…",
+    "newThread": "新討論串…",
     "newThreadIn": "在 {{room}} 中建立新討論串…",
     "newThreadWith": "與 {{name}} 建立新討論串…",
     "aiEdit": {

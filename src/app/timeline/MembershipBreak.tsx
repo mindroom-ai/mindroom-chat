@@ -87,6 +87,7 @@ export function DashedTimelineDisclosure({
         className={
           silent ? css.SilentPill : variant === 'pins' ? css.PinBatchPill : css.MembershipPill
         }
+        data-message-disclosure-toggle={onToggle ? '' : undefined}
         aria-expanded={onToggle ? open : undefined}
         onClick={onToggle}
       >
