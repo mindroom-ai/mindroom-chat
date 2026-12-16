@@ -69,6 +69,7 @@ import type { ThreadTurnFold, ThreadTurnFoldView } from './threadTurnFolds';
 import { TurnBreak } from './TurnBreak';
 import {
   heldFoldHeight,
+  isSilentRunFold,
   type RenderedRoomRows,
   type MembershipFold,
   type MembershipFoldState,
@@ -209,7 +210,7 @@ const estimateDayDivider = (
     ? DAY_DIVIDER_ESTIMATE_PX - (chronologicalRoom ? 8 : 0)
     : 0;
 const isDatedFold = (state: MembershipFoldState | undefined) =>
-  !!state && ('runs' in state.fold || 'live' in state.fold);
+  !!state && 'runs' in state.fold;
 const isUndatedBreak = (state: MembershipFoldState | undefined) =>
   state?.open === false && !isDatedFold(state);
 
@@ -379,8 +380,8 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
         ? heldFoldHeight(o.renderedRoomRowsRef.current.sizes, membershipFold.fold)
         : 0;
       if (heldPx > 0) return heldPx;
-      if (!isDatedFold(membershipFold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
-      return SILENT_BREAK_ESTIMATE_PX + dayPx();
+      if (!isSilentRunFold(membershipFold.fold)) return TURN_BREAK_ESTIMATE_PX + ROOM_ROW_UNMEASURED_PX;
+      return SILENT_BREAK_ESTIMATE_PX + (isDatedFold(membershipFold) ? dayPx() : 0);
     }
     if (o.hiddenIds?.has(id)) return 0;
     const breakPx = membershipFold ? TURN_BREAK_ESTIMATE_PX : 0;
@@ -424,7 +425,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     }
     const id = event.getId() ?? '';
     const boundaryPx = eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
-    const silentFold = o.silentRuns?.breaks.has(id);
+    const silentFold = o.silentRuns?.breaks.get(id);
     if (o.hiddenIds?.has(id)) return boundaryPx;
     const open = o.turnFolds?.breaks.get(id)?.open;
     if (open === false) return TURN_BREAK_ESTIMATE_PX;
@@ -437,11 +438,13 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         return (
           !!o.hiddenIds?.has(candidateId) ||
           o.turnFolds?.breaks.get(candidateId)?.open === false ||
-          (!!silentFold && isRowlessTimelineEvent(candidate))
+          isRowlessTimelineEvent(candidate)
         );
       }
     );
-    if (silentFold) return SILENT_BREAK_ESTIMATE_PX + estimateDayDivider(event, above);
+    if (silentFold) {
+      return SILENT_BREAK_ESTIMATE_PX + (isDatedFold(silentFold) ? estimateDayDivider(event, above) : 0);
+    }
     const { pastePx, contentOpts } = rowContentSizing(o, id, o.getRowTimelineSet?.(event));
     const row = estimateThreadRowHeight(event, above, { ...estimateOpts, ...contentOpts });
     return row + pastePx + (open ? TURN_BREAK_ESTIMATE_PX : 0) + boundaryPx;
@@ -848,8 +851,7 @@ export const renderTimelineTiles = (p: {
     return undefined;
   };
   const isRowHidden = (event: MatrixEvent): boolean => {
-    const audit = foldAt(event)?.fold;
-    if (audit && ('runs' in audit || 'live' in audit)) return false;
+    if (isSilentRunFold(foldAt(event)?.fold)) return false;
     const id = event.getId() ?? '';
     return (
       !!turnFolds?.view.hiddenIds.has(id) ||
@@ -915,8 +917,8 @@ export const renderTimelineTiles = (p: {
     const context = rowContexts.get(eventIndex);
     const turnBreak = turnFolds?.view.breaks.get(id);
     const fold = foldAt(event);
-    const silentRunFold =
-      fold && ('runs' in fold.fold || 'live' in fold.fold) ? fold.fold : undefined;
+    const rowFold = fold?.fold;
+    const silentRunFold = isSilentRunFold(rowFold) ? rowFold : undefined;
     const membershipFold = fold && 'summary' in fold.fold ? fold.fold : undefined;
     let row: TimelineMessageRow | undefined;
     if (fold?.open !== false && context && !context.inQuietRun && !isRowlessTimelineEvent(event)) {

@@ -1,5 +1,6 @@
 import { EventType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isEventOrderedAfter } from '../matrix/editEvent';
+import { useClientSyncReadiness } from '../matrix/hooks/useInitialClientCatchup';
 import { useRoomActiveRuns } from '../matrix/hooks/useRoomActiveRuns';
 import { useStateEvents } from '../matrix/hooks/useStateEvents';
 import { MINDROOM_ACTIVE_RUNS_EVENT, type ActiveRun } from '../matrix/protocol/activeRunsContract';
@@ -14,7 +15,8 @@ export const useSilentRunLeases = (room: Room | undefined) => {
   const leaseOwners = useStateEvents(room, MINDROOM_ACTIVE_RUNS_EVENT)
     .map((event) => event.getStateKey())
     .join('\0');
-  return { leases, leaseOwners };
+  const syncReadiness = useClientSyncReadiness(room?.client);
+  return { leases, leaseOwners, syncReadiness };
 };
 
 export const isRunningSilentRun = (

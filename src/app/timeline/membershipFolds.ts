@@ -56,6 +56,10 @@ export type MembershipFoldRules = {
   pinnedIds: ReadonlySet<string>;
 };
 
+export const isSilentRunFold = (
+  fold: MembershipFold | SilentRunFold | LiveSilentRunFold | undefined
+): fold is SilentRunFold | LiveSilentRunFold => !!fold && ('runs' in fold || 'live' in fold);
+
 export type MembershipFoldState = {
   fold: MembershipFold | SilentRunFold | LiveSilentRunFold;
   open: boolean;

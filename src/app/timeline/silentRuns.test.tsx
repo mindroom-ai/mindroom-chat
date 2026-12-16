@@ -261,7 +261,7 @@ const defer = <T,>() => {
 };
 const deferPage = () => defer<Awaited<ReturnType<MatrixClient['fetchRelations']>>>();
 function ThreadAuditHistory({ room }: { room: Room }) {
-  const events = useThreadSilentRuns(room, ROOT);
+  const events = useThreadSilentRuns(room, ROOT).audits;
   const runs = useMemo(() => events.flatMap((item) => readSilentRun(item) ?? []), [events]);
   return runs.length ? <SilentRunBreak runs={runs} /> : null;
 }
@@ -352,14 +352,15 @@ const working = (room: Room, parent: MatrixEvent, active = true) => {
 };
 
 function ThreadLiveHistory({ room }: { room: Room }) {
-  const related = useThreadSilentRuns(room, ROOT);
+  const { audits, live: running } = useThreadSilentRuns(room, ROOT);
   const { rows, view } = projectThreadSilentRuns(
     [event(ROOT, -100)],
-    related,
+    audits,
     ROOT,
     undefined,
     new Set(),
-    room
+    room,
+    running
   );
   return (
     <MatrixClientProvider value={room.client}>
@@ -445,6 +446,41 @@ describe('live silent replies', () => {
     expect(await screen.findByRole('button', { name: '2 silent runs', exact: true })).toBeTruthy();
   });
 
+  it('shows an agent once trusted while an older reference page is still pending', async () => {
+    const { mx, room } = fixture();
+    const parent = new MatrixEvent({ ...wire(liveRun()), sender: ROSTER_AGENT });
+    working(room, parent);
+    const older = deferPage();
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id, _, __, opts) => {
+      if (id !== ROOT) return { chunk: [] };
+      return opts?.from ? older.promise : { chunk: [wire(parent)], next_batch: 'older' };
+    });
+    render(<ThreadLiveHistory room={room} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      ROOM, ROOT, 'm.reference', null, expect.objectContaining({ from: 'older' })
+    ));
+    expect(screen.queryByRole('button', { name: /working/i })).toBeNull();
+    act(() => setKnownMindroomAgents(ME, new Set([ROSTER_AGENT])));
+    expect(await screen.findByRole('button', { name: /working/i })).toBeTruthy();
+  });
+
+  it('lets the first historical audit own the date after undated live progress', async () => {
+    const { mx, room } = fixture();
+    const tomorrow = 86_400_000;
+    const parent = liveRun('$next-day', 'Checking sample sensor', tomorrow);
+    const audit = run('$tomorrow-audit', tomorrow + 10, { thread_id: ROOT }, reference());
+    working(room, parent);
+    vi.spyOn(mx, 'fetchRelations').mockImplementation(async (_room, id) => ({
+      chunk: id === ROOT ? [wire(audit), wire(parent)] : [],
+    }));
+    render(<ThreadLiveHistory room={room} />);
+    const live = await screen.findByRole('button', { name: /working/i });
+    const auditLabel = screen.getByRole('button', { name: /1 silent run/ });
+    const date = screen.getByRole('separator');
+    expect(date.closest('[data-room-row-index]')).not.toBe(live.closest('[data-room-row-index]'));
+    expect(date.closest('[data-room-row-index]')).toBe(auditLabel.closest('[data-room-row-index]'));
+  });
+
   it('only displays the newest trusted, readable target under the matching Working lease', async () => {
     const { mx, room } = fixture();
     const stale = liveRun('$stale', 'Old progress', -10);
@@ -519,6 +555,8 @@ describe('live silent replies', () => {
       readRunningSilentRun(parent),
     ]);
     expect(selectRunningSilentRuns(room, [parent], [], ROOT)).toEqual([]);
+    const sync = vi.spyOn(mx, 'getSyncStateData').mockReturnValue({ fromCache: true });
+    vi.spyOn(mx, 'getSyncState').mockReturnValue(SyncState.Prepared);
     const events = [parent];
     const entries = [{ event: parent, absoluteIndex: 0 }];
     const { result } = renderHook(() =>
@@ -532,6 +570,11 @@ describe('live silent replies', () => {
         pinnedIds: new Set(),
       })
     );
+    expect(result.current.view.breaks.has('$live')).toBe(false);
+    act(() => {
+      sync.mockReturnValue({ fromCache: false });
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, { fromCache: false });
+    });
     expect(result.current.rows.rows).toEqual([parent]);
     expect(result.current.view.breaks.get('$live')?.fold).toMatchObject({ live: { id: '$live' } });
     act(() => working(room, parent, false));
@@ -844,7 +887,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     const decrypt = mockAuditDecrypt(mx);
     const { result } = renderHook(() => {
-      const runs = useThreadSilentRuns(room, ROOT);
+      const runs = useThreadSilentRuns(room, ROOT).audits;
       return projectThreadSilentRuns([root, laterMessage], runs, ROOT, undefined, new Set(), room);
     });
     await waitFor(() =>
@@ -1296,7 +1339,7 @@ describe('silent scheduled audits', () => {
       .mockReturnValueOnce(last.promise);
     const changes = vi.fn();
     const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, changes);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     expect(ids(result.current)).toEqual(['$initial-live']);
     const initial = result.current;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
@@ -1359,7 +1402,7 @@ describe('silent scheduled audits', () => {
     const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, () => {
       changes.push(getLoadedThreadSilentRuns(room, ROOT).complete);
     });
-    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await act(async () => page.resolve({ chunk: [] }));
     expect(changes).toEqual([true]);
 
@@ -1406,7 +1449,7 @@ describe('silent scheduled audits', () => {
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({ chunk: [], next_batch: 'loop' })
       .mockResolvedValue({ chunk: [wire(audit)], next_batch: 'loop' });
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() => expect(ids(result.current)).toEqual(['$partial']));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({
@@ -1441,7 +1484,7 @@ describe('silent scheduled audits', () => {
         decryptEvent: async () => ({ clearEvent: clear.event }),
       } as never);
     });
-    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root), {
+    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root).audits, {
       initialProps: { root: ROOT },
     });
     await waitFor(() =>
@@ -1515,7 +1558,7 @@ describe('silent scheduled audits', () => {
 
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
     mockAuditDecrypt(mx);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() =>
       expect(result.current.map(readSilentRun)).toMatchObject([
         { id: '$departed-audit', sender: ROSTER_AGENT },
@@ -1548,7 +1591,7 @@ describe('silent scheduled audits', () => {
       const decrypt = mockAuditDecrypt(mx, (item) =>
         item.getSender() === MEMBER ? ordinary : run(item.getId()!, item.getTs() - now)
       );
-      const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+      const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
       if (source === 'live') {
         act(() => {
           mx.emit(ClientEvent.Event, audit);
@@ -1600,7 +1643,7 @@ describe('silent scheduled audits', () => {
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({ chunk: [wire(old)], next_batch: 'older' })
       .mockReturnValueOnce(late.promise);
-    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     const detached = room.getKnownEvent('$detached');
     expect(detached).toBeDefined();
@@ -1671,7 +1714,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
-    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() => expect(ids(first.result.current)).toEqual(['$recovered']));
     const view = render(<ThreadAuditHistory room={room} />);
     fireEvent.click(await screen.findByRole('button', { name: /1 silent run/ }));
@@ -1719,7 +1762,7 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
       chunk: [ignoredAudit, invalidAudit].map(wire),
     });
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() => expect(ids(result.current)).toEqual(['$ignored-audit']));
     const projection = projectThreadSilentRuns(
       [event(ROOT, 0), ignoredAudit, invalidAudit, markedCiphertext, event('$reply', 30)],
@@ -1746,7 +1789,7 @@ describe('silent scheduled audits', () => {
       .mockResolvedValueOnce({ chunk: [wire(stale), wire(redacted)] })
       .mockReturnValueOnce(inFlight.promise)
       .mockReturnValueOnce(refreshed.promise);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() =>
       expect(ids(result.current)).toEqual(['$stale-audit', '$redacted-during-reset'])
     );
@@ -1794,7 +1837,7 @@ describe('silent scheduled audits', () => {
       .mockReturnValueOnce(firstPage.promise)
       .mockResolvedValueOnce({ chunk: [wire(fresh)], next_batch: 'older' })
       .mockReturnValueOnce(retryTail.promise);
-    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT).audits);
     await waitFor(() => expect(ids(result.current)).toEqual(['$visible-audit']));
     const previous = result.current;
     act(() => room.resetLiveTimeline('gap', null));
@@ -1837,7 +1880,7 @@ describe('silent scheduled audits', () => {
       .mockResolvedValueOnce({ chunk: [wire(missing)], next_batch: 'oldest' })
       .mockReturnValueOnce(stale.promise)
       .mockReturnValueOnce(next.promise);
-    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root), {
+    const hook = renderHook(({ root }) => useThreadSilentRuns(room, root).audits, {
       initialProps: { root: ROOT },
     });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));

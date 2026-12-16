@@ -22,7 +22,7 @@ import {
   isSilentScheduledEvent,
   isSilentRunAuditCandidate,
   readSilentRun,
-  readRunningSilentRun,
+  type RunningSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
   silentRunWireReference,
@@ -36,13 +36,14 @@ import {
 } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
+const EMPTY_LIVE: RunningSilentRun[] = [];
 // Count only detached targets installed by this hook, not other users of the room lookup.
 const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
-export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
+export function useThreadSilentRuns(room: Room, threadId: string | undefined) {
   const mx = room.client;
-  const { leases, leaseOwners } = useSilentRunLeases(
+  const { leases, leaseOwners, syncReadiness } = useSilentRunLeases(
     typeof mx?.fetchRelations === 'function' ? room : undefined
   );
   const trustVersion = useAgentTrustVersion(room.roomId, mx);
@@ -174,20 +175,19 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       return catchUpRedactions(target, id);
     };
     const remember = (event: MatrixEvent) => {
-      const run = readRunningSilentRun(event) ?? readSilentRun(event);
-      if (
-        !run ||
-        deleted.has(run.id) ||
-        byId.has(run.id) ||
-        !silentRunTargets(event).includes(threadId)
-      )
-        return;
-      const target = pendingRedactions.has(run.id)
-        ? catchUpRedactions(register(event, run.id), run.id)
+      const id = event.getId();
+      if (!id || deleted.has(id) || byId.has(id) || event.isRedacted()) return;
+      // The SDK guard can hide running metadata until this sender becomes trusted.
+      const candidate =
+        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
+        silentRunWireReference(event) === threadId;
+      if (!candidate && (!readSilentRun(event) || !silentRunTargets(event).includes(threadId))) return;
+      const target = pendingRedactions.has(id)
+        ? catchUpRedactions(register(event, id), id)
         : event;
       if (target.isRedacted()) return;
       watch(target);
-      byId.set(run.id, target);
+      byId.set(id, target);
     };
     const ingest = (event: MatrixEvent) => {
       if (event.getRoomId() !== room.roomId) return;
@@ -209,13 +209,15 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           void mx.decryptEventIfNeeded(target).catch(() => undefined);
       }
     };
-    const publishLive = (event: MatrixEvent) => {
+    const reveal = (event: MatrixEvent): boolean => {
       const id = event.getId();
-      const audit = id && byId.get(id);
-      if (id && audit && visible.get(id) !== audit) {
-        visible.set(id, audit);
-        publish();
-      }
+      const stored = id && byId.get(id);
+      if (!id || !stored || visible.get(id) === stored) return false;
+      visible.set(id, stored);
+      return true;
+    };
+    const publishLive = (event: MatrixEvent) => {
+      if (reveal(event)) publish();
     };
     const onEvent = (event: MatrixEvent) => {
       if (event.getRoomId() !== room.roomId) return;
@@ -235,7 +237,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         if (isLive) onEvent(event);
         else if (isDetached) {
           remember(event);
-          if (historyComplete || failed) publishLive(event);
+          if (historyComplete || failed || !readSilentRun(event)) publishLive(event);
         }
       }
       if (isDetached) publishStore();
@@ -287,7 +289,11 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           if (decryptingPage === events) decryptingPage = undefined;
         }
         if (signal.aborted) return;
-        events.forEach(remember);
+        let newCandidates = false;
+        for (const event of events) {
+          remember(event);
+          if (!readSilentRun(event) && reveal(event)) newCandidates = true;
+        }
         from = page.next_batch ?? undefined;
         if (!from || seenTokens.has(from)) {
           // A repeated cursor ends paging without proving that reference history was exhausted.
@@ -297,7 +303,9 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           publishHistory(!from);
           return;
         }
-        publishStore();
+        // The active target is useful now, even if pages of historical audits follow.
+        if (newCandidates) publish();
+        else publishStore();
         seenTokens.add(from);
       } while (!signal.aborted);
     };
@@ -365,10 +373,12 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
   return useMemo(() => {
     void trustVersion;
     void leaseOwners;
-    if (!threadId || !events.length) return events;
-    const active = selectRunningSilentRuns(room, events, leases, threadId);
-    return [...events.filter((event) => !!readSilentRun(event)), ...active.map((run) => run.event)];
-  }, [events, leaseOwners, leases, room, threadId, trustVersion]);
+    void syncReadiness;
+    return {
+      audits: events.filter((event) => !!readSilentRun(event)),
+      live: threadId && events.length ? selectRunningSilentRuns(room, events, leases, threadId) : EMPTY_LIVE,
+    };
+  }, [events, leaseOwners, leases, room, syncReadiness, threadId, trustVersion]);
 }
 
 /** Keep the fork prefix and root in place; merge the audits into the thread's own rows only. */
@@ -378,27 +388,24 @@ export const projectThreadSilentRuns = (
   rootId: string,
   forkEnd: MatrixEvent | undefined,
   ignored: ReadonlySet<string>,
-  room: Room
+  room: Room,
+  liveRuns: readonly RunningSilentRun[] = EMPTY_LIVE
 ) => {
   const ordinary = rows.filter((event) => !isSilentScheduledEvent(event, room));
   const rootAt = ordinary.findIndex((event) => event.getId() === rootId);
-  const auditEvents = runs.filter(
-    (event) =>
-      !ignored.has(event.getSender() ?? '') &&
-      (!!readSilentRun(event) || readRunningSilentRun(event)?.threadId === rootId) &&
-      (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0)
-  );
+  const inScope = (event: MatrixEvent) =>
+    !ignored.has(event.getSender() ?? '') &&
+    (!forkEnd || compareThreadRenderOrder(event, forkEnd, rootId) < 0);
+  const live = liveRuns
+    .filter((run) => run.threadId === rootId && inScope(run.event))
+    .map((run) => liveSilentRunFold(run, room));
   const events = [
     ...ordinary.slice(0, rootAt + 1),
     ...ordinary
       .slice(rootAt + 1)
-      .concat(auditEvents)
+      .concat(runs.filter((event) => !!readSilentRun(event) && inScope(event)), live.map(({ live: run }) => run.event))
       .sort(compareThreadRenderOrder),
   ];
-  const live = auditEvents.flatMap((event) => {
-    const run = readRunningSilentRun(event);
-    return run ? [liveSilentRunFold(run, room)] : [];
-  });
   const view = viewMembershipFolds([], () => false, [
     ...planSilentRunFolds(events, () => false, new Set(live.map(({ key }) => key))),
     ...live,

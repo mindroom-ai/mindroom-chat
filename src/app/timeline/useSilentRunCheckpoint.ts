@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import {
   ClientEvent,
   MatrixEventEvent,
@@ -20,12 +20,11 @@ const NO_EDITS: MatrixEvent[] = [];
 /** Only mounted, leased live parents need replacement history. Audits are immutable. */
 export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: string) {
   const mx = room.client;
-  const [fetched, setFetched] = useState<MatrixEvent[]>(NO_EDITS);
+  const fetched = useRef<MatrixEvent[]>(NO_EDITS);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
     let controller = new AbortController();
-    let loaded = NO_EDITS;
     const map = mx.getEventMapper({ decrypt: false });
     const load = () => {
       controller.abort();
@@ -35,11 +34,11 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       void fetchThreadRelationPage(mx, room.roomId, id, RelationType.Replace, { signal }).then(
         ({ chunk }) => {
           if (signal.aborted) return;
-          loaded = chunk
+          fetched.current = chunk
             .map((raw) => map({ ...raw, room_id: raw.room_id ?? room.roomId }))
             .filter((edit) => isSilentRunCheckpoint(parent, edit));
-          setFetched(loaded);
-          for (const edit of loaded) void mx.decryptEventIfNeeded(edit).catch(() => undefined);
+          refresh();
+          for (const edit of fetched.current) void mx.decryptEventIfNeeded(edit).catch(() => undefined);
         },
         () => undefined
       );
@@ -48,14 +47,14 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
       if (state === SyncState.Syncing && previous !== SyncState.Syncing) load();
     };
     const onDecrypted = (edit: MatrixEvent) => {
-      if (loaded.includes(edit)) refresh();
+      if (fetched.current.includes(edit)) refresh();
     };
     const onRedaction = (event: MatrixEvent) => {
       if (event.getRoomId() !== room.roomId || !event.isRedaction()) return;
       const redacts: unknown = event.event.redacts ?? event.getWireContent().redacts;
       if (redacts === id || typeof redacts !== 'string') return;
       // The server can adjudicate redactions of checkpoints that the SDK only knows by ID.
-      if (loaded.some((edit) => edit.getId() === redacts)) load();
+      if (fetched.current.some((edit) => edit.getId() === redacts)) load();
       refresh();
     };
     const offEdits = onSyncedEdit((client, edit, target) => {
@@ -80,7 +79,7 @@ export function useSilentRunCheckpoint(room: Room, parent: MatrixEvent, id: stri
 
   const edits = [
     ...collectMessageEdits(id, parent, room.getUnfilteredTimelineSet(), getSyncedEdit(id, mx)),
-    ...fetched,
+    ...fetched.current,
   ].filter((edit) => {
     const editId = edit.getId();
     return !!editId && !isKnownRedactedEventId(room, editId) && isSilentRunCheckpoint(parent, edit);

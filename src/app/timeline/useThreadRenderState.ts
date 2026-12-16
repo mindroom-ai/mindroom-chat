@@ -492,14 +492,14 @@ export const useThreadRenderState = ({
     threadFirstPaintHeld,
     trustVersion,
   ]);
-  const runs = useThreadSilentRuns(room, threadId);
+  const { audits: silentAudits, live } = useThreadSilentRuns(room, threadId);
   const forkEnd = baseForkPointIndex === undefined ? undefined : events[baseForkPointIndex];
   const audits = useMemo(
     () =>
-      events.length > 0 && runs.length > 0
-        ? projectThreadSilentRuns(events, runs, threadId, forkEnd, ignoredUsersSet, room)
+      events.length > 0 && (silentAudits.length > 0 || live.length > 0)
+        ? projectThreadSilentRuns(events, silentAudits, threadId, forkEnd, ignoredUsersSet, room, live)
         : undefined,
-    [events, forkEnd, ignoredUsersSet, room, runs, threadId]
+    [events, forkEnd, ignoredUsersSet, live, room, silentAudits, threadId]
   );
   const threadEvents = audits?.rows ?? events;
   const threadEventIndexMap = useMemo(
