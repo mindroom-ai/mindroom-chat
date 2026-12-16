@@ -41,7 +41,7 @@ import {
   RESOLVED_TAG,
 } from '../app/event-store/threads/threadTags';
 import {
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from '../app/threads/tags/threadTagPending';
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
@@ -746,7 +746,7 @@ describe('SDK thread titles and resolution', () => {
   const state = (type: string, state_key: string, content: object) =>
     new MatrixEvent({ type, state_key, content, room_id: ROOM, sender: userId });
 
-  afterEach(resetPendingThreadTagsForTests);
+  afterEach(clearAllPendingThreadTags);
 
   it('names a thread by its root preview, with member display names', async () => {
     const { mx, room } = makeRoom();

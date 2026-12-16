@@ -3,6 +3,7 @@ import { useStore } from 'jotai';
 import { EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import i18n from '../../i18n/i18n';
 import { useInFlightKeys } from '../../lib/hooks/useInFlightKeys';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import {
@@ -100,7 +101,9 @@ export async function writeThreadTag(
     : undefined;
   const pending: [rootId: string, tag: string] = [validThreadRootId, normalizeTagName(tagName)];
   const receipt = { stateKey };
-  setPendingThreadTag(room.roomId, ...pending, content ?? null, receipt);
+  if (!isClientDeactivated(mx)) {
+    setPendingThreadTag(room.roomId, ...pending, content ?? null, receipt);
+  }
   let response: Awaited<ReturnType<MatrixClient['sendStateEvent']>>;
   try {
     response = await mx.sendStateEvent(

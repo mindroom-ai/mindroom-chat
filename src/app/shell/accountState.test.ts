@@ -293,6 +293,32 @@ describe('forgetAccountState', () => {
     expect(instructionMic.signal.aborted).toBe(true);
   });
 
+  it('forgets pending thread tags silently when switching accounts', async ({ onTestFinished }) => {
+    const tags = await import('../threads/tags/threadTagPending');
+    vi.useFakeTimers();
+    const onChange = vi.fn();
+    const unsubscribe = tags.subscribePendingThreadTags(onChange);
+    onTestFinished(() => {
+      unsubscribe();
+      tags.clearAllPendingThreadTags();
+      vi.useRealTimers();
+    });
+    const roomId = '!shared:example.org';
+    const rootId = '$root';
+    const live = {
+      tags: { resolved: { set_by: '@bob:example.org', set_at: '2026-12-15T00:00:00Z' } },
+    };
+    tags.setPendingThreadTag(roomId, rootId, 'resolved', null);
+    expect(tags.withPendingThreadTags(roomId, rootId, live)).toEqual({ tags: {} });
+    onChange.mockClear();
+
+    loaded.state.forgetAccountState(loaded.createStore());
+
+    expect(tags.withPendingThreadTags(roomId, rootId, live)).toEqual(live);
+    expect.soft(onChange).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('leaves the call and runs what follows its end', () => {
     const { createStore, state, calls } = loaded;
     const store = createStore();

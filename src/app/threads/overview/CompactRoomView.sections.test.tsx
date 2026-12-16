@@ -12,7 +12,7 @@ import { standInForListMotion } from '../../ui/__tests__/listMotionStandIn';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { makeSpaceThreadEntry } from '../all/allThreads.test.shared';
 import {
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
   settlePendingThreadTags,
 } from '../tags/threadTagPending';
@@ -225,7 +225,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   restoreColumns();
-  resetPendingThreadTagsForTests();
+  clearAllPendingThreadTags();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   clearCompactRoomSectionsStore(ME);

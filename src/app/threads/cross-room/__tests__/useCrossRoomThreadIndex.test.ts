@@ -50,7 +50,7 @@ import {
 import {
   getPendingThreadTagRootIds,
   hasPendingThreadTags,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from '../../tags/threadTagPending';
 import { setRoomEventPinned } from '../../../event-store/threads/threadPinning';
@@ -382,7 +382,7 @@ describe('useCrossRoomThreadIndex', () => {
   });
 
   afterEach(() => {
-    resetPendingThreadTagsForTests();
+    clearAllPendingThreadTags();
     vi.useRealTimers();
     vi.clearAllMocks();
     vi.restoreAllMocks();

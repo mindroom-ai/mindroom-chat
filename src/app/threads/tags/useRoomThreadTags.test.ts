@@ -6,7 +6,7 @@ import { createClient, Room } from 'matrix-js-sdk';
 import { useStateEvents } from '../../matrix/hooks/useStateEvents';
 import {
   getPendingThreadTagRootIds,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from './threadTagPending';
 import {
@@ -33,7 +33,7 @@ const ISO_3 = '2026-04-07T00:00:03.000Z';
 
 afterEach(() => {
   vi.clearAllMocks();
-  resetPendingThreadTagsForTests();
+  clearAllPendingThreadTags();
 });
 
 const makeLegacyThreadTagsEvent = (

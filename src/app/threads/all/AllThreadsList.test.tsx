@@ -30,7 +30,7 @@ import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
 import type { CompactThreadSection } from '../overview/compactThreadSections';
 import {
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
   settlePendingThreadTags,
 } from '../tags/threadTagPending';
@@ -110,7 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   restoreColumns();
-  resetPendingThreadTagsForTests();
+  clearAllPendingThreadTags();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();

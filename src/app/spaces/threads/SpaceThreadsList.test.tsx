@@ -26,7 +26,7 @@ import { SwipeList } from '../../threads/overview/CompactCardSwipe.css';
 import type { CompactThreadSection } from '../../threads/overview/compactThreadSections';
 import {
   hasPendingThreadTags,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
 } from '../../threads/tags/threadTagPending';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import {
@@ -148,7 +148,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  resetPendingThreadTagsForTests();
+  clearAllPendingThreadTags();
   restoreColumns();
   vi.restoreAllMocks();
   vi.useRealTimers();

@@ -35,7 +35,7 @@ import { planSilentRunFolds } from '../../timeline/membershipFolds';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import {
   clearPendingThreadTag,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from '../tags/threadTagPending';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
@@ -46,7 +46,7 @@ const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
 afterEach(() => {
   cleanup();
-  resetPendingThreadTagsForTests();
+  clearAllPendingThreadTags();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

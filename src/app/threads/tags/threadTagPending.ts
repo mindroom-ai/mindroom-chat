@@ -207,9 +207,9 @@ export const getPendingThreadTagRootIds = (roomId: string): string[] => {
     .map((key) => key.slice(prefix.length));
 };
 
-export const resetPendingThreadTagsForTests = () => {
-  pendingTags.forEach((_, key) => {
-    const separator = key.indexOf('\0');
-    clearPendingThreadTags(key.slice(0, separator), key.slice(separator + 1));
-  });
+/** Discards an outgoing account's tags without waking its still-mounted subscribers. */
+export const clearAllPendingThreadTags = (): void => {
+  pendingTimeouts.forEach((timeout) => clearTimeout(timeout));
+  pendingTimeouts.clear();
+  pendingTags.clear();
 };

@@ -4,6 +4,7 @@ import { act, create } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventTimeline, KnownMembership, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { markClientDeactivated } from '../../matrix/client/closeClient';
 import { createSessionId } from '../../matrix/session/sessions';
 import { deferred } from '../open/test-utils/deferred';
 import {
@@ -12,7 +13,7 @@ import {
 } from '../../event-store/threads/threadSummaryState';
 import {
   hasPendingThreadTags,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
   withPendingThreadTags,
 } from './threadTagPending';
@@ -198,7 +199,7 @@ describe('useMutateThreadTags', () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.useRealTimers();
-    resetPendingThreadTagsForTests();
+    clearAllPendingThreadTags();
     clearThreadSummarySharedState();
   });
 
@@ -847,6 +848,28 @@ describe('useMutateThreadTags', () => {
     }
   );
 
+  it('sends a late snooze clear without replacing the new pending tag', async () => {
+    const room = makeRoom();
+    const mx = makeClient(room);
+    const put = deferred<{ event_id: string }>();
+    sendStateEvent.mockReturnValueOnce(put.promise);
+    const resolving = setThreadResolved(mx, room, '$root', true);
+    markClientDeactivated(mx);
+    clearAllPendingThreadTags();
+    const snoozed = { set_by: '@bob:example.org', set_at: ISO_1 };
+    setPendingThreadTag(room.roomId, '$root', 'snoozed', snoozed);
+    put.resolve({ event_id: '$resolve' });
+    await resolving;
+    expect(sendStateEvent).toHaveBeenNthCalledWith(
+      2,
+      room.roomId,
+      MINDROOM_THREAD_TAGS_EVENT,
+      {},
+      buildPerTagStateKey('$root', 'snoozed')
+    );
+    expect(pendingTags(room, '$root')).toEqual({ tags: { snoozed } });
+  });
+
   it.each(['rejection', 'expiry'])('rolls back a pending Reopen on %s', async (outcome) => {
     vi.useFakeTimers();
     const events: MatrixEvent[] = [];
@@ -862,7 +885,9 @@ describe('useMutateThreadTags', () => {
       await expect(reopening).rejects.toThrow('Reopen failed');
     } else {
       await reopening;
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(hasPendingThreadTags(room.roomId, '$root', 'resolved')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
     }
     expect(pendingTags(room, '$root')).toBeUndefined();
     expect(projectedTags(room, '$root').tags.resolved).toEqual(resolved);

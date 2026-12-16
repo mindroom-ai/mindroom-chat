@@ -22,7 +22,7 @@ import {
 import { buildThreadTagSnapshot, type ThreadTagSnapshot } from '../../tags/threadTagSnapshots';
 import {
   clearPendingThreadTag,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from '../../tags/threadTagPending';
 import { RESOLVED_TAG, SNOOZED_TAG } from '../../../event-store/threads/threadTags';
@@ -644,7 +644,7 @@ describe('thread involvement and agent attribution with SDK events', () => {
 });
 
 describe('crossRoomThreadIndex', () => {
-  afterEach(resetPendingThreadTagsForTests);
+  afterEach(clearAllPendingThreadTags);
 
   it('overlays resolve on an untagged room snapshot and rolls it back on failure', () => {
     const threadRootId = '$root';

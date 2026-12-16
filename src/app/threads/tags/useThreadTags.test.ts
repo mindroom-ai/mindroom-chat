@@ -10,7 +10,7 @@ import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import {
   getPendingThreadTagRootIds,
-  resetPendingThreadTagsForTests,
+  clearAllPendingThreadTags,
   setPendingThreadTag,
 } from './threadTagPending';
 import {
@@ -109,7 +109,7 @@ describe('useThreadTags', () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    resetPendingThreadTagsForTests();
+    clearAllPendingThreadTags();
   });
 
   it('surfaces pending custom tags before the state event sync arrives', () => {
