@@ -1347,14 +1347,12 @@ export function RoomInput({
           {attachments.board}
         </>
       ) : (
-        (pendingRow || attachments.board) && (
-          <Box className={uploadCss.UploadBoardBase}>
-            <Box className={uploadCss.UploadBoardContainer}>
-              {pendingRow}
-              {attachments.board}
-            </Box>
+        <Box className={uploadCss.UploadBoardBase}>
+          <Box className={uploadCss.UploadBoardContainer} data-room-upload-stack="">
+            {pendingRow}
+            {attachments.board}
           </Box>
-        )
+        </Box>
       )}
       {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
