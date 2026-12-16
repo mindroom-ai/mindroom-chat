@@ -18,6 +18,7 @@ import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -155,8 +156,6 @@ export type RoomInputProps = {
   threadId?: string;
   /** False in rooms that show a classic timeline: replies get no thread relation. */
   threadingEnabled?: boolean;
-  /** Keep text and controls on one row in a desktop chronological room. */
-  slim?: boolean;
   /** Called with the ID of a sent room-level message; return true when the timeline shows it. */
   onRoomMessageSent?: (eventId: string) => boolean | void;
   /**
@@ -208,7 +207,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.field,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
@@ -285,7 +284,6 @@ const buildUploadMessageContent = async (
  */
 export function RoomInput({
   editor,
-  slim,
   fileDropContainerRef,
   roomId,
   room,
@@ -482,6 +480,8 @@ export function RoomInput({
     draftKey,
     editor,
     isMarkdown,
+    linkSchemes,
+    parseCommands,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
@@ -1193,8 +1193,6 @@ export function RoomInput({
   const recorder = voiceActive
     ? voice.renderRecorder(() => void handleSend(undefined, false, { voiceOnly: true }))
     : null;
-  // On desktop the slim grid grows with its content, never with focus or selection.
-  const slimDesktop = slim && !phone;
   const focus = useComposerFocus(phone);
   const { setRoot } = focus;
   const setComposerRef = useCallback(
@@ -1232,24 +1230,22 @@ export function RoomInput({
           }
         : undefined
   );
-  const expanded =
-    !slimDesktop &&
-    isComposerExpanded({
-      phone,
-      focused: focus.focused,
-      pressing: focus.pressing,
-      empty,
-      // Home's ask field keeps both rows, so its pickers have the row to themselves.
-      busy:
-        !!ask ||
-        !!replyDraft ||
-        !!attachments.board ||
-        !!recorder ||
-        !!dictation.capsule ||
-        emojiAnchor !== undefined ||
-        autocompleteMenuOpen ||
-        formattingOpen,
-    });
+  const expanded = isComposerExpanded({
+    phone,
+    focused: focus.focused,
+    pressing: focus.pressing,
+    empty,
+    // Home's ask field keeps both rows, so its pickers have the row to themselves.
+    busy:
+      !!ask ||
+      !!replyDraft ||
+      !!attachments.board ||
+      !!recorder ||
+      !!dictation.capsule ||
+      emojiAnchor !== undefined ||
+      autocompleteMenuOpen ||
+      formattingOpen,
+  });
 
   const dictationCanSend = Boolean(dictation.canSend);
   const sendLabel = dictationCanSend
@@ -1345,14 +1341,12 @@ export function RoomInput({
           {attachments.board}
         </>
       ) : (
-        (pendingRow || attachments.board) && (
-          <Box className={uploadCss.UploadBoardBase}>
-            <Box className={uploadCss.UploadBoardContainer}>
-              {pendingRow}
-              {attachments.board}
-            </Box>
+        <Box className={uploadCss.UploadBoardBase}>
+          <Box className={uploadCss.UploadBoardContainer} data-room-upload-stack="">
+            {pendingRow}
+            {attachments.board}
           </Box>
-        )
+        </Box>
       )}
       {/* After the panels' anchor, so they float above the drop hint, not over it. */}
       {attachments.dropZoneVisible && (
@@ -1429,7 +1423,7 @@ export function RoomInput({
       <CustomEditor
         editor={editor}
         editableName="RoomInput"
-        layout={slimDesktop ? 'slim' : expanded ? 'stacked' : 'row'}
+        layout={expanded ? 'stacked' : 'row'}
         styleMarkdown={isMarkdown}
         linkSchemes={linkSchemes}
         markdownCommands

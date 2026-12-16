@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { EditorPlaceholder } from '../editor/Editor.css';
 
 // A phone's width (`useScreenSize`), where thread titles wrap and their room goes under them.
@@ -56,7 +57,7 @@ export const StandIn = style({
   gap: config.space.S200,
   padding: config.space.S200,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  borderRadius: config.radii.R500,
+  borderRadius: corner.composer,
   backgroundColor: color.SurfaceVariant.Container,
 });
 

@@ -36,7 +36,6 @@ const state = vi.hoisted(() => ({
   mayPost: true,
   tombstone: false,
   members: [] as RoomMember[],
-  membersByRoom: new Map<string, RoomMember[]>(),
   timeline: undefined as RoomTimelineProps | undefined,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   timelineLevels: undefined as unknown,
@@ -71,8 +70,7 @@ vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoomThread: state.navigateRoomThread }),
 }));
 vi.mock('../matrix/hooks/useRoomMembers', () => ({
-  useRoomMembers: (_mx: unknown, roomId: string) =>
-    state.membersByRoom.get(roomId) ?? state.members,
+  useRoomMembers: () => state.members,
 }));
 vi.mock('../matrix/hooks/usePowerLevels', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../matrix/hooks/usePowerLevels')>()),
@@ -178,7 +176,6 @@ beforeEach(() => {
   state.mayPost = true;
   state.tombstone = false;
   state.members = [];
-  state.membersByRoom.clear();
   state.timeline = undefined;
   state.timelineLevels = undefined;
   state.dropTarget = undefined;
@@ -487,10 +484,10 @@ it('asks for no approvals of a thread whose root the server has not confirmed', 
 });
 
 it("puts the room page's header above the thread and opens it at the event its address names", () => {
-  render(<ThreadView room={room} threadId={THREAD} eventId="$reply" header={<b>Banner</b>} />);
+  const header = <b>Banner</b>;
+  render(<ThreadView room={room} threadId={THREAD} eventId="$reply" header={header} />);
   expect(state.timeline).toMatchObject({ threadId: THREAD, eventId: '$reply' });
-  render(<>{state.timeline?.threadHeader}</>);
-  expect(screen.getByText('Banner')).toBeDefined();
+  expect(state.timeline?.threadHeader).toBe(header);
 });
 
 it('takes the focus to its reply box as it opens only when asked to', () => {
@@ -504,17 +501,10 @@ it('takes the focus to its reply box as it opens only when asked to', () => {
 describe('a fork draft', () => {
   it('shows the thread up to the fork point, then a focused composer that starts a new thread there', () => {
     const focus = vi.spyOn(ReactEditor, 'focus');
-    render(<ThreadView room={room} threadId={THREAD} forkAt="$point" />);
+    const header = <b>Banner</b>;
+    render(<ThreadView room={room} threadId={THREAD} forkAt="$point" header={header} />);
     expect(state.timeline).toMatchObject({ threadId: THREAD, forkAt: '$point' });
-    render(<>{state.timeline?.threadHeader}</>);
-    const draftBanner = document.querySelector('[data-fork-draft-banner="true"]');
-    expect(draftBanner).not.toBeNull();
-    expect(draftBanner?.hasAttribute('data-cross-room-fork-banner')).toBe(false);
-    expect(screen.getByText('Forking thread')).toBeDefined();
-    expect(screen.getByText('Draft')).toBeDefined();
-    expect(
-      screen.getByText('Not created yet. Send a message below to start this forked thread.')
-    ).toBeDefined();
+    expect(state.timeline?.threadHeader).toBe(header);
     // From the start: text typed while the thread loads belongs to the draft, never to the thread.
     expect(state.composer).toMatchObject({
       threadId: undefined,
@@ -569,28 +559,9 @@ describe('a fork draft', () => {
 
   it('splits read scope (sourceRoom + sourcePowerLevels) from send scope (targetRoom) in a cross-room fork draft', () => {
     const sourceRoom = new Room('!alpha:example.org', mx, '@alice:example.org');
-    sourceRoom.name = 'Project Alpha';
-    room.name = 'Project Beta';
-    state.membersByRoom.set(sourceRoom.roomId, [
-      { userId: '@alice:example.org', membership: 'join' } as RoomMember,
-    ]);
-    state.membersByRoom.set(room.roomId, [
-      { userId: '@alice:example.org', membership: 'join' } as RoomMember,
-      { userId: '@mindroom_coder:example.org', membership: 'join' } as RoomMember,
-    ]);
+    render(<ThreadView room={room} sourceRoom={sourceRoom} threadId={THREAD} forkAt="$point" />);
 
-    const onBack = vi.fn();
-    render(
-      <ThreadView
-        room={room}
-        sourceRoom={sourceRoom}
-        threadId={THREAD}
-        forkAt="$point"
-        onExitCrossRoomFork={onBack}
-      />
-    );
-
-    // Timeline reads from sourceRoom with sourcePowerLevels and targets Project Beta for forks and divider.
+    // The timeline uses the source room and its power levels, with the target room for the divider.
     expect(state.timeline).toMatchObject({
       room: sourceRoom,
       threadId: THREAD,
@@ -599,6 +570,7 @@ describe('a fork draft', () => {
       forkTargetRoom: room,
     });
     expect(state.timelineLevels).toBe(SOURCE_LEVELS);
+    expect(state.timeline?.threadHeader).toBeUndefined();
 
     // Composer sends to targetRoom with cross-room forkFrom ref.
     expect(state.composer).toMatchObject({
@@ -607,21 +579,6 @@ describe('a fork draft', () => {
       threadId: undefined,
       forkFrom: { roomId: sourceRoom.roomId, threadId: THREAD, eventId: '$point' },
     });
-
-    // Draft header shows "Forking from Project Alpha", DRAFT badge, hint, Back button, and agent warning.
-    render(<>{state.timeline?.threadHeader}</>);
-    const crossBanner = document.querySelector('[data-fork-draft-banner="true"]');
-    expect(crossBanner?.getAttribute('data-cross-room-fork-banner')).toBe('true');
-    expect(screen.getByText('Forking from Project Alpha')).toBeDefined();
-    expect(screen.getByText('Draft')).toBeDefined();
-    expect(
-      screen.getByText('Not in Project Beta yet. Send a message below to create this thread.')
-    ).toBeDefined();
-    expect(document.querySelector('[data-cross-room-fork-agent-warning]')?.textContent).toContain(
-      'Project Alpha'
-    );
-    fireEvent.click(screen.getByLabelText('Back'));
-    expect(onBack).toHaveBeenCalledTimes(1);
 
     // Sending navigates to the new fork in targetRoom.
     act(() => {
@@ -635,7 +592,6 @@ describe('a fork draft', () => {
   it('registers a visible cross-room fork draft under its view without claiming targetRoom/threadId and keeps composer menus open', () => {
     const store = getDefaultStore();
     const sourceRoom = new Room('!alpha:example.org', mx, '@alice:example.org');
-    sourceRoom.name = 'Project Alpha';
     state.showActionsMenu = true;
 
     const { rerender } = render(
@@ -662,32 +618,11 @@ describe('a fork draft', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('suppresses draft compose prompts in timeline and fallback banner when the user cannot post', () => {
+  it('suppresses draft compose prompts in the timeline and hides the composer when posting is denied', () => {
     state.mayPost = false;
     const sourceRoom = new Room('!alpha:example.org', mx, '@alice:example.org');
-    sourceRoom.name = 'Project Alpha';
-    room.name = 'Project Beta';
-    const onBack = vi.fn();
-
-    render(
-      <ThreadView
-        room={room}
-        sourceRoom={sourceRoom}
-        threadId={THREAD}
-        forkAt="$point"
-        onExitCrossRoomFork={onBack}
-      />
-    );
-
+    render(<ThreadView room={room} sourceRoom={sourceRoom} threadId={THREAD} forkAt="$point" />);
     expect(state.timeline?.canCompose).toBe(false);
     expect(state.composer).toBeUndefined();
-    render(<>{state.timeline?.threadHeader}</>);
-    expect(screen.getByText('Forking from Project Alpha')).toBeDefined();
-    expect(screen.getByText('Draft')).toBeDefined();
-    expect(
-      screen.queryByText('Not in Project Beta yet. Send a message below to create this thread.')
-    ).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

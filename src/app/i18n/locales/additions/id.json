@@ -2184,6 +2184,7 @@
     "threads": {
       "mindroomRoomViewHeader": {
         "compactView": "Tampilan ringkas",
+        "useRoomDefault": "Gunakan tampilan bawaan ruangan",
         "threadFiltersActive": "Filter utas (aktif)",
         "mindroomSettings": "Pengaturan MindRoom"
       },
@@ -2486,6 +2487,8 @@
     },
     "models": {
       "modelPicker": {
+        "useRoomModel": "Gunakan model ruangan",
+        "currentChoiceUnknown": "Model yang sedang digunakan di utas ini belum diketahui.",
         "effort": "Upaya",
         "effortFor": "Upaya untuk {{model}}",
         "effortLevel": "Upaya: {{level}}",

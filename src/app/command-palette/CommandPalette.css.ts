@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { SheetFooter } from '../ui/DialogChrome.css';
 import { inlineScrollFadeReach } from '../ui/inlineScrollFade.css';
 import { touchTarget } from '../ui/styles/touchTarget';
@@ -98,7 +99,7 @@ export const Tab = style([
     padding: '7px 12px',
     minHeight: 32,
     border: '1px solid transparent',
-    borderRadius: config.radii.R300,
+    borderRadius: corner.control,
     font: 'inherit',
     fontSize: 12,
     fontWeight: 500,
@@ -175,7 +176,7 @@ export const Row = style({
   gap: 12,
   minHeight: 60,
   padding: '10px',
-  borderRadius: config.radii.R300,
+  borderRadius: corner.row,
   cursor: 'pointer',
   outline: 'none',
   selectors: {
@@ -204,7 +205,7 @@ export const RowIcon = style({
   flex: 'none',
   width: 34,
   height: 34,
-  borderRadius: config.radii.R300,
+  borderRadius: corner.control,
   background: `color-mix(in srgb, ${color.SurfaceVariant.Container} 65%, transparent)`,
   boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 8%)',
   color: color.SurfaceVariant.OnContainer,

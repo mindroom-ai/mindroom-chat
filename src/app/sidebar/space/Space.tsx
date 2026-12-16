@@ -301,6 +301,7 @@ export function Space() {
     sectionTree,
     shortcutRoomIds,
     sort,
+    closedCategories,
     onCategoryClick,
     onReorder,
     canMoveRoom,
@@ -321,6 +322,7 @@ export function Space() {
       spaceId={space.roomId}
       spaceIdOrAlias={spaceIdOrAlias}
       selectedRoomId={selectedRoomId}
+      closedCategories={closedCategories}
       onCategoryClick={onCategoryClick}
       onReorder={onReorder}
       pinMode="toggle"
@@ -357,7 +359,7 @@ export function Space() {
           </div>
         }
       >
-        <Box direction="Column" gap="300">
+        <Box direction="Column" gap="300" className={spaceSectionCss.RoomListRowSize}>
           <SortableRoomGroup canMoveRoom={canMoveRoom} onMoveRoom={onMoveRoom}>
             {rootNodes.map(renderSection)}
             {subspaceNodes.length > 0 && (

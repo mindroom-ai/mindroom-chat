@@ -128,12 +128,40 @@ const setUpCompactRoom = async (page: Page) => {
 const checkBackRestore = async (page: Page) => {
   const { homeserver, session, runTag, roomId, roots } = await setUpCompactRoom(page);
 
+  const expectComposerGaps = async (footerOf: 'room' | 'thread', phone: boolean) => {
+    const glass = page.locator(
+      `[data-footer-of="${footerOf}"] [data-composer-expanded] > :has(> [data-editor-layout])`
+    );
+    await expect(glass).toBeVisible();
+    const inline = phone ? 16 : 12;
+    await expect
+      .poll(
+        () =>
+          glass.evaluate((element) => {
+            const pane = element.closest('[data-page-panel-sibling]')!.getBoundingClientRect();
+            const { left, right, bottom } = element.getBoundingClientRect();
+            return {
+              left: Math.round(left - pane.left),
+              right: Math.round(pane.right - right),
+              bottom: Math.round(pane.bottom - bottom),
+            };
+          }),
+        { message: `${footerOf} composer gaps` }
+      )
+      .toEqual({ left: inline, right: inline, bottom: phone ? 8 : 12 });
+  };
+
   const promoted = new Set<string>();
   // Opens the first card below the header and, while the thread is open, gets
   // replies in it and in the thread at the bottom of the list, so both sort
   // above the cards in view. Leaving the thread, the cards below the opened
   // one, most of the view, must be exactly where they were.
-  const visitThreadAndReturn = async (scrollTop: number, leave: () => Promise<unknown>) => {
+  const visitThreadAndReturn = async (
+    scrollTop: number,
+    leave: () => Promise<unknown>,
+    phone = false
+  ) => {
+    await expectComposerGaps('room', phone);
     await scrollOverviewTo(page, scrollTop);
     const { offsets: before, headerHeight } = await settledCardLayout(page);
     const inView = Object.keys(before);
@@ -153,6 +181,8 @@ const checkBackRestore = async (page: Page) => {
       .boundingBox();
     await page.mouse.click(card!.x + card!.width / 2, card!.y + card!.height / 2);
     await expect(page).toHaveURL(new RegExp(`threadId=${encodeURIComponent(opened)}`));
+    await expect(page.getByTestId('thread-column')).toHaveAttribute('data-filled', 'true');
+    await expectComposerGaps('thread', phone);
     const reply = `Reply while open ${runTag} ${scrollTop}`;
     // Sent first, so the open thread's reply showing means both have synced.
     await sendThreadReply(homeserver, session, roomId, lastRootId, `Elsewhere ${reply}`);
@@ -162,6 +192,7 @@ const checkBackRestore = async (page: Page) => {
     await leave();
     await expect(page).not.toHaveURL(/threadId=/);
     await expect(page.locator(COMPACT_VIEW)).toBeVisible();
+    await expectComposerGaps('room', phone);
     const { offsets: after } = await settledCardLayout(page);
     for (const rootId of below) {
       expect(
@@ -188,7 +219,7 @@ const checkBackRestore = async (page: Page) => {
 
   await test.step('mobile browser Back', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await visitThreadAndReturn(1200, () => page.goBack());
+    await visitThreadAndReturn(1200, () => page.goBack(), true);
   });
 };
 

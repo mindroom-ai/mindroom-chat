@@ -17,6 +17,8 @@ export type RoomThreadExitTarget = {
   returnToOrigin?: boolean;
   /** The router index of the overview, which survives a reload of the thread. */
   overviewHistoryIndex?: number;
+  /** The opening overview card's scroll-anchor key, which includes the room. */
+  overviewCard?: string;
 };
 
 /** Carries the overview only while a room event URL is being resolved. Never cached. */
@@ -25,6 +27,7 @@ export type PendingThreadOrigin = {
   eventId: string;
   exitPath: string;
   overviewHistoryIndex?: number;
+  overviewCard?: string;
   useHistoryBack?: boolean;
   sessionId?: string;
 };
@@ -71,6 +74,7 @@ const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefi
     sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
     ...(value.returnToOrigin === true ? { returnToOrigin: true } : {}),
     ...readOverviewHistoryIndex(value),
+    ...(typeof value.overviewCard === 'string' && { overviewCard: value.overviewCard }),
   };
 };
 
@@ -179,6 +183,7 @@ export const getPendingThreadOriginFromHistoryState = (
     useHistoryBack: typeof useHistoryBack === 'boolean' ? useHistoryBack : undefined,
     sessionId: typeof sessionId === 'string' ? sessionId : undefined,
     ...readOverviewHistoryIndex(origin),
+    ...(typeof origin.overviewCard === 'string' && { overviewCard: origin.overviewCard }),
   };
 };
 

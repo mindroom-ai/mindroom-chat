@@ -446,17 +446,17 @@ function CompactThreadCardBase({
 function JoinedForkCompactThreadCard({
   parentRoom,
   parent,
-  roomName,
+  parentRoomName,
   ...props
 }: Omit<CompactThreadCardProps, 'room'> & {
   parentRoom: Room;
   parent: ThreadForkRef;
-  roomName?: string;
+  parentRoomName?: string;
 }) {
   const { t } = useTranslation();
   const title = useThreadTitle(parentRoom, parent.threadId, undefined, undefined);
-  const label = roomName
-    ? t('threadFork.forkedFromInRoom', { title, room: roomName })
+  const label = parentRoomName
+    ? t('threadFork.forkedFromInRoom', { title, room: parentRoomName })
     : t('threadFork.forkedFrom', { title });
   return <CompactThreadCardBase {...props} forkedFromLabel={label} />;
 }
@@ -480,7 +480,7 @@ function ForkCompactThreadCard({
       {...props}
       parentRoom={parentRoom}
       parent={parent}
-      roomName={isCrossRoom ? parentRoom.name || parentRoom.roomId : undefined}
+      parentRoomName={isCrossRoom ? parentRoom.name || parentRoom.roomId : undefined}
     />
   );
 }

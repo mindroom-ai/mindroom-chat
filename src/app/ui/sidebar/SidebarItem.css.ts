@@ -1,15 +1,15 @@
 import { createVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../styles/corners';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { motion } from '../styles/Motion.css';
 import { shortViewport } from '../styles/shortViewport';
 
 // Measured from docs/design/reference/home.png (1440x900 at 1x): the rail is 66 px wide and
 // holds 42 px avatars (folds Avatar size 400 is 2.625rem) at 12 px from the edge (S300), 12 px
-// apart (S300), starting 12 px from the top (S300), with 12 px corners (folds R500). Task 8's
-// ui/sidebar/Sidebar.css.ts keeps only the drag source styles; the rail and stack are defined here
-// once.
+// apart (S300), starting 12 px from the top (S300). Raised rail controls use the small control
+// radius; identity buttons keep the avatar shape.
 
 /** A flex column, which the rail and its stacks both are. */
 const FlexColumn = style({ display: 'flex', flexFlow: 'column' });
@@ -226,6 +226,7 @@ export const SidebarAvatar = recipe({
     // paints over sibling unread badges while the clipped phone navigation drawer slides in.
     outlined: {
       true: {
+        borderRadius: corner.control,
         position: 'relative',
         '@media': { '(pointer: coarse)': { overflow: 'visible' } },
         color: color.Secondary.OnContainer,

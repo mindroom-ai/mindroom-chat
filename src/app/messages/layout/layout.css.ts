@@ -1,6 +1,7 @@
 import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
@@ -20,7 +21,7 @@ export const MessageBase = recipe({
     {
       position: 'relative',
       padding: `${config.space.S100} ${config.space.S400}`,
-      borderRadius: config.radii.R400,
+      borderRadius: corner.row,
       outline: 'none',
       selectors: {
         '&:focus-visible': {
@@ -177,7 +178,7 @@ export const BubbleContent = style({
   rowGap: config.space.S100,
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
-  borderRadius: config.radii.R500,
+  borderRadius: corner.card,
   backgroundColor: bubbleColors.Container,
   color: bubbleColors.OnContainer,
 });

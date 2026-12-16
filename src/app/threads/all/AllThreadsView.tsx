@@ -28,6 +28,7 @@ import { AllThreadsList } from './AllThreadsList';
 import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
+import { useAllThreadsCardReturn } from './useAllThreadsCardReturn';
 import { useAllThreadsController } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import * as css from './SpaceThreads.css';
@@ -94,6 +95,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
+  const onViewport = useAllThreadsCardReturn({
+    hostRef: pageRef,
+    ids: displayKeys,
+    settled: isSettled,
+    enabled: !paused,
+    onViewport: checkpoint.onViewport,
+  });
   const showComposer = !outsideView && (rooms.length > 0 || scopeActive || hasDraft);
   const watchFooter = useCallback(
     (anchor: HTMLSpanElement | null) => {
@@ -316,7 +324,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           cachedRoots={checkpoint.roots}
           checkpointRestored={checkpoint.restored}
           firstReadPending={checkpoint.firstReadPending}
-          onViewport={checkpoint.onViewport}
+          onViewport={onViewport}
           scrollMemoryKey={scopeKey}
           onOpenThread={handleOpenThread}
         />
