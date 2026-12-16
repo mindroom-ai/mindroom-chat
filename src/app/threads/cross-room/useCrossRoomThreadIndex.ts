@@ -33,10 +33,12 @@ import {
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import {
+  buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
   parsePerTagStateKey,
 } from '../../event-store/threads/threadTags';
 import { StateEvent } from '../../matrix/types/room';
+import { getStateEvent } from '../../matrix/room';
 import { subscribePendingPins } from '../../event-store/threads/threadPinning';
 import {
   hasPendingThreadTags,
@@ -780,7 +782,11 @@ export const useCrossRoomThreadIndex = () => {
       if (room && roomDisposers.has(room.roomId)) refreshRoomRuns(room);
     };
 
-    const handleStateEvent = (event: MatrixEvent, roomState: { roomId?: string }) => {
+    const handleStateEvent = (
+      event: MatrixEvent,
+      roomState: { roomId?: string },
+      replacedEvent?: MatrixEvent | null
+    ) => {
       const type = event.getType();
       const pinsChanged = matchesEnum(type, StateEvent.RoomPinnedEvents);
       const jobsChanged = type === MINDROOM_BACKGROUND_JOBS_EVENT;
@@ -821,11 +827,18 @@ export const useCrossRoomThreadIndex = () => {
         const threadRootId = parsed?.threadRootId ?? stateKey;
         if (hasPendingThreadTags(room.roomId, threadRootId, parsed?.tagName)) {
           const liveContent = getRoomThreadTagSnapshotMap(room).get(threadRootId)?.content;
+          const tombstone =
+            parsed !== null &&
+            stateKey === buildPerTagStateKey(threadRootId, parsed.tagName) &&
+            !event.isRedacted() &&
+            Object.keys(event.getContent()).length === 0 &&
+            event.getId() !== replacedEvent?.getId() &&
+            getStateEvent(room, type, stateKey) === event;
           settlePendingThreadTags(
             room.roomId,
             threadRootId,
             liveContent ?? { tags: {} },
-            parsed?.tagName
+            parsed ? { tagName: parsed.tagName, tombstone } : undefined
           );
         }
         enqueueThread(room.roomId, threadRootId);

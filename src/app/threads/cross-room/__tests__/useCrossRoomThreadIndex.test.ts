@@ -6,7 +6,12 @@ import { Provider, createStore } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
 import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
-import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matrix-js-sdk';
+import {
+  RoomEvent,
+  RoomState,
+  RoomStateEvent,
+  MatrixEvent as StateMatrixEvent,
+} from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import slot from '../../../matrix/protocol/__fixtures__/schedule-slot.json';
@@ -40,6 +45,12 @@ import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
 import { isCrossRoomThreadEntryEligible } from '../crossRoomThreadOrder';
 import { threadBoardColumn } from '../../board/threadBoardColumns';
+import {
+  PowerLevelsContextProvider,
+  getPowersLevelFromMatrixEvent,
+} from '../../../matrix/hooks/usePowerLevels';
+import { useRoomThreadResolutionMap } from '../../tags/useRoomThreadTags';
+import { useThreadTags } from '../../tags/useThreadTags';
 
 const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
   matrixClientMock: vi.fn(),
@@ -48,6 +59,10 @@ const { matrixClientMock, activeSessionMock } = vi.hoisted(() => ({
 
 vi.mock('../../../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: matrixClientMock,
+}));
+
+vi.mock('../../../i18n/i18n', async () => ({
+  default: (await import('i18next')).default,
 }));
 
 vi.mock('../../../matrix/session/useSessionStore', () => ({
@@ -644,72 +659,112 @@ describe('useCrossRoomThreadIndex', () => {
     renderer.unmount();
   });
 
-  it('publishes pending tags optimistically and settles only the tag echoed by the server', async () => {
+  it('keeps Reopen visible to mounted readers through the earlier Resolve echo', async () => {
     const threadRootId = '$root';
     const { room } = makeRoom();
-    const events: StateMatrixEvent[] = [];
-    const roomState = {
-      roomId: room.roomId,
-      getStateEvents: (type: string) => (type === MINDROOM_THREAD_TAGS_EVENT ? [...events] : null),
-    };
+    const roomState = new RoomState(room.roomId);
     vi.mocked(room.getLiveTimeline).mockReturnValue({ getState: () => roomState } as never);
-    const mx = makeClient(room);
+    const mx = {
+      ...makeClient(room),
+      getSafeUserId: () => '@me:example.org',
+    };
+    Object.defineProperty(room, 'client', { value: mx });
     matrixClientMock.mockReturnValue(mx);
+    roomState.on(RoomStateEvent.Events, (event, state, replaced) => {
+      room.emit(RoomStateEvent.Events, event, state, replaced);
+      mx.emit(RoomStateEvent.Events, event, state, replaced);
+    });
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [room.roomId] });
+    let threadResolved: boolean;
+    let roomResolved: boolean;
+    function Readers() {
+      threadResolved = useThreadTags(room, threadRootId).isResolved;
+      roomResolved = useRoomThreadResolutionMap(room).get(threadRootId)?.isResolved ?? false;
+      return null;
+    }
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
-      renderer = create(React.createElement(Provider, { store }, React.createElement(HookProbe)));
+      renderer = create(
+        React.createElement(
+          Provider,
+          { store },
+          React.createElement(HookProbe),
+          React.createElement(
+            PowerLevelsContextProvider,
+            { value: getPowersLevelFromMatrixEvent() },
+            React.createElement(Readers)
+          )
+        )
+      );
     });
     await flushScheduledWork();
     const entry = () =>
       store
         .get(crossRoomThreadIndexAtom)
         .entries.get(getCrossRoomThreadIndexKey(room.roomId, threadRootId));
-    expect(entry()?.isResolved).toBe(false);
-
+    const expectResolved = (resolved: boolean) => {
+      expect({ threadResolved, roomResolved, indexed: entry()?.isResolved }).toEqual({
+        threadResolved: resolved,
+        roomResolved: resolved,
+        indexed: resolved,
+      });
+    };
+    const flushIndex = () => act(() => vi.advanceTimersByTimeAsync(200));
     const metadata = { set_by: '@me:example.org', set_at: '2026-09-21T00:00:00Z' };
-    await act(async () => {
-      setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, metadata);
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(entry()?.isResolved).toBe(true);
-    expect(entry()?.resolvedTs).toBeUndefined();
-
-    const makeEcho = (tagName: string, content: Record<string, unknown>, ts: number) =>
+    const makeEcho = (
+      tagName: string,
+      content: Record<string, unknown>,
+      ts: number,
+      sender = metadata.set_by
+    ) =>
       new StateMatrixEvent({
         type: MINDROOM_THREAD_TAGS_EVENT,
-        sender: metadata.set_by,
+        event_id: `$echo-${ts}`,
+        room_id: room.roomId,
+        sender,
         state_key: buildPerTagStateKey(threadRootId, tagName),
         origin_server_ts: ts,
         content,
       });
-    const resolveEcho = makeEcho(RESOLVED_TAG, metadata, 300);
-    const snooze = { ...metadata, data: { until: '2026-09-22T00:00:00Z' } };
-    const snoozeEcho = makeEcho(SNOOZED_TAG, snooze, 250);
-    const reopenEcho = makeEcho(RESOLVED_TAG, {}, 350);
-    await act(async () => {
-      // Queue a reopen before we see the earlier resolve. Live state has no resolved tag yet.
-      setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null);
+    const publish = async (event: StateMatrixEvent) => {
+      await act(() => roomState.setStateEvents([event]));
+      await flushIndex();
+    };
+    const previousTombstone = makeEcho(RESOLVED_TAG, {}, 200);
+    await publish(previousTombstone);
+    expectResolved(false);
+    act(() => setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, metadata));
+    await flushIndex();
+    expectResolved(true);
+    expect(entry()?.resolvedTs).toBeUndefined();
+
+    // Reopen before live state has seen either write.
+    act(() => setPendingThreadTag(room.roomId, threadRootId, RESOLVED_TAG, null));
+    await flushIndex();
+    expectResolved(false);
+    await publish(previousTombstone); // Replaying the same state is not a new removal.
+    await publish(
+      new StateMatrixEvent({ ...makeEcho(RESOLVED_TAG, {}, 250).event, state_key: threadRootId })
+    );
+    // Simulate a same-key event notification that did not update the forward state.
+    act(() => mx.emit(RoomStateEvent.Events, makeEcho(RESOLVED_TAG, {}, 275), roomState));
+
+    const snooze = { ...metadata, data: { until: '2099-09-22T00:00:00Z' } };
+    act(() => {
       setPendingThreadTag(room.roomId, threadRootId, SNOOZED_TAG, snooze);
-      events.push(snoozeEcho);
-      mx.emit(RoomStateEvent.Events, snoozeEcho, roomState);
+      roomState.setStateEvents([makeEcho(SNOOZED_TAG, snooze, 290)]);
       expect(hasPendingThreadTags(room.roomId, threadRootId, SNOOZED_TAG)).toBe(false);
-      expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
-
-      events.push(resolveEcho);
-      mx.emit(RoomStateEvent.Events, resolveEcho, roomState);
-      await vi.advanceTimersByTimeAsync(200);
     });
-    expect(entry()?.isResolved).toBe(false);
+    await publish(makeEcho(RESOLVED_TAG, metadata, 300));
+    expectResolved(false);
+    expect(hasPendingThreadTags(room.roomId, threadRootId, RESOLVED_TAG)).toBe(true);
 
-    await act(async () => {
-      events.splice(events.indexOf(resolveEcho), 1, reopenEcho);
-      mx.emit(RoomStateEvent.Events, reopenEcho, roomState);
-      expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
-      await vi.advanceTimersByTimeAsync(200);
-    });
-    expect(entry()?.isResolved).toBe(false);
+    await publish(makeEcho(RESOLVED_TAG, {}, 350));
+    expect(getPendingThreadTagRootIds(room.roomId)).toEqual([]);
+    expectResolved(false);
+    await publish(makeEcho(RESOLVED_TAG, metadata, 400, '@alice:example.org'));
+    expectResolved(true);
     await act(async () => renderer.unmount());
   });
 

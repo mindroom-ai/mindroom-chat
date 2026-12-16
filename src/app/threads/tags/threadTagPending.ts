@@ -91,11 +91,8 @@ export const clearPendingThreadTag = (roomId: string, threadRootId: string, tagN
   emitPendingChange(roomId, threadRootId);
 };
 
-const isWriteInState = (live: ThreadTagsContent, tagName: string, write: TagMetadata | null) => {
-  const tag = live.tags[tagName];
-  if (!write) return !tag;
-  return !!tag && tag.set_by === write.set_by && tag.set_at === write.set_at;
-};
+const isWriteInState = (tag: TagMetadata | undefined, write: TagMetadata) =>
+  !!tag && tag.set_by === write.set_by && tag.set_at === write.set_at;
 
 /** The thread's live tags with this client's pending writes on top; `live` itself without any. */
 export const withPendingThreadTags = (
@@ -117,24 +114,21 @@ export const withPendingThreadTags = (
   };
 };
 
-/** Drops echoed writes, limited to the named tag for per-tag state events. */
+/** Aggregated metadata can confirm an addition, but only a per-tag tombstone confirms removal. */
 export const settlePendingThreadTags = (
   roomId: string,
   threadRootId: string,
   live: ThreadTagsContent,
-  echoedTagName?: string
+  echo?: { tagName: string; tombstone: boolean }
 ) => {
   const key = pendingKey(roomId, threadRootId);
   const writes = pendingTags.get(key);
   if (!writes) return;
   const before = writes.size;
   writes.forEach((write, tagName) => {
-    if (
-      (echoedTagName === undefined || tagName === echoedTagName) &&
-      isWriteInState(live, tagName, write)
-    ) {
-      writes.delete(tagName);
-    }
+    if (echo && tagName !== echo.tagName) return;
+    const tag = live.tags[tagName];
+    if (write ? isWriteInState(tag, write) : echo?.tombstone && !tag) writes.delete(tagName);
   });
   if (writes.size === before) return;
   if (writes.size === 0) {

@@ -348,13 +348,14 @@ describe('Compact order while scanning with the mouse', () => {
     expect(rows()).toEqual(['#needsYou 2', '$b', '$c', '#done 1']);
   });
 
-  it('does not bypass on an older tag echo or on a local update in another room', () => {
+  it('does not bypass on tag settlement or on a local update in another room', () => {
     vi.useFakeTimers();
     setPendingThreadTag(ROOM_ID, '$a', 'resolved', null);
     const { rerender } = render(view(ids, false));
     move();
+    const echo = { tagName: 'resolved', tombstone: true };
     act(() => {
-      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} });
+      settlePendingThreadTags(ROOM_ID, '$a', { tags: {} }, echo);
       setPendingThreadTag('!other:example.org', '$c', 'resolved', null);
     });
     rerender(view(['$c', '$b', '$a'], false));
