@@ -220,7 +220,12 @@ it.each(['live', 'cached', 'unloaded'])(
     ignoreAuthor();
     expect(screen.queryByText('Shared state title')).toBeNull();
     expect(screen.queryByText('Raw message excerpt')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Untitled thread' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Untitled thread' }));
+    expect(navigateRoomThread).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Thread not found');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Unlink thread' }).disabled).toBe(
+      false
+    );
   }
 );
 
@@ -233,13 +238,16 @@ it.each([
   'unmounted',
   'cached',
   'replies',
+  'ignored',
+  'ignored with replies',
 ])('opens a linked destination only when appropriate: %s', async (outcome) => {
-  const { mx, room, root, show } = setup();
+  const { mx, room, root, show, ignoreAuthor } = setup();
   for (const id of ['$source', '$target']) threadLinkIndex(mx).record(new MatrixEvent(marker(id)));
-  const target = root('$target', 1);
+  const ignoredRoot = outcome.startsWith('ignored');
+  const target = root('$target', 1, ignoredRoot ? AUTHOR : ME);
   if (outcome === 'cached')
     cachedRoot.mockImplementation((_room, id: string) => (id === '$target' ? target : undefined));
-  if (outcome === 'replies') {
+  if (outcome.endsWith('replies')) {
     vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
     const reply = root('$reply', 2);
     reply.event.content = {
@@ -253,7 +261,7 @@ it.each([
   const view = show(<LinkedThreadsChip room={room} threadId="$source" />);
   fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
   fireEvent.click(await screen.findByRole('button', { name: /Untitled thread/ }));
-  if (outcome === 'cached' || outcome === 'replies') {
+  if (outcome === 'cached') {
     expect(fetch).not.toHaveBeenCalled();
   } else {
     expect(fetch).toHaveBeenCalledOnce();
@@ -261,16 +269,19 @@ it.each([
     if (outcome === 'dismissed') fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     if (outcome === 'unmounted') view.unmount();
     if (outcome === 'dismissed' || outcome === 'unmounted') expect(signal?.aborted).toBe(true);
+    if (ignoredRoot) ignoreAuthor();
     await act(async () => {
-      if (outcome === 'forbidden') pending.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
+      if (outcome === 'forbidden' || outcome === 'replies')
+        pending.reject(new MatrixError({ errcode: 'M_FORBIDDEN' }, 403));
       else if (outcome === 'missing')
         pending.reject(new MatrixError({ errcode: 'M_NOT_FOUND' }, 404));
       else if (outcome === 'offline') pending.reject(new Error('Offline'));
       else pending.resolve({ ...target.event, type: EventType.RoomMessageEncrypted });
     });
   }
-  if (outcome === 'forbidden' || outcome === 'missing') {
-    expect(screen.getByRole('alert').textContent).toBe('This linked thread is unavailable.');
+  if (outcome === 'forbidden' || outcome === 'missing' || ignoredRoot) {
+    expect(navigateRoomThread).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Thread not found');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Unlink thread' }).disabled).toBe(
       false
     );

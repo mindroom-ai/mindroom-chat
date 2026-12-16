@@ -125,3 +125,18 @@ it('resolves a pasted reply permalink without using its server hints or crossing
   await expect(resolvePastedThread(mx, url, signal)).resolves.toBeUndefined();
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+it('rejects ignored authors in pasted messages and endpoint validation', async () => {
+  const { mx, fetch, send } = setup();
+  const signal = new AbortController().signal;
+  const ignored = '@ignored:example.org';
+  vi.spyOn(mx, 'getIgnoredUsers').mockReturnValue([ignored]);
+  const root = { event_id: first.threadId, sender: ignored, type: 'm.room.message' };
+  fetch.mockResolvedValueOnce(root);
+  await expect(
+    resolvePastedThread(mx, `${NATIVE_APP_WEB_ORIGIN}/${first.roomId}/${first.threadId}`, signal)
+  ).resolves.toBeUndefined();
+  fetch.mockResolvedValueOnce(root);
+  await expect(addThreadLink(mx, first, second, signal)).rejects.toThrow('Unavailable thread');
+  expect(send).not.toHaveBeenCalled();
+});

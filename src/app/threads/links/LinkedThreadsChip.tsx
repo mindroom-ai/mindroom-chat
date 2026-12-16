@@ -18,7 +18,12 @@ import { ownDirectionLine, revealDirectionControls } from '../../ui/directional'
 import { KitButton } from '../../ui/kit/Button';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { useObservedThreadRoot } from '../useObservedThreadRoot';
-import { canWriteThreadLink, findMessage, unlinkThreads } from './threadLinkActions';
+import {
+  canWriteThreadLink,
+  findMessage,
+  isThreadLinkAuthorVisible,
+  unlinkThreads,
+} from './threadLinkActions';
 import { getThreadLinkDetail, getThreadLinkTitle } from './threadLinkTitle';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
@@ -43,9 +48,9 @@ function ConnectionRow({
   const summaries = useThreadSummaryStateMap({ sessionId, roomId: room.roomId });
   const ignored = useIgnoredUsers();
   const { thread, root } = useObservedThreadRoot(room, other.threadId);
-  const sender = root?.getSender();
+  const authorVisible = !root || isThreadLinkAuthorVisible(root, ignored);
   const visibleRoot =
-    root && sender && !root.isRedacted() && !ignored.includes(sender) ? root : undefined;
+    root && root.getSender() && !root.isRedacted() && authorVisible ? root : undefined;
   const title =
     !root || visibleRoot
       ? getThreadLinkTitle(room, visibleRoot, thread, summaries.get(other.threadId))
@@ -61,16 +66,22 @@ function ConnectionRow({
     [key, lookup]
   );
   const openThread = async () => {
-    if (!root && !(thread && getThreadTimelineEvents(thread).length)) {
+    if (!authorVisible) return setError('unavailable');
+    if (!root) {
       if (lookup.current) return;
       const controller = new AbortController();
       lookup.current = { key, controller };
       setBusy(true);
       setError(undefined);
       const deadline = abortDeadline(8_000, controller.signal);
-      // Check visibility, not decryption. A failed connection isn't a definitive denial.
+      const hasReplies = !!thread && getThreadTimelineEvents(thread).length > 0;
+      // A missing root can still have accessible replies. Don't wait for a room key.
       const unavailable = await findMessage(mx, room, other.threadId, deadline.signal, false)
-        .then((event) => !event, isThreadHistoryUnavailable)
+        .then(
+          (event) =>
+            event ? !isThreadLinkAuthorVisible(event, mx.getIgnoredUsers()) : !hasReplies,
+          (error: unknown) => !hasReplies && isThreadHistoryUnavailable(error)
+        )
         .finally(deadline.stop);
       lookup.current = undefined;
       if (controller.signal.aborted) return;
@@ -120,7 +131,7 @@ function ConnectionRow({
       </div>
       {error && (
         <Text role="alert" size="T200">
-          {error === 'unavailable' ? t('threadLinks.unavailable') : t('threadLinks.failed')}
+          {error === 'unavailable' ? t('thread.notFound') : t('threadLinks.failed')}
         </Text>
       )}
     </div>

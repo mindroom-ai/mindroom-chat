@@ -45,6 +45,12 @@ export const canWriteThreadLink = (mx: MatrixClient, room: Room | null): room is
   );
 };
 
+// A stored link is only a reference. Check its message author at every entry point.
+export const isThreadLinkAuthorVisible = (event: MatrixEvent, ignored: readonly string[]) => {
+  const sender = event.getSender();
+  return !sender || !ignored.includes(sender);
+};
+
 export const isLinkableMessage = (event: MatrixEvent) =>
   !event.status &&
   !event.isState() &&
@@ -53,8 +59,9 @@ export const isLinkableMessage = (event: MatrixEvent) =>
   (isVisibleThreadTextMessageEventType(event.getType()) ||
     matchesEnum(event.getType(), EventType.Sticker));
 
-const threadForMessage = (event: MatrixEvent | undefined) => {
-  if (!event || !isLinkableMessage(event)) return undefined;
+const threadForMessage = (event: MatrixEvent | undefined, ignored: readonly string[]) => {
+  if (!event || !isLinkableMessage(event) || !isThreadLinkAuthorVisible(event, ignored))
+    return undefined;
   const relation = event.getRelation();
   if (relation?.rel_type === RelationType.Replace) return undefined;
   return (
@@ -109,7 +116,8 @@ export async function resolvePastedThread(
       ).room_id;
     const room = mx.getRoom(roomId);
     if (!canWriteThreadLink(mx, room)) return undefined;
-    const threadId = threadForMessage(await findMessage(mx, room, ref.eventId, deadline.signal));
+    const message = await findMessage(mx, room, ref.eventId, deadline.signal);
+    const threadId = threadForMessage(message, mx.getIgnoredUsers());
     return isEventId(threadId) && !deadline.signal.aborted && isJoinedRoom(room)
       ? { roomId, threadId }
       : undefined;
@@ -171,7 +179,7 @@ export async function addThreadLink(
         if (!canWriteThreadLink(mx, room)) throw new Error('Unavailable room');
         const lease = index.roomSignal(roomId);
         const root = await findMessage(mx, room, threadId, deadline.signal);
-        if (threadForMessage(root) !== threadId || lease.aborted)
+        if (threadForMessage(root, mx.getIgnoredUsers()) !== threadId || lease.aborted)
           throw new Error('Unavailable thread');
       })
     );

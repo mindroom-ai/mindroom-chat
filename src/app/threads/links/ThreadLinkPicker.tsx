@@ -37,6 +37,7 @@ import {
   addThreadLink,
   canWriteThreadLink,
   isLinkableMessage,
+  isThreadLinkAuthorVisible,
   resolvePastedThread,
 } from './threadLinkActions';
 import { getThreadLinkDetail, getThreadLinkTitle } from './threadLinkTitle';
@@ -117,8 +118,7 @@ export function ThreadLinkPicker({
       return [...roots].flatMap(([rootId, root]) => {
         const endpoint = { roomId: id, threadId: rootId };
         const value = endpointKey(endpoint);
-        const sender = root.getSender();
-        if (omit.has(value) || (sender && ignored.includes(sender))) return [];
+        if (omit.has(value) || !isThreadLinkAuthorVisible(root, ignored)) return [];
         const title = getThreadLinkTitle(
           candidate,
           root,
